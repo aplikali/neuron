@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::Key;
 use crate::input::{DeviceId, InputId};
 use crate::profile::{Action, LayerId, LayerMode, Profile};
+use crate::{Key, MediaKey};
 
 /// An event to post in place of the original one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,10 @@ pub enum Output {
     /// Auto-repeat of a key that is already down (post it as a repeated key down).
     KeyRepeat(Key),
     KeyUp(Key),
+    MediaDown(MediaKey),
+    /// Auto-repeat of a media key that is already down, as when a volume key is held.
+    MediaRepeat(MediaKey),
+    MediaUp(MediaKey),
     /// Mouse buttons use HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
     ButtonDown(u8),
     ButtonUp(u8),
@@ -37,6 +41,7 @@ enum Pressed {
     PassThrough,
     Nothing,
     Keys(Vec<Key>),
+    Media(MediaKey),
     Button(u8),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
     Hold,
@@ -45,7 +50,26 @@ enum Pressed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Target {
     Key(Key),
+    Media(MediaKey),
     Button(u8),
+}
+
+impl Target {
+    fn down(self) -> Output {
+        match self {
+            Target::Key(key) => Output::KeyDown(key),
+            Target::Media(media) => Output::MediaDown(media),
+            Target::Button(button) => Output::ButtonDown(button),
+        }
+    }
+
+    fn up(self) -> Output {
+        match self {
+            Target::Key(key) => Output::KeyUp(key),
+            Target::Media(media) => Output::MediaUp(media),
+            Target::Button(button) => Output::ButtonUp(button),
+        }
+    }
 }
 
 type Source = (DeviceId, InputId);
@@ -113,6 +137,10 @@ impl LayerEngine {
                 }
                 Pressed::Keys(keys.clone())
             }
+            Some(Action::Media { media }) => {
+                self.output_down(Target::Media(*media), &mut reaction.outputs);
+                Pressed::Media(*media)
+            }
             Some(Action::Button { button }) => {
                 self.output_down(Target::Button(*button), &mut reaction.outputs);
                 Pressed::Button(*button)
@@ -144,6 +172,7 @@ impl LayerEngine {
                     self.output_up(Target::Key(*key), &mut reaction.outputs);
                 }
             }
+            Some(Pressed::Media(media)) => self.output_up(Target::Media(media), &mut reaction.outputs),
             Some(Pressed::Button(button)) => self.output_up(Target::Button(button), &mut reaction.outputs),
             Some(Pressed::Hold) => {
                 self.held.remove(&source);
@@ -157,14 +186,7 @@ impl LayerEngine {
     /// when Neuron is disabled. Inputs still physically held are then ignored until released,
     /// except those that were passed through, whose release still reaches the system.
     pub fn reset(&mut self) -> Vec<Output> {
-        let outputs = std::mem::take(&mut self.down)
-            .into_keys()
-            .rev()
-            .map(|target| match target {
-                Target::Key(key) => Output::KeyUp(key),
-                Target::Button(button) => Output::ButtonUp(button),
-            })
-            .collect();
+        let outputs = std::mem::take(&mut self.down).into_keys().rev().map(Target::up).collect();
         self.held.clear();
         self.toggled.clear();
         self.one_shot = None;
@@ -221,6 +243,7 @@ impl LayerEngine {
                 outputs: keys.last().map(|k| Output::KeyRepeat(*k)).into_iter().collect(),
                 ..Reaction::default()
             },
+            Pressed::Media(media) => Reaction { outputs: vec![Output::MediaRepeat(*media)], ..Reaction::default() },
             _ => Reaction::default(),
         }
     }
@@ -228,10 +251,7 @@ impl LayerEngine {
     fn output_down(&mut self, target: Target, outputs: &mut Vec<Output>) {
         let count = self.down.entry(target).or_insert(0);
         if *count == 0 {
-            outputs.push(match target {
-                Target::Key(key) => Output::KeyDown(key),
-                Target::Button(button) => Output::ButtonDown(button),
-            });
+            outputs.push(target.down());
         }
         *count += 1;
     }
@@ -241,10 +261,7 @@ impl LayerEngine {
         *count -= 1;
         if *count == 0 {
             self.down.remove(&target);
-            outputs.push(match target {
-                Target::Key(key) => Output::KeyUp(key),
-                Target::Button(button) => Output::ButtonUp(button),
-            });
+            outputs.push(target.up());
         }
     }
 }
@@ -498,6 +515,19 @@ mod tests {
         });
         assert_eq!(e.press(&defy(), &i("thumb_1")), outputs(&[Output::ButtonDown(1)]));
         assert_eq!(e.release(&defy(), &i("thumb_1")), outputs(&[Output::ButtonUp(1)]));
+    }
+
+    #[test]
+    fn media_keys_go_down_repeat_and_up() {
+        let volume_up = Action::Media { media: MediaKey::VolumeUp };
+        let base = Layer::new("base", "Base").bind(TARTARUS, "r3c4", volume_up.clone()).bind(DEFY, "r0c2", volume_up);
+        let mut e = LayerEngine::new(Profile { name: "Media".into(), layers: vec![base] });
+        assert_eq!(e.press(&tartarus(), &i("r3c4")), outputs(&[Output::MediaDown(MediaKey::VolumeUp)]));
+        assert_eq!(e.press(&tartarus(), &i("r3c4")), outputs(&[Output::MediaRepeat(MediaKey::VolumeUp)]));
+        // Shared with another held input, it goes up with the last one, like a key.
+        assert_eq!(e.press(&defy(), &i("r0c2")), Reaction::default());
+        assert_eq!(e.release(&tartarus(), &i("r3c4")), Reaction::default());
+        assert_eq!(e.release(&defy(), &i("r0c2")), outputs(&[Output::MediaUp(MediaKey::VolumeUp)]));
     }
 
     #[test]
