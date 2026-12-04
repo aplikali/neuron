@@ -36,6 +36,9 @@ the app can let the user name those inputs.
 - **Action:** what an input does on a layer:
   - `keys`: press keys in order (modifiers first), release them in reverse order. Keys are positions, as games
     expect; the app shows them according to the user's keyboard layout;
+  - `media`: a media key, one of `play_pause`, `previous_track`, `next_track`, `mute`, `volume_down`,
+    `volume_up`, `brightness_down` and `brightness_up`. Media keys are HID consumer page usages and take no
+    modifiers, so they are not part of `keys`;
   - `button`: a mouse button;
   - `layer`: engage a layer (see the modes below);
   - `disabled`: do nothing.
@@ -71,9 +74,9 @@ reported by `Profile::problems`.
 
 - **A release undoes its own press.** The engine remembers what each press did and its release undoes exactly
   that, even if the layer in effect changed in between. Keys and layers never get stuck.
-- **Shared outputs.** When several held inputs produce the same key or button, it goes up when the last of them
-  is released.
-- **Auto-repeat.** A repeated press of a held input repeats the last key of its action.
+- **Shared outputs.** When several held inputs produce the same key, media key or button, it goes up when the
+  last of them is released.
+- **Auto-repeat.** A repeated press of a held input repeats the last key of its action, or its media key.
 - **Wheel inputs** are pressed and released at once by the platform layer.
 - **Reset.** Disabling Neuron or switching profiles releases every output the engine holds and goes back to the
   base layer. Inputs still physically held are then ignored until released, except those that were passed
@@ -106,6 +109,7 @@ Profiles are stored as JSON:
       "name": "Hypershift",
       "devices": {
         "1532:00e8": { "side_1": { "type": "keys", "keys": ["f1"] } },
+        "1532:02eb": { "r3c4": { "type": "media", "media": "volume_up" } },
         "35ef:0012": { "r2c1": { "type": "disabled" } }
       }
     }

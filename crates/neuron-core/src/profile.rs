@@ -5,8 +5,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Key;
 use crate::input::{DeviceId, InputId};
+use crate::{Key, MediaKey};
 
 /// Stable id of a layer. Actions refer to layers by id, so reordering layers keeps them valid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -48,6 +48,10 @@ pub enum Action {
     /// Presses the keys in order (modifiers first) and releases them in reverse order.
     Keys {
         keys: Vec<Key>,
+    },
+    /// A media key. It takes no modifiers, so it is not part of `Keys`.
+    Media {
+        media: MediaKey,
     },
     /// A mouse button, HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
     Button {
@@ -262,7 +266,8 @@ mod tests {
                             "r2c1": { "type": "disabled" },
                             "r2c2": { "type": "button", "button": 1 },
                             "r2c3": { "type": "layer", "mode": "one_shot", "layer": "base" },
-                            "r2c4": { "type": "layer", "mode": "move_to", "layer": "base" }
+                            "r2c4": { "type": "layer", "mode": "move_to", "layer": "base" },
+                            "r2c5": { "type": "media", "media": "volume_up" }
                         }
                     }
                 },
@@ -274,6 +279,10 @@ mod tests {
         assert_eq!(
             profile.lookup(0, &NAGA.into(), &input("back")),
             Some((0, &Action::keys(&[Key::LEFT_SHIFT, key("1")])))
+        );
+        assert_eq!(
+            profile.lookup(1, &DEFY.into(), &input("r2c5")),
+            Some((1, &Action::Media { media: MediaKey::VolumeUp }))
         );
         // A device without a model: inputs are named after their signal.
         assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));
