@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Key;
-use crate::input::{DeviceId, Input};
+use crate::input::{DeviceId, InputId};
 use crate::profile::{Action, LayerId, LayerMode, Profile};
 
 /// An event to post in place of the original one.
@@ -48,7 +48,7 @@ enum Target {
     Button(u8),
 }
 
-type Source = (DeviceId, Input);
+type Source = (DeviceId, InputId);
 
 /// The layer engine. Pure state machine: the platform layer feeds it every press and release of
 /// the devices Neuron manages, and posts the outputs it returns.
@@ -93,8 +93,8 @@ impl LayerEngine {
         self.profile.layers.get(self.current_layer()).map(|layer| &layer.id)
     }
 
-    pub fn press(&mut self, device: &DeviceId, input: Input) -> Reaction {
-        let source = (device.clone(), input);
+    pub fn press(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
+        let source = (device.clone(), input.clone());
         if let Some(pressed) = self.pressed.get(&source) {
             return Self::repeat(pressed);
         }
@@ -131,8 +131,8 @@ impl LayerEngine {
         reaction
     }
 
-    pub fn release(&mut self, device: &DeviceId, input: Input) -> Reaction {
-        let source = (device.clone(), input);
+    pub fn release(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
+        let source = (device.clone(), input.clone());
         let before = self.current_layer();
         let mut reaction = Reaction::default();
         match self.pressed.remove(&source) {
@@ -252,41 +252,41 @@ impl LayerEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::Cardinal;
     use crate::profile::Layer;
 
     const NAGA: &str = "1532:00e8";
     const DEFY: &str = "35ef:0012";
+    const TARTARUS: &str = "1532:02eb";
 
     fn key(name: &str) -> Key {
         Key::from_name(name).unwrap()
     }
 
-    fn k(name: &str) -> Input {
-        Input::Key(key(name))
+    fn i(id: &str) -> InputId {
+        id.into()
     }
 
-    /// Base, Hypershift held with the Naga ring-finger click (F19), a numpad toggled from the Defy,
-    /// and a game layer reached with "move to".
+    /// Base, Hypershift held with the Naga ring-finger click, a numpad toggled from the Defy, and a
+    /// game layer reached with "move to".
     fn profile() -> Profile {
         Profile {
             name: "Test".into(),
             layers: vec![
                 Layer::new("base", "Base")
-                    .bind(NAGA, k("f19"), Action::layer(LayerMode::Hold, "hypershift"))
-                    .bind(NAGA, Input::Button(4), Action::keys(&[key("left_shift"), key("1")]))
-                    .bind(DEFY, k("f13"), Action::layer(LayerMode::Toggle, "numpad"))
-                    .bind(DEFY, k("f14"), Action::layer(LayerMode::MoveTo, "game"))
-                    .bind(DEFY, k("f15"), Action::layer(LayerMode::MoveTo, "base"))
-                    .bind(DEFY, k("f16"), Action::layer(LayerMode::OneShot, "hypershift"))
-                    .bind(DEFY, k("x"), Action::keys(&[key("y")])),
-                Layer::new("hypershift", "Hypershift").bind(NAGA, k("1"), Action::keys(&[key("f1")])).bind(
+                    .bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift"))
+                    .bind(NAGA, "back", Action::keys(&[key("left_shift"), key("1")]))
+                    .bind(DEFY, "thumb_1", Action::layer(LayerMode::Toggle, "numpad"))
+                    .bind(DEFY, "thumb_2", Action::layer(LayerMode::MoveTo, "game"))
+                    .bind(DEFY, "thumb_3", Action::layer(LayerMode::MoveTo, "base"))
+                    .bind(DEFY, "thumb_4", Action::layer(LayerMode::OneShot, "hypershift"))
+                    .bind(DEFY, "r2c1", Action::keys(&[key("y")])),
+                Layer::new("hypershift", "Hypershift").bind(NAGA, "side_1", Action::keys(&[key("f1")])).bind(
                     DEFY,
-                    k("x"),
+                    "r2c1",
                     Action::Disabled,
                 ),
-                Layer::new("numpad", "Numpad").bind(DEFY, k("j"), Action::keys(&[key("1")])),
-                Layer::new("game", "Game").bind(NAGA, Input::Stick(Cardinal::Up), Action::keys(&[key("w")])),
+                Layer::new("numpad", "Numpad").bind(DEFY, "r3c8", Action::keys(&[key("1")])),
+                Layer::new("game", "Game").bind(TARTARUS, "stick_up", Action::keys(&[key("w")])),
             ],
         }
     }
@@ -303,6 +303,10 @@ mod tests {
         DEFY.into()
     }
 
+    fn tartarus() -> DeviceId {
+        TARTARUS.into()
+    }
+
     fn outputs(outputs: &[Output]) -> Reaction {
         Reaction { outputs: outputs.to_vec(), ..Reaction::default() }
     }
@@ -315,23 +319,28 @@ mod tests {
         Reaction { layer_changed: true, ..Reaction::default() }
     }
 
+    fn tap(e: &mut LayerEngine, device: &DeviceId, input: &str) {
+        e.press(device, &i(input));
+        e.release(device, &i(input));
+    }
+
     #[test]
     fn unbound_inputs_pass_through() {
         let mut e = engine();
-        assert_eq!(e.press(&naga(), k("2")), pass());
-        assert_eq!(e.release(&naga(), k("2")), pass());
-        assert_eq!(e.press(&"other:0001".into(), k("a")), pass());
+        assert_eq!(e.press(&naga(), &i("side_2")), pass());
+        assert_eq!(e.release(&naga(), &i("side_2")), pass());
+        assert_eq!(e.press(&"046d:c52b".into(), &i("key:a")), pass());
     }
 
     #[test]
     fn keys_press_in_order_and_release_in_reverse() {
         let mut e = engine();
         assert_eq!(
-            e.press(&naga(), Input::Button(4)),
+            e.press(&naga(), &i("back")),
             outputs(&[Output::KeyDown(key("left_shift")), Output::KeyDown(key("1"))])
         );
         assert_eq!(
-            e.release(&naga(), Input::Button(4)),
+            e.release(&naga(), &i("back")),
             outputs(&[Output::KeyUp(key("1")), Output::KeyUp(key("left_shift"))])
         );
     }
@@ -339,113 +348,110 @@ mod tests {
     #[test]
     fn hold_engages_a_layer_while_held() {
         let mut e = engine();
-        assert_eq!(e.press(&naga(), k("f19")), layer_changed());
+        assert_eq!(e.press(&naga(), &i("ring_click")), layer_changed());
         assert_eq!(e.current_layer_id(), Some(&"hypershift".into()));
-        assert_eq!(e.press(&naga(), k("1")), outputs(&[Output::KeyDown(key("f1"))]));
-        assert_eq!(e.release(&naga(), k("1")), outputs(&[Output::KeyUp(key("f1"))]));
-        assert_eq!(e.release(&naga(), k("f19")), layer_changed());
+        assert_eq!(e.press(&naga(), &i("side_1")), outputs(&[Output::KeyDown(key("f1"))]));
+        assert_eq!(e.release(&naga(), &i("side_1")), outputs(&[Output::KeyUp(key("f1"))]));
+        assert_eq!(e.release(&naga(), &i("ring_click")), layer_changed());
         assert_eq!(e.current_layer(), 0);
-        assert_eq!(e.press(&naga(), k("1")), pass());
+        assert_eq!(e.press(&naga(), &i("side_1")), pass());
     }
 
     #[test]
     fn a_release_undoes_its_own_press_even_after_the_layer_changed() {
         let mut e = engine();
-        e.press(&naga(), k("f19"));
-        assert_eq!(e.press(&naga(), k("1")), outputs(&[Output::KeyDown(key("f1"))]));
-        e.release(&naga(), k("f19"));
-        // Released on the base layer, where Naga 1 is unbound: F1 still goes up.
-        assert_eq!(e.release(&naga(), k("1")), outputs(&[Output::KeyUp(key("f1"))]));
+        e.press(&naga(), &i("ring_click"));
+        assert_eq!(e.press(&naga(), &i("side_1")), outputs(&[Output::KeyDown(key("f1"))]));
+        e.release(&naga(), &i("ring_click"));
+        // Released on the base layer, where side 1 is unbound: F1 still goes up.
+        assert_eq!(e.release(&naga(), &i("side_1")), outputs(&[Output::KeyUp(key("f1"))]));
 
         // And the other way round: pressed on the base layer, released on Hypershift.
-        assert_eq!(e.press(&naga(), k("1")), pass());
-        e.press(&naga(), k("f19"));
-        assert_eq!(e.release(&naga(), k("1")), pass());
+        assert_eq!(e.press(&naga(), &i("side_1")), pass());
+        e.press(&naga(), &i("ring_click"));
+        assert_eq!(e.release(&naga(), &i("side_1")), pass());
     }
 
     #[test]
     fn layers_hold_inputs_of_every_device() {
         let mut e = engine();
-        assert_eq!(e.press(&defy(), k("x")), outputs(&[Output::KeyDown(key("y"))]));
-        e.release(&defy(), k("x"));
-        e.press(&naga(), k("f19"));
-        // Hypershift, held on the Naga, disables X on the Defy.
-        assert_eq!(e.press(&defy(), k("x")), Reaction::default());
-        assert_eq!(e.release(&defy(), k("x")), Reaction::default());
+        assert_eq!(e.press(&defy(), &i("r2c1")), outputs(&[Output::KeyDown(key("y"))]));
+        e.release(&defy(), &i("r2c1"));
+        e.press(&naga(), &i("ring_click"));
+        // Hypershift, held on the Naga, disables a key of the Defy.
+        assert_eq!(e.press(&defy(), &i("r2c1")), Reaction::default());
+        assert_eq!(e.release(&defy(), &i("r2c1")), Reaction::default());
     }
 
     #[test]
     fn transparent_inputs_inherit_from_the_layers_below_engaged_or_not() {
         let mut e = engine();
-        e.press(&defy(), k("f13"));
-        e.release(&defy(), k("f13"));
+        tap(&mut e, &defy(), "thumb_1");
         assert_eq!(e.current_layer_id(), Some(&"numpad".into()));
-        assert_eq!(e.press(&defy(), k("j")), outputs(&[Output::KeyDown(key("1"))]));
-        // Numpad leaves Naga 1 transparent: it inherits Hypershift's F1 although Hypershift is not held.
-        assert_eq!(e.press(&naga(), k("1")), outputs(&[Output::KeyDown(key("f1"))]));
+        assert_eq!(e.press(&defy(), &i("r3c8")), outputs(&[Output::KeyDown(key("1"))]));
+        // Numpad leaves side 1 transparent: it inherits Hypershift's F1 although Hypershift is not held.
+        assert_eq!(e.press(&naga(), &i("side_1")), outputs(&[Output::KeyDown(key("f1"))]));
     }
 
     #[test]
     fn the_highest_engaged_layer_wins() {
         let mut e = engine();
-        e.press(&defy(), k("f13"));
-        e.release(&defy(), k("f13"));
+        tap(&mut e, &defy(), "thumb_1");
         // Holding Hypershift under the numpad does not change the layer in effect.
-        assert_eq!(e.press(&naga(), k("f19")), Reaction::default());
+        assert_eq!(e.press(&naga(), &i("ring_click")), Reaction::default());
         assert_eq!(e.current_layer_id(), Some(&"numpad".into()));
-        assert_eq!(e.release(&naga(), k("f19")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("ring_click")), Reaction::default());
     }
 
     #[test]
     fn toggle_engages_then_disengages() {
         let mut e = engine();
-        assert_eq!(e.press(&defy(), k("f13")), layer_changed());
-        assert_eq!(e.release(&defy(), k("f13")), Reaction::default());
-        assert_eq!(e.press(&defy(), k("f13")), layer_changed());
+        assert_eq!(e.press(&defy(), &i("thumb_1")), layer_changed());
+        assert_eq!(e.release(&defy(), &i("thumb_1")), Reaction::default());
+        assert_eq!(e.press(&defy(), &i("thumb_1")), layer_changed());
         assert_eq!(e.current_layer(), 0);
     }
 
     #[test]
     fn move_to_replaces_every_engaged_layer() {
         let mut e = engine();
-        e.press(&defy(), k("f13"));
-        e.release(&defy(), k("f13"));
-        e.press(&naga(), k("f19"));
-        assert_eq!(e.press(&defy(), k("f14")), layer_changed());
+        tap(&mut e, &defy(), "thumb_1");
+        e.press(&naga(), &i("ring_click"));
+        assert_eq!(e.press(&defy(), &i("thumb_2")), layer_changed());
         assert_eq!(e.current_layer_id(), Some(&"game".into()));
         // The hold it cleared no longer counts when its input is released.
-        assert_eq!(e.release(&naga(), k("f19")), Reaction::default());
-        assert_eq!(e.press(&naga(), Input::Stick(Cardinal::Up)), outputs(&[Output::KeyDown(key("w"))]));
-        e.release(&naga(), Input::Stick(Cardinal::Up));
+        assert_eq!(e.release(&naga(), &i("ring_click")), Reaction::default());
+        assert_eq!(e.press(&tartarus(), &i("stick_up")), outputs(&[Output::KeyDown(key("w"))]));
+        e.release(&tartarus(), &i("stick_up"));
         // Moving to the base layer goes back to it.
-        e.release(&defy(), k("f14"));
-        assert_eq!(e.press(&defy(), k("f15")), layer_changed());
+        e.release(&defy(), &i("thumb_2"));
+        assert_eq!(e.press(&defy(), &i("thumb_3")), layer_changed());
         assert_eq!(e.current_layer(), 0);
     }
 
     #[test]
     fn one_shot_lasts_for_one_press() {
         let mut e = engine();
-        assert_eq!(e.press(&defy(), k("f16")), layer_changed());
-        e.release(&defy(), k("f16"));
+        assert_eq!(e.press(&defy(), &i("thumb_4")), layer_changed());
+        e.release(&defy(), &i("thumb_4"));
         assert_eq!(
-            e.press(&naga(), k("1")),
+            e.press(&naga(), &i("side_1")),
             Reaction { outputs: vec![Output::KeyDown(key("f1"))], layer_changed: true, ..Reaction::default() }
         );
         assert_eq!(e.current_layer(), 0);
-        assert_eq!(e.release(&naga(), k("1")), outputs(&[Output::KeyUp(key("f1"))]));
-        assert_eq!(e.press(&naga(), k("1")), pass());
+        assert_eq!(e.release(&naga(), &i("side_1")), outputs(&[Output::KeyUp(key("f1"))]));
+        assert_eq!(e.press(&naga(), &i("side_1")), pass());
     }
 
     #[test]
     fn auto_repeat_repeats_the_last_key_only() {
         let mut e = engine();
-        e.press(&naga(), Input::Button(4));
-        assert_eq!(e.press(&naga(), Input::Button(4)), outputs(&[Output::KeyRepeat(key("1"))]));
-        assert_eq!(e.press(&naga(), k("2")), pass());
-        assert_eq!(e.press(&naga(), k("2")), pass());
-        e.press(&naga(), k("f19"));
-        assert_eq!(e.press(&naga(), k("f19")), Reaction::default());
+        e.press(&naga(), &i("back"));
+        assert_eq!(e.press(&naga(), &i("back")), outputs(&[Output::KeyRepeat(key("1"))]));
+        assert_eq!(e.press(&naga(), &i("side_2")), pass());
+        assert_eq!(e.press(&naga(), &i("side_2")), pass());
+        e.press(&naga(), &i("ring_click"));
+        assert_eq!(e.press(&naga(), &i("ring_click")), Reaction::default());
         assert_eq!(e.current_layer(), 1);
     }
 
@@ -453,47 +459,45 @@ mod tests {
     fn an_output_shared_by_two_inputs_goes_up_with_the_last_one() {
         let mut e = LayerEngine::new(Profile {
             name: "Shared".into(),
-            layers: vec![
-                Layer::new("base", "Base").bind(NAGA, Input::Stick(Cardinal::Up), Action::keys(&[key("w")])).bind(
-                    DEFY,
-                    k("f17"),
-                    Action::keys(&[key("w")]),
-                ),
-            ],
+            layers: vec![Layer::new("base", "Base").bind(TARTARUS, "stick_up", Action::keys(&[key("w")])).bind(
+                DEFY,
+                "r2c2",
+                Action::keys(&[key("w")]),
+            )],
         });
-        assert_eq!(e.press(&naga(), Input::Stick(Cardinal::Up)), outputs(&[Output::KeyDown(key("w"))]));
-        assert_eq!(e.press(&defy(), k("f17")), Reaction::default());
-        assert_eq!(e.release(&naga(), Input::Stick(Cardinal::Up)), Reaction::default());
-        assert_eq!(e.release(&defy(), k("f17")), outputs(&[Output::KeyUp(key("w"))]));
+        assert_eq!(e.press(&tartarus(), &i("stick_up")), outputs(&[Output::KeyDown(key("w"))]));
+        assert_eq!(e.press(&defy(), &i("r2c2")), Reaction::default());
+        assert_eq!(e.release(&tartarus(), &i("stick_up")), Reaction::default());
+        assert_eq!(e.release(&defy(), &i("r2c2")), outputs(&[Output::KeyUp(key("w"))]));
     }
 
     #[test]
     fn reset_releases_everything_and_swallows_pending_releases() {
         let mut e = engine();
-        e.press(&naga(), k("f19"));
-        e.press(&naga(), k("1"));
-        e.press(&naga(), k("2"));
+        e.press(&naga(), &i("ring_click"));
+        e.press(&naga(), &i("side_1"));
+        e.press(&naga(), &i("side_2"));
         assert_eq!(e.reset(), vec![Output::KeyUp(key("f1"))]);
         assert_eq!(e.current_layer(), 0);
-        assert_eq!(e.release(&naga(), k("1")), Reaction::default());
-        assert_eq!(e.release(&naga(), k("f19")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("side_1")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("ring_click")), Reaction::default());
         // A passed-through press still gets its release to the system.
-        assert_eq!(e.release(&naga(), k("2")), pass());
+        assert_eq!(e.release(&naga(), &i("side_2")), pass());
     }
 
     #[test]
     fn releases_without_a_press_pass_through() {
-        assert_eq!(engine().release(&naga(), k("1")), pass());
+        assert_eq!(engine().release(&naga(), &i("side_1")), pass());
     }
 
     #[test]
     fn mouse_buttons() {
         let mut e = LayerEngine::new(Profile {
             name: "Buttons".into(),
-            layers: vec![Layer::new("base", "Base").bind(DEFY, k("space"), Action::Button { button: 1 })],
+            layers: vec![Layer::new("base", "Base").bind(DEFY, "thumb_1", Action::Button { button: 1 })],
         });
-        assert_eq!(e.press(&defy(), k("space")), outputs(&[Output::ButtonDown(1)]));
-        assert_eq!(e.release(&defy(), k("space")), outputs(&[Output::ButtonUp(1)]));
+        assert_eq!(e.press(&defy(), &i("thumb_1")), outputs(&[Output::ButtonDown(1)]));
+        assert_eq!(e.release(&defy(), &i("thumb_1")), outputs(&[Output::ButtonUp(1)]));
     }
 
     #[test]
@@ -502,27 +506,27 @@ mod tests {
             name: "Broken".into(),
             layers: vec![
                 Layer::new("base", "Base")
-                    .bind(NAGA, k("1"), Action::layer(LayerMode::Hold, "missing"))
-                    .bind(NAGA, k("2"), Action::layer(LayerMode::Toggle, "base"))
-                    .bind(NAGA, k("3"), Action::layer(LayerMode::OneShot, "base")),
+                    .bind(NAGA, "side_1", Action::layer(LayerMode::Hold, "missing"))
+                    .bind(NAGA, "side_2", Action::layer(LayerMode::Toggle, "base"))
+                    .bind(NAGA, "side_3", Action::layer(LayerMode::OneShot, "base")),
             ],
         });
-        for name in ["1", "2", "3"] {
-            assert_eq!(e.press(&naga(), k(name)), Reaction::default());
-            assert_eq!(e.release(&naga(), k(name)), Reaction::default());
+        for input in ["side_1", "side_2", "side_3"] {
+            assert_eq!(e.press(&naga(), &i(input)), Reaction::default());
+            assert_eq!(e.release(&naga(), &i(input)), Reaction::default());
         }
         assert_eq!(e.current_layer(), 0);
 
         let mut empty = LayerEngine::new(Profile { name: "Empty".into(), layers: vec![] });
-        assert_eq!(empty.press(&naga(), k("1")), pass());
+        assert_eq!(empty.press(&naga(), &i("side_1")), pass());
         assert_eq!(empty.current_layer_id(), None);
     }
 
     #[test]
     fn set_profile_starts_from_the_new_base_layer() {
         let mut e = engine();
-        e.press(&naga(), k("f19"));
-        e.press(&naga(), k("1"));
+        e.press(&naga(), &i("ring_click"));
+        e.press(&naga(), &i("side_1"));
         assert_eq!(e.set_profile(profile()), vec![Output::KeyUp(key("f1"))]);
         assert_eq!(e.current_layer(), 0);
     }

@@ -5,22 +5,37 @@ which every physical input sends a distinct event; Neuron intercepts those event
 does according to the active profile. Layers are global: one layer covers every device, so an input on one
 device can change what the inputs of another device do (a Razer-style Hypershift across devices).
 
-Code: `crates/neuron-core/src/profile.rs` (the configuration) and `crates/neuron-core/src/layer_engine.rs`
-(the runtime).
+Code: `crates/neuron-core/src/input.rs` and `device_model.rs` (devices and their inputs), `profile.rs` (the
+configuration) and `layer_engine.rs` (the runtime).
 
-## Concepts
+## Inputs and signals
+
+- **Device:** identified by a stable `DeviceId` chosen by the I/O layer, such as `1532:00e8` (USB vendor and
+  product ids).
+- **Input:** one physical control of a device: a key, a button, a wheel notch or tilt, a stick direction.
+  Profiles always refer to inputs, by the id the device model gives them (`ring_click`, `side_1`, `r2c4`).
+- **Signal:** what the system receives when an input is used, written `key:<name>`, `button:<n>`,
+  `wheel:<up|down|left|right>` or `stick:<up|down|left|right>`. Keys are HID usages, that is key positions,
+  not characters; mouse buttons use HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
+- **Device model:** for one kind of device, its inputs with their id, their label and the signal each one sends
+  in the device's neutral configuration. Neuron translates every signal it receives into the input that sent
+  it, so profiles do not depend on what inputs send: changing the neutral configuration, or the platform,
+  leaves them valid.
+
+Two inputs that send the same signal cannot be told apart (two Defy keys both set to A, for instance); the
+model reports them (`DeviceModel::problems`) so the app can offer to fix the device's neutral configuration.
+A device without a model still works: each signal stands for its own input, named after it (`key:a`), and
+the app can let the user name those inputs.
+
+## Profiles and layers
 
 - **Profile:** an ordered list of layers, from bottom to top. The first one is the base layer. Profiles are
   switched manually for now.
 - **Layer:** an id, a name, and for each device the inputs it defines. A layer can define as many or as few
   inputs as needed.
-- **Device:** identified by a stable `DeviceId` chosen by the I/O layer, such as `1532:00e8` (USB vendor and
-  product ids).
-- **Input:** one physical input of a device, written `key:<name>`, `button:<n>`, `wheel:<up|down|left|right>`
-  or `stick:<up|down|left|right>`. Keys are the HID usages the device sends in its neutral configuration;
-  mouse buttons use HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
 - **Action:** what an input does on a layer:
-  - `keys`: press keys in order (modifiers first), release them in reverse order;
+  - `keys`: press keys in order (modifiers first), release them in reverse order. Keys are positions, as games
+    expect; the app shows them according to the user's keyboard layout;
   - `button`: a mouse button;
   - `layer`: engage a layer (see the modes below);
   - `disabled`: do nothing.
@@ -78,8 +93,11 @@ Profiles are stored as JSON:
       "name": "Base",
       "devices": {
         "1532:00e8": {
-          "key:f19": { "type": "layer", "mode": "hold", "layer": "hypershift" },
-          "button:4": { "type": "keys", "keys": ["left_shift", "1"] }
+          "ring_click": { "type": "layer", "mode": "hold", "layer": "hypershift" },
+          "back": { "type": "keys", "keys": ["left_shift", "1"] }
+        },
+        "046d:c52b": {
+          "key:a": { "type": "keys", "keys": ["b"] }
         }
       }
     },
@@ -87,13 +105,30 @@ Profiles are stored as JSON:
       "id": "hypershift",
       "name": "Hypershift",
       "devices": {
-        "1532:00e8": { "key:1": { "type": "keys", "keys": ["f1"] } },
-        "35ef:0012": { "key:q": { "type": "disabled" } }
+        "1532:00e8": { "side_1": { "type": "keys", "keys": ["f1"] } },
+        "35ef:0012": { "r2c1": { "type": "disabled" } }
       }
     }
   ]
 }
 ```
+
+`046d:c52b` stands for a device without a model: its inputs are named after their signal.
+
+A device model:
+
+```json
+{
+  "name": "Razer Naga V3 Pro",
+  "inputs": [
+    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19" },
+    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18" },
+    { "id": "dpi_up", "label": "DPI up" }
+  ]
+}
+```
+
+An input without a signal is one Neuron cannot see, such as a button the device handles itself.
 
 ## Planned
 

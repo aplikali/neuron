@@ -6,7 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::Key;
-use crate::input::{DeviceId, Input};
+use crate::input::{DeviceId, InputId};
 
 /// Stable id of a layer. Actions refer to layers by id, so reordering layers keeps them valid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -70,7 +70,7 @@ impl Action {
 }
 
 /// What each input of one device does on one layer.
-pub type Bindings = BTreeMap<Input, Action>;
+pub type Bindings = BTreeMap<InputId, Action>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layer {
@@ -86,8 +86,8 @@ impl Layer {
         Layer { id: id.into(), name: name.to_string(), devices: BTreeMap::new() }
     }
 
-    pub fn bind(mut self, device: &str, input: Input, action: Action) -> Layer {
-        self.devices.entry(device.into()).or_default().insert(input, action);
+    pub fn bind(mut self, device: &str, input: &str, action: Action) -> Layer {
+        self.devices.entry(device.into()).or_default().insert(input.into(), action);
         self
     }
 }
@@ -108,7 +108,7 @@ pub enum Problem {
     UnknownLayer {
         layer: LayerId,
         device: DeviceId,
-        input: Input,
+        input: InputId,
         target: LayerId,
     },
 }
@@ -121,9 +121,9 @@ impl Profile {
     /// What `input` does on layer `layer`, and the layer that defines it: `layer` itself, or the
     /// closest layer below that defines the input, whether that layer is engaged or not. `None`
     /// when no layer defines it down to the base: the input then keeps its native behavior.
-    pub fn lookup(&self, layer: usize, device: &DeviceId, input: Input) -> Option<(usize, &Action)> {
+    pub fn lookup(&self, layer: usize, device: &DeviceId, input: &InputId) -> Option<(usize, &Action)> {
         let top = layer.min(self.layers.len().checked_sub(1)?);
-        (0..=top).rev().find_map(|i| self.layers[i].devices.get(device)?.get(&input).map(|action| (i, action)))
+        (0..=top).rev().find_map(|i| self.layers[i].devices.get(device)?.get(input).map(|action| (i, action)))
     }
 
     pub fn problems(&self) -> Vec<Problem> {
@@ -146,7 +146,7 @@ impl Profile {
                         problems.push(Problem::UnknownLayer {
                             layer: layer.id.clone(),
                             device: device.clone(),
-                            input: *input,
+                            input: input.clone(),
                             target: target.clone(),
                         });
                     }
@@ -164,23 +164,29 @@ mod tests {
     const NAGA: &str = "1532:00e8";
     const DEFY: &str = "35ef:0012";
 
-    fn key(name: &str) -> Input {
-        Input::Key(Key::from_name(name).unwrap())
+    fn key(name: &str) -> Key {
+        Key::from_name(name).unwrap()
+    }
+
+    fn input(id: &str) -> InputId {
+        id.into()
     }
 
     fn sample() -> Profile {
         Profile {
             name: "Default".into(),
             layers: vec![
-                Layer::new("base", "Base").bind(NAGA, key("f19"), Action::layer(LayerMode::Hold, "hypershift")).bind(
+                Layer::new("base", "Base").bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift")).bind(
                     DEFY,
-                    key("f13"),
+                    "thumb_1",
                     Action::layer(LayerMode::Toggle, "numpad"),
                 ),
-                Layer::new("hypershift", "Hypershift")
-                    .bind(NAGA, key("1"), Action::keys(&[Key::from_name("f1").unwrap()]))
-                    .bind(DEFY, key("q"), Action::Disabled),
-                Layer::new("numpad", "Numpad").bind(DEFY, key("j"), Action::keys(&[Key::from_name("1").unwrap()])),
+                Layer::new("hypershift", "Hypershift").bind(NAGA, "side_1", Action::keys(&[key("f1")])).bind(
+                    DEFY,
+                    "r2c1",
+                    Action::Disabled,
+                ),
+                Layer::new("numpad", "Numpad").bind(DEFY, "r3c8", Action::keys(&[key("1")])),
             ],
         }
     }
@@ -190,23 +196,23 @@ mod tests {
         let p = sample();
         let naga = DeviceId::from(NAGA);
         // Defined on the layer itself.
-        assert_eq!(p.lookup(1, &naga, key("1")), Some((1, &Action::keys(&[Key::from_name("f1").unwrap()]))));
-        // Numpad does not define Naga 1: it inherits Hypershift's, engaged or not.
-        assert_eq!(p.lookup(2, &naga, key("1")).map(|(layer, _)| layer), Some(1));
+        assert_eq!(p.lookup(1, &naga, &input("side_1")), Some((1, &Action::keys(&[key("f1")]))));
+        // Numpad does not define Naga side 1: it inherits Hypershift's, engaged or not.
+        assert_eq!(p.lookup(2, &naga, &input("side_1")).map(|(layer, _)| layer), Some(1));
         // Defined nowhere down to the base: native behavior.
-        assert_eq!(p.lookup(0, &naga, key("1")), None);
-        assert_eq!(p.lookup(2, &naga, key("2")), None);
+        assert_eq!(p.lookup(0, &naga, &input("side_1")), None);
+        assert_eq!(p.lookup(2, &naga, &input("side_2")), None);
         // Base bindings show through every layer.
-        assert_eq!(p.lookup(2, &naga, key("f19")).map(|(layer, _)| layer), Some(0));
+        assert_eq!(p.lookup(2, &naga, &input("ring_click")).map(|(layer, _)| layer), Some(0));
         // Out-of-range layers resolve from the top layer; no layers at all resolves nothing.
-        assert_eq!(p.lookup(9, &naga, key("1")).map(|(layer, _)| layer), Some(1));
-        assert_eq!(Profile { name: "Empty".into(), layers: vec![] }.lookup(0, &naga, key("1")), None);
+        assert_eq!(p.lookup(9, &naga, &input("side_1")).map(|(layer, _)| layer), Some(1));
+        assert_eq!(Profile { name: "Empty".into(), layers: vec![] }.lookup(0, &naga, &input("side_1")), None);
     }
 
     #[test]
     fn disabled_hides_the_layers_below() {
         let p = sample();
-        assert_eq!(p.lookup(2, &DEFY.into(), key("q")), Some((1, &Action::Disabled)));
+        assert_eq!(p.lookup(2, &DEFY.into(), &input("r2c1")), Some((1, &Action::Disabled)));
     }
 
     #[test]
@@ -214,7 +220,7 @@ mod tests {
         assert!(sample().problems().is_empty());
 
         let mut p = sample();
-        p.layers.push(Layer::new("numpad", "Copy").bind(NAGA, key("2"), Action::layer(LayerMode::MoveTo, "gone")));
+        p.layers.push(Layer::new("numpad", "Copy").bind(NAGA, "side_2", Action::layer(LayerMode::MoveTo, "gone")));
         assert_eq!(
             p.problems(),
             vec![
@@ -222,7 +228,7 @@ mod tests {
                 Problem::UnknownLayer {
                     layer: "numpad".into(),
                     device: NAGA.into(),
-                    input: key("2"),
+                    input: input("side_2"),
                     target: "gone".into(),
                 },
             ]
@@ -240,8 +246,11 @@ mod tests {
                     "name": "Base",
                     "devices": {
                         "1532:00e8": {
-                            "key:f19": { "type": "layer", "mode": "hold", "layer": "hypershift" },
-                            "button:4": { "type": "keys", "keys": ["left_shift", "1"] }
+                            "ring_click": { "type": "layer", "mode": "hold", "layer": "hypershift" },
+                            "back": { "type": "keys", "keys": ["left_shift", "1"] }
+                        },
+                        "046d:c52b": {
+                            "key:a": { "type": "keys", "keys": ["b"] }
                         }
                     }
                 },
@@ -250,10 +259,10 @@ mod tests {
                     "name": "Hypershift",
                     "devices": {
                         "35ef:0012": {
-                            "key:q": { "type": "disabled" },
-                            "key:w": { "type": "button", "button": 1 },
-                            "key:e": { "type": "layer", "mode": "one_shot", "layer": "base" },
-                            "key:r": { "type": "layer", "mode": "move_to", "layer": "base" }
+                            "r2c1": { "type": "disabled" },
+                            "r2c2": { "type": "button", "button": 1 },
+                            "r2c3": { "type": "layer", "mode": "one_shot", "layer": "base" },
+                            "r2c4": { "type": "layer", "mode": "move_to", "layer": "base" }
                         }
                     }
                 },
@@ -263,9 +272,11 @@ mod tests {
         let profile: Profile = serde_json::from_str(json).unwrap();
         assert_eq!(profile.layers.len(), 3);
         assert_eq!(
-            profile.lookup(0, &NAGA.into(), Input::Button(4)),
-            Some((0, &Action::keys(&[Key::LEFT_SHIFT, Key::from_name("1").unwrap()])))
+            profile.lookup(0, &NAGA.into(), &input("back")),
+            Some((0, &Action::keys(&[Key::LEFT_SHIFT, key("1")])))
         );
+        // A device without a model: inputs are named after their signal.
+        assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));
         let again: Profile = serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();
         assert_eq!(again, profile);
     }
