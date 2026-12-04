@@ -7,6 +7,7 @@ rules all apply. On top of that:
 - Never write to a device's onboard memory or change a device mode without the maintainer's explicit go-ahead
   for that write. Read-only queries are fine. Prefer handing the maintainer the exact command to run.
 - Work on a branch and open pull requests with `gh`. Commit or push only when asked.
+- Never add `Co-Authored-By` trailers or any other AI attribution to commits, pull requests or files.
 - Run the checks listed in CONTRIBUTING.md before saying a change is done.
 
 ## Commands
