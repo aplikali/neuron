@@ -1,0 +1,23 @@
+[package]
+name = "neuron-app"
+description = "Neuron — one app to configure every input device"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (a Windows issue, see
+# https://github.com/rust-lang/cargo/issues/8519).
+name = "neuron_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+neuron-io.workspace = true

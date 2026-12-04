@@ -1,0 +1,162 @@
+//! Onboard button mappings (class 0x02: read 0x8C, write 0x0C), as found on the Naga V3 Pro
+//! firmware 1.01 and the Basilisk V3 Pro.
+//!
+//! A record is 10 bytes: `[profile, button, mode, action type, data size, data…]`. Writes take
+//! effect immediately and persist; always read back to verify. Never write the left click.
+
+use neuron_core::Key;
+
+pub const RECORD_LEN: usize = 10;
+
+/// Naga V3 Pro button ids (confirmed on the user's mouse, 2026-11-28).
+pub mod naga_v3_pro {
+    pub const LEFT_CLICK: u8 = 0x01;
+    pub const RIGHT_CLICK: u8 = 0x02;
+    pub const WHEEL_CLICK: u8 = 0x03;
+    pub const WHEEL_UP: u8 = 0x09;
+    pub const WHEEL_DOWN: u8 = 0x0A;
+    pub const DPI_UP: u8 = 0x0B;
+    pub const DPI_DOWN: u8 = 0x0C;
+    pub const PROFILE: u8 = 0x0E;
+    pub const TILT_LEFT: u8 = 0x34;
+    pub const TILT_RIGHT: u8 = 0x35;
+    /// The ring-finger button, right of the right click. Factory: unassigned.
+    pub const RING_FINGER: u8 = 0x39;
+    /// Side buttons 1…12 are `SIDE_1 + n - 1`.
+    pub const SIDE_1: u8 = 0x40;
+    /// The button below the wheel. Factory: scroll-mode toggle.
+    pub const BELOW_WHEEL: u8 = 0x6A;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Disabled,
+    MouseButton(u8),
+    /// `modifiers` is the HID modifier bitmask (0x01 ctrl, 0x02 shift, 0x04 alt, 0x08 gui…).
+    Key {
+        modifiers: u8,
+        key: Key,
+    },
+    DpiUp,
+    DpiDown,
+    Profile(u8),
+    /// Factory "unassigned" on some buttons.
+    FirmwareDefault(u8),
+    /// Repeating horizontal scroll: direction 0x68 left / 0x69 right, interval.
+    TiltScroll {
+        direction: u8,
+        interval: u8,
+    },
+    ScrollModeToggle,
+    Unknown {
+        kind: u8,
+        data: Vec<u8>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ButtonRecord {
+    pub profile: u8,
+    pub button: u8,
+    pub mode: u8,
+    pub action: Action,
+}
+
+impl ButtonRecord {
+    pub fn new(profile: u8, button: u8, action: Action) -> Self {
+        Self { profile, button, mode: 0, action }
+    }
+
+    pub fn from_bytes(b: &[u8; RECORD_LEN]) -> Self {
+        let data = &b[5..];
+        let action = match b[3] {
+            0x00 => Action::Disabled,
+            0x01 => Action::MouseButton(data[0]),
+            0x02 => Action::Key { modifiers: data[0], key: Key(u16::from(data[1])) },
+            0x06 if data[0] == 0x01 => Action::DpiUp,
+            0x06 if data[0] == 0x02 => Action::DpiDown,
+            0x07 => Action::Profile(data[0]),
+            0x0C => Action::FirmwareDefault(data[0]),
+            0x0E => Action::TiltScroll { direction: data[0], interval: data[2] },
+            0x12 => Action::ScrollModeToggle,
+            kind => Action::Unknown { kind, data: data[..usize::from(b[4]).min(data.len())].to_vec() },
+        };
+        Self { profile: b[0], button: b[1], mode: b[2], action }
+    }
+
+    pub fn to_bytes(&self) -> [u8; RECORD_LEN] {
+        let (kind, data): (u8, Vec<u8>) = match &self.action {
+            Action::Disabled => (0x00, vec![]),
+            Action::MouseButton(n) => (0x01, vec![*n]),
+            Action::Key { modifiers, key } => (0x02, vec![*modifiers, key.usage() as u8]),
+            Action::DpiUp => (0x06, vec![0x01]),
+            Action::DpiDown => (0x06, vec![0x02]),
+            Action::Profile(p) => (0x07, vec![*p]),
+            Action::FirmwareDefault(x) => (0x0C, vec![*x]),
+            Action::TiltScroll { direction, interval } => (0x0E, vec![*direction, 0x00, *interval]),
+            Action::ScrollModeToggle => (0x12, vec![0x01]),
+            Action::Unknown { kind, data } => (*kind, data.clone()),
+        };
+        // The "size" byte is not always the payload length: the Naga stores 2 for keys and 1 for
+        // every other action seen, including the 3-byte tilt payload and disabled buttons.
+        let size = match &self.action {
+            Action::Key { .. } => 2,
+            Action::Unknown { data, .. } => data.len().max(1) as u8,
+            _ => 1,
+        };
+        let mut b = [0u8; RECORD_LEN];
+        b[0] = self.profile;
+        b[1] = self.button;
+        b[2] = self.mode;
+        b[3] = kind;
+        b[4] = size;
+        b[5..5 + data.len()].copy_from_slice(&data);
+        b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(s: &str) -> [u8; RECORD_LEN] {
+        let v: Vec<u8> = s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+        v.try_into().unwrap()
+    }
+
+    /// Every factory record read from the user's Naga round-trips byte for byte.
+    #[test]
+    fn factory_records_round_trip() {
+        for raw in [
+            "01 01 00 01 01 01 00 00 00 00",
+            "01 0b 01 06 01 01 00 00 00 00",
+            "01 0c 01 06 01 02 00 00 00 00",
+            "01 0e 00 07 01 04 00 00 00 00",
+            "01 34 00 0e 01 68 00 14 00 00",
+            "01 39 01 0c 01 01 00 00 00 00",
+            "01 40 00 02 02 00 1e 00 00 00",
+            "01 6a 01 12 01 01 00 00 00 00",
+        ] {
+            let bytes = rec(raw);
+            assert_eq!(ButtonRecord::from_bytes(&bytes).to_bytes(), bytes, "{raw}");
+        }
+    }
+
+    #[test]
+    fn decodes_known_actions() {
+        assert_eq!(ButtonRecord::from_bytes(&rec("01 6a 01 12 01 01 00 00 00 00")).action, Action::ScrollModeToggle);
+        assert_eq!(
+            ButtonRecord::from_bytes(&rec("01 40 00 02 02 00 1e 00 00 00")).action,
+            Action::Key { modifiers: 0, key: Key::from_name("1").unwrap() }
+        );
+    }
+
+    /// The exact records written to the user's Naga on 2026-11-28 (verified by read-back).
+    #[test]
+    fn neutral_key_records_match_what_was_written() {
+        let below = ButtonRecord::new(1, naga_v3_pro::BELOW_WHEEL, Action::Key { modifiers: 0, key: Key::F18 });
+        assert_eq!(below.to_bytes(), rec("01 6a 00 02 02 00 6d 00 00 00"));
+        let ring = ButtonRecord::new(1, naga_v3_pro::RING_FINGER, Action::Key { modifiers: 0, key: Key::F19 });
+        assert_eq!(ring.to_bytes(), rec("01 39 00 02 02 00 6e 00 00 00"));
+    }
+}

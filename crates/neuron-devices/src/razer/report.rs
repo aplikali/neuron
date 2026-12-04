@@ -1,0 +1,243 @@
+//! The 90-byte Razer control report.
+//!
+//! | offset | meaning                                                    |
+//! |--------|------------------------------------------------------------|
+//! | 0      | status (0 in requests)                                     |
+//! | 1      | transaction id (0x1F on current devices)                   |
+//! | 2–3    | remaining packets (0)                                      |
+//! | 4      | protocol type (0)                                          |
+//! | 5      | data size                                                  |
+//! | 6      | command class                                              |
+//! | 7      | command id (bit 7 set = read)                              |
+//! | 8–87   | arguments                                                  |
+//! | 88     | checksum: XOR of bytes 2…87                                |
+//! | 89     | reserved (0)                                               |
+
+pub const REPORT_LEN: usize = 90;
+pub const ARGS_LEN: usize = 80;
+/// Transaction id answered by the Basilisk V3 Pro, Naga V3 Pro and Tartarus V2 Pro.
+pub const TRANSACTION_ID: u8 = 0x1F;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// The device has not processed the request yet.
+    New,
+    Busy,
+    Ok,
+    Failed,
+    /// Seen when a wireless mouse is asleep or out of reach: wake it and resend.
+    Timeout,
+    Unsupported,
+    Other(u8),
+}
+
+impl From<u8> for Status {
+    fn from(byte: u8) -> Self {
+        match byte {
+            0x00 => Status::New,
+            0x01 => Status::Busy,
+            0x02 => Status::Ok,
+            0x03 => Status::Failed,
+            0x04 => Status::Timeout,
+            0x05 => Status::Unsupported,
+            other => Status::Other(other),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub class: u8,
+    pub id: u8,
+    pub size: u8,
+    pub args: Vec<u8>,
+}
+
+impl Command {
+    pub fn new(class: u8, id: u8, size: u8, args: &[u8]) -> Self {
+        assert!(args.len() <= ARGS_LEN, "at most {ARGS_LEN} argument bytes");
+        Self { class, id, size, args: args.to_vec() }
+    }
+
+    pub fn is_read(&self) -> bool {
+        self.id & 0x80 != 0
+    }
+
+    pub fn to_report(&self, transaction_id: u8) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[1] = transaction_id;
+        r[5] = self.size;
+        r[6] = self.class;
+        r[7] = self.id;
+        r[8..8 + self.args.len()].copy_from_slice(&self.args);
+        r[88] = checksum(&r);
+        r
+    }
+}
+
+pub fn checksum(report: &[u8; REPORT_LEN]) -> u8 {
+    report[2..88].iter().fold(0, |acc, b| acc ^ b)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: Status,
+    pub transaction_id: u8,
+    pub class: u8,
+    pub id: u8,
+    pub args: [u8; ARGS_LEN],
+}
+
+impl Reply {
+    pub fn parse(report: &[u8]) -> Option<Reply> {
+        let report: &[u8; REPORT_LEN] = report.get(..REPORT_LEN)?.try_into().ok()?;
+        if checksum(report) != report[88] {
+            return None;
+        }
+        Some(Reply {
+            status: Status::from(report[0]),
+            transaction_id: report[1],
+            class: report[6],
+            id: report[7],
+            args: report[8..88].try_into().ok()?,
+        })
+    }
+
+    /// Devices sometimes answer one command late: only accept the reply to *this* command.
+    pub fn answers(&self, command: &Command) -> bool {
+        self.class == command.class && self.id == command.id
+    }
+}
+
+/// Commands verified on the user's devices. Reads only, plus the two writes we rely on.
+pub mod commands {
+    use super::Command;
+
+    pub const VARSTORE: u8 = 0x01;
+
+    pub fn firmware() -> Command {
+        Command::new(0x00, 0x81, 0x02, &[])
+    }
+    pub fn serial() -> Command {
+        Command::new(0x00, 0x82, 0x16, &[])
+    }
+    pub fn device_mode() -> Command {
+        Command::new(0x00, 0x84, 0x02, &[])
+    }
+    /// 0x00 = normal, 0x03 = driver mode (extra buttons reported to the host).
+    pub fn set_device_mode(mode: u8) -> Command {
+        Command::new(0x00, 0x04, 0x02, &[mode, 0x00])
+    }
+    pub fn polling_rate() -> Command {
+        Command::new(0x00, 0x85, 0x01, &[])
+    }
+    pub fn dpi() -> Command {
+        Command::new(0x04, 0x85, 0x07, &[0x00])
+    }
+    pub fn dpi_stages() -> Command {
+        Command::new(0x04, 0x86, 0x26, &[VARSTORE])
+    }
+    pub fn battery() -> Command {
+        Command::new(0x07, 0x80, 0x02, &[])
+    }
+    pub fn charging() -> Command {
+        Command::new(0x07, 0x84, 0x02, &[])
+    }
+    /// Basilisk V3 Pro only (the Naga answers "unsupported").
+    pub fn scroll_mode() -> Command {
+        Command::new(0x02, 0x94, 0x02, &[VARSTORE])
+    }
+    pub fn button_mapping(profile: u8, button: u8) -> Command {
+        Command::new(0x02, 0x8C, 0x0A, &[profile, button, 0x00])
+    }
+    pub fn set_button_mapping(record: &[u8; 10]) -> Command {
+        Command::new(0x02, 0x0C, 0x0A, record)
+    }
+}
+
+/// Decoders for the replies of `commands`.
+pub mod decode {
+    use super::Reply;
+
+    pub fn firmware(r: &Reply) -> (u8, u8) {
+        (r.args[0], r.args[1])
+    }
+    pub fn dpi(r: &Reply) -> (u16, u16) {
+        (u16::from_be_bytes([r.args[1], r.args[2]]), u16::from_be_bytes([r.args[3], r.args[4]]))
+    }
+    /// Battery level in percent.
+    pub fn battery(r: &Reply) -> u8 {
+        (u16::from(r.args[1]) * 100 / 255) as u8
+    }
+    pub fn charging(r: &Reply) -> bool {
+        r.args[1] == 1
+    }
+    pub fn polling_rate_hz(r: &Reply) -> Option<u16> {
+        match r.args[0] {
+            0x01 => Some(1000),
+            0x02 => Some(500),
+            0x08 => Some(125),
+            _ => None,
+        }
+    }
+    /// (active stage 1-based, DPI of each stage).
+    pub fn dpi_stages(r: &Reply) -> (u8, Vec<u16>) {
+        let count = usize::from(r.args[2]).min(5);
+        let stages = (0..count)
+            .map(|i| {
+                let o = 3 + i * 7;
+                u16::from_be_bytes([r.args[o + 1], r.args[o + 2]])
+            })
+            .collect();
+        (r.args[1], stages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
+    }
+
+    fn padded(prefix: &str) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        let bytes = hex(prefix);
+        r[..bytes.len()].copy_from_slice(&bytes);
+        r[88] = checksum(&r);
+        r
+    }
+
+    #[test]
+    fn request_layout_and_checksum() {
+        let r = commands::button_mapping(0x01, 0x6A).to_report(TRANSACTION_ID);
+        assert_eq!(&r[..11], hex("00 1f 00 00 00 0a 02 8c 01 6a 00").as_slice());
+        assert_eq!(r[88], 0x0a ^ 0x02 ^ 0x8c ^ 0x01 ^ 0x6a);
+        assert!(commands::button_mapping(1, 1).is_read());
+        assert!(!commands::set_device_mode(3).is_read());
+    }
+
+    /// Real reply from the Naga V3 Pro (button 0x6A, factory scroll-mode toggle), checksum 0xfc.
+    #[test]
+    fn parses_a_captured_reply() {
+        let mut raw = padded("02 1f 00 00 00 0a 02 8c 01 6a 01 12 01 01");
+        assert_eq!(raw[88], 0xfc);
+        let reply = Reply::parse(&raw).unwrap();
+        assert_eq!(reply.status, Status::Ok);
+        assert!(reply.answers(&commands::button_mapping(1, 0x6A)));
+        assert!(!reply.answers(&commands::dpi()));
+        raw[88] ^= 0xff;
+        assert_eq!(Reply::parse(&raw), None, "bad checksum is rejected");
+    }
+
+    #[test]
+    fn decodes_values_seen_on_the_naga() {
+        let r = Reply::parse(&padded("02 1f 00 00 00 07 04 85 00 0c 80 0c 80")).unwrap();
+        assert_eq!(decode::dpi(&r), (3200, 3200));
+        let r = Reply::parse(&padded("02 1f 00 00 00 02 07 80 00 ff")).unwrap();
+        assert_eq!(decode::battery(&r), 100);
+        let r = Reply::parse(&padded("04 1f 00 00 00 02 00 81")).unwrap();
+        assert_eq!(r.status, Status::Timeout);
+    }
+}

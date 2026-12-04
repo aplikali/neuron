@@ -1,0 +1,18 @@
+[package]
+name = "neuron-io"
+description = "Device transports: Razer control over HID feature reports, Dygma Focus over serial"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neuron-core.workspace = true
+neuron-devices.workspace = true
+serde.workspace = true
+hidapi = { version = "2.6.7", features = ["macos-shared-device"] }
+serialport = "4.10.1"
+
+[dev-dependencies]
+serde_json.workspace = true
