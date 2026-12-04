@@ -20,17 +20,6 @@ pub enum MediaKey {
 }
 
 impl MediaKey {
-    pub const ALL: [MediaKey; 8] = [
-        MediaKey::PlayPause,
-        MediaKey::PreviousTrack,
-        MediaKey::NextTrack,
-        MediaKey::Mute,
-        MediaKey::VolumeDown,
-        MediaKey::VolumeUp,
-        MediaKey::BrightnessDown,
-        MediaKey::BrightnessUp,
-    ];
-
     /// Usage on the HID consumer page (HID Usage Tables, section 15).
     pub const fn usage(self) -> u16 {
         match self {
@@ -50,19 +39,26 @@ impl MediaKey {
 mod tests {
     use super::*;
 
-    #[test]
-    fn serde_uses_snake_case_names() {
-        assert_eq!(serde_json::to_string(&MediaKey::PlayPause).unwrap(), "\"play_pause\"");
-        assert_eq!(serde_json::from_str::<MediaKey>("\"volume_up\"").unwrap(), MediaKey::VolumeUp);
-        assert!(serde_json::from_str::<MediaKey>("\"eject\"").is_err());
-    }
+    /// Profiles store media keys by name, so renaming a variant would break saved profiles.
+    #[rustfmt::skip]
+    const TABLE: &[(MediaKey, &str, u16)] = &[
+        (MediaKey::PlayPause, "play_pause", 0xCD),
+        (MediaKey::PreviousTrack, "previous_track", 0xB6),
+        (MediaKey::NextTrack, "next_track", 0xB5),
+        (MediaKey::Mute, "mute", 0xE2),
+        (MediaKey::VolumeDown, "volume_down", 0xEA),
+        (MediaKey::VolumeUp, "volume_up", 0xE9),
+        (MediaKey::BrightnessDown, "brightness_down", 0x70),
+        (MediaKey::BrightnessUp, "brightness_up", 0x6F),
+    ];
 
     #[test]
-    fn usages_are_distinct() {
-        for (i, a) in MediaKey::ALL.iter().enumerate() {
-            for b in &MediaKey::ALL[i + 1..] {
-                assert_ne!(a.usage(), b.usage(), "{a:?} and {b:?}");
-            }
+    fn names_and_usages() {
+        for &(media, name, usage) in TABLE {
+            assert_eq!(serde_json::to_string(&media).unwrap(), format!("\"{name}\""));
+            assert_eq!(serde_json::from_str::<MediaKey>(&format!("\"{name}\"")).unwrap(), media);
+            assert_eq!(media.usage(), usage, "{name}");
         }
+        assert!(serde_json::from_str::<MediaKey>("\"eject\"").is_err());
     }
 }

@@ -38,7 +38,7 @@ the app can let the user name those inputs.
     expect; the app shows them according to the user's keyboard layout;
   - `media`: a media key, one of `play_pause`, `previous_track`, `next_track`, `mute`, `volume_down`,
     `volume_up`, `brightness_down` and `brightness_up`. Media keys are HID consumer page usages and take no
-    modifiers, so they are not part of `keys`. Brightness only works on macOS: Windows has no key for it;
+    modifiers, so they are not part of `keys`;
   - `button`: a mouse button;
   - `layer`: engage a layer (see the modes below);
   - `disabled`: do nothing.
