@@ -5,10 +5,16 @@
 //! USB HID usage (keyboard page 0x07), i.e. by physical position, and are translated to macOS key
 //! codes or Windows virtual keys only at the platform edge.
 
+pub mod input;
 pub mod key;
+pub mod layer_engine;
+pub mod profile;
 pub mod stick;
 pub mod stick_engine;
 
+pub use input::{Cardinal, DeviceId, Input};
 pub use key::Key;
+pub use layer_engine::{LayerEngine, Output, Reaction};
+pub use profile::{Action, Layer, LayerId, LayerMode, Profile};
 pub use stick::{Direction, StickMapper, StickMapperConfig};
 pub use stick_engine::{GamepadState, KeySink, StickEngine, StickKeyBinding, StickSide};

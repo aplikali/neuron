@@ -44,7 +44,7 @@ Windows support, sharing the same configuration, is planned.
 
 | Path                    | Contents                                                                          |
 | ----------------------- | --------------------------------------------------------------------------------- |
-| `crates/neuron-core`    | Platform-independent engine: keys, stick mapping. No I/O.                         |
+| `crates/neuron-core`    | Platform-independent engine: keys, layers, profiles, stick mapping. No I/O.       |
 | `crates/neuron-devices` | Device protocols as pure encode/decode logic, tested against captured bytes.      |
 | `crates/neuron-io`      | Transports: hidapi (Razer), serial (Defy), and the device thread the app uses.    |
 | `app`                   | Tauri app: React + TypeScript front end in `src`, Rust shell in `src-tauri`.      |
