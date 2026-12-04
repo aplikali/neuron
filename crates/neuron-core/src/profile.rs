@@ -1,0 +1,283 @@
+//! Profiles and layers: the configuration the layer engine runs. See `docs/layers.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Key;
+use crate::input::{DeviceId, InputId};
+
+/// Stable id of a layer. Actions refer to layers by id, so reordering layers keeps them valid.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LayerId(pub String);
+
+impl From<&str> for LayerId {
+    fn from(id: &str) -> LayerId {
+        LayerId(id.to_string())
+    }
+}
+
+impl fmt::Display for LayerId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// How an input engages a layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerMode {
+    /// The layer is engaged while the input is held (Razer's Hypershift).
+    Hold,
+    /// Each press engages or disengages the layer.
+    Toggle,
+    /// Disengages every layer, then engages this one. Moving to the base layer goes back to it.
+    MoveTo,
+    /// The layer is engaged for the next press only.
+    OneShot,
+}
+
+/// What an input does on a layer. An input with no action on a layer is transparent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    /// Does nothing. Unlike a transparent input, it hides what the layers below define.
+    Disabled,
+    /// Presses the keys in order (modifiers first) and releases them in reverse order.
+    Keys {
+        keys: Vec<Key>,
+    },
+    /// A mouse button, HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
+    Button {
+        button: u8,
+    },
+    Layer {
+        mode: LayerMode,
+        layer: LayerId,
+    },
+}
+
+impl Action {
+    pub fn keys(keys: &[Key]) -> Action {
+        Action::Keys { keys: keys.to_vec() }
+    }
+
+    pub fn layer(mode: LayerMode, layer: &str) -> Action {
+        Action::Layer { mode, layer: layer.into() }
+    }
+}
+
+/// What each input of one device does on one layer.
+pub type Bindings = BTreeMap<InputId, Action>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: LayerId,
+    pub name: String,
+    /// Per device, the inputs this layer defines. Inputs left out are transparent.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub devices: BTreeMap<DeviceId, Bindings>,
+}
+
+impl Layer {
+    pub fn new(id: &str, name: &str) -> Layer {
+        Layer { id: id.into(), name: name.to_string(), devices: BTreeMap::new() }
+    }
+
+    pub fn bind(mut self, device: &str, input: &str, action: Action) -> Layer {
+        self.devices.entry(device.into()).or_default().insert(input.into(), action);
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub name: String,
+    /// From bottom to top: `layers[0]` is the base layer, always engaged.
+    pub layers: Vec<Layer>,
+}
+
+/// A configuration mistake the app should point out. The engine tolerates all of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    NoLayers,
+    DuplicateLayerId(LayerId),
+    /// An action on `layer` engages `target`, which does not exist.
+    UnknownLayer {
+        layer: LayerId,
+        device: DeviceId,
+        input: InputId,
+        target: LayerId,
+    },
+}
+
+impl Profile {
+    pub fn layer_index(&self, id: &LayerId) -> Option<usize> {
+        self.layers.iter().position(|l| &l.id == id)
+    }
+
+    /// What `input` does on layer `layer`, and the layer that defines it: `layer` itself, or the
+    /// closest layer below that defines the input, whether that layer is engaged or not. `None`
+    /// when no layer defines it down to the base: the input then keeps its native behavior.
+    pub fn lookup(&self, layer: usize, device: &DeviceId, input: &InputId) -> Option<(usize, &Action)> {
+        let top = layer.min(self.layers.len().checked_sub(1)?);
+        (0..=top).rev().find_map(|i| self.layers[i].devices.get(device)?.get(input).map(|action| (i, action)))
+    }
+
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut problems = Vec::new();
+        if self.layers.is_empty() {
+            problems.push(Problem::NoLayers);
+        }
+        let mut seen = BTreeSet::new();
+        for layer in &self.layers {
+            if !seen.insert(&layer.id) {
+                problems.push(Problem::DuplicateLayerId(layer.id.clone()));
+            }
+        }
+        for layer in &self.layers {
+            for (device, bindings) in &layer.devices {
+                for (input, action) in bindings {
+                    if let Action::Layer { layer: target, .. } = action
+                        && self.layer_index(target).is_none()
+                    {
+                        problems.push(Problem::UnknownLayer {
+                            layer: layer.id.clone(),
+                            device: device.clone(),
+                            input: input.clone(),
+                            target: target.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        problems
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAGA: &str = "1532:00e8";
+    const DEFY: &str = "35ef:0012";
+
+    fn key(name: &str) -> Key {
+        Key::from_name(name).unwrap()
+    }
+
+    fn input(id: &str) -> InputId {
+        id.into()
+    }
+
+    fn sample() -> Profile {
+        Profile {
+            name: "Default".into(),
+            layers: vec![
+                Layer::new("base", "Base").bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift")).bind(
+                    DEFY,
+                    "thumb_1",
+                    Action::layer(LayerMode::Toggle, "numpad"),
+                ),
+                Layer::new("hypershift", "Hypershift").bind(NAGA, "side_1", Action::keys(&[key("f1")])).bind(
+                    DEFY,
+                    "r2c1",
+                    Action::Disabled,
+                ),
+                Layer::new("numpad", "Numpad").bind(DEFY, "r3c8", Action::keys(&[key("1")])),
+            ],
+        }
+    }
+
+    #[test]
+    fn lookup_inherits_from_the_layers_below_by_order() {
+        let p = sample();
+        let naga = DeviceId::from(NAGA);
+        // Defined on the layer itself.
+        assert_eq!(p.lookup(1, &naga, &input("side_1")), Some((1, &Action::keys(&[key("f1")]))));
+        // Numpad does not define Naga side 1: it inherits Hypershift's, engaged or not.
+        assert_eq!(p.lookup(2, &naga, &input("side_1")).map(|(layer, _)| layer), Some(1));
+        // Defined nowhere down to the base: native behavior.
+        assert_eq!(p.lookup(0, &naga, &input("side_1")), None);
+        assert_eq!(p.lookup(2, &naga, &input("side_2")), None);
+        // Base bindings show through every layer.
+        assert_eq!(p.lookup(2, &naga, &input("ring_click")).map(|(layer, _)| layer), Some(0));
+        // Out-of-range layers resolve from the top layer; no layers at all resolves nothing.
+        assert_eq!(p.lookup(9, &naga, &input("side_1")).map(|(layer, _)| layer), Some(1));
+        assert_eq!(Profile { name: "Empty".into(), layers: vec![] }.lookup(0, &naga, &input("side_1")), None);
+    }
+
+    #[test]
+    fn disabled_hides_the_layers_below() {
+        let p = sample();
+        assert_eq!(p.lookup(2, &DEFY.into(), &input("r2c1")), Some((1, &Action::Disabled)));
+    }
+
+    #[test]
+    fn reports_problems() {
+        assert!(sample().problems().is_empty());
+
+        let mut p = sample();
+        p.layers.push(Layer::new("numpad", "Copy").bind(NAGA, "side_2", Action::layer(LayerMode::MoveTo, "gone")));
+        assert_eq!(
+            p.problems(),
+            vec![
+                Problem::DuplicateLayerId("numpad".into()),
+                Problem::UnknownLayer {
+                    layer: "numpad".into(),
+                    device: NAGA.into(),
+                    input: input("side_2"),
+                    target: "gone".into(),
+                },
+            ]
+        );
+        assert_eq!(Profile { name: "Empty".into(), layers: vec![] }.problems(), vec![Problem::NoLayers]);
+    }
+
+    #[test]
+    fn json_format_is_readable_and_round_trips() {
+        let json = r#"{
+            "name": "Default",
+            "layers": [
+                {
+                    "id": "base",
+                    "name": "Base",
+                    "devices": {
+                        "1532:00e8": {
+                            "ring_click": { "type": "layer", "mode": "hold", "layer": "hypershift" },
+                            "back": { "type": "keys", "keys": ["left_shift", "1"] }
+                        },
+                        "046d:c52b": {
+                            "key:a": { "type": "keys", "keys": ["b"] }
+                        }
+                    }
+                },
+                {
+                    "id": "hypershift",
+                    "name": "Hypershift",
+                    "devices": {
+                        "35ef:0012": {
+                            "r2c1": { "type": "disabled" },
+                            "r2c2": { "type": "button", "button": 1 },
+                            "r2c3": { "type": "layer", "mode": "one_shot", "layer": "base" },
+                            "r2c4": { "type": "layer", "mode": "move_to", "layer": "base" }
+                        }
+                    }
+                },
+                { "id": "empty", "name": "Empty" }
+            ]
+        }"#;
+        let profile: Profile = serde_json::from_str(json).unwrap();
+        assert_eq!(profile.layers.len(), 3);
+        assert_eq!(
+            profile.lookup(0, &NAGA.into(), &input("back")),
+            Some((0, &Action::keys(&[Key::LEFT_SHIFT, key("1")])))
+        );
+        // A device without a model: inputs are named after their signal.
+        assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));
+        let again: Profile = serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();
+        assert_eq!(again, profile);
+    }
+}
