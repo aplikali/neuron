@@ -1,0 +1,24 @@
+# Neuron — notes for Claude
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md): language, workflow, commit format, architecture and device safety
+rules all apply. On top of that:
+
+- Talk to the maintainer in French. Everything written into the repository stays in English.
+- Never write to a device's onboard memory or change a device mode without the maintainer's explicit go-ahead
+  for that write. Read-only queries are fine. Prefer handing the maintainer the exact command to run.
+- Work on a branch and open pull requests with `gh`. Commit or push only when asked.
+- Run the checks listed in CONTRIBUTING.md before saying a change is done.
+
+## Commands
+
+```sh
+cd app && npm run tauri dev                      # run the app (menu bar icon, window on demand)
+cargo run -p neuron-io --example scan            # print every connected device as JSON
+swift build --package-path prototype/swift       # build the Swift prototype (neuron-stick)
+```
+
+## macOS notes
+
+- hidapi is only used from the `DeviceService` thread (see `crates/neuron-io/src/service.rs`); calling it
+  from a Tauri or tokio worker crashed the app.
+- The local signing identity needs Apple's WWDR G3 intermediate certificate in the keychain.

@@ -1,0 +1,88 @@
+# Neuron
+
+One app to configure every input device on the desk — Razer mice and keypads, Dygma keyboards — with layers
+managed by the app rather than stored on each device, so they stay in sync and can work across devices (a
+Razer-style Hypershift that applies to every device at once).
+
+Neuron is built first for gaming over streaming (GeForce NOW, Steam Link) from a Mac, with per-game profiles.
+Windows support, sharing the same configuration, is planned.
+
+> **Status: early development.** Nothing here is ready for everyday use yet.
+
+## Goals
+
+- **Install one app, nothing else.** No Karabiner, no Synapse, no Hammerspoon: everything is configured from
+  Neuron. Libraries are embedded, not installed separately.
+- **App-managed layers.** Devices keep a neutral onboard configuration; layers, profiles and remaps live in
+  Neuron, which makes them easy to sync and to share between devices.
+- **Portable profiles.** Keys are stored as USB HID usages, so a profile means the same thing on macOS and
+  Windows and survives AZERTY/QWERTY differences.
+- **Works with streaming clients.** Output is real key events that GeForce NOW and Steam Link pick up.
+
+## What works today
+
+- Menu bar app (Tauri) listing connected devices with battery, charging state, DPI and DPI stages, polling
+  rate, firmware and the Defy's active layer.
+- Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
+  ring-finger click and the button below the wheel.
+- Dygma Focus protocol over the keyboard's serial port.
+- Tartarus V2 Pro analog stick read in both of its modes (XInput and Razer analog report) and turned into
+  directional keys, with dead zone, hysteresis and adjustable diagonals. Validated in GeForce NOW and Steam
+  Link with the Swift prototype; the Rust port of the engine is in `neuron-core`.
+
+## Devices
+
+| Device                      | Status                                                         |
+| --------------------------- | -------------------------------------------------------------- |
+| Razer Naga V3 Pro           | Status, onboard button mappings decoded                        |
+| Razer Basilisk V3 Pro       | Status                                                         |
+| Razer Tartarus V2 Pro       | Status, analog stick to keys (prototype)                       |
+| Razer Tartarus Pro          | Detected                                                       |
+| Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, keymap parsing   |
+
+## Repository layout
+
+| Path                    | Contents                                                                          |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| `crates/neuron-core`    | Platform-independent engine: keys, stick mapping. No I/O.                         |
+| `crates/neuron-devices` | Device protocols as pure encode/decode logic, tested against captured bytes.      |
+| `crates/neuron-io`      | Transports: hidapi (Razer), serial (Defy), and the device thread the app uses.    |
+| `app`                   | Tauri app: React + TypeScript front end in `src`, Rust shell in `src-tauri`.      |
+| `prototype/swift`       | Swift prototype that validated the stick and key output on macOS. Reference only. |
+| `tools/probes`          | Standalone scripts used to reverse-engineer the devices.                          |
+| `tools/backups`         | Onboard configuration backups taken before writing to a device.                   |
+
+## Building
+
+Requirements: macOS, Xcode Command Line Tools, [Rust](https://rustup.rs) (stable) and Node.js 22 or later.
+
+```sh
+cd app
+npm install
+npm run tauri dev        # run the app
+npm run tauri build      # build Neuron.app
+```
+
+Checks, from the repository root:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## A word of caution
+
+Neuron and the tools in `tools/probes` talk directly to device firmware, and some probes write to a device's
+onboard memory. Back up before writing (see `tools/backups`), and read [CONTRIBUTING.md](CONTRIBUTING.md) for
+the rules that keep devices safe.
+
+Neuron is an independent project, not affiliated with or endorsed by Razer or Dygma. Product names are
+trademarks of their respective owners.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your
+option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this
+project, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or
+conditions.

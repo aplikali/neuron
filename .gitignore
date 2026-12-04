@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+
+# Rust
+/target/
+
+# Swift
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
