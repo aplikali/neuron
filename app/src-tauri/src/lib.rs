@@ -265,6 +265,13 @@ fn hide_popover(app: AppHandle) {
     popover::hide(&app);
 }
 
+/// The popover's content is `height` points high.
+#[tauri::command]
+fn fit_popover(app: AppHandle, height: f64) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || popover::fit(&handle, height));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -280,7 +287,8 @@ pub fn run() {
             open_accessibility,
             open_main,
             quit_neuron,
-            hide_popover
+            hide_popover,
+            fit_popover
         ])
         .setup(|app| {
             // Menu bar app: no Dock icon.
@@ -299,11 +307,10 @@ pub fn run() {
             routing.start(true);
             app.manage(routing);
 
-            // The layer in effect, as the input service reports it, for the popover.
+            // An input changed the layer in effect: the popover shows it.
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-layers".into()).spawn(move || {
-                for layer in layers {
-                    handle.state::<Routing>().set_current_layer(layer);
+                for () in layers {
                     let main = handle.clone();
                     let _ = handle.run_on_main_thread(move || changed(&main));
                 }
@@ -326,16 +333,19 @@ pub fn run() {
                 // A left click opens the popover; the menu stays on a right click.
                 .show_menu_on_left_click(false)
                 .on_menu_event(on_menu_event)
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left, button_state: MouseButtonState::Down, ..
+                    } => {
+                        popover::press(tray.app_handle());
+                    }
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         rect,
                         ..
-                    } = event
-                    {
-                        popover::toggle(tray.app_handle(), rect);
-                    }
+                    } => popover::release(tray.app_handle(), rect),
+                    _ => {}
                 })
                 .build(app)?;
             popover::create(app.handle())?;

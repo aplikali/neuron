@@ -22,12 +22,28 @@ html,
 body {
   margin: 0;
   background: transparent;
-  overflow: hidden;
+  overflow-x: hidden;
 }
 
 button {
   font: inherit;
   color: inherit;
+}
+/* Rows, list items and menu items are buttons that look like plain lines. */
+.row,
+.it,
+.mr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.row:focus-visible,
+.it:focus-visible,
+.mr:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.35);
+  outline-offset: -2px;
 }
 
 svg.ic {
@@ -237,6 +253,7 @@ svg.ic {
   min-width: 0;
 }
 .row .nm {
+  display: block;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -244,6 +261,7 @@ svg.ic {
   text-overflow: ellipsis;
 }
 .row .sb {
+  display: block;
   font-size: 11.5px;
   color: var(--mu);
   white-space: nowrap;

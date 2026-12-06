@@ -141,10 +141,14 @@ impl Router {
         self.engine.set_shortcuts(shortcuts);
     }
 
-    /// Puts `layer` in effect, as a `move_to` action would. Returns the layer in effect.
-    pub(crate) fn move_to(&mut self, layer: &LayerId) -> Option<LayerId> {
+    /// Puts `layer` in effect, as a `move_to` action would.
+    pub(crate) fn move_to(&mut self, layer: &LayerId) {
         self.engine.move_to(layer);
-        self.engine.current_layer_id().cloned()
+    }
+
+    /// The layer in effect, and whether `move_to` picked it.
+    pub(crate) fn current_layer(&self) -> Option<(LayerId, bool)> {
+        Some((self.engine.current_layer_id()?.clone(), self.engine.layer_picked()))
     }
 
     /// Releases everything Neuron holds down and goes back to the base layer.

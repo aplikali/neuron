@@ -104,12 +104,8 @@ struct State {
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
-    /// The layer in effect, as the input service last reported it.
-    current_layer: Option<LayerId>,
-    /// `current_layer` was picked in the popover, and no input changed the layers since.
-    manual_layer: bool,
-    /// Where the input service reports layer changes.
-    layer_events: mpsc::Sender<Option<LayerId>>,
+    /// Told when an input changes the layer in effect.
+    layer_events: mpsc::Sender<()>,
 }
 
 impl State {
@@ -135,19 +131,13 @@ impl State {
     fn shortcuts(&self) -> Shortcuts {
         self.shortcuts.clone().unwrap_or_default()
     }
-
-    /// Routing starts again from the base layer.
-    fn forget_layer(&mut self) {
-        self.current_layer = None;
-        self.manual_layer = false;
-    }
 }
 
 impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
-    /// Layer changes are sent to `layer_events`, so that the app can follow them.
-    pub fn new(dir: PathBuf, scripts: Arc<Scripts>, layer_events: mpsc::Sender<Option<LayerId>>) -> Routing {
+    /// `layer_events` is told when an input changes the layer in effect, so that the app can follow.
+    pub fn new(dir: PathBuf, scripts: Arc<Scripts>, layer_events: mpsc::Sender<()>) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
@@ -160,17 +150,8 @@ impl Routing {
         }
         let settings = config.load_settings();
         let shortcuts = config.load_shortcuts();
-        let mut state = State {
-            profiles,
-            shortcuts,
-            settings,
-            service: None,
-            scripts,
-            status: Status::Paused,
-            current_layer: None,
-            manual_layer: false,
-            layer_events,
-        };
+        let mut state =
+            State { profiles, shortcuts, settings, service: None, scripts, status: Status::Paused, layer_events };
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
@@ -216,10 +197,9 @@ impl Routing {
         let events = state.layer_events.clone();
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
-                let _ = events.send(trace.layer.clone());
+                let _ = events.send(());
             }
         });
-        state.forget_layer();
         match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer)) {
             Ok(service) => {
                 state.service = Some(service);
@@ -258,7 +238,6 @@ impl Routing {
         if let Some(service) = &state.service {
             service.set_profile(id.to_string(), profile);
         }
-        state.forget_layer();
         // Nothing a script started under the previous profile reaches the next one.
         state.scripts.reload();
     }
@@ -271,7 +250,6 @@ impl Routing {
             // Dropping the service releases what Neuron holds down and removes the tap.
             state.service = None;
             state.status = Status::Paused;
-            state.forget_layer();
             // Paused, scripts do nothing: no module is loaded and no timer fires.
             state.scripts.unload();
         } else {
@@ -293,7 +271,6 @@ impl Routing {
         if state.fix_active() {
             let _ = self.config.save_settings(&state.settings);
         }
-        state.forget_layer();
         match (&state.service, state.active_profile()) {
             (Some(service), Some((id, profile))) => {
                 service.set_shortcuts(state.shortcuts());
@@ -314,24 +291,12 @@ impl Routing {
         }
     }
 
-    /// Records the layer in effect, as reported by the input service: an input changed it.
-    pub fn set_current_layer(&self, layer: Option<LayerId>) {
-        let mut state = self.state();
-        state.current_layer = layer;
-        state.manual_layer = false;
-    }
-
-    /// Puts `layer` of the active profile in effect, from the popover, until an input changes the
-    /// layers or another one is picked. The base layer goes back to normal.
+    /// Puts `layer` of the active profile in effect, from the popover, as a `move_to` action would.
+    /// The base layer goes back to normal.
     pub fn pick_layer(&self, layer: &str) {
-        let mut state = self.state();
-        let Some(service) = &state.service else {
-            return;
-        };
-        let current = service.move_to_layer(&LayerId::from(layer));
-        let base = state.active_profile().and_then(|(_, profile)| profile.layers.first().map(|l| l.id.clone()));
-        state.manual_layer = current.is_some() && current != base;
-        state.current_layer = current;
+        if let Some(service) = &self.state().service {
+            service.move_to_layer(&LayerId::from(layer));
+        }
     }
 
     /// Stops routing for good, when Neuron quits.
@@ -342,6 +307,7 @@ impl Routing {
     pub fn snapshot(&self) -> Snapshot {
         let state = self.state();
         let profiles = &state.profiles;
+        let layer = state.service.as_ref().and_then(InputService::current_layer);
         Snapshot {
             status: state.status.clone(),
             paused: state.settings.paused,
@@ -354,8 +320,8 @@ impl Routing {
             broken: profiles.errors.iter().map(|e| e.id.clone()).collect(),
             shortcuts_broken: state.shortcuts.is_err(),
             layers: state.active_profile().map(|(_, profile)| layers_of(&profile)).unwrap_or_default(),
-            current_layer: if state.service.is_some() { state.current_layer.clone() } else { None },
-            manual_layer: state.service.is_some() && state.manual_layer,
+            manual_layer: layer.as_ref().is_some_and(|(_, picked)| *picked),
+            current_layer: layer.map(|(id, _)| id),
         }
     }
 }

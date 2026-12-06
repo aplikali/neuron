@@ -146,10 +146,15 @@ impl InputService {
         post(&outputs, Via::Hid);
     }
 
-    /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. Returns
-    /// the layer in effect. The observer does not hear of this change.
-    pub fn move_to_layer(&self, layer: &LayerId) -> Option<LayerId> {
-        self.shared.state().router.move_to(layer)
+    /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
+    /// observer does not hear of this change.
+    pub fn move_to_layer(&self, layer: &LayerId) {
+        self.shared.state().router.move_to(layer);
+    }
+
+    /// The layer in effect, and whether `move_to_layer` picked it rather than an input.
+    pub fn current_layer(&self) -> Option<(LayerId, bool)> {
+        self.shared.state().router.current_layer()
     }
 
     pub fn set_shortcuts(&self, shortcuts: Shortcuts) {

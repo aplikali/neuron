@@ -112,6 +112,8 @@ pub struct LayerEngine {
     held: BTreeMap<Source, usize>,
     toggled: BTreeSet<usize>,
     one_shot: Option<usize>,
+    /// The toggled layer `move_to` picked, until it is no longer toggled.
+    picked: Option<usize>,
     /// How many presses hold each output down: an output goes up when the last of them is released.
     down: BTreeMap<Target, u32>,
 }
@@ -126,6 +128,7 @@ impl LayerEngine {
             held: BTreeMap::new(),
             toggled: BTreeSet::new(),
             one_shot: None,
+            picked: None,
             down: BTreeMap::new(),
         }
     }
@@ -150,6 +153,11 @@ impl LayerEngine {
 
     pub fn current_layer_id(&self) -> Option<&LayerId> {
         self.profile.layers.get(self.current_layer()).map(|layer| &layer.id)
+    }
+
+    /// Whether the layer in effect is the one `move_to` picked, rather than one inputs engaged.
+    pub fn layer_picked(&self) -> bool {
+        self.picked.is_some_and(|picked| picked == self.current_layer())
     }
 
     /// Whether the engine saw `input` go down and not up yet.
@@ -328,6 +336,7 @@ impl LayerEngine {
         self.held.clear();
         self.toggled.clear();
         self.one_shot = None;
+        self.picked = None;
         for held in self.pressed.values_mut() {
             if held.pressed != Pressed::PassThrough {
                 // Ignored until released: no release shortcut either, from this profile or the next.
@@ -355,6 +364,7 @@ impl LayerEngine {
         };
         let before = self.current_layer();
         self.move_to_index(target);
+        self.picked = (target > 0).then_some(target);
         self.current_layer() != before
     }
 
@@ -362,6 +372,7 @@ impl LayerEngine {
         self.held.clear();
         self.toggled.clear();
         self.one_shot = None;
+        self.picked = None;
         if target > 0 {
             self.toggled.insert(target);
         }
@@ -378,6 +389,9 @@ impl LayerEngine {
             LayerMode::Toggle => {
                 if target > 0 && !self.toggled.remove(&target) {
                     self.toggled.insert(target);
+                } else if self.picked == Some(target) {
+                    // Toggled off: toggled on again, it is the input's doing.
+                    self.picked = None;
                 }
             }
             LayerMode::MoveTo => self.move_to_index(target),
@@ -607,12 +621,32 @@ mod tests {
         e.press(&naga(), &i("ring_click"));
         assert!(e.move_to(&"game".into()));
         assert_eq!(e.current_layer_id(), Some(&"game".into()));
+        assert!(e.layer_picked());
         // The hold it cleared no longer counts when its input is released.
         assert_eq!(e.release(&naga(), &i("ring_click")), Reaction::default());
         assert!(!e.move_to(&"game".into()));
         assert!(!e.move_to(&"nowhere".into()));
         assert!(e.move_to(&"base".into()));
         assert_eq!(e.current_layer(), 0);
+        assert!(!e.layer_picked());
+    }
+
+    #[test]
+    fn a_picked_layer_stays_picked_until_toggled_off() {
+        let mut e = engine();
+        e.move_to(&"hypershift".into());
+        // A higher layer engaged on top hides it; disengaged, the picked layer is back.
+        tap(&mut e, &defy(), "thumb_1");
+        assert!(!e.layer_picked());
+        tap(&mut e, &defy(), "thumb_1");
+        assert!(e.layer_picked());
+        // Picked numpad, toggled off and on again by its input: the input's doing now.
+        e.move_to(&"numpad".into());
+        tap(&mut e, &defy(), "thumb_1");
+        assert_eq!(e.current_layer(), 0);
+        tap(&mut e, &defy(), "thumb_1");
+        assert_eq!(e.current_layer_id(), Some(&"numpad".into()));
+        assert!(!e.layer_picked());
     }
 
     #[test]

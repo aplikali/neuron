@@ -59,4 +59,5 @@ export const api = {
   openMain: () => invoke<void>("open_main"),
   quit: () => invoke<void>("quit_neuron"),
   hidePopover: () => invoke<void>("hide_popover"),
+  fitPopover: (height: number) => invoke<void>("fit_popover", { height }),
 };

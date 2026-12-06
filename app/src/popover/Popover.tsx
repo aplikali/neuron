@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type LayerInfo, type LayerMode, type PanelState } from "../api";
 import { Icon, Logo } from "./icons";
 import "./popover.css";
 
-const WIDTH = 324;
 const LAYER_COLORS = ["#5b8def", "#ec8a4e", "#3dbd8c", "#9b87e6", "#e0698f", "#d4b24c"];
 const TILES = [
   "linear-gradient(160deg,#7393de,#40579f)",
@@ -94,18 +93,18 @@ function DeviceItem({ device }: { device: DeviceStatus }) {
   );
 }
 
-/** What engages `layer`, for the list. */
+/** What engages `layer`, for the list: a button of the profile, if any (a shortcut may as well). */
 function engagement(layer: LayerInfo, index: number): string {
   if (index === 0) return "Toujours actif";
   const engager = layer.engagedBy[0];
-  return engager ? `${MODE[engager.mode][0]} · ${engager.input}` : "Aucun bouton";
+  return engager ? `${MODE[engager.mode][0]} · ${engager.input}` : "";
 }
 
-/** How the layer in effect came to be, for its row. */
+/** How the layer in effect came to be, for its row, when only one button engages it. */
 function engaged(layer: LayerInfo, index: number, manual: boolean): string {
   if (index === 0) return "Toujours actif";
   if (manual) return "Choisi à la main";
-  const engager = layer.engagedBy[0];
+  const engager = layer.engagedBy.length === 1 ? layer.engagedBy[0] : null;
   if (!engager) return "actif";
   return engager.mode === "hold" ? `${MODE.hold[1]} · ${engager.input}` : MODE[engager.mode][1];
 }
@@ -125,12 +124,12 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className={`row ${open ? "open" : ""} ${className}`} style={style} onClick={onToggle}>
+    <button className={`row ${open ? "open" : ""} ${className}`} style={style} aria-expanded={open} onClick={onToggle}>
       {children}
       <span className="chev">
         <Icon name="chevron" />
       </span>
-    </div>
+    </button>
   );
 }
 
@@ -179,11 +178,11 @@ export default function Popover() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // The window takes the height of its content.
+  // The window takes the height of its content, as far as the screen allows.
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    const fit = () => getCurrentWindow().setSize(new LogicalSize(WIDTH, Math.ceil(element.offsetHeight)));
+    const fit = () => api.fitPopover(Math.ceil(element.offsetHeight));
     const observer = new ResizeObserver(fit);
     observer.observe(element);
     return () => observer.disconnect();
@@ -282,17 +281,17 @@ export default function Popover() {
             {profile && monogram(profile.name)}
             {profile && running && <span className="run" />}
           </span>
-          <div className="tx">
-            <div className="nm">{profile?.name ?? "Aucun profil"}</div>
-            <div className="sb">{count > 1 ? `Profil · ${count} au total` : "Profil"}</div>
-          </div>
+          <span className="tx">
+            <span className="nm">{profile?.name ?? "Aucun profil"}</span>
+            <span className="sb">{count > 1 ? `Profil · ${count} au total` : "Profil"}</span>
+          </span>
         </Row>
         {open === "profiles" && (
           <div className="items">
             {panel.profiles.map((p) => {
               const on = p.id === panel.active;
               return (
-                <div
+                <button
                   key={p.id}
                   className={`it ${on ? "on" : ""}`}
                   onClick={() => {
@@ -310,7 +309,7 @@ export default function Popover() {
                       <Icon name="check" />
                     </span>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -327,13 +326,13 @@ export default function Popover() {
               <span className="sq">
                 <span className="dot" />
               </span>
-              <div className="tx">
-                <div className="nm">{layer.name}</div>
-                <div className="sb">
+              <span className="tx">
+                <span className="nm">{layer.name}</span>
+                <span className="sb">
                   Layer ·{" "}
                   {running ? engaged(layer, layerIndex, panel.manualLayer) : panel.paused ? "en pause" : "inactif"}
-                </div>
-              </div>
+                </span>
+              </span>
             </Row>
             {open === "layers" && (
               <>
@@ -341,17 +340,18 @@ export default function Popover() {
                   {panel.layers.map((l, i) => {
                     const lit = running && i === layerIndex;
                     return (
-                      <div
+                      <button
                         key={l.id}
                         className={`it ly ${lit ? "lit" : ""}`}
                         style={layerColor(i)}
-                        onClick={() => running && !lit && api.pickLayer(l.id)}
+                        disabled={!running}
+                        onClick={() => !lit && api.pickLayer(l.id)}
                       >
                         <span className="dot" />
                         <span className="nm">{l.name}</span>
                         {lit && i > 0 && panel.manualLayer && <span className="tag">à la main</span>}
                         <span className="how">{engagement(l, i)}</span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -369,10 +369,10 @@ export default function Popover() {
           <span className="sq dev">
             <Icon name="devices" />
           </span>
-          <div className="tx">
-            <div className="nm">Appareils</div>
-            <div className="sb">{devicesSummary}</div>
-          </div>
+          <span className="tx">
+            <span className="nm">Appareils</span>
+            <span className="sb">{devicesSummary}</span>
+          </span>
           {deviceWarning && <span className="wdot" title={deviceWarning} />}
         </Row>
         {open === "devices" && (
@@ -388,18 +388,18 @@ export default function Popover() {
 
       <div className="hr" />
       <div className="foot">
-        <div className="mr" onClick={() => api.reloadConfig()}>
+        <button className="mr" onClick={() => api.reloadConfig()}>
           Recharger la configuration
-        </div>
-        <div className="mr" onClick={() => api.openConfigFolder()}>
+        </button>
+        <button className="mr" onClick={() => api.openConfigFolder()}>
           Ouvrir le dossier de configuration
-        </div>
-        <div className="mr" onClick={() => api.openMain()}>
+        </button>
+        <button className="mr" onClick={() => api.openMain()}>
           Ouvrir Neuron
-        </div>
-        <div className="mr" onClick={() => api.quit()}>
+        </button>
+        <button className="mr" onClick={() => api.quit()}>
           Quitter Neuron<kbd>⌘Q</kbd>
-        </div>
+        </button>
       </div>
     </div>
   );
