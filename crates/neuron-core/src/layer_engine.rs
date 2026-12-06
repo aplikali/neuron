@@ -117,6 +117,11 @@ impl LayerEngine {
         self.profile.layers.get(self.current_layer()).map(|layer| &layer.id)
     }
 
+    /// Whether the engine saw `input` go down and not up yet.
+    pub fn is_pressed(&self, device: &DeviceId, input: &InputId) -> bool {
+        self.pressed.contains_key(&(device.clone(), input.clone()))
+    }
+
     pub fn press(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
         let source = (device.clone(), input.clone());
         if let Some(pressed) = self.pressed.get(&source) {

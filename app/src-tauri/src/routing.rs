@@ -48,12 +48,18 @@ struct State {
 }
 
 impl State {
-    /// Falls back to the first profile by name when the active one is unset or gone.
-    fn fix_active(&mut self) {
+    /// Falls back to the first profile by name when the active one is unset or gone. Returns
+    /// whether the active profile changed, so that it can be saved: the next launch must not pick
+    /// another one.
+    fn fix_active(&mut self) -> bool {
         let valid = self.settings.active_profile.as_ref().is_some_and(|id| self.profiles.valid.contains_key(id));
-        if !valid {
-            self.settings.active_profile = self.profiles.ids_by_name().first().map(|id| (*id).clone());
+        if valid {
+            return false;
         }
+        let first = self.profiles.ids_by_name().first().map(|id| (*id).clone());
+        let changed = first != self.settings.active_profile;
+        self.settings.active_profile = first;
+        changed
     }
 
     fn active_profile(&self) -> Option<Profile> {
@@ -66,15 +72,20 @@ impl Routing {
     /// keeps working as usual until a profile says otherwise.
     pub fn new(dir: PathBuf) -> Routing {
         let config = Config::new(dir);
-        let mut profiles = config.load_profiles().unwrap_or_default();
-        if profiles.valid.is_empty() && profiles.errors.is_empty() {
+        let loaded = config.load_profiles();
+        let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
+        // A folder that cannot be read gives no profile, which the menu reports.
+        let mut profiles = loaded.unwrap_or_default();
+        if first_launch {
             let default = Profile { name: "Par défaut".into(), layers: vec![Layer::new("base", "Base")] };
             let _ = config.save_profile("default", &default);
             profiles.valid.insert("default".into(), default);
         }
         let settings = config.load_settings();
         let mut state = State { profiles, settings, service: None, status: Status::Paused };
-        state.fix_active();
+        if state.fix_active() {
+            let _ = config.save_settings(&state.settings);
+        }
         Routing { config, state: Mutex::new(state) }
     }
 
@@ -119,14 +130,22 @@ impl Routing {
         }
     }
 
-    /// Starts routing once the user has granted the permission. Returns whether anything changed.
-    pub fn retry_access(&self) -> bool {
+    /// Follows the Accessibility permission while Neuron runs: starts routing once it is granted,
+    /// and stops it, saying so, when it is taken away. Returns whether anything changed.
+    pub fn check_access(&self) -> bool {
         let mut state = self.state();
-        if state.status != Status::NeedsAccess || !accessibility_granted(false) {
-            return false;
+        match state.status {
+            Status::NeedsAccess if accessibility_granted(false) => {
+                Self::start_locked(&mut state, false);
+                true
+            }
+            Status::Active if !accessibility_granted(false) => {
+                state.service = None;
+                state.status = Status::NeedsAccess;
+                true
+            }
+            _ => false,
         }
-        Self::start_locked(&mut state, false);
-        true
     }
 
     pub fn select(&self, id: &str) {
@@ -160,7 +179,9 @@ impl Routing {
         if let Ok(profiles) = self.config.load_profiles() {
             state.profiles = profiles;
         }
-        state.fix_active();
+        if state.fix_active() {
+            let _ = self.config.save_settings(&state.settings);
+        }
         match (&state.service, state.active_profile()) {
             (Some(service), Some(profile)) => service.set_profile(profile),
             (None, _) => Self::start_locked(&mut state, false),

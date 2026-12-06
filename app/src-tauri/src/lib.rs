@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use neuron_io::{DeviceService, DeviceStatus};
-use routing::{Routing, Status};
+use routing::{Routing, Snapshot, Status};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
@@ -30,8 +30,7 @@ fn show_main_window(app: &AppHandle) {
 
 /// The menu bar menu: routing status, profiles, pause, and the profiles folder while there is no
 /// editor yet.
-fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let snapshot = app.state::<Routing>().snapshot();
+fn tray_menu(app: &AppHandle, snapshot: &Snapshot) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     let status = match &snapshot.status {
         Status::Active => format!("Actif · {}", snapshot.active_name().unwrap_or("?")),
@@ -63,14 +62,15 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
+/// Rebuilds the menu bar menu. Main thread only, so that two refreshes never interleave.
 fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY) else {
         return;
     };
-    if let Ok(menu) = tray_menu(app) {
+    let snapshot = app.state::<Routing>().snapshot();
+    if let Ok(menu) = tray_menu(app, &snapshot) {
         let _ = tray.set_menu(Some(menu));
     }
-    let snapshot = app.state::<Routing>().snapshot();
     let tooltip = match snapshot.status {
         Status::Active => format!("Neuron · {}", snapshot.active_name().unwrap_or("?")),
         Status::Paused => "Neuron · en pause".to_string(),
@@ -124,20 +124,21 @@ pub fn run() {
             TrayIconBuilder::with_id(TRAY)
                 .icon(icon)
                 .tooltip("Neuron")
-                .menu(&tray_menu(app.handle())?)
+                .menu(&tray_menu(app.handle(), &app.state::<Routing>().snapshot())?)
                 .show_menu_on_left_click(true)
                 .on_menu_event(on_menu_event)
                 .build(app)?;
             refresh_tray(app.handle());
 
-            // The permission is granted in System Settings while Neuron runs: start routing as
-            // soon as it is.
+            // The permission is granted or taken away in System Settings while Neuron runs:
+            // follow it.
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-access".into()).spawn(move || {
                 loop {
                     thread::sleep(Duration::from_secs(2));
-                    if handle.state::<Routing>().retry_access() {
-                        refresh_tray(&handle);
+                    if handle.state::<Routing>().check_access() {
+                        let main = handle.clone();
+                        let _ = handle.run_on_main_thread(move || refresh_tray(&main));
                     }
                 }
             })?;
