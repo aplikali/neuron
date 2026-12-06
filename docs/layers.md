@@ -74,6 +74,10 @@ Engaging the base layer with `hold`, `toggle` or `one_shot` has no effect. Actio
 layers can be reordered without breaking them; an action that refers to a missing layer does nothing and is
 reported by `Profile::problems`.
 
+A layer can also be picked by hand in the menu bar popover, which works like `move_to`: every layer is
+disengaged and the picked one engaged as a toggle would, so a `toggle` of it or any `move_to` disengages it.
+Picking the base layer goes back to it.
+
 ## Runtime rules
 
 - **A release undoes its own press.** The engine remembers what each press did and its release undoes exactly

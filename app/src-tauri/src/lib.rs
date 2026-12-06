@@ -1,4 +1,5 @@
 mod hud;
+mod popover;
 mod routing;
 mod script_host;
 
@@ -10,11 +11,13 @@ use std::time::Duration;
 use hud::Hud;
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
-use routing::{Routing, Snapshot, Status};
+use popover::Popover;
+use routing::{LayerInfo, Routing, Snapshot, Status};
 use script_host::{ScriptErrors, ScriptHost};
+use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 
 const TRAY: &str = "neuron";
 
@@ -96,46 +99,197 @@ pub(crate) fn refresh_tray(app: &AppHandle) {
     let _ = tray.set_tooltip(Some(tooltip));
 }
 
-fn on_menu_event(app: &AppHandle, event: MenuEvent) {
+/// Something the menu or the popover asks for.
+enum Request {
+    Select(String),
+    PickLayer(String),
+    TogglePause,
+    Reload,
+    OpenFolder,
+    OpenAccess,
+    OpenMain,
+    Quit,
+}
+
+fn act(app: &AppHandle, command: Request) {
     let routing = app.state::<Routing>();
-    match event.id.as_ref() {
-        "open" => show_main_window(app),
-        "quit" => {
-            routing.stop();
-            app.exit(0);
-            return;
+    match command {
+        Request::Select(profile) => {
+            routing.select(&profile);
+            app.state::<Hud>().hide();
         }
-        "pause" => {
+        Request::PickLayer(layer) => routing.pick_layer(&layer),
+        Request::TogglePause => {
             routing.toggle_pause();
             app.state::<Hud>().hide();
         }
-        "reload" => {
+        Request::Reload => {
             app.state::<ScriptErrors>().set(None);
             routing.reload();
             app.state::<Hud>().hide();
         }
-        "folder" => {
+        Request::OpenFolder => {
             let _ = Command::new("open").arg(routing.config_dir()).spawn();
+            popover::hide(app);
         }
-        "access" => {
+        Request::OpenAccess => {
             let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
             let _ = Command::new("open").arg(pane).spawn();
+            popover::hide(app);
         }
-        id => {
-            if let Some(profile) = id.strip_prefix("profile:") {
-                routing.select(profile);
-                app.state::<Hud>().hide();
-            }
+        Request::OpenMain => {
+            popover::hide(app);
+            show_main_window(app);
+        }
+        Request::Quit => {
+            routing.stop();
+            app.exit(0);
+            return;
         }
     }
+    changed(app);
+}
+
+/// Routing changed: the menu and the popover show it again. Main thread only.
+pub(crate) fn changed(app: &AppHandle) {
     refresh_tray(app);
+    let _ = app.emit("routing-changed", ());
+}
+
+fn on_menu_event(app: &AppHandle, event: MenuEvent) {
+    let command = match event.id.as_ref() {
+        "open" => Request::OpenMain,
+        "quit" => Request::Quit,
+        "pause" => Request::TogglePause,
+        "reload" => Request::Reload,
+        "folder" => Request::OpenFolder,
+        "access" => Request::OpenAccess,
+        id => match id.strip_prefix("profile:") {
+            Some(profile) => Request::Select(profile.to_string()),
+            None => return,
+        },
+    };
+    act(app, command);
+}
+
+/// What the popover shows.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PanelState {
+    /// `active`, `paused`, `needs_access` or `failed`.
+    status: &'static str,
+    error: Option<String>,
+    paused: bool,
+    active: Option<String>,
+    profiles: Vec<ProfileItem>,
+    broken: Vec<String>,
+    shortcuts_broken: bool,
+    script_error: Option<String>,
+    layers: Vec<LayerInfo>,
+    current_layer: Option<String>,
+    manual_layer: bool,
+}
+
+#[derive(Serialize)]
+struct ProfileItem {
+    id: String,
+    name: String,
+}
+
+#[tauri::command]
+fn panel_state(app: AppHandle) -> PanelState {
+    let snapshot = app.state::<Routing>().snapshot();
+    let (status, error) = match snapshot.status {
+        Status::Active => ("active", None),
+        Status::Paused => ("paused", None),
+        Status::NeedsAccess => ("needs_access", None),
+        Status::Failed(error) => ("failed", Some(error)),
+    };
+    PanelState {
+        status,
+        error,
+        paused: snapshot.paused,
+        active: snapshot.active,
+        profiles: snapshot.profiles.into_iter().map(|(id, name)| ProfileItem { id, name }).collect(),
+        broken: snapshot.broken,
+        shortcuts_broken: snapshot.shortcuts_broken,
+        script_error: app.state::<ScriptErrors>().last(),
+        layers: snapshot.layers,
+        current_layer: snapshot.current_layer.map(|layer| layer.to_string()),
+        manual_layer: snapshot.manual_layer,
+    }
+}
+
+#[tauri::command]
+fn select_profile(app: AppHandle, id: String) {
+    act(&app, Request::Select(id));
+}
+
+#[tauri::command]
+fn pick_layer(app: AppHandle, id: String) {
+    act(&app, Request::PickLayer(id));
+}
+
+#[tauri::command]
+fn toggle_pause(app: AppHandle) {
+    act(&app, Request::TogglePause);
+}
+
+#[tauri::command]
+fn reload_config(app: AppHandle) {
+    act(&app, Request::Reload);
+}
+
+#[tauri::command]
+fn open_config_folder(app: AppHandle) {
+    act(&app, Request::OpenFolder);
+}
+
+#[tauri::command]
+fn open_accessibility(app: AppHandle) {
+    act(&app, Request::OpenAccess);
+}
+
+#[tauri::command]
+fn open_main(app: AppHandle) {
+    act(&app, Request::OpenMain);
+}
+
+#[tauri::command]
+fn quit_neuron(app: AppHandle) {
+    act(&app, Request::Quit);
+}
+
+#[tauri::command]
+fn hide_popover(app: AppHandle) {
+    popover::hide(&app);
+}
+
+/// The popover's content is `height` points high.
+#[tauri::command]
+fn fit_popover(app: AppHandle, height: f64) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || popover::fit(&handle, height));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(DeviceService::start())
-        .invoke_handler(tauri::generate_handler![devices])
+        .invoke_handler(tauri::generate_handler![
+            devices,
+            panel_state,
+            select_profile,
+            pick_layer,
+            toggle_pause,
+            reload_config,
+            open_config_folder,
+            open_accessibility,
+            open_main,
+            quit_neuron,
+            hide_popover,
+            fit_popover
+        ])
         .setup(|app| {
             // Menu bar app: no Dock icon.
             #[cfg(target_os = "macos")]
@@ -144,12 +298,23 @@ pub fn run() {
             let config_dir = app.path().app_config_dir()?;
             app.manage(Hud::new(app.handle().clone()));
             app.manage(ScriptErrors::default());
+            app.manage(Popover::default());
             let (posts, outbox) = mpsc::channel();
             let host = Arc::new(ScriptHost::new(app.handle().clone(), posts));
             let scripts = Arc::new(Scripts::start(config_dir.join("scripts"), host));
-            let routing = Routing::new(config_dir, scripts);
+            let (layer_events, layers) = mpsc::channel();
+            let routing = Routing::new(config_dir, scripts, layer_events);
             routing.start(true);
             app.manage(routing);
+
+            // An input changed the layer in effect: the popover shows it.
+            let handle = app.handle().clone();
+            thread::Builder::new().name("neuron-layers".into()).spawn(move || {
+                for () in layers {
+                    let main = handle.clone();
+                    let _ = handle.run_on_main_thread(move || changed(&main));
+                }
+            })?;
 
             // What scripts produce outside of a call (timers) is posted from here.
             let handle = app.handle().clone();
@@ -159,14 +324,31 @@ pub fn run() {
                 }
             })?;
 
-            let icon = app.default_window_icon().cloned().expect("bundle icon");
+            // Neuron's glyph, drawn by `tools/tray-icon.py`; macOS tints it like the system icons.
+            let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
             TrayIconBuilder::with_id(TRAY)
-                .icon(icon)
+                .icon_templated(icon)
                 .tooltip("Neuron")
                 .menu(&tray_menu(app.handle(), &app.state::<Routing>().snapshot())?)
-                .show_menu_on_left_click(true)
+                // A left click opens the popover; the menu stays on a right click.
+                .show_menu_on_left_click(false)
                 .on_menu_event(on_menu_event)
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left, button_state: MouseButtonState::Down, ..
+                    } => {
+                        popover::press(tray.app_handle());
+                    }
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        rect,
+                        ..
+                    } => popover::release(tray.app_handle(), rect),
+                    _ => {}
+                })
                 .build(app)?;
+            popover::create(app.handle())?;
             refresh_tray(app.handle());
 
             // The permission is granted or taken away in System Settings while Neuron runs:
@@ -177,18 +359,22 @@ pub fn run() {
                     thread::sleep(Duration::from_secs(2));
                     if handle.state::<Routing>().check_access() {
                         let main = handle.clone();
-                        let _ = handle.run_on_main_thread(move || refresh_tray(&main));
+                        let _ = handle.run_on_main_thread(move || changed(&main));
                     }
                 }
             })?;
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // Closing the window keeps Neuron running in the menu bar.
-            if let WindowEvent::CloseRequested { api, .. } = event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Focused(false) if window.label() == popover::LABEL => {
+                popover::focus_lost(window.app_handle());
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building Neuron");

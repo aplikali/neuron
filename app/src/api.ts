@@ -1,0 +1,63 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
+export type DeviceStatus = {
+  id: string;
+  name: string;
+  kind: "mouse" | "keypad" | "keyboard" | "other" | null;
+  vendorId: number;
+  productId: number;
+  firmware: string | null;
+  battery: number | null;
+  batteryLeft: number | null;
+  batteryRight: number | null;
+  charging: boolean | null;
+  dpi: number | null;
+  dpiStage: number | null;
+  dpiStages: number[];
+  pollingHz: number | null;
+  activeLayer: number | null;
+  asleep: boolean;
+  error: string | null;
+};
+
+export type LayerMode = "hold" | "toggle" | "move_to" | "one_shot";
+
+/** Mirrors `routing::LayerInfo`. */
+export type LayerInfo = {
+  id: string;
+  name: string;
+  engagedBy: { mode: LayerMode; device: string; input: string }[];
+};
+
+/** Mirrors `PanelState` in `src-tauri/src/lib.rs`. */
+export type PanelState = {
+  status: "active" | "paused" | "needs_access" | "failed";
+  error: string | null;
+  paused: boolean;
+  active: string | null;
+  profiles: { id: string; name: string }[];
+  broken: string[];
+  shortcutsBroken: boolean;
+  scriptError: string | null;
+  layers: LayerInfo[];
+  /** The layer in effect, while routing runs. */
+  currentLayer: string | null;
+  /** The layer in effect was picked in the popover. */
+  manualLayer: boolean;
+};
+
+export const api = {
+  devices: () => invoke<DeviceStatus[]>("devices"),
+  panelState: () => invoke<PanelState>("panel_state"),
+  selectProfile: (id: string) => invoke<void>("select_profile", { id }),
+  pickLayer: (id: string) => invoke<void>("pick_layer", { id }),
+  togglePause: () => invoke<void>("toggle_pause"),
+  reloadConfig: () => invoke<void>("reload_config"),
+  openConfigFolder: () => invoke<void>("open_config_folder"),
+  openAccessibility: () => invoke<void>("open_accessibility"),
+  openMain: () => invoke<void>("open_main"),
+  quit: () => invoke<void>("quit_neuron"),
+  hidePopover: () => invoke<void>("hide_popover"),
+  fitPopover: (height: number) => invoke<void>("fit_popover", { height }),
+};

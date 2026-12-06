@@ -1,13 +1,15 @@
 //! Keeps input routing in line with the configuration folder and the menu bar: which profile is
 //! active, whether Neuron is paused, and whether macOS lets Neuron see input at all.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use neuron_core::{Layer, Output, Profile, ScriptRunner, Shortcuts};
+use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
-use neuron_io::input::{InputError, InputService, accessibility_granted};
+use neuron_io::input::{InputError, InputService, Observer, accessibility_granted};
 use neuron_script::Scripts;
+use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -29,6 +31,58 @@ pub struct Snapshot {
     pub broken: Vec<ProfileId>,
     /// `shortcuts.json` could not be read, so no shortcut applies.
     pub shortcuts_broken: bool,
+    /// The layers of the active profile, from bottom to top.
+    pub layers: Vec<LayerInfo>,
+    /// The layer in effect, while routing runs.
+    pub current_layer: Option<LayerId>,
+    /// The layer in effect was picked in the popover rather than engaged by an input.
+    pub manual_layer: bool,
+}
+
+/// A layer as the popover shows it: its name, and the inputs that engage it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayerInfo {
+    pub id: String,
+    pub name: String,
+    pub engaged_by: Vec<Engager>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Engager {
+    pub mode: LayerMode,
+    /// The device's name, or its id without a model.
+    pub device: String,
+    /// The input's label, or its id without a model.
+    pub input: String,
+}
+
+/// Each layer of `profile`, with the inputs whose layer actions engage it.
+fn layers_of(profile: &Profile) -> Vec<LayerInfo> {
+    let models: BTreeMap<DeviceId, DeviceModel> = neuron_devices::models::builtin().into_iter().collect();
+    let bindings: Vec<_> = (profile.layers.iter())
+        .flat_map(|layer| layer.devices.iter())
+        .flat_map(|(device, inputs)| inputs.iter().map(move |(input, action)| (device, input, action)))
+        .collect();
+    (profile.layers.iter())
+        .map(|layer| {
+            let engaged_by = (bindings.iter())
+                .filter_map(|(device, input, action)| match action {
+                    Action::Layer { mode, layer: target } if target == &layer.id => {
+                        let model = models.get(*device);
+                        Some(Engager {
+                            mode: *mode,
+                            device: model.map_or_else(|| device.to_string(), |m| m.name.clone()),
+                            input: (model.and_then(|m| m.input(input)))
+                                .map_or_else(|| input.to_string(), |i| i.label.clone()),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect();
+            LayerInfo { id: layer.id.to_string(), name: layer.name.clone(), engaged_by }
+        })
+        .collect()
 }
 
 impl Snapshot {
@@ -50,6 +104,8 @@ struct State {
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
+    /// Told when an input changes the layer in effect.
+    layer_events: mpsc::Sender<()>,
 }
 
 impl State {
@@ -80,7 +136,8 @@ impl State {
 impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
-    pub fn new(dir: PathBuf, scripts: Arc<Scripts>) -> Routing {
+    /// `layer_events` is told when an input changes the layer in effect, so that the app can follow.
+    pub fn new(dir: PathBuf, scripts: Arc<Scripts>, layer_events: mpsc::Sender<()>) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
@@ -93,7 +150,8 @@ impl Routing {
         }
         let settings = config.load_settings();
         let shortcuts = config.load_shortcuts();
-        let mut state = State { profiles, shortcuts, settings, service: None, scripts, status: Status::Paused };
+        let mut state =
+            State { profiles, shortcuts, settings, service: None, scripts, status: Status::Paused, layer_events };
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
@@ -136,7 +194,13 @@ impl Routing {
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
         let models = neuron_devices::models::builtin();
-        match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), None) {
+        let events = state.layer_events.clone();
+        let observer: Observer = Box::new(move |trace| {
+            if trace.layer_changed {
+                let _ = events.send(());
+            }
+        });
+        match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer)) {
             Ok(service) => {
                 state.service = Some(service);
                 state.status = Status::Active;
@@ -227,6 +291,14 @@ impl Routing {
         }
     }
 
+    /// Puts `layer` of the active profile in effect, from the popover, as a `move_to` action would.
+    /// The base layer goes back to normal.
+    pub fn pick_layer(&self, layer: &str) {
+        if let Some(service) = &self.state().service {
+            service.move_to_layer(&LayerId::from(layer));
+        }
+    }
+
     /// Stops routing for good, when Neuron quits.
     pub fn stop(&self) {
         self.state().service = None;
@@ -235,6 +307,7 @@ impl Routing {
     pub fn snapshot(&self) -> Snapshot {
         let state = self.state();
         let profiles = &state.profiles;
+        let layer = state.service.as_ref().and_then(InputService::current_layer);
         Snapshot {
             status: state.status.clone(),
             paused: state.settings.paused,
@@ -246,6 +319,9 @@ impl Routing {
                 .collect(),
             broken: profiles.errors.iter().map(|e| e.id.clone()).collect(),
             shortcuts_broken: state.shortcuts.is_err(),
+            layers: state.active_profile().map(|(_, profile)| layers_of(&profile)).unwrap_or_default(),
+            manual_layer: layer.as_ref().is_some_and(|(_, picked)| *picked),
+            current_layer: layer.map(|(id, _)| id),
         }
     }
 }

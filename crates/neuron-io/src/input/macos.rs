@@ -23,7 +23,7 @@ use core_graphics::event::{
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use neuron_core::{DeviceId, DeviceModel, Key, MediaKey, Output, Profile, ProfileId, ScriptRunner, Shortcuts};
+use neuron_core::{DeviceId, DeviceModel, Key, LayerId, MediaKey, Output, Profile, ProfileId, ScriptRunner, Shortcuts};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
 
@@ -144,6 +144,17 @@ impl InputService {
         let mut state = self.shared.state();
         let outputs = state.router.set_profile(Some(profile_id), profile);
         post(&outputs, Via::Hid);
+    }
+
+    /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
+    /// observer does not hear of this change.
+    pub fn move_to_layer(&self, layer: &LayerId) {
+        self.shared.state().router.move_to(layer);
+    }
+
+    /// The layer in effect, and whether `move_to_layer` picked it rather than an input.
+    pub fn current_layer(&self) -> Option<(LayerId, bool)> {
+        self.shared.state().router.current_layer()
     }
 
     pub fn set_shortcuts(&self, shortcuts: Shortcuts) {
