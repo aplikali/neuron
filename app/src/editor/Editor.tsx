@@ -1,0 +1,708 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api, type DeviceStatus, type EditorState, type PanelState } from "../api";
+import { Icon } from "../icons";
+import { layerColor, monogram, tile } from "../shared";
+import { Board, CapButton, capState, type Selection } from "./Board";
+import { DRAWINGS, inputLabel, signalOf } from "./drawings";
+import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
+import { Legend } from "./Legend";
+import { KeyPicker } from "./KeyPicker";
+import { isModifier, keyOfCode, sortKeys } from "./keys";
+import {
+  boundDevices,
+  boundInputs,
+  newLayerId,
+  own,
+  withAction,
+  withoutLayer,
+  type Action,
+  type DeviceModel,
+  type Profile,
+} from "./profile";
+import { deviceIcon, deviceId, lowestBattery, shortName } from "./device";
+import { Rail, LOW, type Section } from "./Rail";
+import { ConfirmItem, Rename, Switcher } from "./Switcher";
+import "./editor.css";
+
+/** Typing in a field saves this long after the last change. */
+const TYPING_MS = 500;
+
+/** A device without a drawing: the inputs the profile binds, in a row. */
+function InputList({
+  device,
+  name,
+  model,
+  profile,
+  layer,
+  selection,
+  onSelect,
+}: {
+  device: string;
+  name: string;
+  model: DeviceModel | undefined;
+  profile: Profile;
+  layer: number;
+  selection: Selection | null;
+  onSelect: (selection: Selection) => void;
+}) {
+  return (
+    <div className="dev">
+      <div className="plain">
+        {boundInputs(profile, device).map((input) => {
+          const label = inputLabel(device, input, model);
+          return (
+            <div key={input} className="pin">
+              <CapButton
+                cap={{ w: 48, h: 44, label }}
+                state={capState(profile, device, input, signalOf(input, model), layer)}
+                selected={selection?.device === device && selection.input === input}
+                onSelect={() => onSelect({ device, input })}
+              />
+              <span>{label}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="devlab">
+        <b>{name}</b>
+        <span>Dessin à venir · entrées du profil</span>
+      </div>
+    </div>
+  );
+}
+
+/** Scales `content` down to fit its box; `key` changes when they mount again. */
+function useFit(
+  box: React.RefObject<HTMLDivElement | null>,
+  content: React.RefObject<HTMLDivElement | null>,
+  key: string,
+) {
+  useLayoutEffect(() => {
+    const outer = box.current;
+    const inner = content.current;
+    if (!outer || !inner) return;
+    const fit = () => {
+      inner.style.zoom = "1";
+      const scale = Math.min(
+        1,
+        (outer.clientWidth - 48) / inner.offsetWidth,
+        (outer.clientHeight - 8) / inner.offsetHeight,
+      );
+      inner.style.zoom = String(Math.max(0.4, scale));
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(outer);
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [box, content, key]);
+}
+
+function Battery({ label, level, charging }: { label?: string; level: number; charging?: boolean | null }) {
+  return (
+    <span className={`chip ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>
+      {label && <b>{label}</b>}
+      {level} %{charging && " ⚡︎"}
+    </span>
+  );
+}
+
+/** A profile that binds nothing: a drawing shows what each input sends without Neuron. */
+const NEUTRAL: Profile = { name: "", layers: [{ id: "base", name: "Base" }] };
+
+function DevicePanel({
+  device,
+  devices,
+  model,
+  onSelect,
+}: {
+  device: DeviceStatus | undefined;
+  devices: DeviceStatus[];
+  model: DeviceModel | undefined;
+  onSelect: (id: string) => void;
+}) {
+  if (!device) {
+    return (
+      <section className="dp">
+        <div className="drag" data-tauri-drag-region />
+        <p className="empty">Aucun appareil Razer ou Dygma n’est connecté.</p>
+      </section>
+    );
+  }
+  const name = (d: DeviceStatus) => DRAWINGS[deviceId(d)]?.short ?? shortName(d.name);
+  const rows: [string, string][] = [
+    ["Identifiant", deviceId(device)],
+    ...(device.firmware ? ([["Firmware", device.firmware]] as [string, string][]) : []),
+    ...(device.dpi !== null ? ([["DPI", device.dpi.toLocaleString("fr-FR")]] as [string, string][]) : []),
+    ...(device.dpiStages.length
+      ? ([["Paliers DPI", device.dpiStages.map((v) => v.toLocaleString("fr-FR")).join(" · ")]] as [string, string][])
+      : []),
+    ...(device.pollingHz !== null ? ([["Fréquence", `${device.pollingHz} Hz`]] as [string, string][]) : []),
+  ];
+  return (
+    <section className="dp">
+      <header className="shead" data-tauri-drag-region>
+        <Switcher
+          lead={
+            <span className="lead dev">
+              <Icon name={deviceIcon(device)} />
+            </span>
+          }
+          title={name(device)}
+        >
+          {(close) =>
+            devices.map((d) => {
+              const level = lowestBattery(d);
+              const on = deviceId(d) === deviceId(device);
+              return (
+                <button
+                  key={d.id}
+                  className={`opt ${on ? "on" : ""}`}
+                  onClick={() => {
+                    onSelect(deviceId(d));
+                    close();
+                  }}
+                >
+                  <span className="mini dev">
+                    <Icon name={deviceIcon(d)} />
+                  </span>
+                  <span className="nm">{name(d)}</span>
+                  {d.error ? (
+                    <span className="lvl warn">erreur</span>
+                  ) : (
+                    level !== null && (
+                      <span className={`lvl ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>{level} %</span>
+                    )
+                  )}
+                  {on && (
+                    <span className="ck">
+                      <Icon name="check" />
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          }
+        </Switcher>
+        <span className="chips">
+          {device.battery !== null && <Battery level={device.battery} charging={device.charging} />}
+          {device.batteryLeft !== null && <Battery label="G" level={device.batteryLeft} />}
+          {device.batteryRight !== null && <Battery label="D" level={device.batteryRight} />}
+          {device.battery === null && device.batteryLeft === null && <span className="chip">Filaire</span>}
+        </span>
+      </header>
+      <div className="dbody">
+        {DRAWINGS[deviceId(device)] && (
+          <div className="hero">
+            <Board
+              device={deviceId(device)}
+              profile={NEUTRAL}
+              layer={0}
+              signals={(input) => signalOf(input, model)}
+              selection={null}
+              onSelect={() => {}}
+            />
+            <p className="hint">Ce que chaque entrée envoie sans Neuron.</p>
+          </div>
+        )}
+        <div className="dcol">
+          <div className="card">
+            <div className="rows">
+              {rows.map(([k, v]) => (
+                <div key={k} className="r">
+                  <span>{k}</span>
+                  <b>{v}</b>
+                </div>
+              ))}
+            </div>
+            {device.error && <p className="hint warn">{device.error}</p>}
+          </div>
+          <p className="hint">
+            Les réglages de l’appareil (DPI, fréquence, configuration neutre) arrivent dans une prochaine version.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function Editor() {
+  const [data, setData] = useState<EditorState | null>(null);
+  const [panel, setPanel] = useState<PanelState | null>(null);
+  const [devices, setDevices] = useState<DeviceStatus[]>([]);
+  const [section, setSection] = useState<Section>("profiles");
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [deviceKey, setDeviceKey] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<"profile" | "layer" | null>(null);
+  const [layer, setLayer] = useState(0);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [picker, setPicker] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const timers = useRef(new Map<string, number>());
+  const pending = useRef(new Map<string, Profile>());
+  const deskBox = useRef<HTMLDivElement>(null);
+  const desk = useRef<HTMLDivElement>(null);
+
+  const loadData = useCallback(() => {
+    api.editorState().then(setData, (e) => setError(String(e)));
+  }, []);
+  const loadPanel = useCallback(() => {
+    api.panelState().then(setPanel, () => {});
+  }, []);
+  const loadDevices = useCallback(() => {
+    api.devices().then(setDevices, () => {});
+  }, []);
+
+  useEffect(() => {
+    loadData();
+    loadPanel();
+    loadDevices();
+    const unlisten = [
+      listen("routing-changed", loadPanel),
+      listen("profiles-reloaded", loadData),
+      getCurrentWindow().onFocusChanged(({ payload: focused }) => focused && loadDevices()),
+    ];
+    return () => unlisten.forEach((p) => p.then((stop) => stop()));
+  }, [loadData, loadPanel, loadDevices]);
+
+  // Start on the active profile; fall back on it when the edited profile goes away.
+  useEffect(() => {
+    if (!data || !panel) return;
+    if (!data.profiles.some((p) => p.id === profileId)) {
+      const first = data.profiles.find((p) => p.id === panel.active) ?? data.profiles[0];
+      if (first) setProfileId(first.id);
+    }
+  }, [data, panel, profileId]);
+
+  const entry = data?.profiles.find((p) => p.id === profileId);
+  const profile = entry?.profile;
+  const current = profile ? Math.min(layer, profile.layers.length - 1) : 0;
+
+  const flush = useCallback((id: string) => {
+    const next = pending.current.get(id);
+    pending.current.delete(id);
+    timers.current.delete(id);
+    if (next)
+      api.saveProfile(id, next).then(
+        () => setError(null),
+        (e) => setError(String(e)),
+      );
+  }, []);
+
+  /** Shows `next` at once and saves it, a little later while typing. */
+  const commit = useCallback(
+    (id: string, next: Profile, typing = false) => {
+      setData((d) => d && { ...d, profiles: d.profiles.map((p) => (p.id === id ? { id, profile: next } : p)) });
+      pending.current.set(id, next);
+      window.clearTimeout(timers.current.get(id));
+      timers.current.set(
+        id,
+        window.setTimeout(() => flush(id), typing ? TYPING_MS : 0),
+      );
+    },
+    [flush],
+  );
+
+  const setAction = useCallback(
+    (action: Action | null, typing = false) => {
+      if (!entry || !selection) return;
+      commit(entry.id, withAction(entry.profile, current, selection.device, selection.input, action), typing);
+    },
+    [entry, selection, current, commit],
+  );
+
+  // Capture: the next key or combination typed becomes the action; a modifier alone counts when
+  // it is released without another key.
+  useEffect(() => {
+    if (!recording) return;
+    let lone: string | null = null;
+    const down = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      // Escape cancels; the list still offers the Escape key.
+      if (e.code === "Escape") return setRecording(false);
+      const key = keyOfCode(e.code);
+      if (!key) return;
+      if (isModifier(key)) {
+        lone = key;
+        return;
+      }
+      const mods = [
+        e.ctrlKey && "left_control",
+        e.altKey && "left_alt",
+        e.shiftKey && "left_shift",
+        e.metaKey && "left_gui",
+      ].filter((k): k is string => !!k);
+      setAction({ type: "keys", keys: sortKeys([...mods, key]) });
+      setRecording(false);
+    };
+    const up = (e: KeyboardEvent) => {
+      if (lone && keyOfCode(e.code) === lone) {
+        setAction({ type: "keys", keys: [lone] });
+        setRecording(false);
+      }
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+    };
+  }, [recording, setAction]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !picker && !recording) setSelection(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picker, recording]);
+
+  useFit(deskBox, desk, `${section}/${profileId}/${data ? "ready" : ""}`);
+
+  if (!data || !entry) {
+    return <div className="win">{error && <p className="fatal">{error}</p>}</div>;
+  }
+
+  const modelOf = (device: string) => data.models.find((m) => m.id === device)?.model;
+  const connected = (device: string) => devices.find((d) => deviceId(d) === device);
+  const deviceName = (device: string) =>
+    DRAWINGS[device]?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device);
+
+  const editProfile = (id: string) => {
+    setProfileId(id);
+    setLayer(0);
+    setSelection(null);
+    setPicker(false);
+    setRecording(false);
+    setRenaming(null);
+  };
+  const createProfile = async () => {
+    try {
+      const id = await api.createProfile("Nouveau profil");
+      setData(await api.editorState());
+      editProfile(id);
+      setRenaming("profile");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const deleteProfile = (id: string) =>
+    api.deleteProfile(id).then(
+      () => {
+        setProfileId(null);
+        loadData();
+      },
+      (e) => setError(String(e)),
+    );
+
+  let main;
+  if (section === "devices") {
+    const device = devices.find((d) => deviceId(d) === deviceKey) ?? devices[0];
+    main = (
+      <DevicePanel
+        device={device}
+        devices={devices}
+        model={device && modelOf(deviceId(device))}
+        onSelect={setDeviceKey}
+      />
+    );
+  } else if (profile) {
+    const L = profile.layers[current];
+    const isActive = entry.id === panel?.active;
+    const deskDevices = [...new Set([...Object.keys(DRAWINGS), ...boundDevices(profile)])];
+    const update = (next: Profile, typing = false) => commit(entry.id, next, typing);
+    const action = selection ? own(profile, current, selection.device, selection.input) : undefined;
+    const running = panel?.status === "active";
+    const profileLead = (
+      <span className="lead" style={{ background: tile(entry.id) }}>
+        {monogram(profile.name)}
+        {isActive && (
+          <span
+            className={`run ${running ? "" : "paused"}`}
+            title={running ? "Profil en cours" : "Profil en cours · Neuron en pause"}
+          />
+        )}
+      </span>
+    );
+    const layerLead = <span className="ldot" style={{ "--c": layerColor(current) } as CSSProperties} />;
+
+    main = (
+      <>
+        <section className="stage" style={{ "--lc": layerColor(current) } as CSSProperties}>
+          <header className="shead" data-tauri-drag-region>
+            {renaming === "profile" ? (
+              <Rename
+                lead={profileLead}
+                value={profile.name}
+                onChange={(name) => update({ ...profile, name }, true)}
+                onDone={() => setRenaming(null)}
+              />
+            ) : (
+              <Switcher lead={profileLead} title={profile.name || "Sans nom"}>
+                {(close) => (
+                  <>
+                    <div className="mh">Profils</div>
+                    {data.profiles.map(({ id, profile: p }) => (
+                      <button
+                        key={id}
+                        className={`opt ${id === entry.id ? "on" : ""}`}
+                        onClick={() => {
+                          editProfile(id);
+                          close();
+                        }}
+                      >
+                        <span className="mini" style={{ background: tile(id) }}>
+                          {monogram(p.name)}
+                        </span>
+                        <span className="nm">{p.name || "Sans nom"}</span>
+                        {id === panel?.active && <span className="tag">en cours</span>}
+                        {id === entry.id && (
+                          <span className="ck">
+                            <Icon name="check" />
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                    <button
+                      className="opt"
+                      onClick={() => {
+                        close();
+                        createProfile();
+                      }}
+                    >
+                      <span className="mini add">
+                        <Icon name="plus" />
+                      </span>
+                      <span className="nm">Nouveau profil</span>
+                    </button>
+                    <div className="msep" />
+                    {!isActive && (
+                      <button
+                        className="opt"
+                        onClick={() => {
+                          close();
+                          api.selectProfile(entry.id);
+                        }}
+                      >
+                        <span className="nm">Utiliser « {profile.name} »</span>
+                      </button>
+                    )}
+                    <button
+                      className="opt"
+                      onClick={() => {
+                        close();
+                        setRenaming("profile");
+                      }}
+                    >
+                      <span className="nm">Renommer « {profile.name} »</span>
+                    </button>
+                    <ConfirmItem
+                      label={`Supprimer « ${profile.name} »`}
+                      confirm="Cliquer encore pour supprimer"
+                      disabled={data.profiles.length > 1 ? undefined : "Le dernier profil ne peut pas être supprimé."}
+                      onConfirm={() => {
+                        close();
+                        deleteProfile(entry.id);
+                      }}
+                    />
+                  </>
+                )}
+              </Switcher>
+            )}
+            {renaming === "layer" ? (
+              <Rename
+                lead={layerLead}
+                value={L.name}
+                onChange={(name) =>
+                  update(
+                    { ...profile, layers: profile.layers.map((l, i) => (i === current ? { ...l, name } : l)) },
+                    true,
+                  )
+                }
+                onDone={() => setRenaming(null)}
+              />
+            ) : (
+              <Switcher lead={layerLead} title={L.name || "Sans nom"}>
+                {(close) => (
+                  <>
+                    <div className="mh">Layers</div>
+                    {profile.layers.map((l, i) => (
+                      <button
+                        key={l.id}
+                        className={`opt ${i === current ? "on" : ""}`}
+                        onClick={() => {
+                          setLayer(i);
+                          setRecording(false);
+                          close();
+                        }}
+                      >
+                        <span className="mdot" style={{ background: layerColor(i) }} />
+                        <span className="nm">{l.name || "Sans nom"}</span>
+                        {i === current && (
+                          <span className="ck">
+                            <Icon name="check" />
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                    <button
+                      className="opt"
+                      onClick={() => {
+                        const n = profile.layers.length;
+                        update({
+                          ...profile,
+                          layers: [...profile.layers, { id: newLayerId(profile), name: `Layer ${n + 1}` }],
+                        });
+                        setLayer(n);
+                        setSelection(null);
+                        close();
+                        setRenaming("layer");
+                      }}
+                    >
+                      <span className="mini add">
+                        <Icon name="plus" />
+                      </span>
+                      <span className="nm">Nouveau layer</span>
+                    </button>
+                    <div className="msep" />
+                    <button
+                      className="opt"
+                      onClick={() => {
+                        close();
+                        setRenaming("layer");
+                      }}
+                    >
+                      <span className="nm">Renommer « {L.name} »</span>
+                    </button>
+                    <ConfirmItem
+                      label={`Supprimer « ${L.name} »`}
+                      confirm="Cliquer encore pour supprimer"
+                      disabled={current > 0 ? undefined : "Le layer de base ne peut pas être supprimé."}
+                      onConfirm={() => {
+                        close();
+                        update(withoutLayer(profile, L.id));
+                        setLayer(current - 1);
+                      }}
+                    />
+                  </>
+                )}
+              </Switcher>
+            )}
+          </header>
+          {error && <p className="save-error">Impossible d’enregistrer : {error}</p>}
+          <div className="deskwrap" ref={deskBox}>
+            <div className="desk" ref={desk}>
+              {deskDevices.map((device) =>
+                DRAWINGS[device] ? (
+                  <div key={device} className="dev">
+                    <Board
+                      device={device}
+                      profile={profile}
+                      layer={current}
+                      signals={(input) => signalOf(input, modelOf(device))}
+                      selection={selection}
+                      onSelect={(s) => {
+                        setSelection(s);
+                        setRecording(false);
+                      }}
+                    />
+                    <div className="devlab">
+                      <b>{deviceName(device)}</b>
+                      {!connected(device) && <span>non connecté</span>}
+                    </div>
+                  </div>
+                ) : (
+                  <InputList
+                    key={device}
+                    device={device}
+                    name={deviceName(device)}
+                    model={modelOf(device)}
+                    profile={profile}
+                    layer={current}
+                    selection={selection}
+                    onSelect={(s) => {
+                      setSelection(s);
+                      setRecording(false);
+                    }}
+                  />
+                ),
+              )}
+            </div>
+          </div>
+          <Legend color={layerColor(current)} />
+        </section>
+        <aside className="insp">
+          {selection ? (
+            <InputInspector
+              key={`${selection.device}/${selection.input}/${current}`}
+              profile={profile}
+              layer={current}
+              selection={selection}
+              model={modelOf(selection.device)}
+              deviceName={deviceName(selection.device)}
+              recording={recording}
+              onChange={setAction}
+              onPick={() => {
+                setRecording(false);
+                setPicker(true);
+              }}
+              onRecord={setRecording}
+            />
+          ) : (
+            <LayerSummary name={L.name} />
+          )}
+        </aside>
+        {picker && selection && (
+          <KeyPicker
+            action={action}
+            color={layerColor(current)}
+            subtitle={`${deviceName(selection.device)} · ${inputLabel(selection.device, selection.input, modelOf(selection.device))} · ${L.name}`}
+            onPick={(key) => {
+              setAction(pickKey(action, key));
+              setPicker(false);
+            }}
+            onToggleModifier={(key) => {
+              const next = toggleModifier(action, key);
+              if (next) setAction(next);
+            }}
+            onClose={() => setPicker(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="win">
+      <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+        <defs>
+          <linearGradient id="gBody" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="360">
+            <stop offset="0" stopColor="#1f2024" />
+            <stop offset="1" stopColor="#17181b" />
+          </linearGradient>
+          <radialGradient id="gSheen" cx=".3" cy=".18" r=".7">
+            <stop offset="0" stopColor="#fff" stopOpacity=".045" />
+            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          </radialGradient>
+          <filter id="fShadow" x="-30%" y="-30%" width="160%" height="170%">
+            <feDropShadow dx="0" dy="12" stdDeviation="14" floodColor="#000" floodOpacity=".45" />
+          </filter>
+        </defs>
+      </svg>
+      <Rail
+        section={section}
+        panel={panel}
+        devices={devices}
+        onSection={(next) => {
+          setSection(next);
+          setPicker(false);
+          setRecording(false);
+        }}
+      />
+      {main}
+    </div>
+  );
+}

@@ -1,0 +1,24 @@
+/** Connected devices, as the editor names and shows them. */
+
+import type { DeviceStatus } from "../api";
+import type { IconName } from "../icons";
+
+/** The id profiles give a connected device: its USB vendor and product ids. */
+export function deviceId(device: DeviceStatus): string {
+  const hex = (n: number) => n.toString(16).padStart(4, "0");
+  return `${hex(device.vendorId)}:${hex(device.productId)}`;
+}
+
+export function deviceIcon(device: DeviceStatus | undefined): IconName {
+  return device?.kind === "mouse" ? "mouse" : device?.kind === "keypad" ? "keypad" : "split";
+}
+
+/** A device's name without its maker, which the rail has no room for. */
+export function shortName(name: string): string {
+  return name.replace(/^(Razer|Dygma|Logitech|Corsair|SteelSeries)\s+/, "");
+}
+
+export function lowestBattery(device: DeviceStatus): number | null {
+  const levels = [device.battery, device.batteryLeft, device.batteryRight].filter((l): l is number => l !== null);
+  return levels.length ? Math.min(...levels) : null;
+}

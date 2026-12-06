@@ -284,6 +284,62 @@ impl Routing {
         }
     }
 
+    /// Every readable profile, by name, for the editor.
+    pub fn profiles(&self) -> Vec<(ProfileId, Profile)> {
+        let state = self.state();
+        let profiles = &state.profiles;
+        profiles.ids_by_name().into_iter().map(|id| (id.clone(), profiles.valid[id].clone())).collect()
+    }
+
+    /// Saves an edited profile; the active profile applies at once.
+    pub fn save_profile(&self, id: &str, profile: Profile) -> Result<(), String> {
+        let mut state = self.state();
+        if !state.profiles.contains(id) {
+            return Err(format!("le profil {id} n’existe plus"));
+        }
+        self.config.save_profile(id, &profile).map_err(|e| e.to_string())?;
+        state.profiles.errors.retain(|error| error.id != id);
+        if state.settings.active_profile.as_deref() == Some(id)
+            && let Some(service) = &state.service
+        {
+            service.set_profile(id.to_string(), profile.clone());
+        }
+        state.profiles.valid.insert(id.to_string(), profile);
+        Ok(())
+    }
+
+    /// Creates a profile named `name` with only a base layer, and returns its id.
+    pub fn create_profile(&self, name: &str) -> Result<ProfileId, String> {
+        let mut state = self.state();
+        let id = state.profiles.new_id(name);
+        let profile = Profile { name: name.to_string(), layers: vec![Layer::new("base", "Base")] };
+        self.config.save_profile(&id, &profile).map_err(|e| e.to_string())?;
+        state.profiles.valid.insert(id.clone(), profile);
+        Ok(id)
+    }
+
+    /// Deletes a profile, except the last one. When it was active, the first one by name takes
+    /// over.
+    pub fn delete_profile(&self, id: &str) -> Result<(), String> {
+        let mut state = self.state();
+        if !state.profiles.valid.contains_key(id) {
+            return Err(format!("le profil {id} n’existe plus"));
+        }
+        if state.profiles.valid.len() == 1 {
+            return Err("le dernier profil ne peut pas être supprimé".into());
+        }
+        self.config.delete_profile(id).map_err(|e| e.to_string())?;
+        state.profiles.valid.remove(id);
+        if state.fix_active() {
+            let _ = self.config.save_settings(&state.settings);
+            if let (Some(service), Some((id, profile))) = (&state.service, state.active_profile()) {
+                service.set_profile(id, profile);
+            }
+            state.scripts.reload();
+        }
+        Ok(())
+    }
+
     /// Posts what a script produced outside of a call, such as from a timer.
     pub fn post_outputs(&self, outputs: Vec<Output>) {
         if let Some(service) = &self.state().service {
