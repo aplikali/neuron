@@ -138,8 +138,9 @@ An input without a signal is one Neuron cannot see, such as a button the device 
 
 - Tap/hold: one input sends an action when tapped and engages a layer when held. Telling a tap from a hold
   delays the tap action, so it is opt-in.
-- More actions: macros, character cycles with a preview (replacing Hammerspoon accent cycling), DPI, profile
-  switching.
+- Shortcuts on key combinations, and `text` and `script` actions: see
+  [shortcuts-and-scripts.md](shortcuts-and-scripts.md).
+- More actions: macros, DPI, profile switching.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.
 - On-screen indication of the layer in effect (HUD and menu bar icon).
