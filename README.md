@@ -30,6 +30,8 @@ Windows support, sharing the same configuration, is planned.
   attributed to its device and routed through a profile, so a button on one device can change what another
   device does. The menu bar app routes input through the active profile, read from JSON files in its
   configuration folder; the menu switches profiles, pauses Neuron and reloads the files.
+- Shortcuts on key combinations, fired on press or release and filtered by profile and device, with a `text`
+  action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
 - Tartarus V2 Pro analog stick read in both of its modes (XInput and Razer analog report) and turned into
   directional keys, with dead zone, hysteresis and adjustable diagonals. Validated in GeForce NOW and Steam
   Link with the Swift prototype; the Rust port of the engine is in `neuron-core`.

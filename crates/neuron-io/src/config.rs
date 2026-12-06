@@ -1,4 +1,5 @@
-//! Neuron's configuration folder: one JSON file per profile in `profiles/`, and `settings.json`.
+//! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json` and
+//! `settings.json`.
 //!
 //! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
@@ -9,11 +10,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use neuron_core::Profile;
+pub use neuron_core::ProfileId;
+use neuron_core::{Profile, Shortcuts};
 use serde::{Deserialize, Serialize};
-
-/// Stable id of a profile: the name of its file, without `.json`.
-pub type ProfileId = String;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -100,6 +99,16 @@ impl Config {
         write_atomically(&self.profiles_dir().join(format!("{id}.json")), &text)
     }
 
+    /// The shortcut list; empty when the file is missing. A file that cannot be read gives an
+    /// error, and no shortcut.
+    pub fn load_shortcuts(&self) -> Result<Shortcuts, String> {
+        match fs::read_to_string(self.dir.join("shortcuts.json")) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Shortcuts::default()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// The saved settings; defaults when the file is missing or unreadable.
     pub fn load_settings(&self) -> Settings {
         fs::read_to_string(self.dir.join("settings.json"))
@@ -182,6 +191,19 @@ mod tests {
         assert_eq!(profiles.valid.keys().collect::<Vec<_>>(), ["desk"]);
         assert_eq!(profiles.errors.len(), 1);
         assert_eq!(profiles.errors[0].id, "broken");
+    }
+
+    #[test]
+    fn shortcuts_are_optional_and_a_broken_file_is_an_error() {
+        let dir = TempDir::new("shortcuts");
+        let config = Config::new(&dir.0);
+        assert_eq!(config.load_shortcuts(), Ok(Shortcuts::default()));
+        fs::create_dir_all(&dir.0).unwrap();
+        let json = r#"{ "shortcuts": [ { "key": "f17", "action": { "type": "text", "text": "(" } } ] }"#;
+        fs::write(dir.0.join("shortcuts.json"), json).unwrap();
+        assert_eq!(config.load_shortcuts().unwrap().shortcuts.len(), 1);
+        fs::write(dir.0.join("shortcuts.json"), "{ \"shortcuts\": [ { \"key\": \"nope\" } ] }").unwrap();
+        assert!(config.load_shortcuts().is_err());
     }
 
     #[test]

@@ -23,7 +23,7 @@ use core_graphics::event::{
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use neuron_core::{DeviceId, DeviceModel, Key, MediaKey, Output, Profile};
+use neuron_core::{DeviceId, DeviceModel, Key, MediaKey, Output, Profile, ProfileId, Shortcuts};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
 
@@ -100,18 +100,23 @@ impl Shared {
 }
 
 impl InputService {
-    /// Starts routing input through `profile`. Asks for the Accessibility permission when the
-    /// process does not have it yet.
+    /// Starts routing input through the profile `profile_id` and the shortcuts. Asks for the
+    /// Accessibility permission when the process does not have it yet.
     pub fn start(
+        profile_id: ProfileId,
         profile: Profile,
+        shortcuts: Shortcuts,
         models: impl IntoIterator<Item = (DeviceId, DeviceModel)>,
         observer: Option<Observer>,
     ) -> Result<InputService, InputError> {
         if !accessibility_granted(true) {
             return Err(InputError::AccessibilityDenied);
         }
+        let mut router = Router::new(profile, models);
+        router.set_profile_id(Some(profile_id));
+        router.set_shortcuts(shortcuts);
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { router: Router::new(profile, models), devices: HashMap::new() }),
+            state: Mutex::new(State { router, devices: HashMap::new() }),
             observer,
             tap: AtomicPtr::new(ptr::null_mut()),
             running: AtomicBool::new(true),
@@ -130,11 +135,15 @@ impl InputService {
     }
 
     /// Switches profile, releasing first what the previous one held down.
-    pub fn set_profile(&self, profile: Profile) {
+    pub fn set_profile(&self, profile_id: ProfileId, profile: Profile) {
         // Posted under the lock, so no event of the new profile can slip in before these releases.
         let mut state = self.shared.state();
-        let outputs = state.router.set_profile(profile);
+        let outputs = state.router.set_profile(Some(profile_id), profile);
         post(&outputs);
+    }
+
+    pub fn set_shortcuts(&self, shortcuts: Shortcuts) {
+        self.shared.state().router.set_shortcuts(shortcuts);
     }
 }
 
@@ -249,6 +258,14 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
         Verdict::Replace(outputs) => {
             post(&outputs);
             CallbackResult::Drop
+        }
+        Verdict::PassAndPost { flags: new, outputs } => {
+            if new != flags {
+                event.set_flags(CGEventFlags::from_bits_retain(new));
+            }
+            // Posted at the HID level, they reach the app after the event let through.
+            post(&outputs);
+            CallbackResult::Keep
         }
     }
 }
@@ -383,8 +400,8 @@ fn post(outputs: &[(Output, u64)]) {
     let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
         return;
     };
-    for &(output, flags) in outputs {
-        let event = match output {
+    for &(ref output, flags) in outputs {
+        let event = match *output {
             Output::KeyDown(key) => key_event(&source, key, true, false, flags),
             Output::KeyRepeat(key) => key_event(&source, key, true, true, flags),
             Output::KeyUp(key) => key_event(&source, key, false, false, flags),
@@ -400,6 +417,10 @@ fn post(outputs: &[(Output, u64)]) {
             }
             Output::MediaUp(media) => {
                 post_media(media, false, false);
+                continue;
+            }
+            Output::Text(ref text) => {
+                post_text(&source, text);
                 continue;
             }
         };
@@ -440,6 +461,32 @@ fn button_event(source: &CGEventSource, button: u8, pressed: bool, flags: u64) -
     }
     event.set_flags(CGEventFlags::from_bits_retain(flags));
     Some(event)
+}
+
+/// Types text as key events carrying Unicode strings, posted without modifiers. A key event
+/// carries at most 20 UTF-16 units, so longer text goes out in pieces, never splitting a character.
+fn post_text(source: &CGEventSource, text: &str) {
+    const MAX_UNITS: usize = 20;
+    let mut pieces: Vec<Vec<u16>> = vec![Vec::new()];
+    for c in text.chars() {
+        let mut units = [0u16; 2];
+        let units = c.encode_utf16(&mut units);
+        if pieces.last().is_some_and(|piece| piece.len() + units.len() > MAX_UNITS) {
+            pieces.push(Vec::new());
+        }
+        pieces.last_mut().expect("at least one piece").extend_from_slice(units);
+    }
+    for piece in pieces.iter().filter(|piece| !piece.is_empty()) {
+        for pressed in [true, false] {
+            let Ok(event) = CGEvent::new_keyboard_event(source.clone(), 0, pressed) else {
+                return;
+            };
+            event.set_string_from_utf16_unchecked(piece);
+            event.set_flags(CGEventFlags::CGEventFlagNull);
+            event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, NEURON_MARK);
+            event.post(CGEventTapLocation::HID);
+        }
+    }
 }
 
 /// Media keys travel as "system defined" events (subtype 8, `NX_KEYTYPE_*` in the high half of
