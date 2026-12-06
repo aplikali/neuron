@@ -15,46 +15,70 @@ game profile can have none and send every key as it is.
 
 - **Key.** A position (HID usage), like every key in Neuron. The app records it by capture and shows it with the
   labels of the current keyboard layout.
-- **Modifiers.** `ctrl`, `alt`, `shift` and `gui` (⌘ on macOS, the Windows key on Windows). Left and right are
-  not told apart. A shortcut can have no modifier (F17 alone).
-- **Exact match.** A shortcut matches when exactly its modifiers are held. With `also_with_shift`, it also
-  matches with ⇧ held in addition, and the action can tell (`event.shift` in a script).
-- **Device filter.** `from` restricts a shortcut to the keys of one device. For the same combination, a
-  shortcut with `from` wins over one without.
-- **After layers.** Shortcuts match what the layers produce, not raw inputs: if a layer turns a mouse button
-  into F17, the F17 shortcut fires, and `from` is checked against the mouse. Shortcuts also see keyboards Neuron
-  has no model for, such as a laptop's built-in keyboard.
-- **Consumed.** The press that matches a shortcut, its repeats and its release do not reach the focused app.
-  Modifiers already held stay as they are.
-- **Auto-repeat.** A repeated press runs the action again (`event.repeat` is set for a script).
+- **Modifiers.** `ctrl`, `alt`, `shift` and `gui` (⌘ on macOS, the Windows key on Windows). They are a set of
+  their own, not key names: left and right are not told apart. A shortcut can have no modifier (F17 alone).
+- **Device filter.** `from` restricts a shortcut to presses from one device, identified by the `DeviceId` the I/O
+  layer gives it. A press whose device cannot be told only matches shortcuts without `from`.
 
-Two shortcuts with the same combination and the same `from` are a mistake reported by `Profile::problems`.
+### Matching
+
+- **Once per press, after layers.** Each press is matched when it arrives, against the key it resolves to: the
+  key of a press the layers pass through, or the last key of a `keys` action. If a layer turns a mouse button
+  into F17, the F17 shortcut fires, and `from` is checked against the mouse. This happens before outputs shared
+  by several presses are merged, so two buttons mapped to F17 both trigger it. The decision is remembered: the
+  press's repeats and its release follow it, as for layers. Shortcuts also see keyboards Neuron has no model
+  for, such as a laptop's built-in keyboard.
+- **Modifiers in effect.** The modifiers the focused app would see at that moment, from any device and on either
+  side: those passed through, those held by layer outputs, and those of the `keys` action itself.
+- **Exact match.** A shortcut matches when exactly its modifiers are in effect. With `also_with_shift`, it also
+  matches with ⇧ in addition, and the action can tell (`event.shift` in a script).
+- **Precedence.** An exact match wins over one through `also_with_shift`, then a shortcut with `from` wins over
+  one without. Two shortcuts that can match the same press at the same rank are a mistake reported by
+  `Profile::problems`.
+- **Consumed.** A press that matches a shortcut produces no layer output, and neither its repeats nor its release
+  reach the focused app. Modifiers already held stay as they are.
+- **Neuron's own events are never matched.** Layer outputs, typed text, `neuron.press` and replayed input are
+  marked as Neuron's, so a script that presses F17 does not trigger the F17 shortcut again.
+- **One-shot layers.** The action that counts is the one finally chosen: a press whose shortcut has a `layer`
+  action keeps a one-shot layer engaged, as a layer action on an input does.
+
+`neuron-core` does the matching, as part of the layer engine: it stays free of I/O and returns the action to
+carry out, `text` and `script` included, for the app to run.
 
 ## Actions
 
 Shortcuts take the actions of layers (`keys`, `media`, `button`, `layer`, `disabled`) and two new ones, which
 inputs on layers can use too:
 
-- `text`: types a string, accented characters and emoji included, whatever the keyboard layout. Held, it
-  repeats like a key.
+- `text`: types a string, accented characters and emoji included, whatever the keyboard layout.
 - `script`: runs JavaScript, see [Scripts](#scripts).
 
-`text` and `neuron.type` send characters, not keys. Apps running on the computer receive them; a game streamed
-through GeForce NOW or Steam Link only receives keys, so a profile for such a game uses `keys`.
+On a shortcut, a `keys` action sends exactly its keys: the shortcut's modifiers are lifted around it, then put
+back if they are still held. Text is posted without modifiers, so a held ⌥ does not alter it.
 
-How characters are typed depends on the platform:
+**Repeats** follow [layers.md](layers.md#runtime-rules): `keys` repeats its last key and `media` its media key;
+`button`, `layer` and `disabled` ignore repeats; `text` types again; `script` runs again with `event.repeat`
+set. Mouse buttons do not auto-repeat, so text on a mouse button is typed once per press.
 
-- **macOS:** a key event carrying a Unicode string (`CGEventKeyboardSetUnicodeString`), posted with no modifier
-  flags so that a held ⌥ does not alter it.
-- **Windows:** `SendInput` with `KEYEVENTF_UNICODE`.
+### Typing characters
+
+`text` and `neuron.type` send characters, not keys, and reaching the app is best effort:
+
+- **macOS:** a key event carrying a Unicode string (`CGEventKeyboardSetUnicodeString`). Apps built on the
+  standard text system accept it; Apple lets apps ignore the string, and some do.
+- **Windows:** `SendInput` with `KEYEVENTF_UNICODE` (`VK_PACKET`), one event per UTF-16 unit, so an emoji is two.
+  Windows blocks input sent to an app running with higher privileges, such as an administrator console.
 - **Linux:** no single way across X11 and the Wayland compositors; still to be decided.
+- **Streaming:** a game streamed through GeForce NOW or Steam Link only receives keys, so a profile for such a
+  game uses `keys`.
 
 ## Scripts
 
 Scripts are JavaScript, run by an engine built into Neuron: QuickJS, through the `rquickjs` crate. It compiles
 into the app on macOS, Windows and Linux alike, needs nothing installed, and starts fast enough to run on every
 key press. Python was considered and dropped: neither macOS nor Windows ships it, and bundling an interpreter
-adds tens of megabytes per platform and many libraries to sign.
+adds tens of megabytes per platform and many libraries to sign. The engine lives in its own crate, outside
+`neuron-core`.
 
 ### Modules and snippets
 
@@ -62,7 +86,8 @@ adds tens of megabytes per platform and many libraries to sign.
   shared by all profiles. Their exported functions are called as `<module>.<function>`, such as `chars.cycle`.
 - A **snippet** is the `code` of a `script` action. It is usually one line that calls a module,
   `chars.cycle(event, "éèêë€")`, and sees `event`, `neuron` and every module by name.
-- A module keeps its state, its top-level variables, between calls until it is edited or Neuron restarts.
+- A module keeps its state, its top-level variables, between calls. Editing it, disabling Neuron and switching
+  profiles reload it, which clears that state.
 - A module that fails to load keeps its previous version running, and the app shows the error.
 
 ### The `neuron` API
@@ -70,7 +95,7 @@ adds tens of megabytes per platform and many libraries to sign.
 | Call                            | Effect                                                                           |
 | ------------------------------- | -------------------------------------------------------------------------------- |
 | `neuron.type(text)`             | Types text, as the `text` action does.                                           |
-| `neuron.press(keys)`            | Presses and releases a combination, with key names as in profiles: `"ctrl+c"`.   |
+| `neuron.press(keys)`            | Presses and releases a combination: `"ctrl+c"`, `"gui+shift+4"`.                 |
 | `neuron.hud.list(items, index)` | Shows a row of items, `items[index]` highlighted.                                |
 | `neuron.hud.text(message)`      | Shows a short message, which hides itself.                                       |
 | `neuron.hud.hide()`             | Hides the HUD.                                                                   |
@@ -80,37 +105,53 @@ adds tens of megabytes per platform and many libraries to sign.
 | `setTimeout`, `clearTimeout`    | As in a browser.                                                                 |
 | `console.log`                   | Writes to Neuron's log, shown next to the script editor.                         |
 
+None of these calls blocks: they queue their effect and return. `neuron.press` takes the modifier names of
+shortcuts, which press the left key, and the key names of profiles. It never releases a modifier the user is
+holding.
+
 The first `neuron.hud.list` call shows the HUD after 180 ms, and the next ones update it at once, so a single
 quick press never flashes it. Where the HUD appears is a user setting, as for the layer HUD.
 
 ### The press: `event`
 
-| Field                     | Meaning                                                                     |
-| ------------------------- | --------------------------------------------------------------------------- |
-| `event.combo`             | The combination pressed, with profile key names: `"alt+shift+e"`.           |
-| `event.shift`             | ⇧ was held.                                                                 |
-| `event.device`            | Id of the device the press came from: `"35ef:0012"`.                        |
-| `event.repeat`            | The press is an auto-repeat.                                                |
-| `event.onModifiersUp(fn)` | Calls `fn` once, when one of the modifiers held for this press is released. |
-| `event.onRelease(fn)`     | Calls `fn` once, when the key is released.                                  |
+| Field                     | Meaning                                                                    |
+| ------------------------- | -------------------------------------------------------------------------- |
+| `event.combo`             | The combination matched, with modifier and key names: `"alt+shift+e"`.     |
+| `event.input`             | For a script on a layer, the input pressed: `"side_1"`.                    |
+| `event.shift`             | ⇧ was in effect.                                                           |
+| `event.device`            | Id of the device the press came from (`"35ef:0012"`), or `null`.           |
+| `event.repeat`            | The press is an auto-repeat.                                               |
+| `event.onModifiersUp(fn)` | Calls `fn` once, when one of the shortcut's modifiers is released.         |
+| `event.onRelease(fn)`     | Calls `fn` once, when the key or input is released.                        |
 
-`onModifiersUp` calls `fn` right away for a press without modifiers.
+`event.combo` is `null` for a script on a layer, and `event.input` is `null` for a shortcut.
+
+The ⇧ accepted through `also_with_shift` is not one of the shortcut's modifiers, so releasing it first does not
+trigger `onModifiersUp`. A modifier counts as released when it is no longer in effect on any device. For a
+script on a layer, the modifiers are those in effect when the input was pressed. When there are none, on a
+shortcut or a layer, and for a wheel notch, which is released as soon as it is pressed, `fn` is called right
+after the current call. A callback never runs inside the call that registers it. If the release happened before
+the registration, which happens when a call waited in the queue, `fn` is queued at once.
 
 ### Runtime rules
 
 - **Off the input thread.** Scripts never run on the thread that intercepts input: it consumes the press and
   queues the call. A slow script therefore cannot delay typing, and on macOS an event tap that answers too
   slowly is disabled by the system.
-- **One at a time.** Calls run one after the other, in the order of the events that caused them.
+- **One queue, in order.** Calls, the releases that callbacks wait for, and timers go through one queue, in the
+  order of the events that caused them, so a callback runs at the place of its release.
 - **Order kept.** Keyboard events that arrive while a call is queued or running are held back and posted after
-  that call's output, so the `é` typed when ⌥ is released always comes before the next letter. A call that runs
-  longer than a short limit, to be tuned around 100 ms, lets them go, so a slow script never freezes the
-  keyboard.
-- **Limits.** A call running for more than a second is interrupted and reported, and the engine's memory is
-  capped.
-- **No hidden access.** Scripts have no file or network access; `neuron.shell` is their only way out. Scripts
-  are code all the same: the app shows the scripts of a profile or module that comes from someone else before
-  enabling them.
+  that call's output, so the `é` typed when ⌥ is released comes before the next letter. Held-back events are
+  posted at the latest about 100 ms after they arrived, a value to tune, so a slow script never freezes the
+  keyboard; output that comes later is posted when ready, after them.
+- **Bounded.** A repeat is dropped while the call of the previous press of the same key still waits. The queue,
+  timers and pending callbacks have caps. Module loading, calls, timers and promise jobs share an execution
+  budget: one running longer than a second is interrupted and reported. The engine's memory is capped.
+- **Reset.** Disabling Neuron or switching profiles drops queued calls, timers and pending callbacks, hides the
+  HUD, posts held-back events and reloads every module. Nothing started under one profile reaches the next.
+- **Trust.** Scripts have no file or network access; `neuron.shell` is their only way out. Loading a module runs
+  its top-level code, so a module or profile that comes from someone else is shown and approved before it is
+  ever loaded, and an approval covers that exact version.
 
 ## Profile format
 
@@ -143,7 +184,8 @@ Shortcuts are stored in the profile, next to its layers:
 }
 ```
 
-`modifiers`, `also_with_shift` and `from` are optional.
+`shortcuts` is optional and empty when absent, so existing profiles stay valid. In a shortcut, `modifiers`,
+`also_with_shift` and `from` are optional.
 
 ## Example: an accent picker
 
@@ -158,15 +200,16 @@ picks among `{ [ <`. The whole picker is this module, `scripts/chars.js`:
 let current = null;
 
 export function cycle(event, chars) {
-  let list = [...chars];
-  if (event.shift) list = list.map(capital).filter(Boolean);
-  if (list.length === 0) return;
-
-  if (current && current.combo === event.combo) {
-    current.index = (current.index + 1) % list.length;
+  // Two shortcuts can share a combination (one per device) with different characters.
+  const id = `${event.combo} ${chars}`;
+  if (current?.id === id) {
+    current.index = (current.index + 1) % current.list.length;
   } else {
+    let list = [...chars];
+    if (event.shift) list = list.map(capital).filter(Boolean);
+    if (list.length === 0) return;
     commit();
-    current = { combo: event.combo, list, index: 0 };
+    current = { id, list, index: 0 };
     event.onModifiersUp(commit);
   }
   neuron.hud.list(current.list, current.index);
@@ -188,7 +231,7 @@ function capital(c) {
 
 ## Open questions
 
-- Typing characters on Linux, see [Actions](#actions).
+- Typing characters on Linux, see [Typing characters](#typing-characters).
 - Where the HUD of a script appears by default: next to the text caret, when the focused app exposes it through
   the accessibility API, or at the bottom of the screen.
 - Shortcuts shared by every profile, in addition to those of each profile.
