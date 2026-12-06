@@ -1,6 +1,6 @@
 # Shortcuts and scripts
 
-Status: design, not implemented yet. [layers.md](layers.md) describes what is.
+Status: shortcuts and the `text` action are implemented; scripts are a design, not implemented yet.
 
 Layers say what each device input does. Shortcuts add actions on key combinations, wherever the keys come
 from. Two new actions, `text` and `script`, cover what a fixed list of actions cannot: typing characters the
@@ -42,12 +42,13 @@ out of the shortcuts that would get in its way.
   shortcuts.
 - **Precedence.** A shortcut limited to some profiles wins over one for all profiles, then one limited to some
   devices wins over one for all devices. Two shortcuts that can match the same press and are limited in the same
-  way are a mistake the app reports.
+  way are a mistake reported by `Shortcuts::problems`; the first one in the list wins.
 - **Consumed.** A press that matches a shortcut produces no layer output, and neither its repeats nor its release
   reach the focused app. Modifiers already held stay as they are.
 - **Releases.** A release shortcut has no modifiers: it fires on every release of its key, whatever else is
   held, and its key can be a modifier, on either side. It consumes nothing: the release reaches the app if the
-  press did, so no key is left stuck. Release shortcuts on the same key follow the same precedence.
+  press did, so no key is left stuck. Its action is pressed and released at once. Release shortcuts on the same
+  key follow the same precedence.
 - **Neuron's own events are never matched.** Layer outputs, typed text, `neuron.press` and replayed input are
   marked as Neuron's, so a script that presses F17 does not trigger the F17 shortcut again.
 - **One-shot layers.** The action that counts is the one finally chosen: a press whose shortcut has a `layer`
@@ -64,8 +65,9 @@ inputs on layers can use too:
 - `text`: types a string, accented characters and emoji included, whatever the keyboard layout.
 - `script`: runs JavaScript, see [Scripts](#scripts).
 
-On a shortcut, a `keys` action sends exactly its keys: the shortcut's modifiers are lifted around it, then put
-back if they are still held. Text is posted without modifiers, so a held ⌥ does not alter it.
+On a shortcut, a `keys` action sends exactly its keys: the events it posts leave the shortcut's modifiers out of
+their flags, so ⌥E set to F1 sends F1. An app that follows modifier keys on its own rather than through the flags
+of each event still sees ⌥ held. Text is posted without modifiers, so a held ⌥ does not alter it.
 
 **Repeats** follow [layers.md](layers.md#runtime-rules): `keys` repeats its last key and `media` its media key;
 `button`, `layer` and `disabled` ignore repeats; `text` types again; `script` runs again with `event.repeat`
@@ -197,8 +199,10 @@ Shortcuts are stored in a file of their own, `shortcuts.json` in Neuron's config
 }
 ```
 
-Without the file there are no shortcuts. In a shortcut, `on` (`"press"` by default), `modifiers`, `profiles` and
-`devices` are optional. `desk` is the id of a profile.
+Without the file there are no shortcuts; a file that cannot be read gives none either, and the menu bar says so.
+"Recharger les profils et raccourcis" reads it again. In a shortcut, `on` (`"press"` by default), `modifiers`,
+`profiles` and `devices` are optional. `desk` is the id of a profile. Until scripts are implemented, a `script`
+action makes the whole file unreadable; `crates/neuron-io/examples/shortcuts.json` is a list that works today.
 
 ## Example: an accent picker
 

@@ -12,6 +12,7 @@ pub mod key;
 pub mod layer_engine;
 pub mod media;
 pub mod profile;
+pub mod shortcut;
 pub mod stick;
 pub mod stick_engine;
 
@@ -21,5 +22,6 @@ pub use key::Key;
 pub use layer_engine::{LayerEngine, Output, Reaction};
 pub use media::MediaKey;
 pub use profile::{Action, Layer, LayerId, LayerMode, Profile};
+pub use shortcut::{Modifiers, ProfileId, Shortcut, ShortcutProblem, Shortcuts, Trigger};
 pub use stick::{Direction, StickMapper, StickMapperConfig};
 pub use stick_engine::{GamepadState, KeySink, StickEngine, StickKeyBinding, StickSide};

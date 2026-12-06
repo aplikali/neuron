@@ -1,0 +1,7 @@
+{
+  "shortcuts": [
+    { "key": "f17", "devices": ["35ef:0012"], "action": { "type": "text", "text": "(" } },
+    { "key": "f18", "devices": ["35ef:0012"], "action": { "type": "text", "text": ")" } },
+    { "modifiers": ["alt"], "key": "2", "action": { "type": "text", "text": "²" } }
+  ]
+}

@@ -51,10 +51,14 @@ fn tray_menu(app: &AppHandle, snapshot: &Snapshot) -> tauri::Result<Menu<Wry>> {
         let label = format!("⚠ {id}.json illisible");
         menu.append(&MenuItem::with_id(app, format!("broken:{id}"), label, false, None::<&str>)?)?;
     }
+    if snapshot.shortcuts_broken {
+        let label = "⚠ shortcuts.json illisible : aucun raccourci actif";
+        menu.append(&MenuItem::with_id(app, "broken-shortcuts", label, false, None::<&str>)?)?;
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let pause = if snapshot.paused { "Reprendre" } else { "Mettre en pause" };
     menu.append(&MenuItem::with_id(app, "pause", pause, true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "reload", "Recharger les profils", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "reload", "Recharger les profils et raccourcis", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "folder", "Ouvrir le dossier des profils", true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "open", "Ouvrir Neuron", true, None::<&str>)?)?;

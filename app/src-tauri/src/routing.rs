@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use neuron_core::{Layer, Profile};
+use neuron_core::{Layer, Profile, Shortcuts};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
 use neuron_io::input::{InputError, InputService, accessibility_granted};
 
@@ -26,6 +26,8 @@ pub struct Snapshot {
     pub profiles: Vec<(ProfileId, String)>,
     /// Profile files that could not be read.
     pub broken: Vec<ProfileId>,
+    /// `shortcuts.json` could not be read, so no shortcut applies.
+    pub shortcuts_broken: bool,
 }
 
 impl Snapshot {
@@ -42,6 +44,7 @@ pub struct Routing {
 
 struct State {
     profiles: Profiles,
+    shortcuts: Result<Shortcuts, String>,
     settings: Settings,
     service: Option<InputService>,
     status: Status,
@@ -62,8 +65,13 @@ impl State {
         changed
     }
 
-    fn active_profile(&self) -> Option<Profile> {
-        self.settings.active_profile.as_ref().and_then(|id| self.profiles.valid.get(id)).cloned()
+    fn active_profile(&self) -> Option<(ProfileId, Profile)> {
+        let id = self.settings.active_profile.as_ref()?;
+        self.profiles.valid.get(id).map(|profile| (id.clone(), profile.clone()))
+    }
+
+    fn shortcuts(&self) -> Shortcuts {
+        self.shortcuts.clone().unwrap_or_default()
     }
 }
 
@@ -82,7 +90,8 @@ impl Routing {
             profiles.valid.insert("default".into(), default);
         }
         let settings = config.load_settings();
-        let mut state = State { profiles, settings, service: None, status: Status::Paused };
+        let shortcuts = config.load_shortcuts();
+        let mut state = State { profiles, shortcuts, settings, service: None, status: Status::Paused };
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
@@ -112,7 +121,7 @@ impl Routing {
         if state.service.is_some() {
             return;
         }
-        let Some(profile) = state.active_profile() else {
+        let Some((id, profile)) = state.active_profile() else {
             state.status = Status::Failed("aucun profil lisible".into());
             return;
         };
@@ -120,7 +129,7 @@ impl Routing {
             state.status = Status::NeedsAccess;
             return;
         }
-        match InputService::start(profile, neuron_devices::models::builtin(), None) {
+        match InputService::start(id, profile, state.shortcuts(), neuron_devices::models::builtin(), None) {
             Ok(service) => {
                 state.service = Some(service);
                 state.status = Status::Active;
@@ -156,7 +165,7 @@ impl Routing {
         state.settings.active_profile = Some(id.to_string());
         let _ = self.config.save_settings(&state.settings);
         if let Some(service) = &state.service {
-            service.set_profile(profile);
+            service.set_profile(id.to_string(), profile);
         }
     }
 
@@ -173,17 +182,21 @@ impl Routing {
         }
     }
 
-    /// Reads the profiles folder again, after the user edited a file.
+    /// Reads the profiles and the shortcuts again, after the user edited a file.
     pub fn reload(&self) {
         let mut state = self.state();
         if let Ok(profiles) = self.config.load_profiles() {
             state.profiles = profiles;
         }
+        state.shortcuts = self.config.load_shortcuts();
         if state.fix_active() {
             let _ = self.config.save_settings(&state.settings);
         }
         match (&state.service, state.active_profile()) {
-            (Some(service), Some(profile)) => service.set_profile(profile),
+            (Some(service), Some((id, profile))) => {
+                service.set_shortcuts(state.shortcuts());
+                service.set_profile(id, profile);
+            }
             (None, _) => Self::start_locked(&mut state, false),
             (Some(_), None) => {
                 state.service = None;
@@ -210,6 +223,7 @@ impl Routing {
                 .map(|id| (id.clone(), profiles.valid[id].name.clone()))
                 .collect(),
             broken: profiles.errors.iter().map(|e| e.id.clone()).collect(),
+            shortcuts_broken: state.shortcuts.is_err(),
         }
     }
 }

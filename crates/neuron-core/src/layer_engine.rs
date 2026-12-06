@@ -1,14 +1,16 @@
 //! Runs a profile: turns presses and releases of device inputs into output events, according to
-//! the layers engaged at the time of each press. See `docs/layers.md`.
+//! the layers engaged at the time of each press, then to the shortcuts. See `docs/layers.md` and
+//! `docs/shortcuts-and-scripts.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::input::{DeviceId, InputId};
 use crate::profile::{Action, LayerId, LayerMode, Profile};
+use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger};
 use crate::{Key, MediaKey};
 
 /// An event to post in place of the original one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Output {
     KeyDown(Key),
     /// Auto-repeat of a key that is already down (post it as a repeated key down).
@@ -21,15 +23,20 @@ pub enum Output {
     /// Mouse buttons use HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
     ButtonDown(u8),
     ButtonUp(u8),
+    /// Characters to type, whatever the keyboard layout, without modifiers.
+    Text(String),
 }
 
 /// What the platform layer must do with one input event.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reaction {
-    /// Let the original event through unchanged: no layer defines this input.
+    /// Let the original event through unchanged. Outputs, if any, are posted after it.
     pub pass_through: bool,
     /// Events to post, in order. The original event is dropped unless `pass_through` is set.
     pub outputs: Vec<Output>,
+    /// Modifiers the outputs must not carry: those of the shortcut that produced them, which the
+    /// user is holding.
+    pub lift: Modifiers,
     /// The layer in effect changed (show it in the HUD).
     pub layer_changed: bool,
 }
@@ -43,8 +50,19 @@ enum Pressed {
     Keys(Vec<Key>),
     Media(MediaKey),
     Button(u8),
+    Text(String),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
     Hold,
+}
+
+/// A press the engine is following until its release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Held {
+    pressed: Pressed,
+    /// The key the system would see from this press, for release shortcuts.
+    key: Option<Key>,
+    /// The modifiers of the shortcut that handled the press, if one did.
+    lift: Modifiers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,11 +97,13 @@ type Source = (DeviceId, InputId);
 ///
 /// The layer in effect is the highest engaged layer; the base layer (index 0) is always engaged.
 /// An input it leaves transparent takes its action from the layers below it, in order (see
-/// `Profile::lookup`).
+/// `Profile::lookup`). What a press resolves to is then matched against the shortcuts.
 #[derive(Clone, Debug)]
 pub struct LayerEngine {
     profile: Profile,
-    pressed: BTreeMap<Source, Pressed>,
+    profile_id: Option<ProfileId>,
+    shortcuts: Shortcuts,
+    pressed: BTreeMap<Source, Held>,
     /// Layers engaged by `Hold` inputs, keyed by the input holding them.
     held: BTreeMap<Source, usize>,
     toggled: BTreeSet<usize>,
@@ -96,6 +116,8 @@ impl LayerEngine {
     pub fn new(profile: Profile) -> LayerEngine {
         LayerEngine {
             profile,
+            profile_id: None,
+            shortcuts: Shortcuts::default(),
             pressed: BTreeMap::new(),
             held: BTreeMap::new(),
             toggled: BTreeSet::new(),
@@ -106,6 +128,15 @@ impl LayerEngine {
 
     pub fn profile(&self) -> &Profile {
         &self.profile
+    }
+
+    /// The id of the profile in use, which shortcuts limited to some profiles look at.
+    pub fn set_profile_id(&mut self, id: Option<ProfileId>) {
+        self.profile_id = id;
+    }
+
+    pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
+        self.shortcuts = shortcuts;
     }
 
     /// Index of the layer in effect.
@@ -122,15 +153,96 @@ impl LayerEngine {
         self.pressed.contains_key(&(device.clone(), input.clone()))
     }
 
+    /// A press of an input that sends no key, or where shortcuts do not matter.
     pub fn press(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
+        self.press_key(device, input, None, Modifiers::NONE)
+    }
+
+    pub fn release(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
+        self.release_key(device, input, None)
+    }
+
+    /// A press of `input`. `key` is the key the system would see if the press went through, and
+    /// `modifiers` those in effect just before it: shortcuts match what the layers make of them.
+    pub fn press_key(
+        &mut self,
+        device: &DeviceId,
+        input: &InputId,
+        key: Option<Key>,
+        modifiers: Modifiers,
+    ) -> Reaction {
         let source = (device.clone(), input.clone());
-        if let Some(pressed) = self.pressed.get(&source) {
-            return Self::repeat(pressed);
+        if let Some(held) = self.pressed.get(&source) {
+            return Reaction { lift: held.lift, ..Self::repeat(&held.pressed) };
         }
         let before = self.current_layer();
-        let action = self.profile.lookup(before, device, input).map(|(_, action)| action.clone());
+        let layer_action = self.profile.lookup(before, device, input).map(|(_, action)| action.clone());
+        // What the press amounts to: the key itself when the layers pass it through, or the last
+        // key of a `keys` action along with the action's own modifiers.
+        let (key, modifiers) = match &layer_action {
+            None => (key, modifiers),
+            Some(Action::Keys { keys }) => match keys.split_last() {
+                Some((last, rest)) => {
+                    (Some(*last), rest.iter().fold(modifiers, |set, key| set | Modifiers::of_key(*key)))
+                }
+                None => (None, modifiers),
+            },
+            Some(_) => (None, modifiers),
+        };
+        let shortcut = key.and_then(|key| {
+            self.shortcuts.find(Trigger::Press, key, modifiers, self.profile_id.as_deref(), device).cloned()
+        });
+        let (action, lift) = match shortcut {
+            Some(shortcut) => (Some(shortcut.action), shortcut.modifiers),
+            None => (layer_action, Modifiers::NONE),
+        };
+        let mut reaction = Reaction { lift, ..Reaction::default() };
+        let pressed = self.start(action.as_ref(), &source, &mut reaction);
+        // A one-shot layer lasts for exactly one press whose action is not itself a layer action.
+        if !matches!(action, Some(Action::Layer { .. })) {
+            self.one_shot = None;
+        }
+        self.pressed.insert(source, Held { pressed, key, lift });
+        reaction.layer_changed = self.current_layer() != before;
+        reaction
+    }
+
+    /// A release of `input`. `key` is the key the system would see, for a press the engine did not
+    /// see. Release shortcuts fire on top of whatever the release does.
+    pub fn release_key(&mut self, device: &DeviceId, input: &InputId, key: Option<Key>) -> Reaction {
+        let source = (device.clone(), input.clone());
+        let before = self.current_layer();
         let mut reaction = Reaction::default();
-        let pressed = match &action {
+        let held = self.pressed.remove(&source);
+        let key = held.as_ref().map_or(key, |held| held.key);
+        match held {
+            // Not pressed through the engine (pressed before it started): the system saw the press.
+            None => reaction.pass_through = true,
+            Some(held) => {
+                reaction.lift = held.lift;
+                self.finish(held.pressed, &source, &mut reaction);
+            }
+        }
+        let shortcut = key.and_then(|key| {
+            self.shortcuts.find(Trigger::Release, key, Modifiers::NONE, self.profile_id.as_deref(), device).cloned()
+        });
+        if let Some(shortcut) = shortcut {
+            // Pressed and released at once: a release shortcut has nothing to hold.
+            let mut tap = Reaction::default();
+            let pressed = self.start(Some(&shortcut.action), &source, &mut tap);
+            self.finish(pressed, &source, &mut tap);
+            reaction.outputs.extend(tap.outputs);
+            // The release shortcut's outputs must keep the modifiers held; masking only mattered
+            // for key downs, and the press's are gone.
+            reaction.lift = Modifiers::NONE;
+        }
+        reaction.layer_changed = self.current_layer() != before;
+        reaction
+    }
+
+    /// Carries out the press of `action` (`None`: let the event through).
+    fn start(&mut self, action: Option<&Action>, source: &Source, reaction: &mut Reaction) -> Pressed {
+        match action {
             None => {
                 reaction.pass_through = true;
                 Pressed::PassThrough
@@ -150,41 +262,33 @@ impl LayerEngine {
                 self.output_down(Target::Button(*button), &mut reaction.outputs);
                 Pressed::Button(*button)
             }
+            Some(Action::Text { text }) => {
+                reaction.outputs.push(Output::Text(text.clone()));
+                Pressed::Text(text.clone())
+            }
             Some(Action::Layer { mode, layer }) => match self.profile.layer_index(layer) {
-                Some(target) => self.engage(*mode, target, &source),
+                Some(target) => self.engage(*mode, target, source),
                 None => Pressed::Nothing,
             },
-        };
-        // A one-shot layer lasts for exactly one press that is not itself a layer action.
-        if !matches!(action, Some(Action::Layer { .. })) {
-            self.one_shot = None;
         }
-        self.pressed.insert(source, pressed);
-        reaction.layer_changed = self.current_layer() != before;
-        reaction
     }
 
-    pub fn release(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
-        let source = (device.clone(), input.clone());
-        let before = self.current_layer();
-        let mut reaction = Reaction::default();
-        match self.pressed.remove(&source) {
-            // Not pressed through the engine (pressed before it started): the system saw the press.
-            None | Some(Pressed::PassThrough) => reaction.pass_through = true,
-            Some(Pressed::Nothing) => {}
-            Some(Pressed::Keys(keys)) => {
+    /// Undoes what a press did.
+    fn finish(&mut self, pressed: Pressed, source: &Source, reaction: &mut Reaction) {
+        match pressed {
+            Pressed::PassThrough => reaction.pass_through = true,
+            Pressed::Nothing | Pressed::Text(_) => {}
+            Pressed::Keys(keys) => {
                 for key in keys.iter().rev() {
                     self.output_up(Target::Key(*key), &mut reaction.outputs);
                 }
             }
-            Some(Pressed::Media(media)) => self.output_up(Target::Media(media), &mut reaction.outputs),
-            Some(Pressed::Button(button)) => self.output_up(Target::Button(button), &mut reaction.outputs),
-            Some(Pressed::Hold) => {
-                self.held.remove(&source);
+            Pressed::Media(media) => self.output_up(Target::Media(media), &mut reaction.outputs),
+            Pressed::Button(button) => self.output_up(Target::Button(button), &mut reaction.outputs),
+            Pressed::Hold => {
+                self.held.remove(source);
             }
         }
-        reaction.layer_changed = self.current_layer() != before;
-        reaction
     }
 
     /// Releases every output the engine holds down and goes back to the base layer, for instance
@@ -195,9 +299,12 @@ impl LayerEngine {
         self.held.clear();
         self.toggled.clear();
         self.one_shot = None;
-        for pressed in self.pressed.values_mut() {
-            if *pressed != Pressed::PassThrough {
-                *pressed = Pressed::Nothing;
+        for held in self.pressed.values_mut() {
+            if held.pressed != Pressed::PassThrough {
+                // Ignored until released: no release shortcut either, from this profile or the next.
+                held.pressed = Pressed::Nothing;
+                held.key = None;
+                held.lift = Modifiers::NONE;
             }
         }
         outputs
@@ -242,15 +349,14 @@ impl LayerEngine {
 
     /// The system auto-repeats a held key by sending its press again.
     fn repeat(pressed: &Pressed) -> Reaction {
-        match pressed {
-            Pressed::PassThrough => Reaction { pass_through: true, ..Reaction::default() },
-            Pressed::Keys(keys) => Reaction {
-                outputs: keys.last().map(|k| Output::KeyRepeat(*k)).into_iter().collect(),
-                ..Reaction::default()
-            },
-            Pressed::Media(media) => Reaction { outputs: vec![Output::MediaRepeat(*media)], ..Reaction::default() },
-            _ => Reaction::default(),
-        }
+        let outputs = match pressed {
+            Pressed::PassThrough => return Reaction { pass_through: true, ..Reaction::default() },
+            Pressed::Keys(keys) => keys.last().map(|k| Output::KeyRepeat(*k)).into_iter().collect(),
+            Pressed::Media(media) => vec![Output::MediaRepeat(*media)],
+            Pressed::Text(text) => vec![Output::Text(text.clone())],
+            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold => Vec::new(),
+        };
+        Reaction { outputs, ..Reaction::default() }
     }
 
     fn output_down(&mut self, target: Target, outputs: &mut Vec<Output>) {
@@ -564,5 +670,135 @@ mod tests {
         e.press(&naga(), &i("side_1"));
         assert_eq!(e.set_profile(profile()), vec![Output::KeyUp(key("f1"))]);
         assert_eq!(e.current_layer(), 0);
+    }
+
+    // --- Shortcuts -----------------------------------------------------------------------------
+
+    fn text(text: &str) -> Action {
+        Action::Text { text: text.into() }
+    }
+
+    fn typed(text: &str) -> Output {
+        Output::Text(text.into())
+    }
+
+    /// F17 types "(" from the Defy in the `desk` profile; ⌥H types "x"; releasing ⌥ types "!".
+    fn with_shortcuts() -> LayerEngine {
+        let mut e = engine();
+        e.set_profile_id(Some("desk".into()));
+        e.set_shortcuts(Shortcuts {
+            shortcuts: vec![
+                crate::Shortcut {
+                    modifiers: Modifiers::NONE,
+                    key: key("f17"),
+                    on: Trigger::Press,
+                    profiles: Some(vec!["desk".into()]),
+                    devices: Some(vec![defy()]),
+                    action: text("("),
+                },
+                crate::Shortcut {
+                    modifiers: Modifiers::ALT,
+                    key: key("y"),
+                    on: Trigger::Press,
+                    profiles: None,
+                    devices: None,
+                    action: text("x"),
+                },
+                crate::Shortcut {
+                    modifiers: Modifiers::NONE,
+                    key: key("left_alt"),
+                    on: Trigger::Release,
+                    profiles: None,
+                    devices: None,
+                    action: text("!"),
+                },
+            ],
+        });
+        e
+    }
+
+    #[test]
+    fn a_shortcut_replaces_a_key_that_would_pass_through() {
+        let mut e = with_shortcuts();
+        assert_eq!(e.press_key(&defy(), &i("key:f17"), Some(key("f17")), Modifiers::NONE), outputs(&[typed("(")]));
+        // Held, it types again as the key repeats; its release reaches nothing.
+        assert_eq!(e.press_key(&defy(), &i("key:f17"), Some(key("f17")), Modifiers::NONE), outputs(&[typed("(")]));
+        assert_eq!(e.release_key(&defy(), &i("key:f17"), Some(key("f17"))), Reaction::default());
+        // Not from the Defy, or in another profile: F17 goes through.
+        assert_eq!(e.press_key(&naga(), &i("key:f17"), Some(key("f17")), Modifiers::NONE), pass());
+        e.set_profile_id(Some("elden".into()));
+        assert_eq!(e.press_key(&defy(), &i("key:f17"), Some(key("f17")), Modifiers::NONE), pass());
+    }
+
+    #[test]
+    fn a_shortcut_matches_what_the_layers_make_of_a_press() {
+        let mut e = with_shortcuts();
+        // r2c1 sends Y on the base layer: ⌥ + r2c1 is ⌥Y.
+        let reaction = e.press_key(&defy(), &i("r2c1"), Some(key("q")), Modifiers::ALT);
+        assert_eq!(reaction, Reaction { outputs: vec![typed("x")], lift: Modifiers::ALT, ..Reaction::default() });
+        assert_eq!(e.release_key(&defy(), &i("r2c1"), None), Reaction { lift: Modifiers::ALT, ..Reaction::default() });
+        // Without ⌥, the layer's action runs.
+        assert_eq!(
+            e.press_key(&defy(), &i("r2c1"), Some(key("q")), Modifiers::NONE),
+            outputs(&[Output::KeyDown(key("y"))])
+        );
+    }
+
+    #[test]
+    fn a_keys_action_brings_its_own_modifiers() {
+        let mut e = with_shortcuts();
+        // "back" sends ⇧1: with ⌥ held as well, that is ⌥⇧1, which no shortcut takes.
+        let reaction = e.press_key(&naga(), &i("back"), Some(key("4")), Modifiers::ALT);
+        assert_eq!(reaction, outputs(&[Output::KeyDown(key("left_shift")), Output::KeyDown(key("1"))]));
+    }
+
+    #[test]
+    fn release_shortcuts_fire_on_top_of_the_release() {
+        let mut e = with_shortcuts();
+        assert_eq!(e.press_key(&defy(), &i("key:left_alt"), Some(key("left_alt")), Modifiers::NONE), pass());
+        let released = e.release_key(&defy(), &i("key:left_alt"), Some(key("left_alt")));
+        assert_eq!(released, Reaction { pass_through: true, outputs: vec![typed("!")], ..Reaction::default() });
+        // Either side, and even for a press made before the engine started.
+        let released = e.release_key(&naga(), &i("key:right_alt"), Some(key("right_alt")));
+        assert_eq!(released, Reaction { pass_through: true, outputs: vec![typed("!")], ..Reaction::default() });
+    }
+
+    #[test]
+    fn a_profile_switch_forgets_the_release_shortcuts_of_held_shortcuts() {
+        let mut e = with_shortcuts();
+        e.set_shortcuts(Shortcuts {
+            shortcuts: vec![
+                crate::Shortcut {
+                    modifiers: Modifiers::ALT,
+                    key: key("y"),
+                    on: Trigger::Press,
+                    profiles: None,
+                    devices: None,
+                    action: text("x"),
+                },
+                crate::Shortcut {
+                    modifiers: Modifiers::NONE,
+                    key: key("y"),
+                    on: Trigger::Release,
+                    profiles: None,
+                    devices: None,
+                    action: text("!"),
+                },
+            ],
+        });
+        e.press_key(&defy(), &i("key:y"), Some(key("y")), Modifiers::ALT);
+        e.set_profile(profile());
+        // Ignored until released, release shortcut included.
+        assert_eq!(e.release_key(&defy(), &i("key:y"), Some(key("y"))), Reaction::default());
+    }
+
+    #[test]
+    fn a_text_action_on_a_layer() {
+        let mut e = LayerEngine::new(Profile {
+            name: "Text".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "side_1", text("é"))],
+        });
+        assert_eq!(e.press(&naga(), &i("side_1")), outputs(&[typed("é")]));
+        assert_eq!(e.release(&naga(), &i("side_1")), Reaction::default());
     }
 }

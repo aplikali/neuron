@@ -57,6 +57,10 @@ pub enum Action {
     Button {
         button: u8,
     },
+    /// Types a string, whatever the keyboard layout. Held, it types again as a key repeats.
+    Text {
+        text: String,
+    },
     Layer {
         mode: LayerMode,
         layer: LayerId,

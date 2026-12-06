@@ -9,7 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use neuron_core::{DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Output, Profile, Reaction, Signal};
+use neuron_core::{
+    DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Modifiers, Output, Profile, ProfileId, Reaction,
+    Shortcuts, Signal,
+};
 
 // CGEventFlags (IOLLEvent.h): one generic bit per modifier family, plus one bit per physical key.
 const CONTROL: u64 = 0x0004_0000;
@@ -35,6 +38,22 @@ pub(crate) fn modifier_bits(key: Key) -> u64 {
     }
 }
 
+/// The modifier families whose generic bit is set in `flags`.
+fn modifiers_of_flags(flags: u64) -> Modifiers {
+    [(CONTROL, Modifiers::CTRL), (SHIFT, Modifiers::SHIFT), (ALTERNATE, Modifiers::ALT), (COMMAND, Modifiers::GUI)]
+        .into_iter()
+        .filter(|(bit, _)| flags & bit != 0)
+        .fold(Modifiers::NONE, |set, (_, modifier)| set | modifier)
+}
+
+/// Every flag bit of the given modifier families, both sides.
+fn family_bits(modifiers: Modifiers) -> u64 {
+    [(Modifiers::CTRL, 0xE0), (Modifiers::SHIFT, 0xE1), (Modifiers::ALT, 0xE2), (Modifiers::GUI, 0xE3)]
+        .into_iter()
+        .filter(|(modifier, _)| modifiers.contains(*modifier))
+        .fold(0, |bits, (_, left)| bits | modifier_bits(Key(left)) | modifier_bits(Key(left + 4)))
+}
+
 /// Whether a modifier change event for `key` is a press. Keyboards normally set the bit of each
 /// physical modifier key; without those bits, a change on a key known to be up is a press.
 fn modifier_pressed(key: Key, flags: u64, was_down: bool) -> bool {
@@ -55,6 +74,8 @@ pub(crate) enum Verdict {
     Pass { flags: u64 },
     /// Drop the event and post these instead, in order, each with its flags.
     Replace(Vec<(Output, u64)>),
+    /// Let the event through, then post these (a release shortcut).
+    PassAndPost { flags: u64, outputs: Vec<(Output, u64)> },
 }
 
 /// One event and what Neuron did with it, for logs.
@@ -105,15 +126,24 @@ impl Router {
     }
 
     /// Switches profile. Returns the releases of everything Neuron held down.
-    pub(crate) fn set_profile(&mut self, profile: Profile) -> Vec<(Output, u64)> {
+    pub(crate) fn set_profile(&mut self, id: Option<ProfileId>, profile: Profile) -> Vec<(Output, u64)> {
+        self.engine.set_profile_id(id);
         let outputs = self.engine.set_profile(profile);
-        self.with_flags(&outputs, 0)
+        self.with_flags(&outputs, 0, Modifiers::NONE)
+    }
+
+    pub(crate) fn set_profile_id(&mut self, id: Option<ProfileId>) {
+        self.engine.set_profile_id(id);
+    }
+
+    pub(crate) fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
+        self.engine.set_shortcuts(shortcuts);
     }
 
     /// Releases everything Neuron holds down and goes back to the base layer.
     pub(crate) fn reset(&mut self) -> Vec<(Output, u64)> {
         let outputs = self.engine.reset();
-        self.with_flags(&outputs, 0)
+        self.with_flags(&outputs, 0, Modifiers::NONE)
     }
 
     /// A key event; `repeat` marks the system's auto-repeat of a held key.
@@ -186,27 +216,36 @@ impl Router {
         let input = self.models.get(device).map_or_else(|| InputId::from(signal), |model| model.input_for(signal));
         // A key held since before routing started: the app got its press, so it gets its repeats
         // as well, and its release then goes through as for any press Neuron did not see.
+        let key = match signal {
+            Signal::Key(key) => Some(key),
+            _ => None,
+        };
+        // Shortcuts look at the modifiers the app would see before this press.
+        let in_effect = modifiers_of_flags(self.flags(flags)).without(key.map_or(Modifiers::NONE, Modifiers::of_key));
         let reaction = if repeat && !self.engine.is_pressed(device, &input) {
             Reaction { pass_through: true, ..Reaction::default() }
         } else if pressed {
-            self.engine.press(device, &input)
+            self.engine.press_key(device, &input, key, in_effect)
         } else {
-            self.engine.release(device, &input)
+            self.engine.release_key(device, &input, key)
         };
         if let Some(key) = modifier {
             count(if reaction.pass_through { &mut self.passed } else { &mut self.consumed }, key, pressed);
         }
-        let verdict = if reaction.pass_through {
+        let verdict = if !reaction.pass_through {
+            Verdict::Replace(self.with_flags(&reaction.outputs, flags, reaction.lift))
+        } else if reaction.outputs.is_empty() {
             Verdict::Pass { flags: self.flags(flags) }
         } else {
-            Verdict::Replace(self.with_flags(&reaction.outputs, flags))
+            let pass = self.flags(flags);
+            Verdict::PassAndPost { flags: pass, outputs: self.with_flags(&reaction.outputs, flags, reaction.lift) }
         };
         let trace = Trace {
             device: Some(device.clone()),
             signal,
             input,
             pressed,
-            outputs: (!reaction.pass_through).then_some(reaction.outputs),
+            outputs: (!reaction.pass_through || !reaction.outputs.is_empty()).then_some(reaction.outputs),
             layer: self.engine.current_layer_id().cloned(),
             layer_changed: reaction.layer_changed,
         };
@@ -222,20 +261,24 @@ impl Router {
         held.fold(flags & !MODIFIER_BITS, |flags, key| flags | modifier_bits(*key))
     }
 
-    fn with_flags(&mut self, outputs: &[Output], flags: u64) -> Vec<(Output, u64)> {
+    /// Each output with its flags. A shortcut's outputs leave out the shortcut's own modifiers
+    /// (`lift`), which the user is holding: ⌥E set to F1 sends F1, not ⌥F1. Modifiers the outputs
+    /// hold themselves stay: ⌘J set to ⌘W sends ⌘W.
+    fn with_flags(&mut self, outputs: &[Output], flags: u64, lift: Modifiers) -> Vec<(Output, u64)> {
         outputs
             .iter()
-            .map(|&output| {
+            .map(|output| {
                 match output {
                     Output::KeyDown(key) if key.is_modifier() => {
-                        self.posted.insert(key);
+                        self.posted.insert(*key);
                     }
                     Output::KeyUp(key) if key.is_modifier() => {
-                        self.posted.remove(&key);
+                        self.posted.remove(key);
                     }
                     _ => {}
                 }
-                (output, self.flags(flags))
+                let own = self.posted.iter().fold(0, |bits, key| bits | modifier_bits(*key));
+                (output.clone(), (self.flags(flags) & !family_bits(lift)) | own)
             })
             .collect()
     }
@@ -424,10 +467,65 @@ mod tests {
         let mut r = router();
         r.key(naga().as_ref(), key("f19"), true, false, 0);
         r.key(naga().as_ref(), key("1"), true, false, 0);
-        let released = r.set_profile(Profile { name: "Empty".into(), layers: vec![Layer::new("base", "Base")] });
+        let released = r.set_profile(None, Profile { name: "Empty".into(), layers: vec![Layer::new("base", "Base")] });
         assert_eq!(released, vec![(Output::KeyUp(key("left_shift")), 0), (Output::KeyUp(key("a")), 0)]);
         // The keys still held are ignored until released, then everything passes again.
         assert_eq!(r.key(naga().as_ref(), key("1"), false, false, 0).0, Verdict::Replace(vec![]));
         assert_eq!(r.key(naga().as_ref(), key("1"), true, false, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    fn mac() -> Option<DeviceId> {
+        Some("05ac:0342".into())
+    }
+
+    /// ⌥Y sends F1, and releasing ⌥ types "!".
+    fn with_shortcuts() -> Router {
+        let mut r = router();
+        r.set_shortcuts(
+            serde_json::from_str(
+                r#"{ "shortcuts": [
+                    { "modifiers": ["alt"], "key": "y", "action": { "type": "keys", "keys": ["f1"] } },
+                    { "modifiers": ["gui"], "key": "j", "action": { "type": "keys", "keys": ["left_gui", "w"] } },
+                    { "key": "alt", "on": "release", "action": { "type": "text", "text": "!" } }
+                ] }"#,
+            )
+            .unwrap(),
+        );
+        r
+    }
+
+    #[test]
+    fn a_shortcut_sends_its_keys_without_its_own_modifiers() {
+        let mut r = with_shortcuts();
+        let alt = modifier_bits(key("left_alt"));
+        assert_eq!(r.modifier(mac().as_ref(), key("left_alt"), alt).0, Verdict::Pass { flags: alt });
+        let (verdict, _) = r.key(mac().as_ref(), key("y"), true, false, alt | CAPS_LOCK);
+        assert_eq!(verdict, Verdict::Replace(vec![(Output::KeyDown(key("f1")), CAPS_LOCK)]));
+        let (verdict, _) = r.key(mac().as_ref(), key("y"), false, false, alt);
+        assert_eq!(verdict, Verdict::Replace(vec![(Output::KeyUp(key("f1")), 0)]));
+        // Without ⌥, Y goes through.
+        assert_eq!(r.key(mac().as_ref(), key("y"), true, false, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
+    fn a_shortcut_keeps_the_modifiers_its_keys_send() {
+        let mut r = with_shortcuts();
+        let cmd = modifier_bits(key("left_gui"));
+        r.modifier(mac().as_ref(), key("left_gui"), cmd);
+        let (verdict, _) = r.key(mac().as_ref(), key("j"), true, false, cmd);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![(Output::KeyDown(key("left_gui")), cmd), (Output::KeyDown(key("w")), cmd)])
+        );
+    }
+
+    #[test]
+    fn a_release_shortcut_lets_the_release_through_then_posts() {
+        let mut r = with_shortcuts();
+        let alt = modifier_bits(key("left_alt"));
+        r.modifier(mac().as_ref(), key("left_alt"), alt);
+        let (verdict, trace) = r.modifier(mac().as_ref(), key("left_alt"), 0);
+        assert_eq!(verdict, Verdict::PassAndPost { flags: 0, outputs: vec![(Output::Text("!".into()), 0)] });
+        assert_eq!(trace.unwrap().outputs, Some(vec![Output::Text("!".into())]));
     }
 }

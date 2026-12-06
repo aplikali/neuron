@@ -1,44 +1,55 @@
-//! Routes every key and button through a profile until Enter is pressed:
-//! `cargo run -p neuron-io --example remap -- crates/neuron-io/examples/hypershift.json [--all]`
+//! Routes every key and button through a profile, and optionally a shortcut list, until Enter is
+//! pressed:
+//! `cargo run -p neuron-io --example remap -- crates/neuron-io/examples/hypershift.json
+//! [--shortcuts shortcuts.json] [--all]`
 //!
 //! Prints the devices it sees and what Neuron changes; `--all` also prints the events that go
-//! through unchanged. The terminal running it needs the Accessibility permission.
+//! through unchanged. The profile's id is its file name. The terminal running it needs the
+//! Accessibility permission.
 
 #[cfg(target_os = "macos")]
 fn main() {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Mutex;
 
-    use neuron_core::{DeviceId, Output, Profile};
+    use neuron_core::{DeviceId, Output, Profile, Shortcuts};
     use neuron_io::input::{InputService, Observer, secure_input_enabled};
 
+    fn read<T: serde::de::DeserializeOwned>(path: &str) -> T {
+        let parsed = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string()));
+        parsed.unwrap_or_else(|e| {
+            eprintln!("{path}: {e}");
+            std::process::exit(2);
+        })
+    }
+
     let mut path = None;
+    let mut shortcuts_path = None;
     let mut all = false;
-    for arg in std::env::args().skip(1) {
-        if arg == "--all" {
-            all = true;
-        } else {
-            path = Some(arg);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--all" => all = true,
+            "--shortcuts" => shortcuts_path = args.next(),
+            _ => path = Some(arg),
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: remap <profile.json> [--all]");
+        eprintln!("usage: remap <profile.json> [--shortcuts <shortcuts.json>] [--all]");
         std::process::exit(2);
     };
-    let profile: Profile = match std::fs::read_to_string(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string()))
-    {
-        Ok(profile) => profile,
-        Err(e) => {
-            eprintln!("{path}: {e}");
-            std::process::exit(2);
-        }
-    };
+    let profile: Profile = read(&path);
     for problem in profile.problems() {
         eprintln!("warning: {problem:?}");
     }
+    let shortcuts: Shortcuts = shortcuts_path.as_deref().map(read).unwrap_or_default();
+    for problem in shortcuts.problems() {
+        eprintln!("warning: {problem:?}");
+    }
     let name = profile.name.clone();
+    let id = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("profile").to_string();
 
     let models = neuron_devices::models::builtin();
     let names: BTreeMap<DeviceId, String> = models.iter().map(|(id, model)| (id.clone(), model.name.clone())).collect();
@@ -52,6 +63,7 @@ fn main() {
         Output::MediaUp(media) => format!("{media:?}↑"),
         Output::ButtonDown(button) => format!("button {button}↓"),
         Output::ButtonUp(button) => format!("button {button}↑"),
+        Output::Text(text) => format!("“{text}”"),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());
@@ -78,7 +90,7 @@ fn main() {
         println!("{device} {}{arrow} → {outputs}{layer}", trace.input);
     });
 
-    let service = match InputService::start(profile, models, Some(observer)) {
+    let service = match InputService::start(id, profile, shortcuts, models, Some(observer)) {
         Ok(service) => service,
         Err(e) => {
             eprintln!("{e}");
