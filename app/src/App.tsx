@@ -1,27 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { DeviceStatus } from "./api";
 import "./App.css";
-
-/** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
-type DeviceStatus = {
-  id: string;
-  name: string;
-  kind: "mouse" | "keypad" | "keyboard" | "other" | null;
-  vendorId: number;
-  productId: number;
-  firmware: string | null;
-  battery: number | null;
-  batteryLeft: number | null;
-  batteryRight: number | null;
-  charging: boolean | null;
-  dpi: number | null;
-  dpiStage: number | null;
-  dpiStages: number[];
-  pollingHz: number | null;
-  activeLayer: number | null;
-  asleep: boolean;
-  error: string | null;
-};
 
 const KIND_LABEL: Record<string, string> = {
   mouse: "Souris",

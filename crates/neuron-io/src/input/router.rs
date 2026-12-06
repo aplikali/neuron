@@ -141,6 +141,12 @@ impl Router {
         self.engine.set_shortcuts(shortcuts);
     }
 
+    /// Puts `layer` in effect, as a `move_to` action would. Returns the layer in effect.
+    pub(crate) fn move_to(&mut self, layer: &LayerId) -> Option<LayerId> {
+        self.engine.move_to(layer);
+        self.engine.current_layer_id().cloned()
+    }
+
     /// Releases everything Neuron holds down and goes back to the base layer.
     pub(crate) fn reset(&mut self) -> Vec<(Output, u64)> {
         let outputs = self.engine.reset();

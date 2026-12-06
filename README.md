@@ -29,7 +29,9 @@ Windows support, sharing the same configuration, is planned.
 - Layer engine running on real input on macOS: every key and mouse button (except the left click) is
   attributed to its device and routed through a profile, so a button on one device can change what another
   device does. The menu bar app routes input through the active profile, read from JSON files in its
-  configuration folder; the menu switches profiles, pauses Neuron and reloads the files.
+  configuration folder. A left click on its icon opens a popover with the status, a pause switch, and one row
+  each for the active profile, the layer in effect and the devices, which unfolds to switch profiles, pick a
+  layer by hand or see each device's battery; a right click opens a plain menu.
 - Shortcuts on key combinations, fired on press or release and filtered by profile and device, with a `text`
   action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
 - JavaScript scripts run by an embedded engine (QuickJS): modules in the configuration folder, a `script` action

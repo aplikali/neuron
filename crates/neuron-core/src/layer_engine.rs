@@ -346,6 +346,27 @@ impl LayerEngine {
         outputs
     }
 
+    /// Puts `layer` in effect as a `move_to` action would, for a choice made away from the devices,
+    /// such as in the menu bar: a `toggle` of it or any `move_to` disengages it, and moving to the
+    /// base layer goes back to it. Returns whether the layer in effect changed.
+    pub fn move_to(&mut self, layer: &LayerId) -> bool {
+        let Some(target) = self.profile.layer_index(layer) else {
+            return false;
+        };
+        let before = self.current_layer();
+        self.move_to_index(target);
+        self.current_layer() != before
+    }
+
+    fn move_to_index(&mut self, target: usize) {
+        self.held.clear();
+        self.toggled.clear();
+        self.one_shot = None;
+        if target > 0 {
+            self.toggled.insert(target);
+        }
+    }
+
     fn engage(&mut self, mode: LayerMode, target: usize, source: &Source) -> Pressed {
         match mode {
             LayerMode::Hold => {
@@ -359,14 +380,7 @@ impl LayerEngine {
                     self.toggled.insert(target);
                 }
             }
-            LayerMode::MoveTo => {
-                self.held.clear();
-                self.toggled.clear();
-                self.one_shot = None;
-                if target > 0 {
-                    self.toggled.insert(target);
-                }
-            }
+            LayerMode::MoveTo => self.move_to_index(target),
             LayerMode::OneShot => {
                 if target > 0 {
                     self.one_shot = Some(target);
@@ -584,6 +598,20 @@ mod tests {
         // Moving to the base layer goes back to it.
         e.release(&defy(), &i("thumb_2"));
         assert_eq!(e.press(&defy(), &i("thumb_3")), layer_changed());
+        assert_eq!(e.current_layer(), 0);
+    }
+
+    #[test]
+    fn move_to_from_outside_the_devices() {
+        let mut e = engine();
+        e.press(&naga(), &i("ring_click"));
+        assert!(e.move_to(&"game".into()));
+        assert_eq!(e.current_layer_id(), Some(&"game".into()));
+        // The hold it cleared no longer counts when its input is released.
+        assert_eq!(e.release(&naga(), &i("ring_click")), Reaction::default());
+        assert!(!e.move_to(&"game".into()));
+        assert!(!e.move_to(&"nowhere".into()));
+        assert!(e.move_to(&"base".into()));
         assert_eq!(e.current_layer(), 0);
     }
 

@@ -60,6 +60,6 @@ impl neuron_script::Host for ScriptHost {
         eprintln!("[script] {message}");
         self.app.state::<ScriptErrors>().set(Some(message));
         let app = self.app.clone();
-        let _ = self.app.run_on_main_thread(move || crate::refresh_tray(&app));
+        let _ = self.app.run_on_main_thread(move || crate::changed(&app));
     }
 }
