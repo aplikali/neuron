@@ -97,6 +97,9 @@ impl Routing {
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
+        if state.settings.paused {
+            state.scripts.unload();
+        }
         Routing { config, state: Mutex::new(state) }
     }
 
@@ -183,8 +186,10 @@ impl Routing {
             // Dropping the service releases what Neuron holds down and removes the tap.
             state.service = None;
             state.status = Status::Paused;
-            state.scripts.reload();
+            // Paused, scripts do nothing: no module is loaded and no timer fires.
+            state.scripts.unload();
         } else {
+            state.scripts.reload();
             Self::start_locked(&mut state, true);
         }
     }
@@ -192,7 +197,9 @@ impl Routing {
     /// Reads the profiles, the shortcuts and the scripts again, after the user edited a file.
     pub fn reload(&self) {
         let mut state = self.state();
-        state.scripts.reload();
+        if !state.settings.paused {
+            state.scripts.reload();
+        }
         if let Ok(profiles) = self.config.load_profiles() {
             state.profiles = profiles;
         }

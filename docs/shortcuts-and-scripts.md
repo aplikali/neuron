@@ -99,9 +99,11 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
 - A **module** is a file in the `scripts` folder of Neuron's configuration, such as `chars.js`. Modules are
   shared by all profiles. Their exported functions are called as `<module>.<function>`, such as `chars.next`.
 - A **snippet** is the `code` of a `script` action. It is usually one line that calls a module,
-  `chars.next(event, "éèêë€")`, and sees `event`, `neuron` and every module by name.
-- A module keeps its state, its top-level variables, between calls. Pausing Neuron, switching profiles and
-  reloading the configuration from the menu bar reload every module, which clears that state.
+  `chars.next(event, "éèêë€")`, and sees `event`, `neuron` and every module by name. It runs as the body of a
+  function taking `event`, so its declarations are its own from one press to the next. `await` and promises
+  work: what they leave to run is done before the call returns.
+- A module keeps its state, its top-level variables, between calls. Switching profiles and reloading the
+  configuration from the menu bar reload every module, which clears that state; pausing Neuron unloads them.
 - A module that fails to load is left out, and the menu bar shows the error, as it does for a failing call.
   `console.log` and errors also go to Neuron's standard error.
 
@@ -146,13 +148,16 @@ shortcut, `event.combo` is the key alone, such as `"alt"`.
 
 - **Off the input thread.** Scripts run on a thread of their own, one call after the other, never on the thread
   that intercepts input: on macOS, an event tap that answers too slowly is disabled by the system.
-- **Order kept.** The input thread waits for each call, 100 ms at most, and posts what the call produced before
-  handling the next event, so the `é` typed when ⌥ is released comes before the next letter. A call running
-  longer lets input go on; its output is posted when it is ready.
+- **Order kept.** The input thread waits for each call, 100 ms at most, and posts what the call produced right
+  after the event it is handling, ahead of every event that follows: the `é` typed when ⌥ is released comes
+  before the next letter. A call running longer lets input go on; its output is posted when it is ready, which
+  may be after later keys, or even after a profile switch.
 - **Bounded.** Module loading, calls and timers are interrupted and reported after a second. The engine's memory
-  is capped at 64 MB, and a script can hold at most 1000 timers.
-- **Reset.** Pausing Neuron, switching profiles and reloading the configuration reload every module, which drops
-  their state and pending timers, and hide the HUD. Nothing started under one profile reaches the next.
+  is capped at 64 MB, and a script can hold at most 1000 timers. A key held on a slow script does not pile up
+  calls: its repeats are skipped while a call is still waiting or running.
+- **Reset.** Switching profiles and reloading the configuration reload every module, which drops their state and
+  pending timers, and hide the HUD; while Neuron is paused, no module is loaded at all. Nothing started under
+  one profile reaches the next.
 - **Trust.** Scripts have no file or network access; `neuron.shell` is their only way out. Loading a module runs
   its top-level code, so a module or a list of shortcuts that comes from someone else should be shown and
   approved before it is loaded, an approval covering that exact version. Not yet: today Neuron loads every
@@ -218,6 +223,8 @@ profile only, so games still receive it, and ⌥F17 picks among `{ [ <`. The who
 let current = null;
 
 export function next(event, chars) {
+  // One press, one step: a held key's repeats neither move on nor open a new picker.
+  if (event.repeat) return;
   // Two shortcuts can share a combination (one per device) with different characters.
   const id = `${event.combo} ${chars}`;
   if (current?.id === id) {

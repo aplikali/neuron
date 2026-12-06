@@ -6,13 +6,16 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use neuron_core::{Output, ScriptCall};
 use rquickjs::function::{Opt, Rest};
-use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Module, Object, Persistent, Runtime, Value};
+use rquickjs::{
+    CatchResultExt, CaughtError, Context, Ctx, Exception, Function, Module, Object, Persistent, Promise, Runtime, Value,
+};
 
 use crate::{Host, Job, press};
 
@@ -21,8 +24,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(1);
 const MEMORY_LIMIT: usize = 64 << 20;
 const MAX_TIMERS: usize = 1000;
 
-pub(crate) fn run(dir: &Path, host: &Arc<dyn Host>, inbox: &Receiver<Job>) {
-    let mut engine = Engine::load(dir, host.clone());
+pub(crate) fn run(dir: &Path, host: &Arc<dyn Host>, inbox: &Receiver<Job>, pending: &AtomicUsize) {
+    let mut engine = Engine::load(Some(dir), host.clone());
     loop {
         let job = match engine.next_timer() {
             Some(due) => match inbox.recv_timeout(due.saturating_duration_since(Instant::now())) {
@@ -44,6 +47,7 @@ pub(crate) fn run(dir: &Path, host: &Arc<dyn Host>, inbox: &Receiver<Job>) {
             }
             Some(Job::Call(call, reply)) => {
                 let outputs = engine.call(&call);
+                pending.fetch_sub(1, Ordering::SeqCst);
                 // The caller stopped waiting: post the output now.
                 if let Err(unsent) = reply.send(outputs)
                     && !unsent.0.is_empty()
@@ -51,7 +55,9 @@ pub(crate) fn run(dir: &Path, host: &Arc<dyn Host>, inbox: &Receiver<Job>) {
                     host.post(unsent.0);
                 }
             }
-            Some(Job::Reload) => engine = Engine::load(dir, host.clone()),
+            Some(Job::Reload) => engine = Engine::load(Some(dir), host.clone()),
+            // Without modules, nothing runs: no call does anything and no timer fires.
+            Some(Job::Unload) => engine = Engine::load(None, host.clone()),
             Some(Job::Stop) => return,
         }
     }
@@ -88,9 +94,9 @@ impl Drop for Engine {
 }
 
 impl Engine {
-    /// A fresh runtime with the API and every module of `dir`. A module that fails to load is
-    /// reported and left out; the others still load.
-    fn load(dir: &Path, host: Arc<dyn Host>) -> Engine {
+    /// A fresh runtime with the API and every module of `dir` (none without a folder). A module
+    /// that fails to load is reported and left out; the others still load.
+    fn load(dir: Option<&Path>, host: Arc<dyn Host>) -> Engine {
         let runtime = Runtime::new().expect("create the JavaScript runtime");
         runtime.set_memory_limit(MEMORY_LIMIT);
         let deadline = Rc::new(Cell::new(None::<Instant>));
@@ -104,7 +110,7 @@ impl Engine {
                 engine.host.error(format!("API : {e}"));
             }
         });
-        for (name, source) in modules(dir) {
+        for (name, source) in dir.map(modules).unwrap_or_default() {
             engine.deadline.set(Some(Instant::now() + TIME_LIMIT));
             let loaded = engine.context.with(|ctx| load_module(&ctx, &name, source));
             engine.deadline.set(None);
@@ -117,13 +123,16 @@ impl Engine {
         engine
     }
 
-    /// Runs a snippet and returns what it produced.
+    /// Runs a snippet and returns what it produced. The snippet is the body of a function taking
+    /// `event`, so its declarations stay its own from one press to the next.
     fn call(&mut self, call: &ScriptCall) -> Vec<Output> {
         self.deadline.set(Some(Instant::now() + TIME_LIMIT));
         let result = self.context.with(|ctx| -> Result<(), String> {
             let event = event(&ctx, call).map_err(|e| e.to_string())?;
-            ctx.globals().set("event", event).map_err(|e| e.to_string())?;
-            ctx.eval::<Value, _>(call.code.as_str()).catch(&ctx).map(|_| ()).map_err(|e| e.to_string())
+            let source = format!("(function (event) {{\n{}\n}})", call.code);
+            let snippet = ctx.eval::<Function, _>(source).catch(&ctx).map_err(|e| e.to_string())?;
+            snippet.call::<_, Value>((event,)).catch(&ctx).map_err(|e| e.to_string())?;
+            run_jobs(&ctx)
         });
         self.deadline.set(None);
         if let Err(e) = result {
@@ -137,21 +146,27 @@ impl Engine {
         self.shared.borrow().timers.iter().map(|t| t.due).min()
     }
 
-    /// Runs the timers that are due, in order, and returns what they produced.
+    /// Runs the timers that are due, earliest first, and returns what they produced. One at a
+    /// time, so that a timer can still clear another one that is due.
     fn run_timers(&mut self) -> Vec<Output> {
         let now = Instant::now();
-        let mut due: Vec<Timer> = {
-            let mut shared = self.shared.borrow_mut();
-            let (due, later) = std::mem::take(&mut shared.timers).into_iter().partition(|t| t.due <= now);
-            shared.timers = later;
-            due
-        };
-        due.sort_by_key(|t| t.due);
-        for timer in due {
+        loop {
+            let timer = {
+                let mut shared = self.shared.borrow_mut();
+                let due = (shared.timers.iter().enumerate())
+                    .filter(|(_, t)| t.due <= now)
+                    .min_by_key(|(_, t)| t.due)
+                    .map(|(i, _)| i);
+                match due {
+                    Some(i) => shared.timers.remove(i),
+                    None => break,
+                }
+            };
             self.deadline.set(Some(Instant::now() + TIME_LIMIT));
             let result = self.context.with(|ctx| -> Result<(), String> {
                 let callback = timer.callback.restore(&ctx).map_err(|e| e.to_string())?;
-                callback.call::<_, Value>(()).catch(&ctx).map(|_| ()).map_err(|e| e.to_string())
+                callback.call::<_, Value>(()).catch(&ctx).map_err(|e| e.to_string())?;
+                run_jobs(&ctx)
             });
             self.deadline.set(None);
             if let Err(e) = result {
@@ -159,6 +174,16 @@ impl Engine {
             }
         }
         std::mem::take(&mut self.shared.borrow_mut().outputs)
+    }
+}
+
+/// Runs the promise jobs a script left behind (the rest of an `async` function, `.then`). Waiting
+/// for a promise that never settles runs every job, then reports that it would block.
+fn run_jobs(ctx: &Ctx<'_>) -> Result<(), String> {
+    let never: Promise = ctx.eval("new Promise(() => {})").map_err(|e| e.to_string())?;
+    match never.finish::<Value>().catch(ctx) {
+        Err(CaughtError::Error(rquickjs::Error::WouldBlock)) | Ok(_) => Ok(()),
+        Err(e) => Err(e.to_string()),
     }
 }
 

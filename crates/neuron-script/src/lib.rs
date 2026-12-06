@@ -10,6 +10,7 @@ mod engine;
 mod press;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -37,12 +38,15 @@ const WAIT: Duration = Duration::from_millis(100);
 enum Job {
     Call(ScriptCall, mpsc::Sender<Vec<Output>>),
     Reload,
+    Unload,
     Stop,
 }
 
 /// The script thread. Dropping it stops the thread.
 pub struct Scripts {
     jobs: mpsc::Sender<Job>,
+    /// Calls sent and not finished yet.
+    pending: Arc<AtomicUsize>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -50,23 +54,36 @@ impl Scripts {
     /// Starts the script thread with the modules of `dir`.
     pub fn start(dir: PathBuf, host: Arc<dyn Host>) -> Scripts {
         let (jobs, inbox) = mpsc::channel();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let counter = pending.clone();
         let thread = thread::Builder::new()
             .name("neuron-scripts".into())
-            .spawn(move || engine::run(&dir, &host, &inbox))
+            .spawn(move || engine::run(&dir, &host, &inbox, &counter))
             .expect("spawn the script thread");
-        Scripts { jobs, thread: Some(thread) }
+        Scripts { jobs, pending, thread: Some(thread) }
     }
 
     /// Loads the modules again: their state starts over and pending timers are dropped.
     pub fn reload(&self) {
         let _ = self.jobs.send(Job::Reload);
     }
+
+    /// Drops the modules and their timers until the next `reload`, while Neuron is paused.
+    pub fn unload(&self) {
+        let _ = self.jobs.send(Job::Unload);
+    }
 }
 
 impl ScriptRunner for Scripts {
     fn run(&self, call: ScriptCall) -> Vec<Output> {
+        // A key held on a slow script would pile up calls: its repeats wait for the queue to empty.
+        if call.repeat && self.pending.load(Ordering::SeqCst) > 0 {
+            return Vec::new();
+        }
         let (reply, answer) = mpsc::channel();
+        self.pending.fetch_add(1, Ordering::SeqCst);
         if self.jobs.send(Job::Call(call, reply)).is_err() {
+            self.pending.fetch_sub(1, Ordering::SeqCst);
             return Vec::new();
         }
         answer.recv_timeout(WAIT).unwrap_or_default()
@@ -155,7 +172,12 @@ mod tests {
         let next = call("chars.next(event, \"éèêë€\")", "alt+e");
         assert_eq!(s.run(next.clone()), vec![]);
         assert_eq!(s.run(next), vec![]);
+        // A held key's repeat neither moves on nor reopens the picker once committed.
+        let repeat = ScriptCall { repeat: true, ..call("chars.next(event, \"éèêë€\")", "alt+e") };
+        s.run(repeat.clone());
         assert_eq!(s.run(call("chars.commit()", "alt")), typed("è"));
+        s.run(repeat);
+        assert_eq!(s.run(call("chars.commit()", "alt")), vec![]);
         assert_eq!(host.events(), ["list éèêë€ 0", "list éèêë€ 1", "hide"]);
         // With Caps Lock on, the capitals.
         let caps = ScriptCall { caps_lock: true, ..call("chars.next(event, \"àâ\")", "alt+a") };
@@ -212,6 +234,40 @@ mod tests {
         }
         assert_eq!(*host.posted.lock().unwrap(), typed("ok"));
         assert!(host.events()[0].contains("interrupted"), "{:?}", host.events());
+    }
+
+    #[test]
+    fn snippets_keep_their_declarations_and_await_works() {
+        let (s, host) = scripts("scope", &[]);
+        // Twice the same declaration: each run has a scope of its own.
+        let snippet = call("const key = \"x\"; neuron.type(key)", "f13");
+        assert_eq!(s.run(snippet.clone()), typed("x"));
+        assert_eq!(s.run(snippet), typed("x"));
+        // The rest of an async function runs before the call returns.
+        let awaiting = call("(async () => { await null; neuron.type(event.combo) })()", "f14");
+        assert_eq!(s.run(awaiting), typed("f14"));
+        assert!(host.events().is_empty(), "{:?}", host.events());
+    }
+
+    #[test]
+    fn a_timer_can_clear_another_one_that_is_due() {
+        let (s, host) = scripts("clear", &[]);
+        s.run(call("let b; setTimeout(() => clearTimeout(b), 0); b = setTimeout(() => neuron.type(\"b\"), 0); setTimeout(() => neuron.type(\"c\"), 30)", "f13"));
+        let start = Instant::now();
+        while host.posted.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*host.posted.lock().unwrap(), typed("c"));
+    }
+
+    #[test]
+    fn unloaded_scripts_do_nothing_until_reloaded() {
+        let (s, host) = scripts("unload", &[("count.js", "export function next() { neuron.type(\"n\"); }")]);
+        s.unload();
+        assert_eq!(s.run(call("count.next()", "f13")), vec![]);
+        assert!(host.events()[0].contains("count"), "{:?}", host.events());
+        s.reload();
+        assert_eq!(s.run(call("count.next()", "f13")), typed("n"));
     }
 
     #[test]

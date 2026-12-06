@@ -97,8 +97,9 @@ reported by `Profile::problems`.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.
-- Outputs are posted at the HID level, so apps and streaming clients see them as typing. Media keys are posted as
-  system-defined events, like the media keys of an Apple keyboard.
+- What an event turns into is posted right after Neuron's tap, in its place, ahead of every event that follows.
+  What Neuron posts on its own (releases when switching profiles, script timers) goes in at the HID level, as
+  does every media key, posted as a system-defined event like those of an Apple keyboard.
 
 ## Profile format
 

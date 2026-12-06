@@ -4,6 +4,8 @@
 let current = null;
 
 export function next(event, chars) {
+  // One press, one step: a held key's repeats neither move on nor open a new picker.
+  if (event.repeat) return;
   // Two shortcuts can share a combination (one per device) with different characters.
   const id = `${event.combo} ${chars}`;
   if (current?.id === id) {

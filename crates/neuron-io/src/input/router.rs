@@ -254,8 +254,8 @@ impl Router {
     }
 
     /// What a script produced, with flags. A script sends exactly its combinations: each event
-    /// carries the modifiers of its own combination, whatever else is held. A modifier the user is
-    /// holding is not pressed and released again, which would let it go while it is still held.
+    /// carries the modifiers of its own combination, whatever else is held. A modifier already held,
+    /// by the user or by a layer, is not pressed and released again, which would let it go early.
     pub(crate) fn script_outputs(&mut self, outputs: Vec<Output>) -> Vec<(Output, u64)> {
         let mut combination = 0;
         let mut result = Vec::with_capacity(outputs.len());
@@ -271,7 +271,8 @@ impl Router {
                 }
                 _ => None,
             };
-            if !modifier.is_some_and(|key| self.passed.contains_key(&key)) {
+            // Held by the user, or by a layer output: leave it held.
+            if !modifier.is_some_and(|key| self.passed.contains_key(&key) || self.posted.contains(&key)) {
                 result.push((output, combination));
             }
         }

@@ -56,8 +56,9 @@ impl Hud {
         let mut state = self.state();
         if state.shown {
             state.generation += 1;
+            let generation = state.generation;
             drop(state);
-            self.draw(Some(content));
+            schedule(&self.app, &self.state, generation, Some(content));
             return;
         }
         let waiting = state.pending.replace(content).is_some();
@@ -75,7 +76,7 @@ impl Hud {
             {
                 state.shown = true;
                 drop(state);
-                let _ = app.run_on_main_thread(move || draw(Some(&content)));
+                schedule(&app, &shared, generation, Some(content));
             }
         });
     }
@@ -87,7 +88,7 @@ impl Hud {
         state.shown = true;
         let generation = state.generation;
         drop(state);
-        self.draw(Some(Content::Text(text)));
+        schedule(&self.app, &self.state, generation, Some(Content::Text(text)));
         let (app, shared) = (self.app.clone(), self.state.clone());
         thread::spawn(move || {
             thread::sleep(MESSAGE_FOR);
@@ -95,7 +96,7 @@ impl Hud {
             if state.generation == generation {
                 state.shown = false;
                 drop(state);
-                let _ = app.run_on_main_thread(|| draw(None));
+                schedule(&app, &shared, generation, None);
             }
         });
     }
@@ -105,13 +106,22 @@ impl Hud {
         state.generation += 1;
         state.pending = None;
         state.shown = false;
+        let generation = state.generation;
         drop(state);
-        self.draw(None);
+        schedule(&self.app, &self.state, generation, None);
     }
+}
 
-    fn draw(&self, content: Option<Content>) {
-        let _ = self.app.run_on_main_thread(move || draw(content.as_ref()));
-    }
+/// Draws `content` (or hides the HUD) on the main thread, unless something newer happened by then:
+/// a draw queued late must not undo a later hide.
+fn schedule(app: &AppHandle, state: &Arc<Mutex<State>>, generation: u64, content: Option<Content>) {
+    let state = state.clone();
+    let _ = app.run_on_main_thread(move || {
+        let current = state.lock().unwrap_or_else(PoisonError::into_inner).generation;
+        if current == generation {
+            draw(content.as_ref());
+        }
+    });
 }
 
 thread_local! {

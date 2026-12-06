@@ -18,8 +18,8 @@ use core_foundation::number::CFNumber;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::event::{
-    CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
-    CGMouseButton, CallbackResult, EventField,
+    CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy,
+    CGEventType, CGMouseButton, CallbackResult, EventField,
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
@@ -143,7 +143,7 @@ impl InputService {
         // Posted under the lock, so no event of the new profile can slip in before these releases.
         let mut state = self.shared.state();
         let outputs = state.router.set_profile(Some(profile_id), profile);
-        post(&outputs);
+        post(&outputs, Via::Hid);
     }
 
     pub fn set_shortcuts(&self, shortcuts: Shortcuts) {
@@ -154,7 +154,7 @@ impl InputService {
     pub fn post_outputs(&self, outputs: Vec<Output>) {
         let mut state = self.shared.state();
         let outputs = state.router.script_outputs(outputs);
-        post(&outputs);
+        post(&outputs, Via::Hid);
     }
 }
 
@@ -167,7 +167,7 @@ impl Drop for InputService {
             let _ = thread.join();
         }
         let outputs = self.shared.state().router.reset();
-        post(&outputs);
+        post(&outputs, Via::Hid);
     }
 }
 
@@ -178,7 +178,7 @@ fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError
         CGEventTapPlacement::HeadInsertEventTap,
         CGEventTapOptions::Default,
         TAPPED.to_vec(),
-        move |_proxy, event_type, event| handle(&callback_shared, event_type, event),
+        move |proxy, event_type, event| handle(&callback_shared, proxy, event_type, event),
     );
     let Ok(tap) = tap else {
         let _ = ready.send(Err(InputError::TapUnavailable));
@@ -232,7 +232,7 @@ fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
     }
 }
 
-fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> CallbackResult {
+fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, event: &CGEvent) -> CallbackResult {
     if matches!(event_type, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
         // macOS turns a tap off when it answers too slowly; turn it back on.
         let tap = shared.tap.load(Ordering::SeqCst);
@@ -268,16 +268,15 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
         }
         Verdict::Replace(outputs) => {
             let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
-            post(&outputs);
+            post(&outputs, Via::Tap(proxy));
             CallbackResult::Drop
         }
         Verdict::PassAndPost { flags: new, outputs } => {
             if new != flags {
                 event.set_flags(CGEventFlags::from_bits_retain(new));
             }
-            // Posted at the HID level, they reach the app after the event let through.
             let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
-            post(&outputs);
+            post(&outputs, Via::Tap(proxy));
             CallbackResult::Keep
         }
     }
@@ -433,8 +432,28 @@ pub fn accessibility_granted(prompt: bool) -> bool {
 
 // --- Posting ---------------------------------------------------------------------------------
 
-/// Posts outputs at the HID level, where they look like typing to every app and game.
-fn post(outputs: &[(Output, u64)]) {
+/// Where posted events enter the event stream.
+#[derive(Clone, Copy)]
+enum Via {
+    /// At the HID level, where they look like typing to every app and game: for what Neuron posts
+    /// on its own (releases when switching profiles, timers).
+    Hid,
+    /// Right after Neuron's tap, in place of the event it is handling, so they come before every
+    /// event that follows: what a press turns into, or what a script types when ⌥ is released.
+    Tap(CGEventTapProxy),
+}
+
+impl Via {
+    fn post(self, event: &CGEvent) {
+        match self {
+            Via::Hid => event.post(CGEventTapLocation::HID),
+            Via::Tap(proxy) => event.post_from_tap(proxy),
+        }
+    }
+}
+
+/// Posts outputs, marked as Neuron's. Media keys always go through the HID level.
+fn post(outputs: &[(Output, u64)], via: Via) {
     if outputs.is_empty() {
         return;
     }
@@ -463,13 +482,13 @@ fn post(outputs: &[(Output, u64)]) {
             // Scripts are run before posting; one left here has nowhere to go.
             Output::Script(_) => continue,
             Output::Text(ref text) => {
-                post_text(&source, text);
+                post_text(&source, text, via);
                 continue;
             }
         };
         if let Some(event) = event {
             event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, NEURON_MARK);
-            event.post(CGEventTapLocation::HID);
+            via.post(&event);
         }
     }
 }
@@ -508,7 +527,7 @@ fn button_event(source: &CGEventSource, button: u8, pressed: bool, flags: u64) -
 
 /// Types text as key events carrying Unicode strings, posted without modifiers. A key event
 /// carries at most 20 UTF-16 units, so longer text goes out in pieces, never splitting a character.
-fn post_text(source: &CGEventSource, text: &str) {
+fn post_text(source: &CGEventSource, text: &str, via: Via) {
     const MAX_UNITS: usize = 20;
     let mut pieces: Vec<Vec<u16>> = vec![Vec::new()];
     for c in text.chars() {
@@ -527,7 +546,7 @@ fn post_text(source: &CGEventSource, text: &str) {
             event.set_string_from_utf16_unchecked(piece);
             event.set_flags(CGEventFlags::CGEventFlagNull);
             event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, NEURON_MARK);
-            event.post(CGEventTapLocation::HID);
+            via.post(&event);
         }
     }
 }
