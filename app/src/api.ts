@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DeviceModel, Profile } from "./editor/profile";
 
 /** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
 export type DeviceStatus = {
@@ -47,6 +48,12 @@ export type PanelState = {
   manualLayer: boolean;
 };
 
+/** Mirrors `editor::EditorState`. */
+export type EditorState = {
+  profiles: { id: string; profile: Profile }[];
+  models: { id: string; model: DeviceModel }[];
+};
+
 export const api = {
   devices: () => invoke<DeviceStatus[]>("devices"),
   panelState: () => invoke<PanelState>("panel_state"),
@@ -60,4 +67,8 @@ export const api = {
   quit: () => invoke<void>("quit_neuron"),
   hidePopover: () => invoke<void>("hide_popover"),
   fitPopover: (height: number) => invoke<void>("fit_popover", { height }),
+  editorState: () => invoke<EditorState>("editor_state"),
+  saveProfile: (id: string, profile: Profile) => invoke<void>("save_profile", { id, profile }),
+  createProfile: (name: string) => invoke<string>("create_profile", { name }),
+  deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
 };

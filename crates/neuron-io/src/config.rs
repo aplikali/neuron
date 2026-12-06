@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub use neuron_core::ProfileId;
@@ -38,6 +38,44 @@ pub struct Profiles {
 }
 
 impl Profiles {
+    /// Whether a profile file, readable or not, has the id `id`.
+    pub fn contains(&self, id: &str) -> bool {
+        self.valid.contains_key(id) || self.errors.iter().any(|error| error.id == id)
+    }
+
+    /// An unused id for a new profile named `name`: the name in lowercase ASCII letters and digits
+    /// separated by dashes (`"Élden Ring"` gives `elden-ring`), numbered when taken here or in
+    /// `skip`.
+    pub fn new_id(&self, name: &str, skip: &[ProfileId]) -> ProfileId {
+        let mut slug = String::new();
+        for c in name.chars().flat_map(char::to_lowercase) {
+            let folded = match c {
+                'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => "a",
+                'ç' => "c",
+                'è' | 'é' | 'ê' | 'ë' => "e",
+                'ì' | 'í' | 'î' | 'ï' => "i",
+                'ñ' => "n",
+                'ò' | 'ó' | 'ô' | 'õ' | 'ö' => "o",
+                'ù' | 'ú' | 'û' | 'ü' => "u",
+                'ý' | 'ÿ' => "y",
+                'æ' => "ae",
+                'œ' => "oe",
+                c if c.is_ascii_alphanumeric() => {
+                    slug.push(c);
+                    continue;
+                }
+                _ => "-",
+            };
+            slug.push_str(folded);
+        }
+        let slug: Vec<&str> = slug.split('-').filter(|part| !part.is_empty()).collect();
+        let base = if slug.is_empty() { "profile".to_string() } else { slug.join("-") };
+        (1..)
+            .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+            .find(|id| !self.contains(id) && !skip.contains(id))
+            .expect("some number is free")
+    }
+
     /// Ids sorted by profile name, as the app lists them.
     pub fn ids_by_name(&self) -> Vec<&ProfileId> {
         let mut ids: Vec<&ProfileId> = self.valid.keys().collect();
@@ -97,6 +135,20 @@ impl Config {
     pub fn save_profile(&self, id: &str, profile: &Profile) -> io::Result<()> {
         let text = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
         write_atomically(&self.profiles_dir().join(format!("{id}.json")), &text)
+    }
+
+    /// Writes a new profile, failing with `AlreadyExists` rather than replacing a file of that
+    /// name, which may have appeared since the folder was read or differ only by case.
+    pub fn create_profile(&self, id: &str, profile: &Profile) -> io::Result<()> {
+        let text = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
+        fs::create_dir_all(self.profiles_dir())?;
+        let mut file =
+            fs::OpenOptions::new().write(true).create_new(true).open(self.profiles_dir().join(format!("{id}.json")))?;
+        file.write_all(format!("{text}\n").as_bytes())
+    }
+
+    pub fn delete_profile(&self, id: &str) -> io::Result<()> {
+        fs::remove_file(self.profiles_dir().join(format!("{id}.json")))
     }
 
     /// The shortcut list; empty when the file is missing. A file that cannot be read gives an
@@ -179,6 +231,31 @@ mod tests {
         assert_eq!(profiles.valid["desk"].name, "Bureau");
         assert_eq!(profiles.ids_by_name(), ["desk", "elden", "apex"]);
         assert!(profiles.errors.is_empty());
+    }
+
+    #[test]
+    fn new_profiles_get_an_unused_id_from_their_name() {
+        let dir = TempDir::new("new-id");
+        let config = Config::new(&dir.0);
+        config.save_profile("elden-ring", &profile("Elden Ring")).unwrap();
+        fs::write(config.profiles_dir().join("broken.json"), "{").unwrap();
+        let profiles = config.load_profiles().unwrap();
+        assert_eq!(profiles.new_id("Élden Ring", &[]), "elden-ring-2");
+        assert_eq!(profiles.new_id("Élden Ring", &["elden-ring-2".into()]), "elden-ring-3");
+        assert_eq!(profiles.new_id("  Path of Exile 2 !", &[]), "path-of-exile-2");
+        assert_eq!(profiles.new_id("Broken", &[]), "broken-2");
+        assert_eq!(profiles.new_id("Bœuf & Ça", &[]), "boeuf-ca");
+        assert_eq!(profiles.new_id("⌘", &[]), "profile");
+        // A file that appeared since the folder was read is never replaced.
+        let created = profile("Nouveau");
+        assert_eq!(
+            config.create_profile("elden-ring", &created).map_err(|e| e.kind()),
+            Err(io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(config.load_profiles().unwrap().valid["elden-ring"].name, "Elden Ring");
+        config.create_profile("nouveau", &created).unwrap();
+        config.delete_profile("elden-ring").unwrap();
+        assert_eq!(config.load_profiles().unwrap().valid.keys().collect::<Vec<_>>(), ["nouveau"]);
     }
 
     #[test]

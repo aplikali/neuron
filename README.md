@@ -21,8 +21,14 @@ Windows support, sharing the same configuration, is planned.
 
 ## What works today
 
-- Menu bar app (Tauri) listing connected devices with battery, charging state, DPI and DPI stages, polling
-  rate, firmware and the Defy's active layer.
+- Menu bar app (Tauri) reading connected devices: battery, charging state, DPI and DPI stages, polling rate,
+  firmware and the Defy's active layer.
+- Profile editor in the app window: a rail of sections (profiles, devices), a dropdown each for the profile and
+  the layer being edited, the Naga V3 Pro drawn with each button's action on that layer, and an inspector to set
+  it (keys, with a searchable list or captured from the keyboard; media keys, mouse buttons, text, script, layer
+  changes, nothing, or inherit). Profiles and layers can be added, renamed and deleted, and a profile put in use;
+  every change is saved at once and applies to the active profile. Devices without a drawing yet list the inputs
+  the profile binds.
 - Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
   ring-finger click and the button below the wheel.
 - Dygma Focus protocol over the keyboard's serial port.

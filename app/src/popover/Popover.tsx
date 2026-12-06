@@ -2,17 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type LayerInfo, type LayerMode, type PanelState } from "../api";
-import { Icon, Logo } from "./icons";
+import { Icon, Logo } from "../icons";
+import { layerColor as color, monogram, tile } from "../shared";
 import "./popover.css";
 
-const LAYER_COLORS = ["#5b8def", "#ec8a4e", "#3dbd8c", "#9b87e6", "#e0698f", "#d4b24c"];
-const TILES = [
-  "linear-gradient(160deg,#7393de,#40579f)",
-  "linear-gradient(160deg,#d8a650,#a86c22)",
-  "linear-gradient(160deg,#d6625b,#9c2c36)",
-  "linear-gradient(160deg,#4fb58a,#23795a)",
-  "linear-gradient(160deg,#a083e0,#6a4fb0)",
-];
 /** How a mode engages a layer, then what an engaged layer says. */
 const MODE: Record<LayerMode, [string, string]> = {
   hold: ["Maintenir", "maintenu"],
@@ -26,21 +19,8 @@ const LOW = 15;
 /** The rows that unfold a list. */
 type Section = "profiles" | "layers" | "devices";
 
-function monogram(name: string): string {
-  const words = name.trim().split(/\s+/);
-  const letters = words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2);
-  return letters.toUpperCase();
-}
-
-/** A stable gradient per profile, from its id. */
-function tile(id: string): string {
-  let hash = 0;
-  for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-  return TILES[hash % TILES.length];
-}
-
 function layerColor(index: number): React.CSSProperties {
-  return { "--c": LAYER_COLORS[index % LAYER_COLORS.length] } as React.CSSProperties;
+  return { "--c": color(index) } as React.CSSProperties;
 }
 
 /** The lowest battery among the devices: the device, the side of a split keyboard, the level. */

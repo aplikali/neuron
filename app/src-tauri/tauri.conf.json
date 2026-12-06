@@ -15,10 +15,14 @@
       {
         "label": "main",
         "title": "Neuron",
-        "width": 920,
-        "height": 640,
-        "minWidth": 560,
-        "minHeight": 420
+        "width": 1120,
+        "height": 740,
+        "minWidth": 900,
+        "minHeight": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "theme": "Dark",
+        "backgroundColor": "#131417"
       }
     ],
     "security": {

@@ -1,3 +1,4 @@
+mod editor;
 mod hud;
 mod popover;
 mod routing;
@@ -127,6 +128,8 @@ fn act(app: &AppHandle, command: Request) {
             app.state::<ScriptErrors>().set(None);
             routing.reload();
             app.state::<Hud>().hide();
+            // The editor reads the files again.
+            let _ = app.emit("profiles-reloaded", ());
         }
         Request::OpenFolder => {
             let _ = Command::new("open").arg(routing.config_dir()).spawn();
@@ -288,7 +291,11 @@ pub fn run() {
             open_main,
             quit_neuron,
             hide_popover,
-            fit_popover
+            fit_popover,
+            editor::editor_state,
+            editor::save_profile,
+            editor::create_profile,
+            editor::delete_profile
         ])
         .setup(|app| {
             // Menu bar app: no Dock icon.
