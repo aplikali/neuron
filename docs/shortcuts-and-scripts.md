@@ -10,16 +10,19 @@ particular need, such as an accent picker or bracket keys: those are short scrip
 
 ## Shortcuts
 
-A shortcut is a key, with or without modifiers, the moment it fires, and the action it triggers. Shortcuts belong
-to a profile, so a game profile can have none and send every key as it is.
+A shortcut is a key, with or without modifiers, the moment it fires, and the action it triggers. All shortcuts form
+one list, and each one says where it applies: in which profiles, for which devices. A game profile is simply left
+out of the shortcuts that would get in its way.
 
 - **Key.** A position (HID usage), like every key in Neuron. The app records it by capture and shows it with the
   labels of the current keyboard layout.
 - **Modifiers.** `ctrl`, `alt`, `shift` and `gui` (⌘ on macOS, the Windows key on Windows). They are a set of
   their own, not key names: left and right are not told apart. A shortcut can have no modifier (F17 alone).
   Caps Lock is not a modifier: ⌥A matches whether it is on or not, and a script can read it (`event.capsLock`).
-- **Device filter.** `from` restricts a shortcut to presses from one device, identified by the `DeviceId` the I/O
-  layer gives it. A press whose device cannot be told only matches shortcuts without `from`.
+- **Profiles and devices.** `profiles` and `devices` restrict a shortcut. Left out, a shortcut applies to all of
+  them, including profiles created and devices connected later; a list applies to those only. Profiles are named
+  by a stable `id`, as layers are, while the app only shows their names. Devices are named by the `DeviceId` the
+  I/O layer gives them, and a press whose device cannot be told only matches shortcuts without `devices`.
 - **Trigger.** A shortcut fires when its key is pressed or, with `"on": "release"`, when it is released. Nothing
   about releases is built into actions: typing a choice when ⌥ is let go, for instance, is a release shortcut
   on ⌥ that calls a script.
@@ -28,7 +31,7 @@ to a profile, so a game profile can have none and send every key as it is.
 
 - **Once per press, after layers.** Each press is matched when it arrives, against the key it resolves to: the
   key of a press the layers pass through, or the last key of a `keys` action. If a layer turns a mouse button
-  into F17, the F17 shortcut fires, and `from` is checked against the mouse. This happens before outputs shared
+  into F17, the F17 shortcut fires, and `devices` is checked against the mouse. This happens before outputs shared
   by several presses are merged, so two buttons mapped to F17 both trigger it. The decision is remembered: the
   press's repeats and its release follow it, as for layers. Shortcuts also see keyboards Neuron has no model
   for, such as a laptop's built-in keyboard.
@@ -36,13 +39,14 @@ to a profile, so a game profile can have none and send every key as it is.
   side: those passed through, those held by layer outputs, and those of the `keys` action itself.
 - **Exact match.** A shortcut matches when exactly its modifiers are in effect, so ⌥E and ⌥⇧E are two
   shortcuts.
-- **Precedence.** A shortcut with `from` wins over one without. Two shortcuts that can match the same press with
-  the same `from` are a mistake reported by `Profile::problems`.
+- **Precedence.** A shortcut limited to some profiles wins over one for all profiles, then one limited to some
+  devices wins over one for all devices. Two shortcuts that can match the same press and are limited in the same
+  way are a mistake the app reports.
 - **Consumed.** A press that matches a shortcut produces no layer output, and neither its repeats nor its release
   reach the focused app. Modifiers already held stay as they are.
 - **Releases.** A release shortcut has no modifiers: it fires on every release of its key, whatever else is
   held, and its key can be a modifier, on either side. It consumes nothing: the release reaches the app if the
-  press did, so no key is left stuck. Precedence between release shortcuts on the same key follows `from`.
+  press did, so no key is left stuck. Release shortcuts on the same key follow the same precedence.
 - **Neuron's own events are never matched.** Layer outputs, typed text, `neuron.press` and replayed input are
   marked as Neuron's, so a script that presses F17 does not trigger the F17 shortcut again.
 - **One-shot layers.** The action that counts is the one finally chosen: a press whose shortcut has a `layer`
@@ -106,7 +110,7 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
 | `neuron.hud.text(message)`      | Shows a short message, which hides itself.                                       |
 | `neuron.hud.hide()`             | Hides the HUD.                                                                   |
 | `neuron.layer.toggle(id)`       | Engages or disengages a layer of the active profile, as a `toggle` layer action. |
-| `neuron.profile.set(name)`      | Switches profile.                                                                |
+| `neuron.profile.set(id)`        | Switches profile.                                                                |
 | `neuron.shell(command)`         | Runs a command with the system shell, without waiting for it.                    |
 | `setTimeout`, `clearTimeout`    | As in a browser.                                                                 |
 | `console.log`                   | Writes to Neuron's log, shown next to the script editor.                         |
@@ -149,17 +153,15 @@ shortcut, `event.combo` is the key alone, such as `"alt"`.
 - **Reset.** Disabling Neuron or switching profiles drops queued calls and timers, hides the HUD, posts
   held-back events and reloads every module. Nothing started under one profile reaches the next.
 - **Trust.** Scripts have no file or network access; `neuron.shell` is their only way out. Loading a module runs
-  its top-level code, so a module or profile that comes from someone else is shown and approved before it is
-  ever loaded, and an approval covers that exact version.
+  its top-level code, so a module or a list of shortcuts that comes from someone else is shown and approved
+  before it is ever loaded, and an approval covers that exact version.
 
-## Profile format
+## Format
 
-Shortcuts are stored in the profile, next to its layers:
+Shortcuts are stored in a file of their own, `shortcuts.json` in Neuron's configuration, apart from profiles:
 
 ```json
 {
-  "name": "Desk",
-  "layers": [{ "id": "base", "name": "Base" }],
   "shortcuts": [
     { "key": "alt", "on": "release", "action": { "type": "script", "code": "chars.commit()" } },
     {
@@ -172,31 +174,38 @@ Shortcuts are stored in the profile, next to its layers:
       "key": "e",
       "action": { "type": "script", "code": "chars.next(event, \"ÉÈÊË\")" }
     },
-    { "key": "f17", "from": "35ef:0012", "action": { "type": "text", "text": "(" } },
+    {
+      "key": "f17",
+      "profiles": ["desk"],
+      "devices": ["35ef:0012"],
+      "action": { "type": "text", "text": "(" }
+    },
     {
       "modifiers": ["alt"],
       "key": "f17",
-      "from": "35ef:0012",
+      "devices": ["35ef:0012"],
       "action": { "type": "script", "code": "chars.next(event, \"{[<\")" }
     },
     {
       "modifiers": ["ctrl", "alt", "gui"],
       "key": "n",
+      "profiles": ["desk"],
       "action": { "type": "script", "code": "neuron.shell(\"open -a Notes\")" }
     }
   ]
 }
 ```
 
-`shortcuts` is optional and empty when absent, so existing profiles stay valid. In a shortcut, `on`
-(`"press"` by default), `modifiers` and `from` are optional.
+Without the file there are no shortcuts. In a shortcut, `on` (`"press"` by default), `modifiers`, `profiles` and
+`devices` are optional. `desk` is the id of a profile.
 
 ## Example: an accent picker
 
 With the shortcuts above, holding ⌥ and pressing E several times walks through é è ê ë € in the HUD, and
 releasing ⌥ types the one shown, through the release shortcut on ⌥. ⌥⇧E, a shortcut of its own, walks through
-the capitals the same way, and so does ⌥E while Caps Lock is on. On the Defy, F17 types `(` and ⌥F17 picks among
-`{ [ <`. The whole picker is this module, `scripts/chars.js`:
+the capitals the same way, and so does ⌥E while Caps Lock is on. On the Defy, F17 types `(` in the `desk`
+profile only, so games still receive it, and ⌥F17 picks among `{ [ <`. The whole picker is this module,
+`scripts/chars.js`:
 
 ```js
 // Cycles through characters: each call to next() moves to the next one, shown in the HUD, and
@@ -237,6 +246,7 @@ function upper(c) {
 - Typing characters on Linux, see [Typing characters](#typing-characters).
 - Where the HUD of a script appears by default: next to the text caret, when the focused app exposes it through
   the accessibility API, or at the bottom of the screen.
-- Shortcuts shared by every profile, in addition to those of each profile.
+- Whether `profiles` should also take an "all except" form: a profile created later gets every shortcut that
+  applies to all profiles, a game profile included.
 - Release triggers for inputs on layers: a script on a layer input runs when the input is pressed.
 - Whether `neuron.shell` should give back the command's output.
