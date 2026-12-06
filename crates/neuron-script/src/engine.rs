@@ -1,0 +1,302 @@
+//! The script thread: one QuickJS runtime, the modules, the `neuron` API, calls and timers.
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use neuron_core::{Output, ScriptCall};
+use rquickjs::function::{Opt, Rest};
+use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Module, Object, Persistent, Runtime, Value};
+
+use crate::{Host, Job, press};
+
+/// A module load, call or timer running longer than this is interrupted.
+const TIME_LIMIT: Duration = Duration::from_secs(1);
+const MEMORY_LIMIT: usize = 64 << 20;
+const MAX_TIMERS: usize = 1000;
+
+pub(crate) fn run(dir: &Path, host: &Arc<dyn Host>, inbox: &Receiver<Job>) {
+    let mut engine = Engine::load(dir, host.clone());
+    loop {
+        let job = match engine.next_timer() {
+            Some(due) => match inbox.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(job) => Some(job),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+            None => match inbox.recv() {
+                Ok(job) => Some(job),
+                Err(_) => return,
+            },
+        };
+        match job {
+            None => {
+                let outputs = engine.run_timers();
+                if !outputs.is_empty() {
+                    host.post(outputs);
+                }
+            }
+            Some(Job::Call(call, reply)) => {
+                let outputs = engine.call(&call);
+                // The caller stopped waiting: post the output now.
+                if let Err(unsent) = reply.send(outputs)
+                    && !unsent.0.is_empty()
+                {
+                    host.post(unsent.0);
+                }
+            }
+            Some(Job::Reload) => engine = Engine::load(dir, host.clone()),
+            Some(Job::Stop) => return,
+        }
+    }
+}
+
+struct Timer {
+    id: u32,
+    due: Instant,
+    callback: Persistent<Function<'static>>,
+}
+
+/// What the API functions write to while a call runs.
+#[derive(Default)]
+struct Shared {
+    outputs: Vec<Output>,
+    timers: Vec<Timer>,
+    next_timer: u32,
+}
+
+struct Engine {
+    shared: Rc<RefCell<Shared>>,
+    deadline: Rc<Cell<Option<Instant>>>,
+    host: Arc<dyn Host>,
+    context: Context,
+    /// Kept so that the runtime goes after the context.
+    _runtime: Runtime,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Timers hold JavaScript functions, which must go before their runtime.
+        self.shared.borrow_mut().timers.clear();
+    }
+}
+
+impl Engine {
+    /// A fresh runtime with the API and every module of `dir`. A module that fails to load is
+    /// reported and left out; the others still load.
+    fn load(dir: &Path, host: Arc<dyn Host>) -> Engine {
+        let runtime = Runtime::new().expect("create the JavaScript runtime");
+        runtime.set_memory_limit(MEMORY_LIMIT);
+        let deadline = Rc::new(Cell::new(None::<Instant>));
+        let watched = deadline.clone();
+        runtime.set_interrupt_handler(Some(Box::new(move || watched.get().is_some_and(|d| Instant::now() > d))));
+        let context = Context::full(&runtime).expect("create the JavaScript context");
+        let shared = Rc::new(RefCell::new(Shared::default()));
+        let engine = Engine { shared, deadline, host, context, _runtime: runtime };
+        engine.context.with(|ctx| {
+            if let Err(e) = install_api(&ctx, &engine.shared, &engine.host).catch(&ctx) {
+                engine.host.error(format!("API : {e}"));
+            }
+        });
+        for (name, source) in modules(dir) {
+            engine.deadline.set(Some(Instant::now() + TIME_LIMIT));
+            let loaded = engine.context.with(|ctx| load_module(&ctx, &name, source));
+            engine.deadline.set(None);
+            if let Err(e) = loaded {
+                engine.host.error(format!("{name}.js : {e}"));
+            }
+        }
+        // A module may type or set timers while loading; there is no call to hand its output to.
+        engine.shared.borrow_mut().outputs.clear();
+        engine
+    }
+
+    /// Runs a snippet and returns what it produced.
+    fn call(&mut self, call: &ScriptCall) -> Vec<Output> {
+        self.deadline.set(Some(Instant::now() + TIME_LIMIT));
+        let result = self.context.with(|ctx| -> Result<(), String> {
+            let event = event(&ctx, call).map_err(|e| e.to_string())?;
+            ctx.globals().set("event", event).map_err(|e| e.to_string())?;
+            ctx.eval::<Value, _>(call.code.as_str()).catch(&ctx).map(|_| ()).map_err(|e| e.to_string())
+        });
+        self.deadline.set(None);
+        if let Err(e) = result {
+            let what = call.combo.as_deref().or(call.input.as_deref()).unwrap_or("script");
+            self.host.error(format!("{what} : {e}"));
+        }
+        std::mem::take(&mut self.shared.borrow_mut().outputs)
+    }
+
+    fn next_timer(&self) -> Option<Instant> {
+        self.shared.borrow().timers.iter().map(|t| t.due).min()
+    }
+
+    /// Runs the timers that are due, in order, and returns what they produced.
+    fn run_timers(&mut self) -> Vec<Output> {
+        let now = Instant::now();
+        let mut due: Vec<Timer> = {
+            let mut shared = self.shared.borrow_mut();
+            let (due, later) = std::mem::take(&mut shared.timers).into_iter().partition(|t| t.due <= now);
+            shared.timers = later;
+            due
+        };
+        due.sort_by_key(|t| t.due);
+        for timer in due {
+            self.deadline.set(Some(Instant::now() + TIME_LIMIT));
+            let result = self.context.with(|ctx| -> Result<(), String> {
+                let callback = timer.callback.restore(&ctx).map_err(|e| e.to_string())?;
+                callback.call::<_, Value>(()).catch(&ctx).map(|_| ()).map_err(|e| e.to_string())
+            });
+            self.deadline.set(None);
+            if let Err(e) = result {
+                self.host.error(format!("setTimeout : {e}"));
+            }
+        }
+        std::mem::take(&mut self.shared.borrow_mut().outputs)
+    }
+}
+
+/// The `*.js` files of `dir`, by name. A missing folder has none.
+fn modules(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut modules: Vec<(String, String)> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("js"))
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_str()?.to_string();
+            let source = fs::read_to_string(&path).ok()?;
+            Some((name, source))
+        })
+        .collect();
+    modules.sort();
+    modules
+}
+
+/// Evaluates a module and makes its exports a global named after the file.
+fn load_module(ctx: &Ctx<'_>, name: &str, source: String) -> Result<(), String> {
+    let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        return Err("le nom du fichier doit être un identifiant JavaScript (lettres, chiffres, _)".into());
+    }
+    let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(|e| e.to_string())?;
+    let (module, promise) = declared.eval().catch(ctx).map_err(|e| e.to_string())?;
+    promise.finish::<()>().catch(ctx).map_err(|e| e.to_string())?;
+    let exports = module.namespace().catch(ctx).map_err(|e| e.to_string())?;
+    ctx.globals().set(name, exports).map_err(|e| e.to_string())
+}
+
+/// The `event` object a snippet sees.
+fn event<'js>(ctx: &Ctx<'js>, call: &ScriptCall) -> rquickjs::Result<Object<'js>> {
+    let text = |value: &Option<String>| -> rquickjs::Result<Value<'js>> {
+        match value {
+            Some(value) => rquickjs::String::from_str(ctx.clone(), value).map(Value::from),
+            None => Ok(Value::new_null(ctx.clone())),
+        }
+    };
+    let event = Object::new(ctx.clone())?;
+    event.set("combo", text(&call.combo)?)?;
+    event.set("input", text(&call.input)?)?;
+    event.set("device", text(&call.device)?)?;
+    event.set("capsLock", call.caps_lock)?;
+    event.set("repeat", call.repeat)?;
+    event.set("release", call.release)?;
+    Ok(event)
+}
+
+/// The globals scripts get: `neuron`, `console`, `setTimeout` and `clearTimeout`.
+fn install_api<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, host: &Arc<dyn Host>) -> rquickjs::Result<()> {
+    let neuron = Object::new(ctx.clone())?;
+
+    let s = shared.clone();
+    let type_text = move |text: String| s.borrow_mut().outputs.push(Output::Text(text));
+    neuron.set("type", Function::new(ctx.clone(), type_text)?)?;
+
+    let s = shared.clone();
+    let press = move |ctx: Ctx<'js>, combo: String| -> rquickjs::Result<()> {
+        let outputs = press::outputs(&combo).map_err(|e| Exception::throw_message(&ctx, &e))?;
+        s.borrow_mut().outputs.extend(outputs);
+        Ok(())
+    };
+    neuron.set("press", Function::new(ctx.clone(), press)?)?;
+
+    neuron.set("shell", Function::new(ctx.clone(), shell)?)?;
+
+    let hud = Object::new(ctx.clone())?;
+    let h = host.clone();
+    let list = move |items: Vec<String>, index: Opt<f64>| {
+        // A float index from JavaScript; anything odd shows the first item.
+        let index = index.0.filter(|i| i.is_finite() && *i >= 0.0).map_or(0, |i| i as usize);
+        h.hud_list(items, index);
+    };
+    hud.set("list", Function::new(ctx.clone(), list)?)?;
+    let h = host.clone();
+    hud.set("text", Function::new(ctx.clone(), move |text: String| h.hud_text(text))?)?;
+    let h = host.clone();
+    hud.set("hide", Function::new(ctx.clone(), move || h.hud_hide())?)?;
+    neuron.set("hud", hud)?;
+    ctx.globals().set("neuron", neuron)?;
+
+    let console = Object::new(ctx.clone())?;
+    let h = host.clone();
+    let log = move |values: Rest<Value<'js>>| {
+        let line = values.0.iter().map(display).collect::<Vec<_>>().join(" ");
+        h.log(line);
+    };
+    console.set("log", Function::new(ctx.clone(), log)?)?;
+    ctx.globals().set("console", console)?;
+
+    let s = shared.clone();
+    let set_timeout = move |ctx: Ctx<'js>, callback: Function<'js>, delay: Opt<f64>| -> rquickjs::Result<u32> {
+        let mut shared = s.borrow_mut();
+        if shared.timers.len() >= MAX_TIMERS {
+            return Err(Exception::throw_message(&ctx, "too many timers"));
+        }
+        let delay = delay.0.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
+        shared.next_timer = shared.next_timer.wrapping_add(1);
+        let id = shared.next_timer;
+        let callback = Persistent::save(&ctx, callback);
+        shared.timers.push(Timer { id, due: Instant::now() + Duration::from_secs_f64(delay / 1000.0), callback });
+        Ok(id)
+    };
+    ctx.globals().set("setTimeout", Function::new(ctx.clone(), set_timeout)?)?;
+    let s = shared.clone();
+    let clear_timeout = move |id: Opt<u32>| {
+        if let Some(id) = id.0 {
+            s.borrow_mut().timers.retain(|t| t.id != id);
+        }
+    };
+    ctx.globals().set("clearTimeout", Function::new(ctx.clone(), clear_timeout)?)?;
+    Ok(())
+}
+
+/// Runs a command with the system shell, without waiting for it.
+fn shell(command: String) {
+    if let Ok(mut child) = Command::new("/bin/sh").arg("-c").arg(command).spawn() {
+        // Collect its exit status so it does not linger as a zombie.
+        thread::spawn(move || child.wait());
+    }
+}
+
+/// A value as `console.log` prints it.
+fn display(value: &Value<'_>) -> String {
+    if let Some(text) = value.as_string() {
+        return text.to_string().unwrap_or_default();
+    }
+    value
+        .ctx()
+        .json_stringify(value.clone())
+        .ok()
+        .flatten()
+        .and_then(|json| json.to_string().ok())
+        .unwrap_or_else(|| format!("{value:?}"))
+}

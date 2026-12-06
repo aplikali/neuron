@@ -207,6 +207,13 @@ mod tests {
     }
 
     #[test]
+    fn the_example_shortcuts_load_without_conflicts() {
+        let shortcuts: Shortcuts = serde_json::from_str(include_str!("../examples/shortcuts.json")).unwrap();
+        assert!(shortcuts.shortcuts.len() > 20);
+        assert_eq!(shortcuts.problems(), vec![]);
+    }
+
+    #[test]
     fn settings_round_trip_and_survive_a_broken_file() {
         let dir = TempDir::new("settings");
         let config = Config::new(&dir.0);

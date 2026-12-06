@@ -1,6 +1,7 @@
 # Shortcuts and scripts
 
-Status: shortcuts and the `text` action are implemented; scripts are a design, not implemented yet.
+Status: implemented, except where marked "not yet": `neuron.layer.toggle`, `neuron.profile.set`, the HUD position
+setting and the approval of scripts that come from someone else.
 
 Layers say what each device input does. Shortcuts add actions on key combinations, wherever the keys come
 from. Two new actions, `text` and `script`, cover what a fixed list of actions cannot: typing characters the
@@ -99,9 +100,10 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
   shared by all profiles. Their exported functions are called as `<module>.<function>`, such as `chars.next`.
 - A **snippet** is the `code` of a `script` action. It is usually one line that calls a module,
   `chars.next(event, "éèêë€")`, and sees `event`, `neuron` and every module by name.
-- A module keeps its state, its top-level variables, between calls. Editing it, disabling Neuron and switching
-  profiles reload it, which clears that state.
-- A module that fails to load keeps its previous version running, and the app shows the error.
+- A module keeps its state, its top-level variables, between calls. Pausing Neuron, switching profiles and
+  reloading the configuration from the menu bar reload every module, which clears that state.
+- A module that fails to load is left out, and the menu bar shows the error, as it does for a failing call.
+  `console.log` and errors also go to Neuron's standard error.
 
 ### The `neuron` API
 
@@ -112,18 +114,19 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
 | `neuron.hud.list(items, index)` | Shows a row of items, `items[index]` highlighted.                                |
 | `neuron.hud.text(message)`      | Shows a short message, which hides itself.                                       |
 | `neuron.hud.hide()`             | Hides the HUD.                                                                   |
-| `neuron.layer.toggle(id)`       | Engages or disengages a layer of the active profile, as a `toggle` layer action. |
-| `neuron.profile.set(id)`        | Switches profile.                                                                |
+| `neuron.layer.toggle(id)`       | Not yet: engages or disengages a layer, as a `toggle` layer action.              |
+| `neuron.profile.set(id)`        | Not yet: switches profile.                                                       |
 | `neuron.shell(command)`         | Runs a command with the system shell, without waiting for it.                    |
 | `setTimeout`, `clearTimeout`    | As in a browser.                                                                 |
-| `console.log`                   | Writes to Neuron's log, shown next to the script editor.                         |
+| `console.log`                   | Writes to Neuron's log.                                                          |
 
 None of these calls blocks: they queue their effect and return. `neuron.press` takes the modifier names of
-shortcuts, which press the left key, and the key names of profiles. It never releases a modifier the user is
-holding.
+shortcuts, which press the left key, and the key names of profiles. It sends exactly its combination, and never
+releases a modifier the user is holding.
 
 The first `neuron.hud.list` call shows the HUD after 180 ms, and the next ones update it at once, so a single
-quick press never flashes it. Where the HUD appears is a user setting, as for the layer HUD.
+quick press never flashes it. It appears near the bottom of the main screen, above every window, without
+taking the focus; making its position a user setting, as for the layer HUD, is not done yet.
 
 ### The event: `event`
 
@@ -141,23 +144,19 @@ shortcut, `event.combo` is the key alone, such as `"alt"`.
 
 ### Runtime rules
 
-- **Off the input thread.** Scripts never run on the thread that intercepts input: it consumes the press and
-  queues the call. A slow script therefore cannot delay typing, and on macOS an event tap that answers too
-  slowly is disabled by the system.
-- **One queue, in order.** Calls and timers go through one queue, in the order of the events that caused them:
-  the call of a release runs after those of the presses before it.
-- **Order kept.** Keyboard events that arrive while a call is queued or running are held back and posted after
-  that call's output, so the `é` typed when ⌥ is released comes before the next letter. Held-back events are
-  posted at the latest about 100 ms after they arrived, a value to tune, so a slow script never freezes the
-  keyboard; output that comes later is posted when ready, after them.
-- **Bounded.** A repeat is dropped while the call of the previous press of the same key still waits. The queue
-  and timers have caps. Module loading, calls, timers and promise jobs share an execution
-  budget: one running longer than a second is interrupted and reported. The engine's memory is capped.
-- **Reset.** Disabling Neuron or switching profiles drops queued calls and timers, hides the HUD, posts
-  held-back events and reloads every module. Nothing started under one profile reaches the next.
+- **Off the input thread.** Scripts run on a thread of their own, one call after the other, never on the thread
+  that intercepts input: on macOS, an event tap that answers too slowly is disabled by the system.
+- **Order kept.** The input thread waits for each call, 100 ms at most, and posts what the call produced before
+  handling the next event, so the `é` typed when ⌥ is released comes before the next letter. A call running
+  longer lets input go on; its output is posted when it is ready.
+- **Bounded.** Module loading, calls and timers are interrupted and reported after a second. The engine's memory
+  is capped at 64 MB, and a script can hold at most 1000 timers.
+- **Reset.** Pausing Neuron, switching profiles and reloading the configuration reload every module, which drops
+  their state and pending timers, and hide the HUD. Nothing started under one profile reaches the next.
 - **Trust.** Scripts have no file or network access; `neuron.shell` is their only way out. Loading a module runs
-  its top-level code, so a module or a list of shortcuts that comes from someone else is shown and approved
-  before it is ever loaded, and an approval covers that exact version.
+  its top-level code, so a module or a list of shortcuts that comes from someone else should be shown and
+  approved before it is loaded, an approval covering that exact version. Not yet: today Neuron loads every
+  module of its `scripts` folder.
 
 ## Format
 
@@ -201,8 +200,8 @@ Shortcuts are stored in a file of their own, `shortcuts.json` in Neuron's config
 
 Without the file there are no shortcuts; a file that cannot be read gives none either, and the menu bar says so.
 "Recharger les profils et raccourcis" reads it again. In a shortcut, `on` (`"press"` by default), `modifiers`,
-`profiles` and `devices` are optional. `desk` is the id of a profile. Until scripts are implemented, a `script`
-action makes the whole file unreadable; `crates/neuron-io/examples/shortcuts.json` is a list that works today.
+`profiles` and `devices` are optional. `desk` is the id of a profile. `crates/neuron-io/examples` has a complete
+`shortcuts.json` and `scripts/chars.js`, the maintainer's own, which rebuild a Hammerspoon setup.
 
 ## Example: an accent picker
 

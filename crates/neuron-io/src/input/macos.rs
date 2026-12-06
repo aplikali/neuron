@@ -23,7 +23,7 @@ use core_graphics::event::{
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use neuron_core::{DeviceId, DeviceModel, Key, MediaKey, Output, Profile, ProfileId, Shortcuts};
+use neuron_core::{DeviceId, DeviceModel, Key, MediaKey, Output, Profile, ProfileId, ScriptRunner, Shortcuts};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
 
@@ -81,6 +81,7 @@ pub struct InputService {
 struct Shared {
     state: Mutex<State>,
     observer: Option<Observer>,
+    scripts: Option<Arc<dyn ScriptRunner>>,
     /// The tap's mach port, to switch the tap back on when macOS turns it off.
     tap: AtomicPtr<c_void>,
     /// Cleared to make the tap thread leave its run loop.
@@ -100,13 +101,15 @@ impl Shared {
 }
 
 impl InputService {
-    /// Starts routing input through the profile `profile_id` and the shortcuts. Asks for the
-    /// Accessibility permission when the process does not have it yet.
+    /// Starts routing input through the profile `profile_id` and the shortcuts, running script
+    /// actions with `scripts`. Asks for the Accessibility permission when the process does not
+    /// have it yet.
     pub fn start(
         profile_id: ProfileId,
         profile: Profile,
         shortcuts: Shortcuts,
         models: impl IntoIterator<Item = (DeviceId, DeviceModel)>,
+        scripts: Option<Arc<dyn ScriptRunner>>,
         observer: Option<Observer>,
     ) -> Result<InputService, InputError> {
         if !accessibility_granted(true) {
@@ -118,6 +121,7 @@ impl InputService {
         let shared = Arc::new(Shared {
             state: Mutex::new(State { router, devices: HashMap::new() }),
             observer,
+            scripts,
             tap: AtomicPtr::new(ptr::null_mut()),
             running: AtomicBool::new(true),
         });
@@ -144,6 +148,13 @@ impl InputService {
 
     pub fn set_shortcuts(&self, shortcuts: Shortcuts) {
         self.shared.state().router.set_shortcuts(shortcuts);
+    }
+
+    /// Posts what a script produced outside of a call, such as from a timer.
+    pub fn post_outputs(&self, outputs: Vec<Output>) {
+        let mut state = self.shared.state();
+        let outputs = state.router.script_outputs(outputs);
+        post(&outputs);
     }
 }
 
@@ -256,6 +267,7 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
             CallbackResult::Keep
         }
         Verdict::Replace(outputs) => {
+            let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
             post(&outputs);
             CallbackResult::Drop
         }
@@ -264,10 +276,33 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
                 event.set_flags(CGEventFlags::from_bits_retain(new));
             }
             // Posted at the HID level, they reach the app after the event let through.
+            let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
             post(&outputs);
             CallbackResult::Keep
         }
     }
+}
+
+/// Runs the scripts among `outputs` and puts what they produce in their place. The tap waits for
+/// each call (a short while at most), so what a script types comes before the next key.
+fn run_scripts(
+    state: &mut State,
+    scripts: Option<&dyn ScriptRunner>,
+    outputs: Vec<(Output, u64)>,
+) -> Vec<(Output, u64)> {
+    let mut expanded = Vec::with_capacity(outputs.len());
+    for (output, flags) in outputs {
+        match output {
+            Output::Script(call) => {
+                if let Some(scripts) = scripts {
+                    let produced = scripts.run(call);
+                    expanded.extend(state.router.script_outputs(produced));
+                }
+            }
+            output => expanded.push((output, flags)),
+        }
+    }
+    expanded
 }
 
 impl State {
@@ -425,6 +460,8 @@ fn post(outputs: &[(Output, u64)]) {
                 post_media(media, false, false);
                 continue;
             }
+            // Scripts are run before posting; one left here has nowhere to go.
+            Output::Script(_) => continue,
             Output::Text(ref text) => {
                 post_text(&source, text);
                 continue;

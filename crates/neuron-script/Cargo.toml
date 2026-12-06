@@ -1,0 +1,12 @@
+[package]
+name = "neuron-script"
+description = "Scripts: a JavaScript engine (QuickJS) running user modules and shortcut snippets"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neuron-core.workspace = true
+rquickjs = "0.15.0"

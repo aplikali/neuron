@@ -44,6 +44,7 @@ the app can let the user name those inputs.
   - `button`: a mouse button;
   - `layer`: engage a layer (see the modes below);
   - `text`: type a string, whatever the keyboard layout (see [shortcuts-and-scripts.md](shortcuts-and-scripts.md));
+  - `script`: run JavaScript (same document);
   - `disabled`: do nothing.
 
   An input with no action on a layer is **transparent**. `disabled` is not transparent: it hides what the
@@ -161,7 +162,6 @@ An input without a signal is one Neuron cannot see, such as a button the device 
 
 - Tap/hold: one input sends an action when tapped and engages a layer when held. Telling a tap from a hold
   delays the tap action, so it is opt-in.
-- Scripts: see [shortcuts-and-scripts.md](shortcuts-and-scripts.md).
 - More actions: macros, DPI, profile switching.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.

@@ -2,11 +2,12 @@
 //! active, whether Neuron is paused, and whether macOS lets Neuron see input at all.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use neuron_core::{Layer, Profile, Shortcuts};
+use neuron_core::{Layer, Output, Profile, ScriptRunner, Shortcuts};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
 use neuron_io::input::{InputError, InputService, accessibility_granted};
+use neuron_script::Scripts;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -47,6 +48,7 @@ struct State {
     shortcuts: Result<Shortcuts, String>,
     settings: Settings,
     service: Option<InputService>,
+    scripts: Arc<Scripts>,
     status: Status,
 }
 
@@ -78,7 +80,7 @@ impl State {
 impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
-    pub fn new(dir: PathBuf) -> Routing {
+    pub fn new(dir: PathBuf, scripts: Arc<Scripts>) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
@@ -91,7 +93,7 @@ impl Routing {
         }
         let settings = config.load_settings();
         let shortcuts = config.load_shortcuts();
-        let mut state = State { profiles, shortcuts, settings, service: None, status: Status::Paused };
+        let mut state = State { profiles, shortcuts, settings, service: None, scripts, status: Status::Paused };
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
@@ -102,8 +104,8 @@ impl Routing {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn profiles_dir(&self) -> PathBuf {
-        self.config.profiles_dir()
+    pub fn config_dir(&self) -> PathBuf {
+        self.config.dir().to_path_buf()
     }
 
     /// Starts routing unless paused or already running. With `prompt`, macOS shows its
@@ -129,7 +131,9 @@ impl Routing {
             state.status = Status::NeedsAccess;
             return;
         }
-        match InputService::start(id, profile, state.shortcuts(), neuron_devices::models::builtin(), None) {
+        let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
+        let models = neuron_devices::models::builtin();
+        match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), None) {
             Ok(service) => {
                 state.service = Some(service);
                 state.status = Status::Active;
@@ -167,6 +171,8 @@ impl Routing {
         if let Some(service) = &state.service {
             service.set_profile(id.to_string(), profile);
         }
+        // Nothing a script started under the previous profile reaches the next one.
+        state.scripts.reload();
     }
 
     pub fn toggle_pause(&self) {
@@ -177,14 +183,16 @@ impl Routing {
             // Dropping the service releases what Neuron holds down and removes the tap.
             state.service = None;
             state.status = Status::Paused;
+            state.scripts.reload();
         } else {
             Self::start_locked(&mut state, true);
         }
     }
 
-    /// Reads the profiles and the shortcuts again, after the user edited a file.
+    /// Reads the profiles, the shortcuts and the scripts again, after the user edited a file.
     pub fn reload(&self) {
         let mut state = self.state();
+        state.scripts.reload();
         if let Ok(profiles) = self.config.load_profiles() {
             state.profiles = profiles;
         }
@@ -202,6 +210,13 @@ impl Routing {
                 state.service = None;
                 state.status = Status::Failed("aucun profil lisible".into());
             }
+        }
+    }
+
+    /// Posts what a script produced outside of a call, such as from a timer.
+    pub fn post_outputs(&self, outputs: Vec<Output>) {
+        if let Some(service) = &self.state().service {
+            service.post_outputs(outputs);
         }
     }
 

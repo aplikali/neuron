@@ -50,6 +50,7 @@ Commits on a branch can be less formal; the squashed commit is the one that coun
 - `neuron-io` owns transports and input routing (event tap, event posting). On macOS every hidapi call goes
   through the single long-lived device thread (`DeviceService`): hidapi binds to the run loop of the thread that
   first uses it.
+- `neuron-script` runs user scripts; it reaches the rest of Neuron only through its `Host` trait.
 - The app crate stays a thin shell: commands, tray, windows.
 - Keys are stored as USB HID usages (keyboard page 0x07, consumer page 0x0C for media keys), never as platform
   key codes or characters.

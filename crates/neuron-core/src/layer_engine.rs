@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::input::{DeviceId, InputId};
 use crate::profile::{Action, LayerId, LayerMode, Profile};
+use crate::script::{ScriptCall, combo_name};
 use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger};
 use crate::{Key, MediaKey};
 
@@ -25,6 +26,8 @@ pub enum Output {
     ButtonUp(u8),
     /// Characters to type, whatever the keyboard layout, without modifiers.
     Text(String),
+    /// A script to run, which may produce outputs of its own.
+    Script(ScriptCall),
 }
 
 /// What the platform layer must do with one input event.
@@ -51,6 +54,7 @@ enum Pressed {
     Media(MediaKey),
     Button(u8),
     Text(String),
+    Script(ScriptCall),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
     Hold,
 }
@@ -192,12 +196,15 @@ impl LayerEngine {
         let shortcut = key.and_then(|key| {
             self.shortcuts.find(Trigger::Press, key, modifiers, self.profile_id.as_deref(), device).cloned()
         });
-        let (action, lift) = match shortcut {
-            Some(shortcut) => (Some(shortcut.action), shortcut.modifiers),
-            None => (layer_action, Modifiers::NONE),
+        let (action, lift, combo) = match shortcut {
+            Some(shortcut) => {
+                let combo = key.map(|key| combo_name(shortcut.modifiers, key));
+                (Some(shortcut.action), shortcut.modifiers, combo)
+            }
+            None => (layer_action, Modifiers::NONE, None),
         };
         let mut reaction = Reaction { lift, ..Reaction::default() };
-        let pressed = self.start(action.as_ref(), &source, &mut reaction);
+        let pressed = self.start(action.as_ref(), &source, combo, false, &mut reaction);
         // A one-shot layer lasts for exactly one press whose action is not itself a layer action.
         if !matches!(action, Some(Action::Layer { .. })) {
             self.one_shot = None;
@@ -229,7 +236,8 @@ impl LayerEngine {
         if let Some(shortcut) = shortcut {
             // Pressed and released at once: a release shortcut has nothing to hold.
             let mut tap = Reaction::default();
-            let pressed = self.start(Some(&shortcut.action), &source, &mut tap);
+            let combo = key.map(|key| combo_name(Modifiers::NONE, key));
+            let pressed = self.start(Some(&shortcut.action), &source, combo, true, &mut tap);
             self.finish(pressed, &source, &mut tap);
             reaction.outputs.extend(tap.outputs);
             // The release shortcut's outputs must keep the modifiers held; masking only mattered
@@ -240,8 +248,16 @@ impl LayerEngine {
         reaction
     }
 
-    /// Carries out the press of `action` (`None`: let the event through).
-    fn start(&mut self, action: Option<&Action>, source: &Source, reaction: &mut Reaction) -> Pressed {
+    /// Carries out the press of `action` (`None`: let the event through). `combo` and `release`
+    /// say which shortcut fired, for scripts.
+    fn start(
+        &mut self,
+        action: Option<&Action>,
+        source: &Source,
+        combo: Option<String>,
+        release: bool,
+        reaction: &mut Reaction,
+    ) -> Pressed {
         match action {
             None => {
                 reaction.pass_through = true;
@@ -266,6 +282,19 @@ impl LayerEngine {
                 reaction.outputs.push(Output::Text(text.clone()));
                 Pressed::Text(text.clone())
             }
+            Some(Action::Script { code }) => {
+                let call = ScriptCall {
+                    code: code.clone(),
+                    // A script on a layer gets the input; one on a shortcut gets the combination.
+                    input: combo.is_none().then(|| source.1.to_string()),
+                    combo,
+                    device: Some(source.0.to_string()),
+                    release,
+                    ..ScriptCall::default()
+                };
+                reaction.outputs.push(Output::Script(call.clone()));
+                Pressed::Script(call)
+            }
             Some(Action::Layer { mode, layer }) => match self.profile.layer_index(layer) {
                 Some(target) => self.engage(*mode, target, source),
                 None => Pressed::Nothing,
@@ -277,7 +306,7 @@ impl LayerEngine {
     fn finish(&mut self, pressed: Pressed, source: &Source, reaction: &mut Reaction) {
         match pressed {
             Pressed::PassThrough => reaction.pass_through = true,
-            Pressed::Nothing | Pressed::Text(_) => {}
+            Pressed::Nothing | Pressed::Text(_) | Pressed::Script(_) => {}
             Pressed::Keys(keys) => {
                 for key in keys.iter().rev() {
                     self.output_up(Target::Key(*key), &mut reaction.outputs);
@@ -354,6 +383,7 @@ impl LayerEngine {
             Pressed::Keys(keys) => keys.last().map(|k| Output::KeyRepeat(*k)).into_iter().collect(),
             Pressed::Media(media) => vec![Output::MediaRepeat(*media)],
             Pressed::Text(text) => vec![Output::Text(text.clone())],
+            Pressed::Script(call) => vec![Output::Script(ScriptCall { repeat: true, ..call.clone() })],
             Pressed::Nothing | Pressed::Button(_) | Pressed::Hold => Vec::new(),
         };
         Reaction { outputs, ..Reaction::default() }
@@ -790,6 +820,65 @@ mod tests {
         e.set_profile(profile());
         // Ignored until released, release shortcut included.
         assert_eq!(e.release_key(&defy(), &i("key:y"), Some(key("y"))), Reaction::default());
+    }
+
+    #[test]
+    fn scripts_get_their_combination_or_their_input() {
+        let script = |code: &str| Action::Script { code: code.into() };
+        let mut e = with_shortcuts();
+        e.set_shortcuts(Shortcuts {
+            shortcuts: vec![
+                crate::Shortcut {
+                    modifiers: Modifiers::ALT,
+                    key: key("e"),
+                    on: Trigger::Press,
+                    profiles: None,
+                    devices: None,
+                    action: script("chars.next(event, \"éèêë€\")"),
+                },
+                crate::Shortcut {
+                    modifiers: Modifiers::NONE,
+                    key: key("left_alt"),
+                    on: Trigger::Release,
+                    profiles: None,
+                    devices: None,
+                    action: script("chars.commit()"),
+                },
+            ],
+        });
+        let call = ScriptCall {
+            code: "chars.next(event, \"éèêë€\")".into(),
+            combo: Some("alt+e".into()),
+            device: Some(DEFY.into()),
+            ..ScriptCall::default()
+        };
+        let pressed = e.press_key(&defy(), &i("key:e"), Some(key("e")), Modifiers::ALT);
+        assert_eq!(pressed.outputs, vec![Output::Script(call.clone())]);
+        let repeated = e.press_key(&defy(), &i("key:e"), Some(key("e")), Modifiers::ALT);
+        assert_eq!(repeated.outputs, vec![Output::Script(ScriptCall { repeat: true, ..call })]);
+        assert_eq!(e.release_key(&defy(), &i("key:e"), Some(key("e"))).outputs, vec![]);
+
+        let released = e.release_key(&naga(), &i("key:right_alt"), Some(key("right_alt")));
+        let commit = ScriptCall {
+            code: "chars.commit()".into(),
+            combo: Some("alt".into()),
+            device: Some(NAGA.into()),
+            release: true,
+            ..ScriptCall::default()
+        };
+        assert_eq!(released.outputs, vec![Output::Script(commit)]);
+
+        let mut layer = LayerEngine::new(Profile {
+            name: "Script".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "side_1", script("notes.open()"))],
+        });
+        let on_layer = ScriptCall {
+            code: "notes.open()".into(),
+            input: Some("side_1".into()),
+            device: Some(NAGA.into()),
+            ..ScriptCall::default()
+        };
+        assert_eq!(layer.press(&naga(), &i("side_1")).outputs, vec![Output::Script(on_layer)]);
     }
 
     #[test]
