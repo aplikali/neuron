@@ -61,6 +61,10 @@ pub enum Action {
     Text {
         text: String,
     },
+    /// Runs JavaScript (see `docs/shortcuts-and-scripts.md`). Held, it runs again as a key repeats.
+    Script {
+        code: String,
+    },
     Layer {
         mode: LayerMode,
         layer: LayerId,

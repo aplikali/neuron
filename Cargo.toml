@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/neuron-core", "crates/neuron-devices", "crates/neuron-io", "app/src-tauri"]
+members = ["crates/neuron-core", "crates/neuron-devices", "crates/neuron-io", "crates/neuron-script", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ repository = "https://github.com/aplikali/neuron"
 neuron-core = { path = "crates/neuron-core" }
 neuron-devices = { path = "crates/neuron-devices" }
 neuron-io = { path = "crates/neuron-io" }
+neuron-script = { path = "crates/neuron-script" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -64,6 +64,7 @@ fn main() {
         Output::ButtonDown(button) => format!("button {button}↓"),
         Output::ButtonUp(button) => format!("button {button}↑"),
         Output::Text(text) => format!("“{text}”"),
+        Output::Script(call) => format!("script {}", call.code),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());
@@ -90,7 +91,7 @@ fn main() {
         println!("{device} {}{arrow} → {outputs}{layer}", trace.input);
     });
 
-    let service = match InputService::start(id, profile, shortcuts, models, Some(observer)) {
+    let service = match InputService::start(id, profile, shortcuts, models, None, Some(observer)) {
         Ok(service) => service,
         Err(e) => {
             eprintln!("{e}");

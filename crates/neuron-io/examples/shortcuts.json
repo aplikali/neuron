@@ -1,7 +1,26 @@
 {
   "shortcuts": [
-    { "key": "f17", "devices": ["35ef:0012"], "action": { "type": "text", "text": "(" } },
-    { "key": "f18", "devices": ["35ef:0012"], "action": { "type": "text", "text": ")" } },
-    { "modifiers": ["alt"], "key": "2", "action": { "type": "text", "text": "²" } }
+    {"key": "alt", "on": "release", "action": {"type": "script", "code": "chars.commit()"}},
+    {"modifiers": ["alt"], "key": "a", "action": {"type": "script", "code": "chars.next(event, \"àâäæ\")"}},
+    {"modifiers": ["alt", "shift"], "key": "a", "action": {"type": "script", "code": "chars.next(event, \"ÀÂÄÆ\")"}},
+    {"modifiers": ["alt"], "key": "c", "action": {"type": "script", "code": "chars.next(event, \"ç¢\")"}},
+    {"modifiers": ["alt", "shift"], "key": "c", "action": {"type": "script", "code": "chars.next(event, \"Ç\")"}},
+    {"modifiers": ["alt"], "key": "e", "action": {"type": "script", "code": "chars.next(event, \"éèêë€\")"}},
+    {"modifiers": ["alt", "shift"], "key": "e", "action": {"type": "script", "code": "chars.next(event, \"ÉÈÊË\")"}},
+    {"modifiers": ["alt"], "key": "i", "action": {"type": "script", "code": "chars.next(event, \"îï\")"}},
+    {"modifiers": ["alt", "shift"], "key": "i", "action": {"type": "script", "code": "chars.next(event, \"ÎÏ\")"}},
+    {"modifiers": ["alt"], "key": "n", "action": {"type": "script", "code": "chars.next(event, \"ñ\")"}},
+    {"modifiers": ["alt", "shift"], "key": "n", "action": {"type": "script", "code": "chars.next(event, \"Ñ\")"}},
+    {"modifiers": ["alt"], "key": "o", "action": {"type": "script", "code": "chars.next(event, \"ôöœ°\")"}},
+    {"modifiers": ["alt", "shift"], "key": "o", "action": {"type": "script", "code": "chars.next(event, \"ÔÖŒ\")"}},
+    {"modifiers": ["alt"], "key": "s", "action": {"type": "script", "code": "chars.next(event, \"$ß\")"}},
+    {"modifiers": ["alt"], "key": "u", "action": {"type": "script", "code": "chars.next(event, \"ùûü\")"}},
+    {"modifiers": ["alt", "shift"], "key": "u", "action": {"type": "script", "code": "chars.next(event, \"ÙÛÜ\")"}},
+    {"modifiers": ["alt"], "key": "4", "action": {"type": "script", "code": "chars.next(event, \"€$\")"}},
+    {"modifiers": ["alt"], "key": "2", "action": {"type": "text", "text": "²"}},
+    {"key": "f17", "devices": ["35ef:0012"], "action": {"type": "text", "text": "("}},
+    {"key": "f18", "devices": ["35ef:0012"], "action": {"type": "text", "text": ")"}},
+    {"modifiers": ["alt"], "key": "f17", "devices": ["35ef:0012"], "action": {"type": "script", "code": "chars.next(event, \"{[<\")"}},
+    {"modifiers": ["alt"], "key": "f18", "devices": ["35ef:0012"], "action": {"type": "script", "code": "chars.next(event, \"}]>\")"}}
   ]
 }

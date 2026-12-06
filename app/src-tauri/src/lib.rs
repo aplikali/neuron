@@ -1,11 +1,17 @@
+mod hud;
 mod routing;
+mod script_host;
 
 use std::process::Command;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use hud::Hud;
 use neuron_io::{DeviceService, DeviceStatus};
+use neuron_script::Scripts;
 use routing::{Routing, Snapshot, Status};
+use script_host::{ScriptErrors, ScriptHost};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
@@ -55,11 +61,18 @@ fn tray_menu(app: &AppHandle, snapshot: &Snapshot) -> tauri::Result<Menu<Wry>> {
         let label = "⚠ shortcuts.json illisible : aucun raccourci actif";
         menu.append(&MenuItem::with_id(app, "broken-shortcuts", label, false, None::<&str>)?)?;
     }
+    if let Some(error) = app.state::<ScriptErrors>().last() {
+        let mut label = format!("⚠ Script : {error}");
+        if label.chars().count() > 90 {
+            label = label.chars().take(89).chain(['…']).collect();
+        }
+        menu.append(&MenuItem::with_id(app, "script-error", label, false, None::<&str>)?)?;
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let pause = if snapshot.paused { "Reprendre" } else { "Mettre en pause" };
     menu.append(&MenuItem::with_id(app, "pause", pause, true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "reload", "Recharger les profils et raccourcis", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "folder", "Ouvrir le dossier des profils", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "reload", "Recharger la configuration", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "folder", "Ouvrir le dossier de configuration", true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "open", "Ouvrir Neuron", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quitter Neuron", true, Some("CmdOrCtrl+Q"))?)?;
@@ -67,7 +80,7 @@ fn tray_menu(app: &AppHandle, snapshot: &Snapshot) -> tauri::Result<Menu<Wry>> {
 }
 
 /// Rebuilds the menu bar menu. Main thread only, so that two refreshes never interleave.
-fn refresh_tray(app: &AppHandle) {
+pub(crate) fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY) else {
         return;
     };
@@ -92,10 +105,17 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             app.exit(0);
             return;
         }
-        "pause" => routing.toggle_pause(),
-        "reload" => routing.reload(),
+        "pause" => {
+            routing.toggle_pause();
+            app.state::<Hud>().hide();
+        }
+        "reload" => {
+            app.state::<ScriptErrors>().set(None);
+            routing.reload();
+            app.state::<Hud>().hide();
+        }
         "folder" => {
-            let _ = Command::new("open").arg(routing.profiles_dir()).spawn();
+            let _ = Command::new("open").arg(routing.config_dir()).spawn();
         }
         "access" => {
             let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
@@ -104,6 +124,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         id => {
             if let Some(profile) = id.strip_prefix("profile:") {
                 routing.select(profile);
+                app.state::<Hud>().hide();
             }
         }
     }
@@ -120,9 +141,23 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let routing = Routing::new(app.path().app_config_dir()?);
+            let config_dir = app.path().app_config_dir()?;
+            app.manage(Hud::new(app.handle().clone()));
+            app.manage(ScriptErrors::default());
+            let (posts, outbox) = mpsc::channel();
+            let host = Arc::new(ScriptHost::new(app.handle().clone(), posts));
+            let scripts = Arc::new(Scripts::start(config_dir.join("scripts"), host));
+            let routing = Routing::new(config_dir, scripts);
             routing.start(true);
             app.manage(routing);
+
+            // What scripts produce outside of a call (timers) is posted from here.
+            let handle = app.handle().clone();
+            thread::Builder::new().name("neuron-post".into()).spawn(move || {
+                for outputs in outbox {
+                    handle.state::<Routing>().post_outputs(outputs);
+                }
+            })?;
 
             let icon = app.default_window_icon().cloned().expect("bundle icon");
             TrayIconBuilder::with_id(TRAY)

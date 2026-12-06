@@ -44,6 +44,7 @@ the app can let the user name those inputs.
   - `button`: a mouse button;
   - `layer`: engage a layer (see the modes below);
   - `text`: type a string, whatever the keyboard layout (see [shortcuts-and-scripts.md](shortcuts-and-scripts.md));
+  - `script`: run JavaScript (same document);
   - `disabled`: do nothing.
 
   An input with no action on a layer is **transparent**. `disabled` is not transparent: it hides what the
@@ -96,8 +97,9 @@ reported by `Profile::problems`.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.
-- Outputs are posted at the HID level, so apps and streaming clients see them as typing. Media keys are posted as
-  system-defined events, like the media keys of an Apple keyboard.
+- What an event turns into is posted right after Neuron's tap, in its place, ahead of every event that follows.
+  What Neuron posts on its own (releases when switching profiles, script timers) goes in at the HID level, as
+  does every media key, posted as a system-defined event like those of an Apple keyboard.
 
 ## Profile format
 
@@ -161,7 +163,6 @@ An input without a signal is one Neuron cannot see, such as a button the device 
 
 - Tap/hold: one input sends an action when tapped and engages a layer when held. Telling a tap from a hold
   delays the tap action, so it is opt-in.
-- Scripts: see [shortcuts-and-scripts.md](shortcuts-and-scripts.md).
 - More actions: macros, DPI, profile switching.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.

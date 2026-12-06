@@ -53,7 +53,8 @@ impl Modifiers {
         }
     }
 
-    fn names(self) -> impl Iterator<Item = &'static str> {
+    /// Names of the modifiers in the set, in a fixed order: ctrl, alt, shift, gui.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
         Modifiers::NAMES.into_iter().filter(move |(m, _)| self.contains(*m)).map(|(_, name)| name)
     }
 }

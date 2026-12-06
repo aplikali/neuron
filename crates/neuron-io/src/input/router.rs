@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use neuron_core::{
     DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Modifiers, Output, Profile, ProfileId, Reaction,
-    Shortcuts, Signal,
+    ScriptCall, Shortcuts, Signal,
 };
 
 // CGEventFlags (IOLLEvent.h): one generic bit per modifier family, plus one bit per physical key.
@@ -22,6 +22,7 @@ const COMMAND: u64 = 0x0010_0000;
 const GENERIC_BITS: u64 = CONTROL | SHIFT | ALTERNATE | COMMAND;
 const DEVICE_BITS: u64 = 0x0000_207F;
 const MODIFIER_BITS: u64 = GENERIC_BITS | DEVICE_BITS;
+const CAPS_LOCK: u64 = 0x0001_0000;
 
 /// The flag bits that say `key` is held: its family's generic bit and its own device bit.
 pub(crate) fn modifier_bits(key: Key) -> u64 {
@@ -252,6 +253,32 @@ impl Router {
         (verdict, Some(trace))
     }
 
+    /// What a script produced, with flags. A script sends exactly its combinations: each event
+    /// carries the modifiers of its own combination, whatever else is held. A modifier already held,
+    /// by the user or by a layer, is not pressed and released again, which would let it go early.
+    pub(crate) fn script_outputs(&mut self, outputs: Vec<Output>) -> Vec<(Output, u64)> {
+        let mut combination = 0;
+        let mut result = Vec::with_capacity(outputs.len());
+        for output in outputs {
+            let modifier = match &output {
+                Output::KeyDown(key) if key.is_modifier() => {
+                    combination |= modifier_bits(*key);
+                    Some(*key)
+                }
+                Output::KeyUp(key) if key.is_modifier() => {
+                    combination &= !modifier_bits(*key);
+                    Some(*key)
+                }
+                _ => None,
+            };
+            // Held by the user, or by a layer output: leave it held.
+            if !modifier.is_some_and(|key| self.passed.contains_key(&key) || self.posted.contains(&key)) {
+                result.push((output, combination));
+            }
+        }
+        result
+    }
+
     /// The flags an event should carry, from those macOS gave it.
     fn flags(&self, flags: u64) -> u64 {
         if self.consumed.is_empty() && self.posted.is_empty() {
@@ -278,7 +305,13 @@ impl Router {
                     _ => {}
                 }
                 let own = self.posted.iter().fold(0, |bits, key| bits | modifier_bits(*key));
-                (output.clone(), (self.flags(flags) & !family_bits(lift)) | own)
+                let output = match output {
+                    Output::Script(call) => {
+                        Output::Script(ScriptCall { caps_lock: flags & CAPS_LOCK != 0, ..call.clone() })
+                    }
+                    output => output.clone(),
+                };
+                (output, (self.flags(flags) & !family_bits(lift)) | own)
             })
             .collect()
     }
@@ -291,7 +324,6 @@ mod tests {
 
     const NAGA: &str = "1532:00e8";
     const DEFY: &str = "35ef:0012";
-    const CAPS_LOCK: u64 = 0x0001_0000;
 
     fn key(name: &str) -> Key {
         Key::from_name(name).unwrap()
@@ -527,5 +559,35 @@ mod tests {
         let (verdict, trace) = r.modifier(mac().as_ref(), key("left_alt"), 0);
         assert_eq!(verdict, Verdict::PassAndPost { flags: 0, outputs: vec![(Output::Text("!".into()), 0)] });
         assert_eq!(trace.unwrap().outputs, Some(vec![Output::Text("!".into())]));
+    }
+
+    #[test]
+    fn a_script_learns_whether_caps_lock_is_on() {
+        let mut r = router();
+        r.set_shortcuts(
+            serde_json::from_str(
+                r#"{ "shortcuts": [ { "key": "f13", "action": { "type": "script", "code": "x()" } } ] }"#,
+            )
+            .unwrap(),
+        );
+        let (verdict, _) = r.key(mac().as_ref(), key("f13"), true, false, CAPS_LOCK);
+        let Verdict::Replace(outputs) = verdict else { panic!("{verdict:?}") };
+        let [(Output::Script(call), _)] = outputs.as_slice() else { panic!("{outputs:?}") };
+        assert!(call.caps_lock);
+        assert_eq!(call.combo.as_deref(), Some("f13"));
+    }
+
+    #[test]
+    fn a_script_never_releases_a_modifier_the_user_holds() {
+        let mut r = router();
+        let cmd = modifier_bits(key("left_gui"));
+        r.modifier(mac().as_ref(), key("left_gui"), cmd);
+        let pressed = r.script_outputs(vec![
+            Output::KeyDown(key("left_gui")),
+            Output::KeyDown(key("c")),
+            Output::KeyUp(key("c")),
+            Output::KeyUp(key("left_gui")),
+        ]);
+        assert_eq!(pressed, vec![(Output::KeyDown(key("c")), cmd), (Output::KeyUp(key("c")), cmd)]);
     }
 }

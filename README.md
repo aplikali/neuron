@@ -32,6 +32,8 @@ Windows support, sharing the same configuration, is planned.
   configuration folder; the menu switches profiles, pauses Neuron and reloads the files.
 - Shortcuts on key combinations, fired on press or release and filtered by profile and device, with a `text`
   action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
+- JavaScript scripts run by an embedded engine (QuickJS): modules in the configuration folder, a `script` action
+  for shortcuts and layers, and a HUD. An accent picker in about thirty lines replaces a Hammerspoon setup.
 - Tartarus V2 Pro analog stick read in both of its modes (XInput and Razer analog report) and turned into
   directional keys, with dead zone, hysteresis and adjustable diagonals. Validated in GeForce NOW and Steam
   Link with the Swift prototype; the Rust port of the engine is in `neuron-core`.
@@ -53,6 +55,7 @@ Windows support, sharing the same configuration, is planned.
 | `crates/neuron-core`    | Platform-independent engine: keys, layers, profiles, stick mapping. No I/O.       |
 | `crates/neuron-devices` | Device protocols as pure encode/decode logic, tested against captured bytes.      |
 | `crates/neuron-io`      | Transports: hidapi (Razer), serial (Defy), the device thread, input routing.      |
+| `crates/neuron-script`  | Scripts: the QuickJS engine, user modules and the `neuron` API.                   |
 | `app`                   | Tauri app: React + TypeScript front end in `src`, Rust shell in `src-tauri`.      |
 | `prototype/swift`       | Swift prototype that validated the stick and key output on macOS. Reference only. |
 | `tools/probes`          | Standalone scripts used to reverse-engineer the devices.                          |
