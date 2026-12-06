@@ -1946,6 +1946,8 @@ dependencies = [
 name = "neuron-app"
 version = "0.1.0"
 dependencies = [
+ "neuron-core",
+ "neuron-devices",
  "neuron-io",
  "serde",
  "serde_json",

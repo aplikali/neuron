@@ -28,7 +28,8 @@ Windows support, sharing the same configuration, is planned.
 - Dygma Focus protocol over the keyboard's serial port.
 - Layer engine running on real input on macOS: every key and mouse button (except the left click) is
   attributed to its device and routed through a profile, so a button on one device can change what another
-  device does. For now it runs from `cargo run -p neuron-io --example remap -- <profile.json>`.
+  device does. The menu bar app routes input through the active profile, read from JSON files in its
+  configuration folder; the menu switches profiles, pauses Neuron and reloads the files.
 - Tartarus V2 Pro analog stick read in both of its modes (XInput and Razer analog report) and turned into
   directional keys, with dead zone, hysteresis and adjustable diagonals. Validated in GeForce NOW and Steam
   Link with the Swift prototype; the Rust port of the engine is in `neuron-core`.

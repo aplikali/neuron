@@ -6,15 +6,16 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::fmt;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::number::CFNumber;
-use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
+use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::event::{
     CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
@@ -82,6 +83,8 @@ struct Shared {
     observer: Option<Observer>,
     /// The tap's mach port, to switch the tap back on when macOS turns it off.
     tap: AtomicPtr<c_void>,
+    /// Cleared to make the tap thread leave its run loop.
+    running: AtomicBool,
 }
 
 struct State {
@@ -111,6 +114,7 @@ impl InputService {
             state: Mutex::new(State { router: Router::new(profile, models), devices: HashMap::new() }),
             observer,
             tap: AtomicPtr::new(ptr::null_mut()),
+            running: AtomicBool::new(true),
         });
         let (ready, started) = mpsc::channel();
         let tap_shared = shared.clone();
@@ -127,19 +131,23 @@ impl InputService {
 
     /// Switches profile, releasing first what the previous one held down.
     pub fn set_profile(&self, profile: Profile) {
-        let outputs = self.shared.state().router.set_profile(profile);
+        // Posted under the lock, so no event of the new profile can slip in before these releases.
+        let mut state = self.shared.state();
+        let outputs = state.router.set_profile(profile);
         post(&outputs);
     }
 }
 
 impl Drop for InputService {
     fn drop(&mut self) {
-        let outputs = self.shared.state().router.reset();
-        post(&outputs);
+        // Remove the tap first: an event routed after the releases could hold a key down again.
+        self.shared.running.store(false, Ordering::SeqCst);
         self.run_loop.stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        let outputs = self.shared.state().router.reset();
+        post(&outputs);
     }
 }
 
@@ -166,13 +174,18 @@ fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError
     shared.tap.store(tap.mach_port().as_concrete_TypeRef().cast(), Ordering::SeqCst);
     tap.enable();
     let _ = ready.send(Ok(run_loop));
-    CFRunLoop::run_current();
+    // Short runs rather than one long one: a stop sent before the loop starts running is lost,
+    // the flag is not.
+    while shared.running.load(Ordering::SeqCst) {
+        // SAFETY: kCFRunLoopDefaultMode is a constant CFString provided by CoreFoundation.
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(500), false);
+    }
     shared.tap.store(ptr::null_mut(), Ordering::SeqCst);
 }
 
 /// What an intercepted event says, in Neuron's terms.
 enum Read {
-    Key { key: Key, pressed: bool },
+    Key { key: Key, pressed: bool, repeat: bool },
     Modifier(Key),
     Button { button: u8, pressed: bool },
 }
@@ -180,8 +193,11 @@ enum Read {
 fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
     let code = || u16::try_from(event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)).ok();
     match event_type {
-        CGEventType::KeyDown => Some(Read::Key { key: key_for_code(code()?)?, pressed: true }),
-        CGEventType::KeyUp => Some(Read::Key { key: key_for_code(code()?)?, pressed: false }),
+        CGEventType::KeyDown => {
+            let repeat = event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
+            Some(Read::Key { key: key_for_code(code()?)?, pressed: true, repeat })
+        }
+        CGEventType::KeyUp => Some(Read::Key { key: key_for_code(code()?)?, pressed: false, repeat: false }),
         // Caps lock and fn also send modifier changes; they always go through untouched.
         CGEventType::FlagsChanged => key_for_code(code()?).filter(|key| key.is_modifier()).map(Read::Modifier),
         CGEventType::RightMouseDown => Some(Read::Button { button: 2, pressed: true }),
@@ -216,7 +232,7 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
     let mut state = shared.state();
     let device = source_service(event).and_then(|service| state.device(service));
     let (verdict, trace) = match read {
-        Read::Key { key, pressed } => state.router.key(device.as_ref(), key, pressed, flags),
+        Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
         Read::Button { button, pressed } => state.router.button(device.as_ref(), button, pressed, flags),
     };

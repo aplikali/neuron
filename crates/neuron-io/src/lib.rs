@@ -6,7 +6,9 @@
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
 //! - `service`: the single long-lived thread every HID call must go through.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
+//! - `config`: the configuration folder (profiles, settings).
 
+pub mod config;
 pub mod defy;
 pub mod input;
 pub mod razer;

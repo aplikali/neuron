@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use neuron_core::{DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Output, Profile, Signal};
+use neuron_core::{DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Output, Profile, Reaction, Signal};
 
 // CGEventFlags (IOLLEvent.h): one generic bit per modifier family, plus one bit per physical key.
 const CONTROL: u64 = 0x0004_0000;
@@ -116,14 +116,16 @@ impl Router {
         self.with_flags(&outputs, 0)
     }
 
+    /// A key event; `repeat` marks the system's auto-repeat of a held key.
     pub(crate) fn key(
         &mut self,
         device: Option<&DeviceId>,
         key: Key,
         pressed: bool,
+        repeat: bool,
         flags: u64,
     ) -> (Verdict, Option<Trace>) {
-        self.route(device, Signal::Key(key), pressed, flags)
+        self.route(device, Signal::Key(key), pressed, repeat, flags)
     }
 
     pub(crate) fn button(
@@ -133,7 +135,7 @@ impl Router {
         pressed: bool,
         flags: u64,
     ) -> (Verdict, Option<Trace>) {
-        self.route(device, Signal::Button(button), pressed, flags)
+        self.route(device, Signal::Button(button), pressed, false, flags)
     }
 
     /// A modifier change event, which does not say whether the key went down or up.
@@ -150,7 +152,7 @@ impl Router {
         } else {
             self.physical.remove(&held);
         }
-        self.route(device, Signal::Key(key), pressed, flags)
+        self.route(device, Signal::Key(key), pressed, false, flags)
     }
 
     fn route(
@@ -158,6 +160,7 @@ impl Router {
         device: Option<&DeviceId>,
         signal: Signal,
         pressed: bool,
+        repeat: bool,
         flags: u64,
     ) -> (Verdict, Option<Trace>) {
         let modifier = match signal {
@@ -181,7 +184,15 @@ impl Router {
             return (Verdict::Pass { flags }, Some(trace));
         };
         let input = self.models.get(device).map_or_else(|| InputId::from(signal), |model| model.input_for(signal));
-        let reaction = if pressed { self.engine.press(device, &input) } else { self.engine.release(device, &input) };
+        // A key held since before routing started: the app got its press, so it gets its repeats
+        // as well, and its release then goes through as for any press Neuron did not see.
+        let reaction = if repeat && !self.engine.is_pressed(device, &input) {
+            Reaction { pass_through: true, ..Reaction::default() }
+        } else if pressed {
+            self.engine.press(device, &input)
+        } else {
+            self.engine.release(device, &input)
+        };
         if let Some(key) = modifier {
             count(if reaction.pass_through { &mut self.passed } else { &mut self.consumed }, key, pressed);
         }
@@ -255,18 +266,18 @@ mod tests {
 
     /// Hypershift on the Naga's ring finger click, reaching the Defy (a device without a model).
     fn router() -> Router {
-        let profile =
-            Profile {
-                name: "Test".into(),
-                layers: vec![
-                    Layer::new("base", "Base")
-                        .bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift"))
-                        .bind(DEFY, "key:left_alt", Action::Disabled),
-                    Layer::new("hypershift", "Hypershift")
-                        .bind(NAGA, "side_1", Action::keys(&[key("left_shift"), key("a")]))
-                        .bind(DEFY, "key:h", Action::keys(&[key("left")])),
-                ],
-            };
+        let profile = Profile {
+            name: "Test".into(),
+            layers: vec![
+                Layer::new("base", "Base")
+                    .bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift"))
+                    .bind(DEFY, "key:left_alt", Action::Disabled)
+                    .bind(DEFY, "key:w", Action::keys(&[key("up")])),
+                Layer::new("hypershift", "Hypershift")
+                    .bind(NAGA, "side_1", Action::keys(&[key("left_shift"), key("a")]))
+                    .bind(DEFY, "key:h", Action::keys(&[key("left")])),
+            ],
+        };
         Router::new(profile, [(NAGA.into(), naga_model())])
     }
 
@@ -281,7 +292,7 @@ mod tests {
     #[test]
     fn unbound_inputs_pass_through_unchanged() {
         let mut r = router();
-        let (verdict, trace) = r.key(defy().as_ref(), key("j"), true, CAPS_LOCK);
+        let (verdict, trace) = r.key(defy().as_ref(), key("j"), true, false, CAPS_LOCK);
         assert_eq!(verdict, Verdict::Pass { flags: CAPS_LOCK });
         assert_eq!(trace.unwrap().input, InputId::from("key:j"));
     }
@@ -289,7 +300,7 @@ mod tests {
     #[test]
     fn events_from_no_known_device_are_left_alone() {
         let mut r = router();
-        let (verdict, trace) = r.key(None, key("f19"), true, SHIFT);
+        let (verdict, trace) = r.key(None, key("f19"), true, false, SHIFT);
         assert_eq!(verdict, Verdict::Pass { flags: SHIFT });
         let trace = trace.unwrap();
         assert_eq!((trace.device, trace.outputs), (None, None));
@@ -298,7 +309,7 @@ mod tests {
     #[test]
     fn a_hold_layer_on_one_device_remaps_another() {
         let mut r = router();
-        let (verdict, trace) = r.key(naga().as_ref(), key("f19"), true, 0);
+        let (verdict, trace) = r.key(naga().as_ref(), key("f19"), true, false, 0);
         assert_eq!(verdict, Verdict::Replace(vec![]));
         let trace = trace.unwrap();
         assert_eq!(trace.input, InputId::from("ring_click"));
@@ -306,23 +317,23 @@ mod tests {
         assert_eq!(trace.layer, Some(LayerId::from("hypershift")));
 
         assert_eq!(
-            r.key(defy().as_ref(), key("h"), true, 0).0,
+            r.key(defy().as_ref(), key("h"), true, false, 0).0,
             Verdict::Replace(vec![(Output::KeyDown(key("left")), 0)])
         );
         assert_eq!(
-            r.key(defy().as_ref(), key("h"), false, 0).0,
+            r.key(defy().as_ref(), key("h"), false, false, 0).0,
             Verdict::Replace(vec![(Output::KeyUp(key("left")), 0)])
         );
-        r.key(naga().as_ref(), key("f19"), false, 0);
-        assert_eq!(r.key(defy().as_ref(), key("h"), true, 0).0, Verdict::Pass { flags: 0 });
+        r.key(naga().as_ref(), key("f19"), false, false, 0);
+        assert_eq!(r.key(defy().as_ref(), key("h"), true, false, 0).0, Verdict::Pass { flags: 0 });
     }
 
     #[test]
     fn posted_modifiers_are_in_the_flags_of_what_follows() {
         let mut r = router();
-        r.key(naga().as_ref(), key("f19"), true, 0);
+        r.key(naga().as_ref(), key("f19"), true, false, 0);
         let shift = modifier_bits(key("left_shift"));
-        let (verdict, _) = r.key(naga().as_ref(), key("1"), true, CAPS_LOCK);
+        let (verdict, _) = r.key(naga().as_ref(), key("1"), true, false, CAPS_LOCK);
         assert_eq!(
             verdict,
             Verdict::Replace(vec![
@@ -331,8 +342,8 @@ mod tests {
             ])
         );
         // A key typed meanwhile on another device is shifted too.
-        assert_eq!(r.key(defy().as_ref(), key("j"), true, 0).0, Verdict::Pass { flags: shift });
-        let (verdict, _) = r.key(naga().as_ref(), key("1"), false, 0);
+        assert_eq!(r.key(defy().as_ref(), key("j"), true, false, 0).0, Verdict::Pass { flags: shift });
+        let (verdict, _) = r.key(naga().as_ref(), key("1"), false, false, 0);
         assert_eq!(
             verdict,
             Verdict::Replace(vec![(Output::KeyUp(key("a")), shift), (Output::KeyUp(key("left_shift")), 0)])
@@ -346,9 +357,12 @@ mod tests {
         let (verdict, _) = r.modifier(defy().as_ref(), key("left_alt"), alt);
         assert_eq!(verdict, Verdict::Replace(vec![]));
         // macOS still believes ⌥ is held; the letter must not get it.
-        assert_eq!(r.key(defy().as_ref(), key("e"), true, alt | CAPS_LOCK).0, Verdict::Pass { flags: CAPS_LOCK });
+        assert_eq!(
+            r.key(defy().as_ref(), key("e"), true, false, alt | CAPS_LOCK).0,
+            Verdict::Pass { flags: CAPS_LOCK }
+        );
         assert_eq!(r.modifier(defy().as_ref(), key("left_alt"), 0).0, Verdict::Replace(vec![]));
-        assert_eq!(r.key(defy().as_ref(), key("e"), true, alt).0, Verdict::Pass { flags: alt });
+        assert_eq!(r.key(defy().as_ref(), key("e"), true, false, alt).0, Verdict::Pass { flags: alt });
     }
 
     #[test]
@@ -356,8 +370,8 @@ mod tests {
         let mut r = router();
         let shift = modifier_bits(key("left_shift"));
         assert_eq!(r.modifier(None, key("left_shift"), shift).0, Verdict::Pass { flags: shift });
-        r.key(naga().as_ref(), key("f19"), true, shift);
-        let (verdict, _) = r.key(naga().as_ref(), key("1"), true, shift);
+        r.key(naga().as_ref(), key("f19"), true, false, shift);
+        let (verdict, _) = r.key(naga().as_ref(), key("1"), true, false, shift);
         assert_eq!(
             verdict,
             Verdict::Replace(vec![(Output::KeyDown(key("left_shift")), shift), (Output::KeyDown(key("a")), shift)])
@@ -389,14 +403,31 @@ mod tests {
     }
 
     #[test]
+    fn a_key_held_since_before_routing_started_goes_through() {
+        let mut r = router();
+        // W went down before Neuron started: its repeats and release reach the app untouched.
+        assert_eq!(r.key(defy().as_ref(), key("w"), true, true, 0).0, Verdict::Pass { flags: 0 });
+        assert_eq!(r.key(defy().as_ref(), key("w"), false, false, 0).0, Verdict::Pass { flags: 0 });
+        // Pressed while routing, it repeats its action.
+        assert_eq!(
+            r.key(defy().as_ref(), key("w"), true, false, 0).0,
+            Verdict::Replace(vec![(Output::KeyDown(key("up")), 0)])
+        );
+        assert_eq!(
+            r.key(defy().as_ref(), key("w"), true, true, 0).0,
+            Verdict::Replace(vec![(Output::KeyRepeat(key("up")), 0)])
+        );
+    }
+
+    #[test]
     fn switching_profiles_releases_what_neuron_holds() {
         let mut r = router();
-        r.key(naga().as_ref(), key("f19"), true, 0);
-        r.key(naga().as_ref(), key("1"), true, 0);
+        r.key(naga().as_ref(), key("f19"), true, false, 0);
+        r.key(naga().as_ref(), key("1"), true, false, 0);
         let released = r.set_profile(Profile { name: "Empty".into(), layers: vec![Layer::new("base", "Base")] });
         assert_eq!(released, vec![(Output::KeyUp(key("left_shift")), 0), (Output::KeyUp(key("a")), 0)]);
         // The keys still held are ignored until released, then everything passes again.
-        assert_eq!(r.key(naga().as_ref(), key("1"), false, 0).0, Verdict::Replace(vec![]));
-        assert_eq!(r.key(naga().as_ref(), key("1"), true, 0).0, Verdict::Pass { flags: 0 });
+        assert_eq!(r.key(naga().as_ref(), key("1"), false, false, 0).0, Verdict::Replace(vec![]));
+        assert_eq!(r.key(naga().as_ref(), key("1"), true, false, 0).0, Verdict::Pass { flags: 0 });
     }
 }
