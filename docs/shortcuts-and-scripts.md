@@ -21,8 +21,9 @@ out of the shortcuts that would get in its way.
   Caps Lock is not a modifier: ⌥A matches whether it is on or not, and a script can read it (`event.capsLock`).
 - **Profiles and devices.** `profiles` and `devices` restrict a shortcut. Left out, a shortcut applies to all of
   them, including profiles created and devices connected later; a list applies to those only. Profiles are named
-  by a stable `id`, as layers are, while the app only shows their names. Devices are named by the `DeviceId` the
-  I/O layer gives them, and a press whose device cannot be told only matches shortcuts without `devices`.
+  by their id, the name of their file (see [layers.md](layers.md#profile-format)), while the app shows their
+  names. Devices are named by the `DeviceId` the I/O layer gives them, and a press whose device cannot be told
+  only matches shortcuts without `devices`.
 - **Trigger.** A shortcut fires when its key is pressed or, with `"on": "release"`, when it is released. Nothing
   about releases is built into actions: typing a choice when ⌥ is let go, for instance, is a release shortcut
   on ⌥ that calls a script.

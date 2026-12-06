@@ -1,0 +1,197 @@
+//! Neuron's configuration folder: one JSON file per profile in `profiles/`, and `settings.json`.
+//!
+//! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
+//! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
+//! enough to make a new profile.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use neuron_core::Profile;
+use serde::{Deserialize, Serialize};
+
+/// Stable id of a profile: the name of its file, without `.json`.
+pub type ProfileId = String;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Profile in use. When unset or gone, the first profile by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<ProfileId>,
+    /// Routing paused: every device behaves according to its neutral configuration.
+    pub paused: bool,
+}
+
+/// A profile file that could not be read, so it is left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileError {
+    pub id: ProfileId,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Profiles {
+    pub valid: BTreeMap<ProfileId, Profile>,
+    pub errors: Vec<ProfileError>,
+}
+
+impl Profiles {
+    /// Ids sorted by profile name, as the app lists them.
+    pub fn ids_by_name(&self) -> Vec<&ProfileId> {
+        let mut ids: Vec<&ProfileId> = self.valid.keys().collect();
+        ids.sort_by_cached_key(|id| (self.valid[*id].name.to_lowercase(), (*id).clone()));
+        ids
+    }
+}
+
+pub struct Config {
+    dir: PathBuf,
+}
+
+impl Config {
+    pub fn new(dir: impl Into<PathBuf>) -> Config {
+        Config { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.dir.join("profiles")
+    }
+
+    /// Reads every `*.json` file of the profiles folder. A file that cannot be read or parsed is
+    /// reported and left out; the others still load.
+    pub fn load_profiles(&self) -> io::Result<Profiles> {
+        let mut profiles = Profiles::default();
+        let entries = match fs::read_dir(self.profiles_dir()) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(profiles),
+            Err(e) => return Err(e),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
+                continue;
+            };
+            let parsed = fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<Profile>(&text).map_err(|e| e.to_string()));
+            match parsed {
+                Ok(profile) => {
+                    profiles.valid.insert(id, profile);
+                }
+                Err(message) => profiles.errors.push(ProfileError { id, message }),
+            }
+        }
+        profiles.errors.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(profiles)
+    }
+
+    pub fn save_profile(&self, id: &str, profile: &Profile) -> io::Result<()> {
+        let text = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
+        write_atomically(&self.profiles_dir().join(format!("{id}.json")), &text)
+    }
+
+    /// The saved settings; defaults when the file is missing or unreadable.
+    pub fn load_settings(&self) -> Settings {
+        fs::read_to_string(self.dir.join("settings.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
+        let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
+        write_atomically(&self.dir.join("settings.json"), &text)
+    }
+}
+
+/// Writes next to the target, then renames, so a crash never leaves half a file.
+fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, format!("{text}\n"))?;
+    fs::rename(tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neuron_core::Layer;
+
+    /// A fresh folder under the system temp dir, removed when dropped.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("neuron-config-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn profile(name: &str) -> Profile {
+        Profile { name: name.into(), layers: vec![Layer::new("base", "Base")] }
+    }
+
+    #[test]
+    fn a_missing_folder_has_no_profiles_and_default_settings() {
+        let dir = TempDir::new("missing");
+        let config = Config::new(&dir.0);
+        assert!(config.load_profiles().unwrap().valid.is_empty());
+        assert_eq!(config.load_settings(), Settings::default());
+    }
+
+    #[test]
+    fn profiles_are_named_after_their_file_and_listed_by_name() {
+        let dir = TempDir::new("profiles");
+        let config = Config::new(&dir.0);
+        config.save_profile("desk", &profile("Bureau")).unwrap();
+        config.save_profile("elden", &profile("Elden Ring")).unwrap();
+        config.save_profile("apex", &profile("Zeta")).unwrap();
+        fs::write(config.profiles_dir().join("notes.txt"), "not a profile").unwrap();
+        let profiles = config.load_profiles().unwrap();
+        assert_eq!(profiles.valid["desk"].name, "Bureau");
+        assert_eq!(profiles.ids_by_name(), ["desk", "elden", "apex"]);
+        assert!(profiles.errors.is_empty());
+    }
+
+    #[test]
+    fn a_broken_file_is_reported_and_the_others_still_load() {
+        let dir = TempDir::new("broken");
+        let config = Config::new(&dir.0);
+        config.save_profile("desk", &profile("Bureau")).unwrap();
+        fs::write(config.profiles_dir().join("broken.json"), "{ \"name\": ").unwrap();
+        let profiles = config.load_profiles().unwrap();
+        assert_eq!(profiles.valid.keys().collect::<Vec<_>>(), ["desk"]);
+        assert_eq!(profiles.errors.len(), 1);
+        assert_eq!(profiles.errors[0].id, "broken");
+    }
+
+    #[test]
+    fn settings_round_trip_and_survive_a_broken_file() {
+        let dir = TempDir::new("settings");
+        let config = Config::new(&dir.0);
+        let settings = Settings { active_profile: Some("desk".into()), paused: true };
+        config.save_settings(&settings).unwrap();
+        assert_eq!(config.load_settings(), settings);
+        fs::write(dir.0.join("settings.json"), "nope").unwrap();
+        assert_eq!(config.load_settings(), Settings::default());
+    }
+}

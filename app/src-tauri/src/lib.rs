@@ -1,7 +1,16 @@
+mod routing;
+
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
+
 use neuron_io::{DeviceService, DeviceStatus};
-use tauri::menu::{Menu, MenuItem};
+use routing::{Routing, Status};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
+
+const TRAY: &str = "neuron";
 
 /// Snapshot of every connected device (battery, DPI, firmware…). The device thread does the
 /// work; we only wait for its answer off the async runtime.
@@ -19,9 +28,87 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// The menu bar menu: routing status, profiles, pause, and the profiles folder while there is no
+/// editor yet.
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let snapshot = app.state::<Routing>().snapshot();
+    let menu = Menu::new(app)?;
+    let status = match &snapshot.status {
+        Status::Active => format!("Actif · {}", snapshot.active_name().unwrap_or("?")),
+        Status::Paused => "En pause · touches d’origine".to_string(),
+        Status::NeedsAccess => "Accès Accessibilité manquant".to_string(),
+        Status::Failed(error) => format!("Erreur : {error}"),
+    };
+    menu.append(&MenuItem::with_id(app, "status", status, false, None::<&str>)?)?;
+    if snapshot.status == Status::NeedsAccess {
+        menu.append(&MenuItem::with_id(app, "access", "Ouvrir Réglages Système…", true, None::<&str>)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    for (id, name) in &snapshot.profiles {
+        let active = snapshot.active.as_ref() == Some(id);
+        menu.append(&CheckMenuItem::with_id(app, format!("profile:{id}"), name, true, active, None::<&str>)?)?;
+    }
+    for id in &snapshot.broken {
+        let label = format!("⚠ {id}.json illisible");
+        menu.append(&MenuItem::with_id(app, format!("broken:{id}"), label, false, None::<&str>)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let pause = if snapshot.paused { "Reprendre" } else { "Mettre en pause" };
+    menu.append(&MenuItem::with_id(app, "pause", pause, true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "reload", "Recharger les profils", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "folder", "Ouvrir le dossier des profils", true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "open", "Ouvrir Neuron", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quitter Neuron", true, Some("CmdOrCtrl+Q"))?)?;
+    Ok(menu)
+}
+
+fn refresh_tray(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY) else {
+        return;
+    };
+    if let Ok(menu) = tray_menu(app) {
+        let _ = tray.set_menu(Some(menu));
+    }
+    let snapshot = app.state::<Routing>().snapshot();
+    let tooltip = match snapshot.status {
+        Status::Active => format!("Neuron · {}", snapshot.active_name().unwrap_or("?")),
+        Status::Paused => "Neuron · en pause".to_string(),
+        _ => "Neuron · inactif".to_string(),
+    };
+    let _ = tray.set_tooltip(Some(tooltip));
+}
+
+fn on_menu_event(app: &AppHandle, event: MenuEvent) {
+    let routing = app.state::<Routing>();
+    match event.id.as_ref() {
+        "open" => show_main_window(app),
+        "quit" => {
+            routing.stop();
+            app.exit(0);
+            return;
+        }
+        "pause" => routing.toggle_pause(),
+        "reload" => routing.reload(),
+        "folder" => {
+            let _ = Command::new("open").arg(routing.profiles_dir()).spawn();
+        }
+        "access" => {
+            let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+            let _ = Command::new("open").arg(pane).spawn();
+        }
+        id => {
+            if let Some(profile) = id.strip_prefix("profile:") {
+                routing.select(profile);
+            }
+        }
+    }
+    refresh_tray(app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(DeviceService::start())
         .invoke_handler(tauri::generate_handler![devices])
         .setup(|app| {
@@ -29,21 +116,31 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let open = MenuItem::with_id(app, "open", "Ouvrir Neuron", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quitter Neuron", true, Some("CmdOrCtrl+Q"))?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let routing = Routing::new(app.path().app_config_dir()?);
+            routing.start(true);
+            app.manage(routing);
+
             let icon = app.default_window_icon().cloned().expect("bundle icon");
-            TrayIconBuilder::with_id("neuron")
+            TrayIconBuilder::with_id(TRAY)
                 .icon(icon)
                 .tooltip("Neuron")
-                .menu(&menu)
+                .menu(&tray_menu(app.handle())?)
                 .show_menu_on_left_click(true)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main_window(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
+                .on_menu_event(on_menu_event)
                 .build(app)?;
+            refresh_tray(app.handle());
+
+            // The permission is granted in System Settings while Neuron runs: start routing as
+            // soon as it is.
+            let handle = app.handle().clone();
+            thread::Builder::new().name("neuron-access".into()).spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_secs(2));
+                    if handle.state::<Routing>().retry_access() {
+                        refresh_tray(&handle);
+                    }
+                }
+            })?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -53,6 +150,14 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Neuron");
+        .build(tauri::generate_context!())
+        .expect("error while building Neuron");
+    app.run(|app, event| {
+        // Release every key Neuron holds down, whatever the way it quits.
+        if let RunEvent::Exit = event
+            && let Some(routing) = app.try_state::<Routing>()
+        {
+            routing.stop();
+        }
+    });
 }
