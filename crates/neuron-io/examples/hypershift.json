@@ -1,0 +1,34 @@
+{
+  "name": "Hypershift test",
+  "layers": [
+    {
+      "id": "base",
+      "name": "Base",
+      "devices": {
+        "1532:00e8": {
+          "ring_click": { "type": "layer", "mode": "hold", "layer": "hypershift" }
+        }
+      }
+    },
+    {
+      "id": "hypershift",
+      "name": "Hypershift",
+      "devices": {
+        "1532:00e8": {
+          "side_1": { "type": "keys", "keys": ["a"] },
+          "side_2": { "type": "keys", "keys": ["left_shift", "b"] },
+          "side_3": { "type": "media", "media": "volume_up" },
+          "side_4": { "type": "media", "media": "volume_down" },
+          "side_5": { "type": "button", "button": 3 },
+          "side_6": { "type": "disabled" }
+        },
+        "35ef:0012": {
+          "key:h": { "type": "keys", "keys": ["left"] },
+          "key:j": { "type": "keys", "keys": ["down"] },
+          "key:k": { "type": "keys", "keys": ["up"] },
+          "key:l": { "type": "keys", "keys": ["right"] }
+        }
+      }
+    }
+  ]
+}

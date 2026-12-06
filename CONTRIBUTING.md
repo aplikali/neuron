@@ -47,8 +47,9 @@ Commits on a branch can be less formal; the squashed commit is the one that coun
 
 - `neuron-core` is platform-independent and does no I/O.
 - `neuron-devices` is pure encode/decode: no I/O, no OS APIs.
-- `neuron-io` owns transports. On macOS every hidapi call goes through the single long-lived device thread
-  (`DeviceService`): hidapi binds to the run loop of the thread that first uses it.
+- `neuron-io` owns transports and input routing (event tap, event posting). On macOS every hidapi call goes
+  through the single long-lived device thread (`DeviceService`): hidapi binds to the run loop of the thread that
+  first uses it.
 - The app crate stays a thin shell: commands, tray, windows.
 - Keys are stored as USB HID usages (keyboard page 0x07, consumer page 0x0C for media keys), never as platform
   key codes or characters.

@@ -6,7 +6,9 @@ does according to the active profile. Layers are global: one layer covers every 
 device can change what the inputs of another device do (a Razer-style Hypershift across devices).
 
 Code: `crates/neuron-core/src/input.rs` and `device_model.rs` (devices and their inputs), `profile.rs` (the
-configuration) and `layer_engine.rs` (the runtime).
+configuration) and `layer_engine.rs` (the runtime). On macOS, `crates/neuron-io/src/input` intercepts the events,
+finds the device behind each one and posts what the engine decides; device models shipped with Neuron are in
+`crates/neuron-devices/models`.
 
 ## Inputs and signals
 
@@ -82,6 +84,19 @@ reported by `Profile::problems`.
   base layer. Inputs still physically held are then ignored until released, except those that were passed
   through.
 - When Neuron is not running or is disabled, devices behave according to their neutral configuration.
+
+## On macOS
+
+- An event tap sees key presses, modifier changes and mouse buttons. It needs the Accessibility permission.
+- Each event names the HID service that produced it, from which Neuron finds the device's USB vendor and product
+  ids, its `DeviceId`. Events posted by software name no device and go through unchanged, as do Neuron's own.
+- Left clicks are never intercepted, so a profile can never take the primary button away. The wheel and pointer
+  movements are not intercepted yet.
+- macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
+  a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
+  or posts, from the modifiers that really reached the system.
+- Outputs are posted at the HID level, so apps and streaming clients see them as typing. Media keys are posted as
+  system-defined events, like the media keys of an Apple keyboard.
 
 ## Profile format
 
