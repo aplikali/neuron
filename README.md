@@ -26,6 +26,9 @@ Windows support, sharing the same configuration, is planned.
 - Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
   ring-finger click and the button below the wheel.
 - Dygma Focus protocol over the keyboard's serial port.
+- Layer engine running on real input on macOS: every key and mouse button (except the left click) is
+  attributed to its device and routed through a profile, so a button on one device can change what another
+  device does. For now it runs from `cargo run -p neuron-io --example remap -- <profile.json>`.
 - Tartarus V2 Pro analog stick read in both of its modes (XInput and Razer analog report) and turned into
   directional keys, with dead zone, hysteresis and adjustable diagonals. Validated in GeForce NOW and Steam
   Link with the Swift prototype; the Rust port of the engine is in `neuron-core`.
@@ -46,7 +49,7 @@ Windows support, sharing the same configuration, is planned.
 | ----------------------- | --------------------------------------------------------------------------------- |
 | `crates/neuron-core`    | Platform-independent engine: keys, layers, profiles, stick mapping. No I/O.       |
 | `crates/neuron-devices` | Device protocols as pure encode/decode logic, tested against captured bytes.      |
-| `crates/neuron-io`      | Transports: hidapi (Razer), serial (Defy), and the device thread the app uses.    |
+| `crates/neuron-io`      | Transports: hidapi (Razer), serial (Defy), the device thread, input routing.      |
 | `app`                   | Tauri app: React + TypeScript front end in `src`, Rust shell in `src-tauri`.      |
 | `prototype/swift`       | Swift prototype that validated the stick and key output on macOS. Reference only. |
 | `tools/probes`          | Standalone scripts used to reverse-engineer the devices.                          |

@@ -1,0 +1,459 @@
+//! The macOS edge of input routing: an event tap sees every key, modifier and mouse button event
+//! (left click excepted), finds the device that sent it, lets the router decide, and posts what the
+//! router asks for. Needs the Accessibility permission.
+
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void};
+use std::fmt;
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread::{self, JoinHandle};
+
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+use core_foundation::number::CFNumber;
+use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
+use core_foundation::string::{CFString, CFStringRef};
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+    CGMouseButton, CallbackResult, EventField,
+};
+use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use core_graphics::geometry::CGPoint;
+use neuron_core::{DeviceId, DeviceModel, Key, MediaKey, Output, Profile};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_foundation::NSPoint;
+
+use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
+use super::router::{Router, Trace, Verdict};
+
+/// Called with every key and button event, from the tap thread: keep it quick.
+pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputError {
+    /// The process may not watch and change input events.
+    AccessibilityDenied,
+    /// macOS refused the event tap.
+    TapUnavailable,
+}
+
+impl fmt::Display for InputError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InputError::AccessibilityDenied => f.write_str(
+                "this process may not control input events: allow it in System Settings → Privacy & Security → \
+                 Accessibility, then start it again",
+            ),
+            InputError::TapUnavailable => f.write_str("macOS refused the event tap"),
+        }
+    }
+}
+
+impl std::error::Error for InputError {}
+
+/// Marks the events Neuron posts, so that its own tap lets them through untouched ("NRON").
+const NEURON_MARK: i64 = 0x4E52_4F4E;
+
+/// Event types the tap sees. Left clicks are left out on purpose: Neuron never stands between the
+/// user and their primary button. Wheel and pointer movements are left out as well.
+const TAPPED: [CGEventType; 7] = [
+    CGEventType::KeyDown,
+    CGEventType::KeyUp,
+    CGEventType::FlagsChanged,
+    CGEventType::RightMouseDown,
+    CGEventType::RightMouseUp,
+    CGEventType::OtherMouseDown,
+    CGEventType::OtherMouseUp,
+];
+
+/// Routes every key and mouse button of the devices Neuron knows through a profile, from a thread
+/// of its own. Dropping it releases what Neuron holds down and removes the tap.
+pub struct InputService {
+    shared: Arc<Shared>,
+    run_loop: CFRunLoop,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    observer: Option<Observer>,
+    /// The tap's mach port, to switch the tap back on when macOS turns it off.
+    tap: AtomicPtr<c_void>,
+}
+
+struct State {
+    router: Router,
+    /// Device behind each HID service seen so far (`None`: not a device Neuron can name).
+    devices: HashMap<u64, Option<DeviceId>>,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl InputService {
+    /// Starts routing input through `profile`. Asks for the Accessibility permission when the
+    /// process does not have it yet.
+    pub fn start(
+        profile: Profile,
+        models: impl IntoIterator<Item = (DeviceId, DeviceModel)>,
+        observer: Option<Observer>,
+    ) -> Result<InputService, InputError> {
+        if !accessibility_granted(true) {
+            return Err(InputError::AccessibilityDenied);
+        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State { router: Router::new(profile, models), devices: HashMap::new() }),
+            observer,
+            tap: AtomicPtr::new(ptr::null_mut()),
+        });
+        let (ready, started) = mpsc::channel();
+        let tap_shared = shared.clone();
+        let thread = thread::Builder::new()
+            .name("neuron-input".into())
+            .spawn(move || run_tap(tap_shared, ready))
+            .expect("spawn the input thread");
+        match started.recv() {
+            Ok(Ok(run_loop)) => Ok(InputService { shared, run_loop, thread: Some(thread) }),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(InputError::TapUnavailable),
+        }
+    }
+
+    /// Switches profile, releasing first what the previous one held down.
+    pub fn set_profile(&self, profile: Profile) {
+        let outputs = self.shared.state().router.set_profile(profile);
+        post(&outputs);
+    }
+}
+
+impl Drop for InputService {
+    fn drop(&mut self) {
+        let outputs = self.shared.state().router.reset();
+        post(&outputs);
+        self.run_loop.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError>>) {
+    let callback_shared = shared.clone();
+    let tap = CGEventTap::new(
+        CGEventTapLocation::Session,
+        CGEventTapPlacement::HeadInsertEventTap,
+        CGEventTapOptions::Default,
+        TAPPED.to_vec(),
+        move |_proxy, event_type, event| handle(&callback_shared, event_type, event),
+    );
+    let Ok(tap) = tap else {
+        let _ = ready.send(Err(InputError::TapUnavailable));
+        return;
+    };
+    let Ok(source) = tap.mach_port().create_runloop_source(0) else {
+        let _ = ready.send(Err(InputError::TapUnavailable));
+        return;
+    };
+    let run_loop = CFRunLoop::get_current();
+    // SAFETY: kCFRunLoopCommonModes is a constant CFString provided by CoreFoundation.
+    run_loop.add_source(&source, unsafe { kCFRunLoopCommonModes });
+    shared.tap.store(tap.mach_port().as_concrete_TypeRef().cast(), Ordering::SeqCst);
+    tap.enable();
+    let _ = ready.send(Ok(run_loop));
+    CFRunLoop::run_current();
+    shared.tap.store(ptr::null_mut(), Ordering::SeqCst);
+}
+
+/// What an intercepted event says, in Neuron's terms.
+enum Read {
+    Key { key: Key, pressed: bool },
+    Modifier(Key),
+    Button { button: u8, pressed: bool },
+}
+
+fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
+    let code = || u16::try_from(event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)).ok();
+    match event_type {
+        CGEventType::KeyDown => Some(Read::Key { key: key_for_code(code()?)?, pressed: true }),
+        CGEventType::KeyUp => Some(Read::Key { key: key_for_code(code()?)?, pressed: false }),
+        // Caps lock and fn also send modifier changes; they always go through untouched.
+        CGEventType::FlagsChanged => key_for_code(code()?).filter(|key| key.is_modifier()).map(Read::Modifier),
+        CGEventType::RightMouseDown => Some(Read::Button { button: 2, pressed: true }),
+        CGEventType::RightMouseUp => Some(Read::Button { button: 2, pressed: false }),
+        CGEventType::OtherMouseDown | CGEventType::OtherMouseUp => {
+            // macOS numbers buttons from 0 (left); HID and Neuron from 1.
+            let number = event.get_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER);
+            let button = u8::try_from(number + 1).ok()?;
+            Some(Read::Button { button, pressed: matches!(event_type, CGEventType::OtherMouseDown) })
+        }
+        _ => None,
+    }
+}
+
+fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> CallbackResult {
+    if matches!(event_type, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
+        // macOS turns a tap off when it answers too slowly; turn it back on.
+        let tap = shared.tap.load(Ordering::SeqCst);
+        if !tap.is_null() {
+            // SAFETY: the pointer is the live tap's mach port; it is cleared before the tap goes away.
+            unsafe { CGEventTapEnable(tap, true) };
+        }
+        return CallbackResult::Keep;
+    }
+    if event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == NEURON_MARK {
+        return CallbackResult::Keep;
+    }
+    let Some(read) = read(event_type, event) else {
+        return CallbackResult::Keep;
+    };
+    let flags = event.get_flags().bits();
+    let mut state = shared.state();
+    let device = source_service(event).and_then(|service| state.device(service));
+    let (verdict, trace) = match read {
+        Read::Key { key, pressed } => state.router.key(device.as_ref(), key, pressed, flags),
+        Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
+        Read::Button { button, pressed } => state.router.button(device.as_ref(), button, pressed, flags),
+    };
+    if let (Some(observer), Some(trace)) = (&shared.observer, &trace) {
+        observer(trace);
+    }
+    match verdict {
+        Verdict::Pass { flags: new } => {
+            if new != flags {
+                event.set_flags(CGEventFlags::from_bits_retain(new));
+            }
+            CallbackResult::Keep
+        }
+        Verdict::Replace(outputs) => {
+            post(&outputs);
+            CallbackResult::Drop
+        }
+    }
+}
+
+impl State {
+    fn device(&mut self, service: u64) -> Option<DeviceId> {
+        self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone()
+    }
+}
+
+// --- Which device sent an event --------------------------------------------------------------
+
+/// The IORegistry id of the HID event service that produced `event`, or `None` for an event
+/// posted by software.
+///
+/// Undocumented: integer field 87 of a hardware event holds the registry entry id of its
+/// `IOHIDEventService` (the per-interface service `hidutil list` shows). Checked on macOS 27 with
+/// `tools/probes/sendertap.swift` for keys, modifier changes and mouse buttons of the Defy, the Naga
+/// and the Basilisk; software-posted events carry no such id. Fallback when the field is missing or
+/// names no known service: the event is treated as coming from no known device and goes through
+/// unchanged, so Neuron degrades to doing nothing rather than to doing something wrong.
+fn source_service(event: &CGEvent) -> Option<u64> {
+    const SOURCE_SERVICE_FIELD: u32 = 87;
+    let id = event.get_integer_value_field(SOURCE_SERVICE_FIELD);
+    u64::try_from(id).ok().filter(|id| *id != 0)
+}
+
+type IoObject = u32;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IORegistryEntryIDMatching(entry_id: u64) -> *mut c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> IoObject;
+    fn IORegistryEntrySearchCFProperty(
+        entry: IoObject,
+        plane: *const c_char,
+        key: CFStringRef,
+        allocator: *const c_void,
+        options: u32,
+    ) -> CFTypeRef;
+    fn IOObjectRelease(object: IoObject) -> i32;
+}
+
+/// The device behind a HID service, named by USB vendor and product ids as the device scan does.
+fn device_of_service(service_id: u64) -> Option<DeviceId> {
+    // SAFETY: plain IOKit calls; the matching dictionary is consumed by IOServiceGetMatchingService
+    // and the service is released once read.
+    unsafe {
+        let matching = IORegistryEntryIDMatching(service_id);
+        if matching.is_null() {
+            return None;
+        }
+        let service = IOServiceGetMatchingService(0, matching);
+        if service == 0 {
+            return None;
+        }
+        let vendor = number_property(service, "VendorID");
+        let product = number_property(service, "ProductID");
+        IOObjectRelease(service);
+        Some(DeviceId::new(format!("{:04x}:{:04x}", vendor?, product?)))
+    }
+}
+
+/// A numeric property of `service` or of the first of its ancestors that has it.
+///
+/// # Safety
+/// `service` must be a valid IOKit object.
+unsafe fn number_property(service: IoObject, name: &str) -> Option<u16> {
+    const ITERATE_RECURSIVELY: u32 = 1;
+    const ITERATE_PARENTS: u32 = 2;
+    let key = CFString::new(name);
+    // SAFETY: valid object, NUL-terminated plane name, live CFString key.
+    let value = unsafe {
+        IORegistryEntrySearchCFProperty(
+            service,
+            c"IOService".as_ptr(),
+            key.as_concrete_TypeRef(),
+            ptr::null(),
+            ITERATE_RECURSIVELY | ITERATE_PARENTS,
+        )
+    };
+    if value.is_null() {
+        return None;
+    }
+    // SAFETY: the search returns a retained object that we now own.
+    let value = unsafe { CFType::wrap_under_create_rule(value) };
+    value.downcast::<CFNumber>()?.to_i64().and_then(|v| u16::try_from(v).ok())
+}
+
+// --- Permission ------------------------------------------------------------------------------
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    static kAXTrustedCheckOptionPrompt: CFStringRef;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventTapEnable(tap: *mut c_void, enable: bool);
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn IsSecureEventInputEnabled() -> bool;
+}
+
+/// Whether an app has turned on secure keyboard entry (a password field, a terminal option…).
+/// While it is on, macOS hides key events from every event tap, so Neuron cannot remap keys.
+pub fn secure_input_enabled() -> bool {
+    // SAFETY: a query without arguments.
+    unsafe { IsSecureEventInputEnabled() }
+}
+
+/// Whether this process may watch and change input events (System Settings → Privacy & Security
+/// → Accessibility). With `prompt`, macOS shows its dialog when the answer is no.
+pub fn accessibility_granted(prompt: bool) -> bool {
+    // SAFETY: a constant CFString exported by ApplicationServices.
+    let key = unsafe { CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt) };
+    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::from(prompt).as_CFType())]);
+    // SAFETY: a valid dictionary, as the call expects.
+    unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
+}
+
+// --- Posting ---------------------------------------------------------------------------------
+
+/// Posts outputs at the HID level, where they look like typing to every app and game.
+fn post(outputs: &[(Output, u64)]) {
+    if outputs.is_empty() {
+        return;
+    }
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
+        return;
+    };
+    for &(output, flags) in outputs {
+        let event = match output {
+            Output::KeyDown(key) => key_event(&source, key, true, false, flags),
+            Output::KeyRepeat(key) => key_event(&source, key, true, true, flags),
+            Output::KeyUp(key) => key_event(&source, key, false, false, flags),
+            Output::ButtonDown(button) => button_event(&source, button, true, flags),
+            Output::ButtonUp(button) => button_event(&source, button, false, flags),
+            Output::MediaDown(media) => {
+                post_media(media, true, false);
+                continue;
+            }
+            Output::MediaRepeat(media) => {
+                post_media(media, true, true);
+                continue;
+            }
+            Output::MediaUp(media) => {
+                post_media(media, false, false);
+                continue;
+            }
+        };
+        if let Some(event) = event {
+            event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, NEURON_MARK);
+            event.post(CGEventTapLocation::HID);
+        }
+    }
+}
+
+fn key_event(source: &CGEventSource, key: Key, pressed: bool, repeat: bool, flags: u64) -> Option<CGEvent> {
+    let code = code_for_key(key)?;
+    let event = CGEvent::new_keyboard_event(source.clone(), code, pressed).ok()?;
+    if key.is_modifier() {
+        event.set_type(CGEventType::FlagsChanged);
+    }
+    if repeat {
+        event.set_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT, 1);
+    }
+    let flags = (flags & !(NUMERIC_PAD | SECONDARY_FN)) | key_flags(key);
+    event.set_flags(CGEventFlags::from_bits_retain(flags));
+    Some(event)
+}
+
+fn button_event(source: &CGEventSource, button: u8, pressed: bool, flags: u64) -> Option<CGEvent> {
+    let (event_type, cg_button) = match (button, pressed) {
+        (1, true) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
+        (1, false) => (CGEventType::LeftMouseUp, CGMouseButton::Left),
+        (2, true) => (CGEventType::RightMouseDown, CGMouseButton::Right),
+        (2, false) => (CGEventType::RightMouseUp, CGMouseButton::Right),
+        (_, true) => (CGEventType::OtherMouseDown, CGMouseButton::Center),
+        (_, false) => (CGEventType::OtherMouseUp, CGMouseButton::Center),
+    };
+    let location = CGEvent::new(source.clone()).map_or(CGPoint::new(0.0, 0.0), |event| event.location());
+    let event = CGEvent::new_mouse_event(source.clone(), event_type, location, cg_button).ok()?;
+    if button > 2 {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, i64::from(button) - 1);
+    }
+    event.set_flags(CGEventFlags::from_bits_retain(flags));
+    Some(event)
+}
+
+/// Media keys travel as "system defined" events (subtype 8, `NX_KEYTYPE_*` in the high half of
+/// `data1`), which only AppKit can build.
+fn post_media(media: MediaKey, pressed: bool, repeat: bool) {
+    // NX_KEYTYPE_* from IOKit/hidsystem/ev_keymap.h.
+    let key_type: isize = match media {
+        MediaKey::VolumeUp => 0,
+        MediaKey::VolumeDown => 1,
+        MediaKey::BrightnessUp => 2,
+        MediaKey::BrightnessDown => 3,
+        MediaKey::Mute => 7,
+        MediaKey::PlayPause => 16,
+        MediaKey::NextTrack => 17,
+        MediaKey::PreviousTrack => 18,
+    };
+    let state: isize = if pressed { 0xA } else { 0xB };
+    let data1 = (key_type << 16) | (state << 8) | isize::from(repeat);
+    let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::SystemDefined,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags((state << 8) as usize),
+        0.0,
+        0,
+        None,
+        8,
+        data1,
+        -1,
+    );
+    if let Some(event) = event.and_then(|event| event.CGEvent()) {
+        objc2_core_graphics::CGEvent::post(objc2_core_graphics::CGEventTapLocation::HIDEventTap, Some(&event));
+    }
+}

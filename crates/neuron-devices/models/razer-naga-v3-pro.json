@@ -1,0 +1,28 @@
+{
+  "name": "Razer Naga V3 Pro",
+  "inputs": [
+    { "id": "left_click", "label": "Left click", "signal": "button:1" },
+    { "id": "right_click", "label": "Right click", "signal": "button:2" },
+    { "id": "wheel_click", "label": "Wheel click", "signal": "button:3" },
+    { "id": "wheel_up", "label": "Wheel up", "signal": "wheel:up" },
+    { "id": "wheel_down", "label": "Wheel down", "signal": "wheel:down" },
+    { "id": "tilt_left", "label": "Wheel tilt left" },
+    { "id": "tilt_right", "label": "Wheel tilt right" },
+    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18" },
+    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19" },
+    { "id": "dpi_up", "label": "DPI up" },
+    { "id": "dpi_down", "label": "DPI down" },
+    { "id": "side_1", "label": "Side 1", "signal": "key:1" },
+    { "id": "side_2", "label": "Side 2", "signal": "key:2" },
+    { "id": "side_3", "label": "Side 3", "signal": "key:3" },
+    { "id": "side_4", "label": "Side 4", "signal": "key:4" },
+    { "id": "side_5", "label": "Side 5", "signal": "key:5" },
+    { "id": "side_6", "label": "Side 6", "signal": "key:6" },
+    { "id": "side_7", "label": "Side 7", "signal": "key:7" },
+    { "id": "side_8", "label": "Side 8", "signal": "key:8" },
+    { "id": "side_9", "label": "Side 9", "signal": "key:9" },
+    { "id": "side_10", "label": "Side 10", "signal": "key:0" },
+    { "id": "side_11", "label": "Side 11", "signal": "key:minus" },
+    { "id": "side_12", "label": "Side 12", "signal": "key:equal" }
+  ]
+}

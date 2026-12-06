@@ -1,0 +1,402 @@
+//! Decides what happens to each intercepted event: from the signal of a device to the input it
+//! stands for, through the layer engine, to what the system must receive. Free of OS calls so it
+//! can be tested; the modifier flags use the macOS `CGEventFlags` layout.
+//!
+//! Modifier flags need care: macOS stamps every event with the modifiers it believes are held, and
+//! it learns them from the hardware even when Neuron drops a modifier press. So while Neuron keeps
+//! a modifier from the system or holds one itself, the flags of every event that goes out are
+//! rewritten from what really reached the system.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use neuron_core::{DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Output, Profile, Signal};
+
+// CGEventFlags (IOLLEvent.h): one generic bit per modifier family, plus one bit per physical key.
+const CONTROL: u64 = 0x0004_0000;
+const SHIFT: u64 = 0x0002_0000;
+const ALTERNATE: u64 = 0x0008_0000;
+const COMMAND: u64 = 0x0010_0000;
+const GENERIC_BITS: u64 = CONTROL | SHIFT | ALTERNATE | COMMAND;
+const DEVICE_BITS: u64 = 0x0000_207F;
+const MODIFIER_BITS: u64 = GENERIC_BITS | DEVICE_BITS;
+
+/// The flag bits that say `key` is held: its family's generic bit and its own device bit.
+pub(crate) fn modifier_bits(key: Key) -> u64 {
+    match key.usage() {
+        0xE0 => CONTROL | 0x0001,
+        0xE1 => SHIFT | 0x0002,
+        0xE2 => ALTERNATE | 0x0020,
+        0xE3 => COMMAND | 0x0008,
+        0xE4 => CONTROL | 0x2000,
+        0xE5 => SHIFT | 0x0004,
+        0xE6 => ALTERNATE | 0x0040,
+        0xE7 => COMMAND | 0x0010,
+        _ => 0,
+    }
+}
+
+/// Whether a modifier change event for `key` is a press. Keyboards normally set the bit of each
+/// physical modifier key; without those bits, a change on a key known to be up is a press.
+fn modifier_pressed(key: Key, flags: u64, was_down: bool) -> bool {
+    let bits = modifier_bits(key);
+    if flags & bits & GENERIC_BITS == 0 {
+        false
+    } else if flags & DEVICE_BITS != 0 {
+        flags & bits & DEVICE_BITS != 0
+    } else {
+        !was_down
+    }
+}
+
+/// What to do with one event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Let the event through, with these flags.
+    Pass { flags: u64 },
+    /// Drop the event and post these instead, in order, each with its flags.
+    Replace(Vec<(Output, u64)>),
+}
+
+/// One event and what Neuron did with it, for logs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trace {
+    /// `None` for an event that names no known device, which Neuron leaves alone.
+    pub device: Option<DeviceId>,
+    pub signal: Signal,
+    pub input: InputId,
+    pub pressed: bool,
+    /// `None` when the event went through unchanged.
+    pub outputs: Option<Vec<Output>>,
+    pub layer: Option<LayerId>,
+    pub layer_changed: bool,
+}
+
+pub(crate) struct Router {
+    engine: LayerEngine,
+    models: BTreeMap<DeviceId, DeviceModel>,
+    /// Modifier keys held down whose press reached the system, with how many devices hold each.
+    passed: BTreeMap<Key, u32>,
+    /// Modifier keys held down whose press Neuron kept from the system.
+    consumed: BTreeMap<Key, u32>,
+    /// Modifier keys Neuron holds down through its outputs.
+    posted: BTreeSet<Key>,
+    /// Modifier keys physically held, per device, to tell presses from releases.
+    physical: BTreeSet<(Option<DeviceId>, Key)>,
+}
+
+fn count(counts: &mut BTreeMap<Key, u32>, key: Key, pressed: bool) {
+    let n = counts.entry(key).or_insert(0);
+    *n = if pressed { *n + 1 } else { n.saturating_sub(1) };
+    if *n == 0 {
+        counts.remove(&key);
+    }
+}
+
+impl Router {
+    pub(crate) fn new(profile: Profile, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) -> Router {
+        Router {
+            engine: LayerEngine::new(profile),
+            models: models.into_iter().collect(),
+            passed: BTreeMap::new(),
+            consumed: BTreeMap::new(),
+            posted: BTreeSet::new(),
+            physical: BTreeSet::new(),
+        }
+    }
+
+    /// Switches profile. Returns the releases of everything Neuron held down.
+    pub(crate) fn set_profile(&mut self, profile: Profile) -> Vec<(Output, u64)> {
+        let outputs = self.engine.set_profile(profile);
+        self.with_flags(&outputs, 0)
+    }
+
+    /// Releases everything Neuron holds down and goes back to the base layer.
+    pub(crate) fn reset(&mut self) -> Vec<(Output, u64)> {
+        let outputs = self.engine.reset();
+        self.with_flags(&outputs, 0)
+    }
+
+    pub(crate) fn key(
+        &mut self,
+        device: Option<&DeviceId>,
+        key: Key,
+        pressed: bool,
+        flags: u64,
+    ) -> (Verdict, Option<Trace>) {
+        self.route(device, Signal::Key(key), pressed, flags)
+    }
+
+    pub(crate) fn button(
+        &mut self,
+        device: Option<&DeviceId>,
+        button: u8,
+        pressed: bool,
+        flags: u64,
+    ) -> (Verdict, Option<Trace>) {
+        self.route(device, Signal::Button(button), pressed, flags)
+    }
+
+    /// A modifier change event, which does not say whether the key went down or up.
+    pub(crate) fn modifier(&mut self, device: Option<&DeviceId>, key: Key, flags: u64) -> (Verdict, Option<Trace>) {
+        let held = (device.cloned(), key);
+        let was_down = self.physical.contains(&held);
+        let pressed = modifier_pressed(key, flags, was_down);
+        if pressed == was_down {
+            // No change for this key (a change of the other side's key, or a missed event).
+            return (Verdict::Pass { flags: self.flags(flags) }, None);
+        }
+        if pressed {
+            self.physical.insert(held);
+        } else {
+            self.physical.remove(&held);
+        }
+        self.route(device, Signal::Key(key), pressed, flags)
+    }
+
+    fn route(
+        &mut self,
+        device: Option<&DeviceId>,
+        signal: Signal,
+        pressed: bool,
+        flags: u64,
+    ) -> (Verdict, Option<Trace>) {
+        let modifier = match signal {
+            Signal::Key(key) if key.is_modifier() => Some(key),
+            _ => None,
+        };
+        // Events from no known device (posted by other software) are not Neuron's business.
+        let Some(device) = device else {
+            if let Some(key) = modifier {
+                count(&mut self.passed, key, pressed);
+            }
+            let trace = Trace {
+                device: None,
+                signal,
+                input: InputId::from(signal),
+                pressed,
+                outputs: None,
+                layer: self.engine.current_layer_id().cloned(),
+                layer_changed: false,
+            };
+            return (Verdict::Pass { flags }, Some(trace));
+        };
+        let input = self.models.get(device).map_or_else(|| InputId::from(signal), |model| model.input_for(signal));
+        let reaction = if pressed { self.engine.press(device, &input) } else { self.engine.release(device, &input) };
+        if let Some(key) = modifier {
+            count(if reaction.pass_through { &mut self.passed } else { &mut self.consumed }, key, pressed);
+        }
+        let verdict = if reaction.pass_through {
+            Verdict::Pass { flags: self.flags(flags) }
+        } else {
+            Verdict::Replace(self.with_flags(&reaction.outputs, flags))
+        };
+        let trace = Trace {
+            device: Some(device.clone()),
+            signal,
+            input,
+            pressed,
+            outputs: (!reaction.pass_through).then_some(reaction.outputs),
+            layer: self.engine.current_layer_id().cloned(),
+            layer_changed: reaction.layer_changed,
+        };
+        (verdict, Some(trace))
+    }
+
+    /// The flags an event should carry, from those macOS gave it.
+    fn flags(&self, flags: u64) -> u64 {
+        if self.consumed.is_empty() && self.posted.is_empty() {
+            return flags;
+        }
+        let held = self.passed.keys().chain(&self.posted);
+        held.fold(flags & !MODIFIER_BITS, |flags, key| flags | modifier_bits(*key))
+    }
+
+    fn with_flags(&mut self, outputs: &[Output], flags: u64) -> Vec<(Output, u64)> {
+        outputs
+            .iter()
+            .map(|&output| {
+                match output {
+                    Output::KeyDown(key) if key.is_modifier() => {
+                        self.posted.insert(key);
+                    }
+                    Output::KeyUp(key) if key.is_modifier() => {
+                        self.posted.remove(&key);
+                    }
+                    _ => {}
+                }
+                (output, self.flags(flags))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neuron_core::{Action, Layer, LayerMode};
+
+    const NAGA: &str = "1532:00e8";
+    const DEFY: &str = "35ef:0012";
+    const CAPS_LOCK: u64 = 0x0001_0000;
+
+    fn key(name: &str) -> Key {
+        Key::from_name(name).unwrap()
+    }
+
+    fn naga_model() -> DeviceModel {
+        serde_json::from_str(
+            r#"{ "name": "Naga", "inputs": [
+                { "id": "ring_click", "label": "Ring", "signal": "key:f19" },
+                { "id": "side_1", "label": "Side 1", "signal": "key:1" }
+            ] }"#,
+        )
+        .unwrap()
+    }
+
+    /// Hypershift on the Naga's ring finger click, reaching the Defy (a device without a model).
+    fn router() -> Router {
+        let profile =
+            Profile {
+                name: "Test".into(),
+                layers: vec![
+                    Layer::new("base", "Base")
+                        .bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift"))
+                        .bind(DEFY, "key:left_alt", Action::Disabled),
+                    Layer::new("hypershift", "Hypershift")
+                        .bind(NAGA, "side_1", Action::keys(&[key("left_shift"), key("a")]))
+                        .bind(DEFY, "key:h", Action::keys(&[key("left")])),
+                ],
+            };
+        Router::new(profile, [(NAGA.into(), naga_model())])
+    }
+
+    fn naga() -> Option<DeviceId> {
+        Some(NAGA.into())
+    }
+
+    fn defy() -> Option<DeviceId> {
+        Some(DEFY.into())
+    }
+
+    #[test]
+    fn unbound_inputs_pass_through_unchanged() {
+        let mut r = router();
+        let (verdict, trace) = r.key(defy().as_ref(), key("j"), true, CAPS_LOCK);
+        assert_eq!(verdict, Verdict::Pass { flags: CAPS_LOCK });
+        assert_eq!(trace.unwrap().input, InputId::from("key:j"));
+    }
+
+    #[test]
+    fn events_from_no_known_device_are_left_alone() {
+        let mut r = router();
+        let (verdict, trace) = r.key(None, key("f19"), true, SHIFT);
+        assert_eq!(verdict, Verdict::Pass { flags: SHIFT });
+        let trace = trace.unwrap();
+        assert_eq!((trace.device, trace.outputs), (None, None));
+    }
+
+    #[test]
+    fn a_hold_layer_on_one_device_remaps_another() {
+        let mut r = router();
+        let (verdict, trace) = r.key(naga().as_ref(), key("f19"), true, 0);
+        assert_eq!(verdict, Verdict::Replace(vec![]));
+        let trace = trace.unwrap();
+        assert_eq!(trace.input, InputId::from("ring_click"));
+        assert!(trace.layer_changed);
+        assert_eq!(trace.layer, Some(LayerId::from("hypershift")));
+
+        assert_eq!(
+            r.key(defy().as_ref(), key("h"), true, 0).0,
+            Verdict::Replace(vec![(Output::KeyDown(key("left")), 0)])
+        );
+        assert_eq!(
+            r.key(defy().as_ref(), key("h"), false, 0).0,
+            Verdict::Replace(vec![(Output::KeyUp(key("left")), 0)])
+        );
+        r.key(naga().as_ref(), key("f19"), false, 0);
+        assert_eq!(r.key(defy().as_ref(), key("h"), true, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
+    fn posted_modifiers_are_in_the_flags_of_what_follows() {
+        let mut r = router();
+        r.key(naga().as_ref(), key("f19"), true, 0);
+        let shift = modifier_bits(key("left_shift"));
+        let (verdict, _) = r.key(naga().as_ref(), key("1"), true, CAPS_LOCK);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![
+                (Output::KeyDown(key("left_shift")), CAPS_LOCK | shift),
+                (Output::KeyDown(key("a")), CAPS_LOCK | shift),
+            ])
+        );
+        // A key typed meanwhile on another device is shifted too.
+        assert_eq!(r.key(defy().as_ref(), key("j"), true, 0).0, Verdict::Pass { flags: shift });
+        let (verdict, _) = r.key(naga().as_ref(), key("1"), false, 0);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![(Output::KeyUp(key("a")), shift), (Output::KeyUp(key("left_shift")), 0)])
+        );
+    }
+
+    #[test]
+    fn a_modifier_kept_from_the_system_leaves_the_flags() {
+        let mut r = router();
+        let alt = modifier_bits(key("left_alt"));
+        let (verdict, _) = r.modifier(defy().as_ref(), key("left_alt"), alt);
+        assert_eq!(verdict, Verdict::Replace(vec![]));
+        // macOS still believes ⌥ is held; the letter must not get it.
+        assert_eq!(r.key(defy().as_ref(), key("e"), true, alt | CAPS_LOCK).0, Verdict::Pass { flags: CAPS_LOCK });
+        assert_eq!(r.modifier(defy().as_ref(), key("left_alt"), 0).0, Verdict::Replace(vec![]));
+        assert_eq!(r.key(defy().as_ref(), key("e"), true, alt).0, Verdict::Pass { flags: alt });
+    }
+
+    #[test]
+    fn modifiers_passed_through_from_any_device_stay_in_the_flags() {
+        let mut r = router();
+        let shift = modifier_bits(key("left_shift"));
+        assert_eq!(r.modifier(None, key("left_shift"), shift).0, Verdict::Pass { flags: shift });
+        r.key(naga().as_ref(), key("f19"), true, shift);
+        let (verdict, _) = r.key(naga().as_ref(), key("1"), true, shift);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![(Output::KeyDown(key("left_shift")), shift), (Output::KeyDown(key("a")), shift)])
+        );
+    }
+
+    #[test]
+    fn tells_modifier_presses_from_releases() {
+        let left = key("left_shift");
+        let right = key("right_shift");
+        let both = modifier_bits(left) | modifier_bits(right);
+        assert!(modifier_pressed(left, modifier_bits(left), false));
+        assert!(!modifier_pressed(left, modifier_bits(right), true)); // left released, right still held
+        assert!(modifier_pressed(right, both, false));
+        assert!(!modifier_pressed(left, 0, true));
+        // Without device bits, a change flips the key.
+        assert!(modifier_pressed(left, SHIFT, false));
+        assert!(!modifier_pressed(left, SHIFT, true));
+    }
+
+    #[test]
+    fn a_change_of_the_other_modifier_key_is_not_a_transition() {
+        let mut r = router();
+        let left = modifier_bits(key("left_shift"));
+        r.modifier(defy().as_ref(), key("left_shift"), left);
+        let (verdict, trace) = r.modifier(defy().as_ref(), key("left_shift"), left);
+        assert_eq!(verdict, Verdict::Pass { flags: left });
+        assert!(trace.is_none());
+    }
+
+    #[test]
+    fn switching_profiles_releases_what_neuron_holds() {
+        let mut r = router();
+        r.key(naga().as_ref(), key("f19"), true, 0);
+        r.key(naga().as_ref(), key("1"), true, 0);
+        let released = r.set_profile(Profile { name: "Empty".into(), layers: vec![Layer::new("base", "Base")] });
+        assert_eq!(released, vec![(Output::KeyUp(key("left_shift")), 0), (Output::KeyUp(key("a")), 0)]);
+        // The keys still held are ignored until released, then everything passes again.
+        assert_eq!(r.key(naga().as_ref(), key("1"), false, 0).0, Verdict::Replace(vec![]));
+        assert_eq!(r.key(naga().as_ref(), key("1"), true, 0).0, Verdict::Pass { flags: 0 });
+    }
+}

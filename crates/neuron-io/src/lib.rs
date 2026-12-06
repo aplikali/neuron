@@ -5,8 +5,10 @@
 //! - `defy`: Dygma Focus protocol over the keyboard's serial port.
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
 //! - `service`: the single long-lived thread every HID call must go through.
+//! - `input`: input routing, from intercepted events through the layer engine to posted events.
 
 pub mod defy;
+pub mod input;
 pub mod razer;
 pub mod scan;
 pub mod service;

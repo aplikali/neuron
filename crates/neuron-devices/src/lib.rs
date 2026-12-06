@@ -2,4 +2,5 @@
 //! live elsewhere so everything here is testable without hardware.
 
 pub mod defy;
+pub mod models;
 pub mod razer;
