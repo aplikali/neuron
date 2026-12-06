@@ -262,7 +262,8 @@ impl Router {
     }
 
     /// Each output with its flags. A shortcut's outputs leave out the shortcut's own modifiers
-    /// (`lift`), which the user is holding: ⌥E set to F1 sends F1, not ⌥F1.
+    /// (`lift`), which the user is holding: ⌥E set to F1 sends F1, not ⌥F1. Modifiers the outputs
+    /// hold themselves stay: ⌘J set to ⌘W sends ⌘W.
     fn with_flags(&mut self, outputs: &[Output], flags: u64, lift: Modifiers) -> Vec<(Output, u64)> {
         outputs
             .iter()
@@ -276,7 +277,8 @@ impl Router {
                     }
                     _ => {}
                 }
-                (output.clone(), self.flags(flags) & !family_bits(lift))
+                let own = self.posted.iter().fold(0, |bits, key| bits | modifier_bits(*key));
+                (output.clone(), (self.flags(flags) & !family_bits(lift)) | own)
             })
             .collect()
     }
@@ -483,6 +485,7 @@ mod tests {
             serde_json::from_str(
                 r#"{ "shortcuts": [
                     { "modifiers": ["alt"], "key": "y", "action": { "type": "keys", "keys": ["f1"] } },
+                    { "modifiers": ["gui"], "key": "j", "action": { "type": "keys", "keys": ["left_gui", "w"] } },
                     { "key": "alt", "on": "release", "action": { "type": "text", "text": "!" } }
                 ] }"#,
             )
@@ -502,6 +505,18 @@ mod tests {
         assert_eq!(verdict, Verdict::Replace(vec![(Output::KeyUp(key("f1")), 0)]));
         // Without ⌥, Y goes through.
         assert_eq!(r.key(mac().as_ref(), key("y"), true, false, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
+    fn a_shortcut_keeps_the_modifiers_its_keys_send() {
+        let mut r = with_shortcuts();
+        let cmd = modifier_bits(key("left_gui"));
+        r.modifier(mac().as_ref(), key("left_gui"), cmd);
+        let (verdict, _) = r.key(mac().as_ref(), key("j"), true, false, cmd);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![(Output::KeyDown(key("left_gui")), cmd), (Output::KeyDown(key("w")), cmd)])
+        );
     }
 
     #[test]

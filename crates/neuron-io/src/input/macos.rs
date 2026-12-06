@@ -239,7 +239,7 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
     };
     let flags = event.get_flags().bits();
     let mut state = shared.state();
-    let device = source_service(event).and_then(|service| state.device(service));
+    let device = source_service(event).map(|service| state.device(service));
     let (verdict, trace) = match read {
         Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
@@ -271,8 +271,14 @@ fn handle(shared: &Shared, event_type: CGEventType, event: &CGEvent) -> Callback
 }
 
 impl State {
-    fn device(&mut self, service: u64) -> Option<DeviceId> {
-        self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone()
+    /// The device behind a HID service. A service without USB ids gets an id of its own, so that
+    /// shortcuts for every device still apply to its keys.
+    fn device(&mut self, service: u64) -> DeviceId {
+        self.devices
+            .entry(service)
+            .or_insert_with(|| device_of_service(service))
+            .clone()
+            .unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")))
     }
 }
 
@@ -284,9 +290,9 @@ impl State {
 /// Undocumented: integer field 87 of a hardware event holds the registry entry id of its
 /// `IOHIDEventService` (the per-interface service `hidutil list` shows). Checked on macOS 27 with
 /// `tools/probes/sendertap.swift` for keys, modifier changes and mouse buttons of the Defy, the Naga
-/// and the Basilisk; software-posted events carry no such id. Fallback when the field is missing or
-/// names no known service: the event is treated as coming from no known device and goes through
-/// unchanged, so Neuron degrades to doing nothing rather than to doing something wrong.
+/// and the Basilisk; software-posted events carry no such id. Fallback when the field is missing:
+/// the event is treated as coming from no known device and goes through unchanged, so Neuron
+/// degrades to doing nothing rather than to doing something wrong.
 fn source_service(event: &CGEvent) -> Option<u64> {
     const SOURCE_SERVICE_FIELD: u32 = 87;
     let id = event.get_integer_value_field(SOURCE_SERVICE_FIELD);

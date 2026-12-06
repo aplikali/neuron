@@ -232,6 +232,9 @@ impl LayerEngine {
             let pressed = self.start(Some(&shortcut.action), &source, &mut tap);
             self.finish(pressed, &source, &mut tap);
             reaction.outputs.extend(tap.outputs);
+            // The release shortcut's outputs must keep the modifiers held; masking only mattered
+            // for key downs, and the press's are gone.
+            reaction.lift = Modifiers::NONE;
         }
         reaction.layer_changed = self.current_layer() != before;
         reaction
@@ -298,7 +301,10 @@ impl LayerEngine {
         self.one_shot = None;
         for held in self.pressed.values_mut() {
             if held.pressed != Pressed::PassThrough {
+                // Ignored until released: no release shortcut either, from this profile or the next.
                 held.pressed = Pressed::Nothing;
+                held.key = None;
+                held.lift = Modifiers::NONE;
             }
         }
         outputs
@@ -755,6 +761,35 @@ mod tests {
         // Either side, and even for a press made before the engine started.
         let released = e.release_key(&naga(), &i("key:right_alt"), Some(key("right_alt")));
         assert_eq!(released, Reaction { pass_through: true, outputs: vec![typed("!")], ..Reaction::default() });
+    }
+
+    #[test]
+    fn a_profile_switch_forgets_the_release_shortcuts_of_held_shortcuts() {
+        let mut e = with_shortcuts();
+        e.set_shortcuts(Shortcuts {
+            shortcuts: vec![
+                crate::Shortcut {
+                    modifiers: Modifiers::ALT,
+                    key: key("y"),
+                    on: Trigger::Press,
+                    profiles: None,
+                    devices: None,
+                    action: text("x"),
+                },
+                crate::Shortcut {
+                    modifiers: Modifiers::NONE,
+                    key: key("y"),
+                    on: Trigger::Release,
+                    profiles: None,
+                    devices: None,
+                    action: text("!"),
+                },
+            ],
+        });
+        e.press_key(&defy(), &i("key:y"), Some(key("y")), Modifiers::ALT);
+        e.set_profile(profile());
+        // Ignored until released, release shortcut included.
+        assert_eq!(e.release_key(&defy(), &i("key:y"), Some(key("y"))), Reaction::default());
     }
 
     #[test]

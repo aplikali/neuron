@@ -201,7 +201,8 @@ Shortcuts are stored in a file of their own, `shortcuts.json` in Neuron's config
 
 Without the file there are no shortcuts; a file that cannot be read gives none either, and the menu bar says so.
 "Recharger les profils et raccourcis" reads it again. In a shortcut, `on` (`"press"` by default), `modifiers`,
-`profiles` and `devices` are optional. `desk` is the id of a profile.
+`profiles` and `devices` are optional. `desk` is the id of a profile. Until scripts are implemented, a `script`
+action makes the whole file unreadable; `crates/neuron-io/examples/shortcuts.json` is a list that works today.
 
 ## Example: an accent picker
 
