@@ -198,7 +198,8 @@ export function keyName(key: string): string {
 
 export type Category = { id: string; name: string; wide?: boolean; keys: string[] };
 
-/** Every key the picker offers, by category. */
+/** Every key the picker offers, by category: those macOS can post (it has no key code for F21 to
+ * F24, print screen, scroll lock or pause). */
 export const CATEGORIES: Category[] = [
   { id: "letters", name: "Lettres", keys: "q w e r t y u i o p a s d f g h j k l z x c v b n m".split(" ") },
   { id: "digits", name: "Chiffres", keys: "1 2 3 4 5 6 7 8 9 0".split(" ") },
@@ -212,12 +213,12 @@ export const CATEGORIES: Category[] = [
       "intl_backslash",
     ]),
   },
-  { id: "fn", name: "Fonctions", keys: Array.from({ length: 24 }, (_, i) => `f${i + 1}`) },
+  { id: "fn", name: "Fonctions", keys: Array.from({ length: 20 }, (_, i) => `f${i + 1}`) },
   {
     id: "edit",
     name: "Édition",
     wide: true,
-    keys: ["escape", "tab", "space", "enter", "backspace", "delete", "insert", "caps_lock"],
+    keys: ["escape", "tab", "space", "enter", "backspace", "delete", "insert", "caps_lock", "num_lock"],
   },
   {
     id: "nav",
@@ -240,7 +241,6 @@ export const CATEGORIES: Category[] = [
       "right_gui",
     ],
   },
-  { id: "sys", name: "Système", wide: true, keys: ["print_screen", "scroll_lock", "pause", "num_lock"] },
   { id: "media", name: "Multimédia", wide: true, keys: Object.keys(MEDIA) },
 ];
 
@@ -338,9 +338,6 @@ const CODES: Record<string, string> = {
   Slash: "slash",
   Backquote: "grave",
   IntlBackslash: "intl_backslash",
-  PrintScreen: "print_screen",
-  ScrollLock: "scroll_lock",
-  Pause: "pause",
   NumLock: "num_lock",
 };
 
@@ -348,6 +345,6 @@ const CODES: Record<string, string> = {
 export function keyOfCode(code: string): string | null {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^Digit\d$/.test(code)) return code.slice(5);
-  if (/^F\d+$/.test(code) && Number(code.slice(1)) <= 24) return code.toLowerCase();
+  if (/^F\d+$/.test(code) && Number(code.slice(1)) <= 20) return code.toLowerCase();
   return CODES[code] ?? null;
 }

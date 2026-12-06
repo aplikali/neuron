@@ -65,8 +65,6 @@ export function KeyPicker({
     if (e.key === "Escape") {
       e.stopPropagation();
       onClose();
-    } else if (e.key === "Enter" && sections[0]) {
-      onPick(sections[0].keys[0]);
     }
   };
 
@@ -95,6 +93,8 @@ export function KeyPicker({
             autoComplete="off"
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
+            // Enter in the search picks the first key; a focused key picks itself.
+            onKeyDown={(e) => e.key === "Enter" && sections[0] && onPick(sections[0].keys[0])}
           />
         </label>
         <div className="pk-b">

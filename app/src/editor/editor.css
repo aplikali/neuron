@@ -1601,3 +1601,27 @@ kbd svg.mi {
   color: var(--tx);
   font-weight: 600;
 }
+
+/* ---------- Nothing to edit ---------- */
+.stage.blank {
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--mu);
+}
+.stage.blank p {
+  margin: 0;
+}
+.act-btn {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--tx);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.act-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}

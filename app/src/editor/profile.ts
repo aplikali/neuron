@@ -85,19 +85,19 @@ export function newLayerId(profile: Profile): string {
   }
 }
 
-/** `profile` without `layer`, nor the actions that engage it, which would do nothing. */
-export function withoutLayer(profile: Profile, layer: string): Profile {
-  const layers = profile.layers
-    .filter((l) => l.id !== layer)
-    .map((l) => {
-      const devices: Devices = {};
-      for (const [device, inputs] of Object.entries(l.devices ?? {})) {
-        const kept = Object.fromEntries(
-          Object.entries(inputs).filter(([, a]) => !(a.type === "layer" && a.layer === layer)),
-        );
-        if (Object.keys(kept).length) devices[device] = kept;
-      }
-      return { ...l, devices };
-    });
+/** `profile` without the layer at `index`. The actions that engage it would do nothing, so they go
+ * too, unless another layer has the same id (two layers may, in a file written by hand). */
+export function withoutLayer(profile: Profile, index: number): Profile {
+  const gone = profile.layers[index]?.id;
+  const kept = profile.layers.filter((_, i) => i !== index);
+  if (kept.some((l) => l.id === gone)) return { ...profile, layers: kept };
+  const layers = kept.map((l) => {
+    const devices: Devices = {};
+    for (const [device, inputs] of Object.entries(l.devices ?? {})) {
+      const bindings = Object.entries(inputs).filter(([, a]) => !(a.type === "layer" && a.layer === gone));
+      if (bindings.length) devices[device] = Object.fromEntries(bindings);
+    }
+    return { ...l, devices };
+  });
   return { ...profile, layers };
 }

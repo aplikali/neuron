@@ -291,17 +291,23 @@ impl Routing {
         profiles.ids_by_name().into_iter().map(|id| (id.clone(), profiles.valid[id].clone())).collect()
     }
 
-    /// Saves an edited profile; the active profile applies at once.
+    /// Saves an edited profile; the active profile applies at once, unless only its name changed.
     pub fn save_profile(&self, id: &str, profile: Profile) -> Result<(), String> {
         let mut state = self.state();
         if !state.profiles.contains(id) {
             return Err(format!("le profil {id} n’existe plus"));
         }
+        if profile.layers.is_empty() {
+            return Err("un profil garde au moins son layer de base".into());
+        }
         self.config.save_profile(id, &profile).map_err(|e| e.to_string())?;
         state.profiles.errors.retain(|error| error.id != id);
+        let layers_changed = state.profiles.valid.get(id).is_none_or(|old| old.layers != profile.layers);
         if state.settings.active_profile.as_deref() == Some(id)
+            && layers_changed
             && let Some(service) = &state.service
         {
+            // Releases what Neuron holds and goes back to the base layer.
             service.set_profile(id.to_string(), profile.clone());
         }
         state.profiles.valid.insert(id.to_string(), profile);
@@ -311,9 +317,17 @@ impl Routing {
     /// Creates a profile named `name` with only a base layer, and returns its id.
     pub fn create_profile(&self, name: &str) -> Result<ProfileId, String> {
         let mut state = self.state();
-        let id = state.profiles.new_id(name);
         let profile = Profile { name: name.to_string(), layers: vec![Layer::new("base", "Base")] };
-        self.config.save_profile(&id, &profile).map_err(|e| e.to_string())?;
+        let mut taken = Vec::new();
+        let id = loop {
+            let id = state.profiles.new_id(name, &taken);
+            match self.config.create_profile(&id, &profile) {
+                Ok(()) => break id,
+                // A file the folder did not have when it was read, or one differing only by case.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken.push(id),
+                Err(e) => return Err(e.to_string()),
+            }
+        };
         state.profiles.valid.insert(id.clone(), profile);
         Ok(id)
     }
@@ -335,7 +349,10 @@ impl Routing {
             if let (Some(service), Some((id, profile))) = (&state.service, state.active_profile()) {
                 service.set_profile(id, profile);
             }
-            state.scripts.reload();
+            // Paused, scripts stay unloaded.
+            if !state.settings.paused {
+                state.scripts.reload();
+            }
         }
         Ok(())
     }

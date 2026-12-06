@@ -139,6 +139,9 @@ function DevicePanel({
       ? ([["Paliers DPI", device.dpiStages.map((v) => v.toLocaleString("fr-FR")).join(" · ")]] as [string, string][])
       : []),
     ...(device.pollingHz !== null ? ([["Fréquence", `${device.pollingHz} Hz`]] as [string, string][]) : []),
+    ...(device.activeLayer !== null
+      ? ([["Layer de l’appareil", String(device.activeLayer)]] as [string, string][])
+      : []),
   ];
   return (
     <section className="dp">
@@ -255,18 +258,6 @@ export default function Editor() {
     api.devices().then(setDevices, () => {});
   }, []);
 
-  useEffect(() => {
-    loadData();
-    loadPanel();
-    loadDevices();
-    const unlisten = [
-      listen("routing-changed", loadPanel),
-      listen("profiles-reloaded", loadData),
-      getCurrentWindow().onFocusChanged(({ payload: focused }) => focused && loadDevices()),
-    ];
-    return () => unlisten.forEach((p) => p.then((stop) => stop()));
-  }, [loadData, loadPanel, loadDevices]);
-
   // Start on the active profile; fall back on it when the edited profile goes away.
   useEffect(() => {
     if (!data || !panel) return;
@@ -280,16 +271,49 @@ export default function Editor() {
   const profile = entry?.profile;
   const current = profile ? Math.min(layer, profile.layers.length - 1) : 0;
 
-  const flush = useCallback((id: string) => {
+  const flush = useCallback((id: string): Promise<void> => {
     const next = pending.current.get(id);
     pending.current.delete(id);
+    window.clearTimeout(timers.current.get(id));
     timers.current.delete(id);
-    if (next)
-      api.saveProfile(id, next).then(
-        () => setError(null),
-        (e) => setError(String(e)),
-      );
+    if (!next) return Promise.resolve();
+    return api.saveProfile(id, next).then(
+      () => setError(null),
+      (e) => setError(String(e)),
+    );
   }, []);
+
+  /** Saves what is still waiting, such as the last letters typed. */
+  const flushAll = useCallback(() => Promise.all([...pending.current.keys()].map(flush)), [flush]);
+
+  useEffect(() => {
+    loadData();
+    loadPanel();
+    loadDevices();
+    const unlisten = [
+      listen("routing-changed", loadPanel),
+      // The files win over edits still waiting to be saved: "Recharger" means reading them.
+      listen("profiles-reloaded", () => {
+        timers.current.forEach((timer) => window.clearTimeout(timer));
+        timers.current.clear();
+        pending.current.clear();
+        loadData();
+      }),
+      getCurrentWindow().onFocusChanged(({ payload: focused }) => (focused ? loadDevices() : flushAll())),
+    ];
+    // ⌘Q quits once everything is saved.
+    const quit = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === "q") {
+        e.preventDefault();
+        flushAll().then(() => api.quit());
+      }
+    };
+    window.addEventListener("keydown", quit);
+    return () => {
+      unlisten.forEach((p) => p.then((stop) => stop()));
+      window.removeEventListener("keydown", quit);
+    };
+  }, [loadData, loadPanel, loadDevices, flushAll]);
 
   /** Shows `next` at once and saves it, a little later while typing. */
   const commit = useCallback(
@@ -299,7 +323,7 @@ export default function Editor() {
       window.clearTimeout(timers.current.get(id));
       timers.current.set(
         id,
-        window.setTimeout(() => flush(id), typing ? TYPING_MS : 0),
+        window.setTimeout(() => void flush(id), typing ? TYPING_MS : 0),
       );
     },
     [flush],
@@ -318,7 +342,11 @@ export default function Editor() {
   useEffect(() => {
     if (!recording) return;
     let lone: string | null = null;
+    // Modifiers held, by side, as their own key events tell.
+    const held = new Set<string>();
     const down = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest("input, textarea")) return;
       e.preventDefault();
       e.stopPropagation();
       // Escape cancels; the list still offers the Escape key.
@@ -326,23 +354,32 @@ export default function Editor() {
       const key = keyOfCode(e.code);
       if (!key) return;
       if (isModifier(key)) {
+        held.add(key);
         lone = key;
         return;
       }
-      const mods = [
-        e.ctrlKey && "left_control",
-        e.altKey && "left_alt",
-        e.shiftKey && "left_shift",
-        e.metaKey && "left_gui",
-      ].filter((k): k is string => !!k);
+      // Modifiers held since before the capture started only show in the flags.
+      const flags: [boolean, string][] = [
+        [e.ctrlKey, "control"],
+        [e.altKey, "alt"],
+        [e.shiftKey, "shift"],
+        [e.metaKey, "gui"],
+      ];
+      const mods = flags.flatMap(([on, family]) => {
+        if (!on) return [];
+        const sides = [...held].filter((k) => k.endsWith(`_${family}`));
+        return sides.length ? sides : [`left_${family}`];
+      });
       setAction({ type: "keys", keys: sortKeys([...mods, key]) });
       setRecording(false);
     };
     const up = (e: KeyboardEvent) => {
-      if (lone && keyOfCode(e.code) === lone) {
+      const key = keyOfCode(e.code);
+      if (lone && key === lone) {
         setAction({ type: "keys", keys: [lone] });
         setRecording(false);
       }
+      if (key) held.delete(key);
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
@@ -351,6 +388,9 @@ export default function Editor() {
       window.removeEventListener("keyup", up, true);
     };
   }, [recording, setAction]);
+
+  // A capture only ever applies to what it was started on.
+  useEffect(() => setRecording(false), [selection, current, profileId, section, renaming]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -362,7 +402,7 @@ export default function Editor() {
 
   useFit(deskBox, desk, `${section}/${profileId}/${data ? "ready" : ""}`);
 
-  if (!data || !entry) {
+  if (!data) {
     return <div className="win">{error && <p className="fatal">{error}</p>}</div>;
   }
 
@@ -381,6 +421,7 @@ export default function Editor() {
   };
   const createProfile = async () => {
     try {
+      await flushAll();
       const id = await api.createProfile("Nouveau profil");
       setData(await api.editorState());
       editProfile(id);
@@ -409,7 +450,7 @@ export default function Editor() {
         onSelect={setDeviceKey}
       />
     );
-  } else if (profile) {
+  } else if (entry && profile && profile.layers.length > 0) {
     const L = profile.layers[current];
     const isActive = entry.id === panel?.active;
     const deskDevices = [...new Set([...Object.keys(DRAWINGS), ...boundDevices(profile)])];
@@ -583,7 +624,7 @@ export default function Editor() {
                       disabled={current > 0 ? undefined : "Le layer de base ne peut pas être supprimé."}
                       onConfirm={() => {
                         close();
-                        update(withoutLayer(profile, L.id));
+                        update(withoutLayer(profile, current));
                         setLayer(current - 1);
                       }}
                     />
@@ -672,6 +713,28 @@ export default function Editor() {
           />
         )}
       </>
+    );
+  } else if (entry && profile) {
+    // Written by hand without layers: offer the base layer every profile needs.
+    main = (
+      <section className="stage blank">
+        <p>« {profile.name} » n’a aucun layer.</p>
+        <button
+          className="act-btn"
+          onClick={() => commit(entry.id, { ...profile, layers: [{ id: "base", name: "Base" }] })}
+        >
+          Ajouter le layer de base
+        </button>
+      </section>
+    );
+  } else if (data.profiles.length === 0) {
+    main = (
+      <section className="stage blank">
+        <p>Aucun profil lisible dans le dossier de configuration.</p>
+        <button className="act-btn" onClick={createProfile}>
+          Nouveau profil
+        </button>
+      </section>
     );
   }
 
