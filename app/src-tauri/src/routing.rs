@@ -85,6 +85,15 @@ fn layers_of(profile: &Profile) -> Vec<LayerInfo> {
         .collect()
 }
 
+/// Bindings written before a device had a model go to its model's inputs
+/// (`Profile::adopt_models`), for the engine and the editor alike. The files follow on the next save.
+fn adopt_models(profiles: &mut Profiles) {
+    let models: BTreeMap<DeviceId, DeviceModel> = neuron_devices::models::builtin().into_iter().collect();
+    for profile in profiles.valid.values_mut() {
+        profile.adopt_models(&models);
+    }
+}
+
 impl Snapshot {
     pub fn active_name(&self) -> Option<&str> {
         let active = self.active.as_ref()?;
@@ -143,6 +152,7 @@ impl Routing {
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
         // A folder that cannot be read gives no profile, which the menu reports.
         let mut profiles = loaded.unwrap_or_default();
+        adopt_models(&mut profiles);
         if first_launch {
             let default = Profile { name: "Par défaut".into(), layers: vec![Layer::new("base", "Base")] };
             let _ = config.save_profile("default", &default);
@@ -264,7 +274,8 @@ impl Routing {
         if !state.settings.paused {
             state.scripts.reload();
         }
-        if let Ok(profiles) = self.config.load_profiles() {
+        if let Ok(mut profiles) = self.config.load_profiles() {
+            adopt_models(&mut profiles);
             state.profiles = profiles;
         }
         state.shortcuts = self.config.load_shortcuts();

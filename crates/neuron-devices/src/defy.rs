@@ -56,10 +56,6 @@ impl Keymap {
         Some(Keymap { layers: codes.chunks(KEYS_PER_LAYER).map(<[u16]>::to_vec).collect() })
     }
 
-    pub fn layer(&self, layer: usize) -> Option<&[u16]> {
-        self.layers.get(layer).map(Vec::as_slice)
-    }
-
     /// Positions holding `code` on `layer` (e.g. where F17/F18 are on the base layer).
     pub fn positions_of(&self, layer: usize, code: u16) -> Vec<usize> {
         self.layers

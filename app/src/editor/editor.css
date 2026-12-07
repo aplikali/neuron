@@ -768,6 +768,10 @@ button.cap.def:hover {
   outline: 2px solid rgba(255, 255, 255, 0.9);
   outline-offset: 2px;
 }
+/* A large surface stays under the buttons set on it (the Naga's buttons 4 and 5). */
+.cap.surf.sel {
+  z-index: 0;
+}
 .cap.surf {
   align-items: flex-end;
   padding-bottom: 12px;

@@ -7,6 +7,7 @@ use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
 use crate::defy::{FocusPort, find_port};
+use crate::input::keycode::code_for_key;
 use crate::razer::{Error, RazerControl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -122,7 +123,7 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
         product_id: pid,
         ..Default::default()
     };
-    let Some(path) = find_port() else {
+    let Some(path) = find_port(pid) else {
         s.error = Some("serial port not found".into());
         return s;
     };
@@ -135,16 +136,30 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
     };
     let mut ask = |cmd: &str| port.request(cmd, &[]).ok();
     s.firmware = ask("version");
+    // A keyboard that does not answer would make every request below wait for its timeout.
+    if s.firmware.is_none() {
+        s.error = Some("the keyboard does not answer".into());
+        return s;
+    }
     s.battery_left = ask("wireless.battery.left.level").and_then(|v| v.trim().parse().ok());
     s.battery_right = ask("wireless.battery.right.level").and_then(|v| v.trim().parse().ok());
     // layer.state lists 1/0 per layer; the highest active layer is the one in effect.
     s.active_layer = ask("layer.state").and_then(|v| defy::numbers(&v).iter().rposition(|&active| active == 1));
-    // The keys as the keyboard sends them with no layer key held. Bazecor keeps every layer in
-    // `keymap.custom` (`keymap.onlyCustom` is 1).
-    let default_layer = ask("settings.defaultLayer").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-    if let Some(keymap) = ask("keymap.custom").as_deref().and_then(Keymap::parse) {
-        let codes = keymap.layer(default_layer).or_else(|| keymap.layer(0)).unwrap_or_default();
-        s.keys = codes.iter().map(|&code| defy::signal(code)).collect();
+    // The keys as the keyboard sends them with no layer key held: its default layer, or layer 0
+    // when none is set (128 and above). With `keymap.onlyCustom` off, the firmware's own layers
+    // come before the custom ones (Kaleidoscope's EEPROM-Keymap). Keys macOS has no key code for
+    // (F21 to F24…) never reach Neuron, so they count as handled by the keyboard.
+    let default_layer = ask("settings.defaultLayer").and_then(|v| v.trim().parse::<usize>().ok());
+    let only_custom = ask("keymap.onlyCustom").map(|v| v.trim() == "1");
+    if let (Some(layer), Some(only_custom)) = (default_layer, only_custom) {
+        let layer = if layer >= 128 { 0 } else { layer };
+        let keymaps: &[&str] = if only_custom { &["keymap.custom"] } else { &["keymap.default", "keymap.custom"] };
+        let layers: Option<Vec<Vec<Vec<u16>>>> =
+            keymaps.iter().map(|cmd| ask(cmd).as_deref().and_then(Keymap::parse).map(|k| k.layers)).collect();
+        if let Some(codes) = layers.and_then(|layers| layers.into_iter().flatten().nth(layer)) {
+            let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
+            s.keys = codes.iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        }
     }
     s
 }

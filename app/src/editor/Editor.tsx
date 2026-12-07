@@ -32,6 +32,7 @@ const TYPING_MS = 500;
 /** A device without a drawing: the inputs the profile binds, in a row. */
 function InputList({
   device,
+  inputs,
   name,
   note,
   model,
@@ -41,8 +42,9 @@ function InputList({
   onSelect,
 }: {
   device: string;
+  inputs: string[];
   name: string;
-  /** Why the device is not drawn. */
+  /** Why these inputs are listed rather than drawn. */
   note: string;
   model: DeviceModel | undefined;
   profile: Profile;
@@ -52,8 +54,11 @@ function InputList({
 }) {
   return (
     <div className="dev">
-      <div className="plain">
-        {boundInputs(profile, device).map((input) => {
+      <div
+        className="plain"
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(4, inputs.length))}, 64px)` }}
+      >
+        {inputs.map((input) => {
           const label = inputLabel(input, model, undefined);
           return (
             <div key={input} className="pin">
@@ -69,7 +74,7 @@ function InputList({
         })}
       </div>
       <div className="devlab">
-        <b>{name}</b>
+        {name && <b>{name}</b>}
         <span>{note}</span>
       </div>
     </div>
@@ -412,15 +417,30 @@ export default function Editor() {
     return () => window.removeEventListener("keydown", onKey);
   }, [picker, recording]);
 
-  useFit(deskBox, desk, `${section}/${profileId}/${deskKey}/${data ? "ready" : ""}`);
+  const connected = (device: string) => devices.find((d) => deviceId(d) === device);
+  const drawingFor = (device: string) => drawingOf(device, connected(device));
+  // The devices the profile can be edited on, one at a time: those it binds an input of, the
+  // connected ones first, then the other connected devices Neuron can draw.
+  const bound = profile ? boundDevices(profile) : [];
+  const drawn = devices.map(deviceId).filter((d) => drawingFor(d));
+  const deskDevices = [...new Set([...bound.filter((d) => connected(d)), ...drawn, ...bound])];
+  const shown: string | undefined = deskKey && deskDevices.includes(deskKey) ? deskKey : deskDevices[0];
+
+  // The selection, a capture and the key list belong to the device shown: they go when another
+  // device takes its place, as when it is unplugged.
+  useEffect(() => {
+    setSelection((s) => (s && s.device !== shown ? null : s));
+    setRecording(false);
+    setPicker(false);
+  }, [shown]);
+
+  useFit(deskBox, desk, `${section}/${profileId}/${shown}/${data ? "ready" : ""}`);
 
   if (!data) {
     return <div className="win">{error && <p className="fatal">{error}</p>}</div>;
   }
 
   const modelOf = (device: string) => data.models.find((m) => m.id === device)?.model;
-  const connected = (device: string) => devices.find((d) => deviceId(d) === device);
-  const drawingFor = (device: string) => drawingOf(device, connected(device));
   const deviceName = (device: string) =>
     drawingFor(device)?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device);
 
@@ -466,13 +486,12 @@ export default function Editor() {
   } else if (entry && profile && profile.layers.length > 0) {
     const L = profile.layers[current];
     const isActive = entry.id === panel?.active;
-    // The devices the profile can be edited on, one at a time: those it binds an input of, the
-    // connected ones first, then the other connected devices Neuron can draw.
-    const bound = boundDevices(profile);
-    const drawn = devices.map(deviceId).filter((d) => drawingFor(d));
-    const deskDevices = [...new Set([...bound.filter((d) => connected(d)), ...drawn, ...bound])];
-    const shown = deskKey && deskDevices.includes(deskKey) ? deskKey : deskDevices[0];
     const drawing = shown ? drawingFor(shown) : undefined;
+    // Inputs the profile binds that the drawing has no cap for, such as a key the Defy only sends
+    // from one of its own layers: listed under it, so they can still be changed.
+    const loose = shown
+      ? boundInputs(profile, shown).filter((input) => !drawing?.caps.some((c) => c.id === input))
+      : [];
     const update = (next: Profile, typing = false) => commit(entry.id, next, typing);
     const action = selection ? own(profile, current, selection.device, selection.input) : undefined;
     const running = panel?.status === "active";
@@ -714,10 +733,27 @@ export default function Editor() {
                       <span>non connecté</span>
                     </div>
                   )}
+                  {loose.length > 0 && (
+                    <InputList
+                      device={shown}
+                      inputs={loose}
+                      name=""
+                      note="Dans le profil, hors du dessin"
+                      model={modelOf(shown)}
+                      profile={profile}
+                      layer={current}
+                      selection={selection}
+                      onSelect={(s) => {
+                        setSelection(s);
+                        setRecording(false);
+                      }}
+                    />
+                  )}
                 </div>
               ) : (
                 <InputList
                   device={shown}
+                  inputs={loose}
                   name={deviceName(shown)}
                   note={
                     connected(shown)?.error
