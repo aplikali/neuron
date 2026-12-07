@@ -242,7 +242,7 @@ export function InputInspector({
         ))}
       </div>
       <div className="dtl">{detail}</div>
-      {signal === "button:1" && layer === 0 && action && (
+      {signal === "button:1" && layer === 0 && (
         <p className="hint">
           Garde un autre moyen de cliquer (trackpad, autre souris) avant de changer le clic gauche.
         </p>

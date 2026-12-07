@@ -218,10 +218,14 @@ impl Router {
             Signal::Key(key) if key.is_modifier() => Some(key),
             _ => None,
         };
-        // Events from no known device (posted by other software) are not Neuron's business.
+        // Events from no known device (posted by other software) are not Neuron's business, but a
+        // press still breaks a double tap.
         let Some(device) = device else {
             if let Some(key) = modifier {
                 count(&mut self.passed, key, pressed);
+            }
+            if pressed {
+                self.engine.interrupt();
             }
             let trace = Trace {
                 device: None,
