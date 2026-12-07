@@ -1,6 +1,6 @@
-//! The macOS edge of input routing: an event tap sees every key, modifier and mouse button event,
-//! finds the device that sent it, lets the router decide, and posts what the router asks for. Needs
-//! the Accessibility permission.
+//! The macOS edge of input routing: an event tap sees every key, modifier, mouse button and wheel
+//! event, finds the device that sent it, lets the router decide, and posts what the router asks for.
+//! Needs the Accessibility permission.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
@@ -23,7 +23,10 @@ use core_graphics::event::{
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use neuron_core::{DeviceId, DeviceModel, Key, LayerId, MediaKey, Output, Profile, ProfileId, ScriptRunner, Shortcuts};
+use foreign_types::ForeignType;
+use neuron_core::{
+    Cardinal, DeviceId, DeviceModel, Key, LayerId, MediaKey, Output, Profile, ProfileId, ScriptRunner, Shortcuts,
+};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
 
@@ -58,9 +61,9 @@ impl std::error::Error for InputError {}
 /// Marks the events Neuron posts, so that its own tap lets them through untouched ("NRON").
 const NEURON_MARK: i64 = 0x4E52_4F4E;
 
-/// Event types the tap sees. Drags only to follow their button (see `held_buttons`); the wheel and
-/// plain pointer movements are left out.
-const TAPPED: [CGEventType; 12] = [
+/// Event types the tap sees. Drags only to follow their button (see `held_buttons`); plain pointer
+/// movements are left out.
+const TAPPED: [CGEventType; 13] = [
     CGEventType::KeyDown,
     CGEventType::KeyUp,
     CGEventType::FlagsChanged,
@@ -73,6 +76,7 @@ const TAPPED: [CGEventType; 12] = [
     CGEventType::RightMouseUp,
     CGEventType::OtherMouseDown,
     CGEventType::OtherMouseUp,
+    CGEventType::ScrollWheel,
 ];
 
 /// Routes every key and mouse button of the devices Neuron knows through a profile, from a thread
@@ -242,6 +246,8 @@ enum Read {
     Drag {
         button: u8,
     },
+    /// A wheel notch, as the hand moved the wheel.
+    Wheel(Cardinal),
     /// A key Neuron lets through untouched, Caps Lock or fn: it still breaks a double tap.
     Other,
 }
@@ -274,8 +280,45 @@ fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
             let button = u8::try_from(number + 1).ok()?;
             Some(Read::Button { button, pressed: matches!(event_type, CGEventType::OtherMouseDown) })
         }
+        CGEventType::ScrollWheel => wheel_direction(event).map(Read::Wheel),
         _ => None,
     }
+}
+
+/// Which way a wheel moved, from a scroll event of a wheel that turns in notches. Trackpads and
+/// smooth wheels (the Magic Mouse) scroll continuously, with no notch to route: `None`.
+fn wheel_direction(event: &CGEvent) -> Option<Cardinal> {
+    if event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS) != 0 {
+        return None;
+    }
+    // Both axes in the same unit: lines, or points when the event has no line deltas.
+    let fixed = |field| event.get_double_value_field(field);
+    let mut vertical = fixed(EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_1);
+    let mut horizontal = fixed(EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_2);
+    if vertical == 0.0 && horizontal == 0.0 {
+        vertical = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1) as f64;
+        horizontal = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_2) as f64;
+    }
+    // Positive deltas scroll up and left; with natural scrolling macOS has turned them around, and
+    // the wheel moved the other way.
+    let forward = |delta: f64| (delta > 0.0) != direction_inverted(event);
+    if vertical == 0.0 && horizontal == 0.0 {
+        None
+    } else if vertical.abs() >= horizontal.abs() {
+        Some(if forward(vertical) { Cardinal::Up } else { Cardinal::Down })
+    } else {
+        Some(if forward(horizontal) { Cardinal::Left } else { Cardinal::Right })
+    }
+}
+
+/// Whether macOS turned the deltas of a scroll event around from what the device sent, as natural
+/// scrolling does.
+fn direction_inverted(event: &CGEvent) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: both types are the same CoreGraphics object, borrowed for as long as `event`.
+        let event = unsafe { &*event.as_ptr().cast::<objc2_core_graphics::CGEvent>() };
+        NSEvent::eventWithCGEvent(event).is_some_and(|event| event.isDirectionInvertedFromDevice())
+    })
 }
 
 fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, event: &CGEvent) -> CallbackResult {
@@ -307,6 +350,7 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
         Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
         Read::Button { button, pressed } => state.router.button(device.as_ref(), button, pressed, flags),
+        Read::Wheel(direction) => state.router.wheel(device.as_ref(), direction, flags),
         Read::Drag { .. } => unreachable!("drags are handled above"),
         Read::Other => {
             state.router.interrupt();
