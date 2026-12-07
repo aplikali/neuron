@@ -150,11 +150,15 @@ export function ShortcutsPanel({
   const list = shortcuts ?? [];
   const selected = index !== null ? list[index] : undefined;
 
-  // A capture or the key list only applies to the shortcut it was opened on.
-  useEffect(() => {
+  // A shortcut just added sits at the end of the list: bring it into view.
+  useEffect(() => document.querySelector(".scrow.on")?.scrollIntoView({ block: "nearest" }), [index]);
+
+  /** Selects another shortcut: a capture or the key list only applies to the one it was opened on. */
+  const select = (i: number | null) => {
+    setIndex(i);
     setRecording(null);
     setPicker(null);
-  }, [index]);
+  };
 
   const update = (next: Shortcut, typing = false) => {
     if (index === null) return;
@@ -235,7 +239,7 @@ export function ShortcutsPanel({
         {error && <p className="save-error">{error}</p>}
         <div className="sclist">
           {list.map((s, i) => (
-            <button key={i} className={`scrow ${i === index ? "on" : ""}`} onClick={() => setIndex(i)}>
+            <button key={i} className={`scrow ${i === index ? "on" : ""}`} onClick={() => select(i)}>
               <span className="combo">
                 {comboCaps(s).map((c, j) => (
                   <kbd key={j}>{c}</kbd>
@@ -334,7 +338,7 @@ export function ShortcutsPanel({
             <DeleteButton
               onDelete={() => {
                 onChange(list.filter((_, i) => i !== index));
-                setIndex(null);
+                select(null);
               }}
             />
           </div>
@@ -352,10 +356,9 @@ export function ShortcutsPanel({
           keysOnly={picker === "combo"}
           subtitle={picker === "combo" ? "Combinaison du raccourci" : "Action du raccourci"}
           onPick={(key) => {
-            if (picker === "combo") {
-              const next = pickKey(comboAction(selected), key);
-              if (next.type === "keys") setCombo(next.keys);
-            } else setAction(pickKey(selected.action, key));
+            // The key picked replaces the shortcut's key; its modifiers stay, unless it fires on release.
+            if (picker === "combo") update({ ...selected, key, modifiers: release ? [] : selected.modifiers });
+            else setAction(pickKey(selected.action, key));
             setPicker(null);
           }}
           onToggleModifier={(key) => {

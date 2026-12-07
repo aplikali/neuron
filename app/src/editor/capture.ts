@@ -53,11 +53,15 @@ export function useCapture(active: boolean, onKeys: (keys: string[]) => void, on
       if (lone && key === lone) handlers.current.onKeys([lone]);
       if (key) held.delete(key);
     };
+    // Shortcuts must not stay suspended while the user is elsewhere.
+    const leave = () => handlers.current.onCancel();
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", leave);
     return () => {
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", leave);
       void api.suspendShortcuts(false).catch(() => {});
     };
   }, [active]);

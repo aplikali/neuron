@@ -1966,3 +1966,6 @@ kbd svg.mi {
   margin-bottom: 18px;
   user-select: text;
 }
+.cstat.off i {
+  background: var(--fa);
+}

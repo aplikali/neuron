@@ -43,6 +43,9 @@ const EVENT: [string, string][] = [
 
 /** One module at a time: its code, whether it loads, the shortcuts that call it, and the API. */
 export function ScriptsPanel({
+  generation,
+  paused,
+  moduleErrors,
   scripts,
   shortcuts,
   scriptError,
@@ -51,6 +54,12 @@ export function ScriptsPanel({
   onCreate,
   onDelete,
 }: {
+  /** Changes when the configuration is read again: the editor then shows the file's text. */
+  generation: number;
+  /** Neuron is paused: no module is loaded. */
+  paused: boolean;
+  /** Modules that failed at the last load, with why. */
+  moduleErrors: Record<string, string>;
   scripts: { name: string; code: string }[];
   shortcuts: Shortcut[];
   /** The last error a script raised, as the menu bar shows it. */
@@ -80,7 +89,7 @@ export function ScriptsPanel({
   const users = script
     ? shortcuts.filter((s) => s.action.type === "script" && s.action.code.includes(`${script.name}.`))
     : [];
-  const loadError = script && scriptError?.startsWith(`${script.name}.js :`) ? scriptError : null;
+  const loadError = script ? (moduleErrors[script.name] ?? null) : null;
   const otherError = scriptError && !loadError && !scriptError.match(/^\w+\.js :/) ? scriptError : null;
   const exported = script ? exportsOf(script.code) : [];
 
@@ -148,13 +157,19 @@ export function ScriptsPanel({
           <>
             <div className="codebox">
               <Suspense>
-                <CodeEditor key={script.name} doc={script.code} onChange={(code) => onEdit(script.name, code)} />
+                <CodeEditor
+                  key={`${script.name}/${generation}`}
+                  doc={script.code}
+                  onChange={(code) => onEdit(script.name, code)}
+                />
               </Suspense>
             </div>
-            <p className={`cstat ${loadError ? "bad" : ""}`}>
+            <p className={`cstat ${loadError ? "bad" : paused ? "off" : ""}`}>
               <i />
               {loadError ? (
-                loadError.slice(script.name.length + 5)
+                loadError
+              ) : paused ? (
+                "Neuron est en pause : aucun module n’est chargé."
               ) : exported.length ? (
                 <>
                   Chargé ·{" "}

@@ -66,29 +66,32 @@ pub fn suspend_shortcuts(app: AppHandle, suspended: bool) {
     app.state::<Routing>().suspend_shortcuts(suspended);
 }
 
-/// Saving a module loads every module again: an error from the old code no longer applies.
+/// A change to the modules loads them all again: the last error, from the old code, is cleared
+/// once the change is made.
+fn modules_changed(app: &AppHandle, result: Result<(), String>) -> Result<(), String> {
+    if result.is_ok() {
+        app.state::<ScriptErrors>().set(None);
+        crate::changed(app);
+    }
+    result
+}
+
 #[tauri::command]
 pub fn save_script(app: AppHandle, name: String, code: String) -> Result<(), String> {
-    app.state::<ScriptErrors>().set(None);
     let saved = app.state::<Routing>().save_script(&name, &code);
-    crate::changed(&app);
-    saved
+    modules_changed(&app, saved)
 }
 
 #[tauri::command]
 pub fn create_script(app: AppHandle, name: String, code: String) -> Result<(), String> {
-    app.state::<ScriptErrors>().set(None);
     let created = app.state::<Routing>().create_script(&name, &code);
-    crate::changed(&app);
-    created
+    modules_changed(&app, created)
 }
 
 #[tauri::command]
 pub fn delete_script(app: AppHandle, name: String) -> Result<(), String> {
-    app.state::<ScriptErrors>().set(None);
     let deleted = app.state::<Routing>().delete_script(&name);
-    crate::changed(&app);
-    deleted
+    modules_changed(&app, deleted)
 }
 
 #[tauri::command]

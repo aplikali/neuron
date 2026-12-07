@@ -4,6 +4,7 @@ mod popover;
 mod routing;
 mod script_host;
 
+use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -14,7 +15,7 @@ use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
 use popover::Popover;
 use routing::{LayerInfo, Routing, Snapshot, Status};
-use script_host::{ScriptErrors, ScriptHost};
+use script_host::{ModuleErrors, ScriptErrors, ScriptHost};
 use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -188,6 +189,8 @@ struct PanelState {
     broken: Vec<String>,
     shortcuts_broken: bool,
     script_error: Option<String>,
+    /// Modules that failed at the last load, with why.
+    module_errors: BTreeMap<String, String>,
     layers: Vec<LayerInfo>,
     current_layer: Option<String>,
     manual_layer: bool,
@@ -217,6 +220,7 @@ fn panel_state(app: AppHandle) -> PanelState {
         broken: snapshot.broken,
         shortcuts_broken: snapshot.shortcuts_broken,
         script_error: app.state::<ScriptErrors>().last(),
+        module_errors: app.state::<ModuleErrors>().get(),
         layers: snapshot.layers,
         current_layer: snapshot.current_layer.map(|layer| layer.to_string()),
         manual_layer: snapshot.manual_layer,
@@ -310,6 +314,7 @@ pub fn run() {
             let config_dir = app.path().app_config_dir()?;
             app.manage(Hud::new(app.handle().clone()));
             app.manage(ScriptErrors::default());
+            app.manage(ModuleErrors::default());
             app.manage(Popover::default());
             let (posts, outbox) = mpsc::channel();
             let host = Arc::new(ScriptHost::new(app.handle().clone(), posts));

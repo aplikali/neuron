@@ -45,6 +45,8 @@ export type PanelState = {
   broken: string[];
   shortcutsBroken: boolean;
   scriptError: string | null;
+  /** Modules that failed at the last load, with why. */
+  moduleErrors: Record<string, string>;
   layers: LayerInfo[];
   /** The layer in effect, while routing runs. */
   currentLayer: string | null;

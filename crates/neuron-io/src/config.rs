@@ -165,7 +165,7 @@ impl Config {
     }
 
     /// The script modules, by name: each `*.js` file of `scripts/` and its code. None without the
-    /// folder.
+    /// folder. A file that cannot be read as text is left out, as the script engine does.
     pub fn load_scripts(&self) -> io::Result<Vec<(String, String)>> {
         let entries = match fs::read_dir(self.dir.join("scripts")) {
             Ok(entries) => entries,
@@ -178,16 +178,22 @@ impl Config {
             if path.extension().and_then(|e| e.to_str()) != Some("js") {
                 continue;
             }
-            if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
-                scripts.push((name.to_string(), fs::read_to_string(&path)?));
+            if let (Some(name), Ok(code)) = (path.file_stem().and_then(|s| s.to_str()), fs::read_to_string(&path)) {
+                scripts.push((name.to_string(), code));
             }
         }
         scripts.sort();
         Ok(scripts)
     }
 
+    /// Replaces a module's code. A module gone from the folder stays gone: only `create_script`
+    /// makes one.
     pub fn save_script(&self, name: &str, code: &str) -> io::Result<()> {
-        write_atomically(&self.script_path(name)?, code)
+        let path = self.script_path(name)?;
+        if !path.is_file() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{name}.js n’existe plus")));
+        }
+        write_atomically(&path, code)
     }
 
     /// Writes a new module, failing with `AlreadyExists` rather than replacing a file of that name.
@@ -342,6 +348,8 @@ mod tests {
         }
         config.delete_script("chars").unwrap();
         assert_eq!(config.load_scripts().unwrap(), vec![]);
+        // Saving never brings a deleted module back.
+        assert_eq!(config.save_script("chars", "").unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

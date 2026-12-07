@@ -115,6 +115,8 @@ struct State {
     status: Status,
     /// Told when an input changes the layer in effect.
     layer_events: mpsc::Sender<()>,
+    /// The editor is recording a combination: shortcuts let every key through.
+    shortcuts_suspended: bool,
 }
 
 impl State {
@@ -137,7 +139,11 @@ impl State {
         self.profiles.valid.get(id).map(|profile| (id.clone(), profile.clone()))
     }
 
+    /// The shortcuts routing applies: none while the editor records a combination.
     fn shortcuts(&self) -> Shortcuts {
+        if self.shortcuts_suspended {
+            return Shortcuts::default();
+        }
         self.shortcuts.clone().unwrap_or_default()
     }
 }
@@ -160,8 +166,16 @@ impl Routing {
         }
         let settings = config.load_settings();
         let shortcuts = config.load_shortcuts();
-        let mut state =
-            State { profiles, shortcuts, settings, service: None, scripts, status: Status::Paused, layer_events };
+        let mut state = State {
+            profiles,
+            shortcuts,
+            settings,
+            service: None,
+            scripts,
+            status: Status::Paused,
+            layer_events,
+            shortcuts_suspended: false,
+        };
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
@@ -373,14 +387,18 @@ impl Routing {
         self.state().shortcuts.clone()
     }
 
-    /// Saves the shortcut list, which applies at once. A file that could not be read is left for
-    /// the user to fix rather than replaced.
+    /// Saves the shortcut list, which applies at once. The file is left alone when it changed
+    /// since it was read or saved (edited by hand, or no longer readable): reloading the
+    /// configuration reads it again.
     pub fn save_shortcuts(&self, shortcuts: Shortcuts) -> Result<(), String> {
         let mut state = self.state();
         if let Err(e) = &state.shortcuts {
             return Err(format!(
                 "shortcuts.json ne peut pas être lu ({e}) : corrige-le, puis recharge la configuration"
             ));
+        }
+        if self.config.load_shortcuts() != state.shortcuts {
+            return Err("shortcuts.json a changé sur le disque : recharge la configuration pour le relire".into());
         }
         self.config.save_shortcuts(&shortcuts).map_err(|e| e.to_string())?;
         state.shortcuts = Ok(shortcuts);
@@ -393,9 +411,10 @@ impl Routing {
     /// While the editor records a combination, shortcuts let every key through, so that a
     /// combination already in use can be recorded too.
     pub fn suspend_shortcuts(&self, suspended: bool) {
-        let state = self.state();
+        let mut state = self.state();
+        state.shortcuts_suspended = suspended;
         if let Some(service) = &state.service {
-            service.set_shortcuts(if suspended { Shortcuts::default() } else { state.shortcuts() });
+            service.set_shortcuts(state.shortcuts());
         }
     }
 

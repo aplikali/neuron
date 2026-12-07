@@ -264,8 +264,12 @@ export default function Editor() {
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timers = useRef(new Map<string, number>());
-  /** Saves waiting to run, by what they save: `profile:<id>` or `shortcuts`. */
+  /** Saves waiting to run, by what they save: `profile:<id>`, `shortcuts` or `script:<name>`. */
   const pending = useRef(new Map<string, () => Promise<void>>());
+  /** Saves running, which quitting waits for too. */
+  const running = useRef(new Map<string, Promise<void>>());
+  /** Counts the reloads of the configuration: editors holding text of their own start again. */
+  const [generation, setGeneration] = useState(0);
   const deskBox = useRef<HTMLDivElement>(null);
   const desk = useRef<HTMLDivElement>(null);
 
@@ -292,16 +296,26 @@ export default function Editor() {
   const profile = entry?.profile;
   const current = profile ? Math.min(layer, profile.layers.length - 1) : 0;
 
+  /** Runs the save waiting for `what`, if any. A save that fails is kept, to run again with the
+   * next flush, and the promise rejects. */
   const flush = useCallback((what: string): Promise<void> => {
     const save = pending.current.get(what);
     pending.current.delete(what);
     window.clearTimeout(timers.current.get(what));
     timers.current.delete(what);
-    if (!save) return Promise.resolve();
-    return save().then(
+    if (!save) return running.current.get(what) ?? Promise.resolve();
+    const run = save().then(
       () => setError(null),
-      (e) => setError(String(e)),
+      (e) => {
+        setError(String(e));
+        if (!pending.current.has(what)) pending.current.set(what, save);
+        throw e;
+      },
     );
+    running.current.set(what, run);
+    const done = () => running.current.get(what) === run && running.current.delete(what);
+    run.then(done, done);
+    return run;
   }, []);
 
   /** Saves at once, or a little later while typing. */
@@ -311,14 +325,18 @@ export default function Editor() {
       window.clearTimeout(timers.current.get(what));
       timers.current.set(
         what,
-        window.setTimeout(() => void flush(what), typing ? TYPING_MS : 0),
+        window.setTimeout(() => flush(what).catch(() => {}), typing ? TYPING_MS : 0),
       );
     },
     [flush],
   );
 
-  /** Saves what is still waiting, such as the last letters typed. */
-  const flushAll = useCallback(() => Promise.all([...pending.current.keys()].map(flush)), [flush]);
+  /** Saves what is still waiting, such as the last letters typed, and waits for saves running;
+   * rejects if one fails. */
+  const flushAll = useCallback(
+    () => Promise.all([...new Set([...pending.current.keys(), ...running.current.keys()])].map(flush)),
+    [flush],
+  );
 
   useEffect(() => {
     loadData();
@@ -331,15 +349,22 @@ export default function Editor() {
         timers.current.forEach((timer) => window.clearTimeout(timer));
         timers.current.clear();
         pending.current.clear();
+        setGeneration((g) => g + 1);
         loadData();
       }),
-      getCurrentWindow().onFocusChanged(({ payload: focused }) => (focused ? loadDevices() : flushAll())),
+      getCurrentWindow().onFocusChanged(({ payload: focused }) =>
+        focused ? loadDevices() : flushAll().catch(() => {}),
+      ),
     ];
     // ⌘Q quits once everything is saved.
     const quit = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === "q") {
         e.preventDefault();
-        flushAll().then(() => api.quit());
+        // A save that fails keeps the window open, with the error.
+        flushAll().then(
+          () => api.quit(),
+          () => {},
+        );
       }
     };
     window.addEventListener("keydown", quit);
@@ -484,6 +509,9 @@ export default function Editor() {
   if (section === "scripts") {
     main = (
       <ScriptsPanel
+        generation={generation}
+        paused={panel?.paused ?? false}
+        moduleErrors={panel?.moduleErrors ?? {}}
         scripts={data.scripts}
         shortcuts={data.shortcuts?.shortcuts ?? []}
         scriptError={panel?.scriptError ?? null}
