@@ -161,7 +161,7 @@ pub(crate) fn prepare(
 }
 
 /// Puts back what the buttons of `device` did before Neuron set them, as the backup in `config`
-/// keeps it, and forgets each one once the device holds it again, byte for byte.
+/// keeps it, and forgets each one once the device holds it again.
 pub(crate) fn restore(
     api: &HidApi,
     device: &str,
@@ -176,7 +176,12 @@ pub(crate) fn restore(
         return Err(format!("the backup holds a record Neuron does not set: {record:02x?}"));
     }
     while let Some(record) = backup.first().copied() {
-        if write_record(&control, &record)? != record {
+        // Byte 2 of a read is a property of the button, but in a write it picks the layer: the
+        // original goes back to the normal layer, where it was read, and the rest must match.
+        let mut write = record;
+        write[2] = 0;
+        let stored = write_record(&control, &write)?;
+        if stored[..2] != record[..2] || stored[3..] != record[3..] {
             return Err(not_kept(&record));
         }
         backup.remove(0);

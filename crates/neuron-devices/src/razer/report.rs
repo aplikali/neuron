@@ -151,6 +151,7 @@ pub mod commands {
     pub fn active_profile() -> Command {
         Command::new(0x05, 0x84, 0x01, &[])
     }
+    /// The mapping of `button` in `profile`, on the normal layer (third argument 0; 1 is Hypershift).
     pub fn button_mapping(profile: u8, button: u8) -> Command {
         Command::new(0x02, 0x8C, 0x0A, &[profile, button, 0x00])
     }

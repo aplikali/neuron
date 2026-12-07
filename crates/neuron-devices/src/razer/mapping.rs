@@ -3,6 +3,12 @@
 //!
 //! A record is 10 bytes: `[profile, button, mode, action type, data size, data…]`. Writes take
 //! effect immediately and persist; always read back to verify. Never write the left click.
+//!
+//! The mode byte is not the same in a read and in a write. A read asks for a layer in its third
+//! argument (0 normal, 1 Hypershift), but the record it returns holds a property of the button
+//! there, the same in both layers: 01 for the Basilisk's tilts, wheel and trigger, 00 for its top
+//! buttons (read 2026-12-07). A write takes the layer there (0 normal, 1 Hypershift, as rz3
+//! documents for the Basilisk V3 Pro 35K), so a record read is written back with a mode of 0.
 
 use neuron_core::{Key, Signal};
 
