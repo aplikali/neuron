@@ -7,6 +7,7 @@ export type Action =
   | { type: "keys"; keys: string[] }
   | { type: "media"; media: string }
   | { type: "button"; button: number }
+  | { type: "scroll"; direction: Direction }
   | { type: "text"; text: string }
   | { type: "script"; code: string }
   | { type: "layer"; mode: LayerMode; layer: string }
@@ -14,6 +15,9 @@ export type Action =
   | { type: "disabled" };
 
 export type ActionType = Action["type"];
+
+/** A way to turn the mouse wheel: `left` and `right` for a horizontal wheel or a tilt. */
+export type Direction = "up" | "down" | "left" | "right";
 
 /** Bindings of one layer: device id → input id → action. */
 export type Devices = Record<string, Record<string, Action>>;

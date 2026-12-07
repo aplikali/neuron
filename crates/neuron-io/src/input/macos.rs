@@ -19,7 +19,7 @@ use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefau
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::event::{
     CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy,
-    CGEventType, CGMouseButton, CallbackResult, EventField,
+    CGEventType, CGMouseButton, CallbackResult, EventField, ScrollEventUnit,
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
@@ -534,6 +534,12 @@ unsafe extern "C" {
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
 }
 
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFPreferencesAnyApplication: CFStringRef;
+    fn CFPreferencesCopyAppValue(key: CFStringRef, application: CFStringRef) -> CFTypeRef;
+}
+
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> bool;
@@ -593,6 +599,7 @@ fn post(outputs: &[(Output, u64)], via: Via) {
             Output::KeyUp(key) => key_event(&source, key, false, false, flags),
             Output::ButtonDown(button) => button_event(&source, button, true, flags),
             Output::ButtonUp(button) => button_event(&source, button, false, flags),
+            Output::Scroll(direction) => scroll_event(&source, direction, flags),
             Output::MediaDown(media) => {
                 post_media(media, true, false);
                 continue;
@@ -725,6 +732,42 @@ fn button_event(source: &CGEventSource, button: u8, pressed: bool, flags: u64) -
     event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, count);
     event.set_flags(CGEventFlags::from_bits_retain(flags));
     Some(event)
+}
+
+/// One notch of the wheel turned the way `direction` says, as the wheel itself would scroll.
+/// macOS turns the wheel's own deltas around when natural scrolling is on, but not those of a
+/// posted event: Neuron does it.
+fn scroll_event(source: &CGEventSource, direction: Cardinal, flags: u64) -> Option<CGEvent> {
+    // Positive deltas scroll up and left, as for the wheel (`wheel_direction`).
+    let (vertical, horizontal) = match direction {
+        Cardinal::Up => (1, 0),
+        Cardinal::Down => (-1, 0),
+        Cardinal::Left => (0, 1),
+        Cardinal::Right => (0, -1),
+    };
+    let sign = if natural_scrolling() { -1 } else { 1 };
+    let event =
+        CGEvent::new_scroll_event(source.clone(), ScrollEventUnit::LINE, 2, sign * vertical, sign * horizontal, 0)
+            .ok()?;
+    event.set_flags(CGEventFlags::from_bits_retain(flags));
+    Some(event)
+}
+
+/// Whether natural scrolling is on (System Settings › Mouse): it is unless turned off.
+fn natural_scrolling() -> bool {
+    let key = CFString::from_static_string("com.apple.swipescrolldirection");
+    // SAFETY: both arguments are live CFStrings; the result follows the create rule.
+    let value = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), kCFPreferencesAnyApplication) };
+    if value.is_null() {
+        return true;
+    }
+    // SAFETY: a non-null CFType returned under the create rule.
+    let value = unsafe { CFType::wrap_under_create_rule(value) };
+    match (value.downcast::<CFBoolean>(), value.downcast::<CFNumber>()) {
+        (Some(on), _) => on.into(),
+        (_, Some(on)) => on.to_i64() != Some(0),
+        _ => true,
+    }
 }
 
 /// Types text as key events carrying Unicode strings, posted without modifiers. A key event
