@@ -2,7 +2,7 @@ import type { LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { actionLabel, capState, type Selection } from "./Board";
-import { buttonName, inputLabel, signalLabel, signalOf, unsupported, type Drawing } from "./drawings";
+import { buttonName, inputLabel, signalLabel, signalOf, signalRole, unsupported, type Drawing } from "./drawings";
 import { Modifiers } from "./KeyPicker";
 import { MEDIA, MediaIcon, keyLabel, keyName, mainKey, sortKeys } from "./keys";
 import { own, resolve, type Action, type ActionType, type DeviceModel, type Profile } from "./profile";
@@ -105,6 +105,9 @@ export function InputInspector({
   const label = inputLabel(input, model, drawing);
   // Keys that send the same thing are one input, on a keyboard set up that way (the Defy).
   const shared = drawing?.caps.filter((c) => c.id === input).length ?? 0;
+  // A wheel notch is pressed and released at once: nothing to hold.
+  const notch = signal?.startsWith("wheel:") ?? false;
+  const modes = (Object.keys(MODES) as LayerMode[]).filter((m) => !(notch && m === "hold"));
   const head = (
     <>
       <div className="ey">{deviceName}</div>
@@ -141,7 +144,7 @@ export function InputInspector({
     else if (t === "disabled") onChange({ type: "disabled" });
     else if (t === "layer") {
       const target = profile.layers.find((_, i) => i > 0 && i !== layer) ?? profile.layers[0];
-      onChange({ type: "layer", layer: target.id, mode: "hold" });
+      onChange({ type: "layer", layer: target.id, mode: modes[0] });
     }
   };
 
@@ -167,7 +170,7 @@ export function InputInspector({
           ))}
         </div>
         <div className="seg">
-          {(Object.keys(MODES) as LayerMode[]).map((m) => (
+          {modes.map((m) => (
             <button key={m} className={action.mode === m ? "on" : ""} onClick={() => onChange({ ...action, mode: m })}>
               {MODES[m][0]}
             </button>
@@ -184,7 +187,7 @@ export function InputInspector({
     detail = (
       <p className="hint flush">
         {layer === 0 ? (
-          `Pas d’action : l’entrée garde son rôle d’origine (${signalLabel(signal) || "son signal"}), comme sans Neuron.`
+          `Pas d’action : l’entrée garde son rôle d’origine (${signalRole(signal) || "son signal"}), comme sans Neuron.`
         ) : below ? (
           <>
             Reprend l’action de {profile.layers[below.from].name} : <b>{actionLabel(below.action, profile)}</b>.
@@ -266,7 +269,7 @@ export function InputInspector({
         <div className={`row nat ${effective ? "" : "use"}`}>
           <i />
           <span className="nm">Rôle d’origine</span>
-          <span className="v dim">{signalLabel(signal) || "—"}</span>
+          <span className="v dim">{signalRole(signal, true) || "—"}</span>
         </div>
       </div>
     </div>

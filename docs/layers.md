@@ -96,14 +96,20 @@ Picking the base layer goes back to it.
 
 ## On macOS
 
-- An event tap sees key presses, modifier changes and mouse buttons. It needs the Accessibility permission.
+- An event tap sees key presses, modifier changes, mouse buttons and the wheel. It needs the Accessibility
+  permission.
 - Each event names the HID service that produced it, from which Neuron finds the device's USB vendor and product
   ids, its `DeviceId`. Events posted by software name no device and go through unchanged, as do Neuron's own.
 - Every mouse button is intercepted, left click included: a profile can give it another role, on one device and
   not the others. A drag follows what its button became: the drag of a button turned into another one reaches
   apps as that button's drag, and the drag of a button Neuron drops only moves the pointer. Double and triple
-  clicks are counted for the clicks Neuron posts, with the interval set in System Settings. The wheel is not
-  intercepted yet.
+  clicks are counted for the clicks Neuron posts, with the interval set in System Settings.
+- Each scroll event of a wheel that turns in notches is one notch: `wheel:up`, `wheel:down`, or `wheel:left`,
+  `wheel:right` for a horizontal wheel, named after the way the hand moved the wheel, whatever natural
+  scrolling does. Bound, the event is replaced by its action; unbound, it scrolls as usual. Trackpads and
+  smooth wheels such as the Magic Mouse's scroll continuously, with no notch: their scrolling goes through
+  untouched. Wheel tilts that repeat a sideways scroll while the wheel leans, as Razer mice do in their factory
+  configuration, never say when they start or end: they become inputs once the device sends a key for each.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.

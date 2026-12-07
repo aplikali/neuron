@@ -8,10 +8,11 @@
 //! rewritten from what really reached the system.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use neuron_core::{
-    DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Modifiers, Output, Profile, ProfileId, Reaction,
-    ScriptCall, Shortcuts, Signal,
+    Cardinal, DeviceId, DeviceModel, InputId, Key, LayerEngine, LayerId, Modifiers, Output, Profile, ProfileId,
+    Reaction, ScriptCall, Shortcuts, Signal,
 };
 
 // CGEventFlags (IOLLEvent.h): one generic bit per modifier family, plus one bit per physical key.
@@ -66,6 +67,17 @@ fn modifier_pressed(key: Key, flags: u64, was_down: bool) -> bool {
     } else {
         !was_down
     }
+}
+
+/// How an input moved in one event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stroke {
+    Press,
+    /// The system's auto-repeat of a held key.
+    Repeat,
+    Release,
+    /// Pressed and released at once, as a wheel notch.
+    Notch,
 }
 
 /// What to do with one event.
@@ -142,7 +154,7 @@ impl Router {
     }
 
     /// The time of the next event, for double taps.
-    pub(crate) fn set_time(&mut self, now: std::time::Duration) {
+    pub(crate) fn set_time(&mut self, now: Duration) {
         self.engine.set_time(now);
     }
 
@@ -176,7 +188,12 @@ impl Router {
         repeat: bool,
         flags: u64,
     ) -> (Verdict, Option<Trace>) {
-        self.route(device, Signal::Key(key), pressed, repeat, flags)
+        let stroke = match (pressed, repeat) {
+            (false, _) => Stroke::Release,
+            (true, false) => Stroke::Press,
+            (true, true) => Stroke::Repeat,
+        };
+        self.route(device, Signal::Key(key), stroke, flags)
     }
 
     pub(crate) fn button(
@@ -186,7 +203,22 @@ impl Router {
         pressed: bool,
         flags: u64,
     ) -> (Verdict, Option<Trace>) {
-        self.route(device, Signal::Button(button), pressed, false, flags)
+        self.route(device, Signal::Button(button), if pressed { Stroke::Press } else { Stroke::Release }, flags)
+    }
+
+    /// One wheel notch, vertical or horizontal.
+    pub(crate) fn wheel(
+        &mut self,
+        device: Option<&DeviceId>,
+        direction: Cardinal,
+        flags: u64,
+    ) -> (Verdict, Option<Trace>) {
+        self.route(device, Signal::Wheel(direction), Stroke::Notch, flags)
+    }
+
+    /// The input of `device` that sends `signal`.
+    fn input_for(&self, device: &DeviceId, signal: Signal) -> InputId {
+        self.models.get(device).map_or_else(|| InputId::from(signal), |model| model.input_for(signal))
     }
 
     /// A modifier change event, which does not say whether the key went down or up.
@@ -203,17 +235,17 @@ impl Router {
         } else {
             self.physical.remove(&held);
         }
-        self.route(device, Signal::Key(key), pressed, false, flags)
+        self.route(device, Signal::Key(key), if pressed { Stroke::Press } else { Stroke::Release }, flags)
     }
 
     fn route(
         &mut self,
         device: Option<&DeviceId>,
         signal: Signal,
-        pressed: bool,
-        repeat: bool,
+        stroke: Stroke,
         flags: u64,
     ) -> (Verdict, Option<Trace>) {
+        let pressed = stroke != Stroke::Release;
         let modifier = match signal {
             Signal::Key(key) if key.is_modifier() => Some(key),
             _ => None,
@@ -238,7 +270,7 @@ impl Router {
             };
             return (Verdict::Pass { flags }, Some(trace));
         };
-        let input = self.models.get(device).map_or_else(|| InputId::from(signal), |model| model.input_for(signal));
+        let input = self.input_for(device, signal);
         // A key held since before routing started: the app got its press, so it gets its repeats
         // as well, and its release then goes through as for any press Neuron did not see.
         let key = match signal {
@@ -247,12 +279,13 @@ impl Router {
         };
         // Shortcuts look at the modifiers the app would see before this press.
         let in_effect = modifiers_of_flags(self.flags(flags)).without(key.map_or(Modifiers::NONE, Modifiers::of_key));
-        let reaction = if repeat && !self.engine.is_pressed(device, &input) {
-            Reaction { pass_through: true, ..Reaction::default() }
-        } else if pressed {
-            self.engine.press_key(device, &input, key, in_effect)
-        } else {
-            self.engine.release_key(device, &input, key)
+        let reaction = match stroke {
+            Stroke::Repeat if !self.engine.is_pressed(device, &input) => {
+                Reaction { pass_through: true, ..Reaction::default() }
+            }
+            Stroke::Press | Stroke::Repeat => self.engine.press_key(device, &input, key, in_effect),
+            Stroke::Release => self.engine.release_key(device, &input, key),
+            Stroke::Notch => self.engine.press_and_release(device, &input),
         };
         if let Some(key) = modifier {
             count(if reaction.pass_through { &mut self.passed } else { &mut self.consumed }, key, pressed);
@@ -516,6 +549,37 @@ mod tests {
             r.key(defy().as_ref(), key("w"), true, true, 0).0,
             Verdict::Replace(vec![(Output::KeyRepeat(key("up")), 0)])
         );
+    }
+
+    #[test]
+    fn a_wheel_notch_goes_through_or_is_replaced_whole() {
+        let model = serde_json::from_str(
+            r#"{ "name": "Naga", "inputs": [ { "id": "wheel_up", "label": "Up", "signal": "wheel:up" } ] }"#,
+        )
+        .unwrap();
+        let profile = Profile {
+            name: "Wheel".into(),
+            layers: vec![Layer::new("base", "Base").bind(
+                NAGA,
+                "wheel_up",
+                Action::keys(&[key("left_gui"), key("equal")]),
+            )],
+        };
+        let mut r = Router::new(profile, [(NAGA.into(), model)]);
+        let cmd = modifier_bits(key("left_gui"));
+        let (verdict, trace) = r.wheel(naga().as_ref(), Cardinal::Up, CAPS_LOCK);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![
+                (Output::KeyDown(key("left_gui")), CAPS_LOCK | cmd),
+                (Output::KeyDown(key("equal")), CAPS_LOCK | cmd),
+                (Output::KeyUp(key("equal")), CAPS_LOCK | cmd),
+                (Output::KeyUp(key("left_gui")), CAPS_LOCK),
+            ])
+        );
+        assert_eq!(trace.unwrap().input, InputId::from("wheel_up"));
+        assert_eq!(r.wheel(naga().as_ref(), Cardinal::Down, 0).0, Verdict::Pass { flags: 0 });
+        assert_eq!(r.wheel(None, Cardinal::Up, 0).0, Verdict::Pass { flags: 0 });
     }
 
     #[test]

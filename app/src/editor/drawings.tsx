@@ -338,7 +338,6 @@ export function unsupported(signal: string | undefined): string | null {
     return "Neuron ne voit pas ce bouton : l’appareil le gère lui-même. Il garde son rôle d’origine sur tous les layers.";
   if (signal === "key:caps_lock")
     return "macOS gère Verr. maj avant toute app : Neuron ne peut pas changer cette touche.";
-  if (signal.startsWith("wheel:")) return "Neuron ne lit pas encore la molette : elle garde son rôle d’origine.";
   if (signal.startsWith("stick:")) return "Neuron ne lit pas encore le stick : il garde son rôle d’origine.";
   return null;
 }
@@ -368,6 +367,15 @@ export function signalLabel(signal: string | undefined, narrow = false): string 
   if (kind === "wheel") return { up: "▲", down: "▼", left: "‹", right: "›" }[value] ?? "";
   if (kind === "stick") return { up: "↑", down: "↓", left: "←", right: "→" }[value] ?? "";
   return value ?? "";
+}
+
+/** What an input does without Neuron, in words where a cap's symbol would not say it; `short`
+ * keeps the symbol. */
+export function signalRole(signal: string | undefined, short = false): string {
+  const [kind, value] = signal?.split(":") ?? [];
+  if (kind !== "wheel") return signalLabel(signal);
+  if (short) return `défile ${signalLabel(signal)}`;
+  return `défile vers ${{ up: "le haut", down: "le bas", left: "la gauche", right: "la droite" }[value] ?? value}`;
 }
 
 /** The name of an input that stands for the signal it sends. */

@@ -6,12 +6,14 @@ use neuron_core::{DeviceId, DeviceModel};
 /// Razer Naga V3 Pro, as configured on 2026-11-28 (backup in `tools/backups`): the button below
 /// the wheel sends F18 and the ring finger click sends F19 instead of their onboard functions; the
 /// 12 side buttons keep their default number-row keys, and the two buttons left of the left click
-/// are mouse buttons 4 and 5. The wheel tilts never reach macOS in normal device mode and the DPI
-/// button is handled by the mouse itself, so they have no signal.
+/// are mouse buttons 4 and 5. The wheel tilts repeat a sideways scroll while the wheel leans, which
+/// never says when a tilt starts or ends, and the DPI button is handled by the mouse itself: they
+/// have no signal.
 const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-naga-v3-pro.json"));
 
 /// Razer Basilisk V3 Pro with its factory mapping: the scroll mode, DPI cycle and multi-function
-/// trigger buttons work on the mouse itself, and the wheel tilts never reach macOS.
+/// trigger buttons work on the mouse itself, and the wheel tilts repeat a sideways scroll while the
+/// wheel leans.
 const BASILISK_V3_PRO: (&str, &str) = ("1532:00ab", include_str!("../models/razer-basilisk-v3-pro.json"));
 
 /// Razer Tartarus Pro with its factory mapping, as Razer's guide gives it for this layout (keys 01
