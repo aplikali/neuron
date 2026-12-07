@@ -221,17 +221,6 @@ impl LayerEngine {
         self.release_key(device, input, None)
     }
 
-    /// An input that has no held state, such as a wheel notch: pressed and released at once. Its
-    /// event goes through when the press does, and is replaced by the outputs of both otherwise.
-    pub fn press_and_release(&mut self, device: &DeviceId, input: &InputId) -> Reaction {
-        let before = self.current_layer();
-        let mut reaction = self.press(device, input);
-        let release = self.release(device, input);
-        reaction.outputs.extend(release.outputs);
-        reaction.layer_changed = self.current_layer() != before;
-        reaction
-    }
-
     /// A press of `input`. `key` is the key the system would see if the press went through, and
     /// `modifiers` those in effect just before it: shortcuts match what the layers make of them.
     pub fn press_key(
@@ -825,42 +814,6 @@ mod tests {
         });
         assert_eq!(e.press(&defy(), &i("thumb_1")), outputs(&[Output::ButtonDown(1)]));
         assert_eq!(e.release(&defy(), &i("thumb_1")), outputs(&[Output::ButtonUp(1)]));
-    }
-
-    #[test]
-    fn a_wheel_notch_is_pressed_and_released_at_once() {
-        let base = Layer::new("base", "Base").bind(NAGA, "wheel_up", Action::Media { media: MediaKey::VolumeUp }).bind(
-            NAGA,
-            "wheel_click",
-            Action::layer(LayerMode::Toggle, "zoom"),
-        );
-        let zoom = Layer::new("zoom", "Zoom").bind(NAGA, "wheel_up", Action::keys(&[key("left_gui"), key("equal")]));
-        let mut e = LayerEngine::new(Profile { name: "Wheel".into(), layers: vec![base, zoom] });
-        assert_eq!(e.press_and_release(&naga(), &i("wheel_down")), pass());
-        assert_eq!(
-            e.press_and_release(&naga(), &i("wheel_up")),
-            outputs(&[Output::MediaDown(MediaKey::VolumeUp), Output::MediaUp(MediaKey::VolumeUp)])
-        );
-        tap(&mut e, &naga(), "wheel_click");
-        assert_eq!(
-            e.press_and_release(&naga(), &i("wheel_up")),
-            outputs(&[
-                Output::KeyDown(key("left_gui")),
-                Output::KeyDown(key("equal")),
-                Output::KeyUp(key("equal")),
-                Output::KeyUp(key("left_gui")),
-            ])
-        );
-        // Bound to a layer, a notch toggles it.
-        let mut e = LayerEngine::new(Profile {
-            name: "Wheel".into(),
-            layers: vec![
-                Layer::new("base", "Base").bind(NAGA, "wheel_down", Action::layer(LayerMode::Toggle, "zoom")),
-                Layer::new("zoom", "Zoom"),
-            ],
-        });
-        assert_eq!(e.press_and_release(&naga(), &i("wheel_down")), layer_changed());
-        assert_eq!(e.current_layer_id(), Some(&LayerId::from("zoom")));
     }
 
     #[test]

@@ -107,7 +107,6 @@ export function InputInspector({
   const shared = drawing?.caps.filter((c) => c.id === input).length ?? 0;
   // A wheel notch is pressed and released at once: nothing to hold.
   const notch = signal?.startsWith("wheel:") ?? false;
-  const modes = (Object.keys(MODES) as LayerMode[]).filter((m) => !(notch && m === "hold"));
   const head = (
     <>
       <div className="ey">{deviceName}</div>
@@ -144,7 +143,7 @@ export function InputInspector({
     else if (t === "disabled") onChange({ type: "disabled" });
     else if (t === "layer") {
       const target = profile.layers.find((_, i) => i > 0 && i !== layer) ?? profile.layers[0];
-      onChange({ type: "layer", layer: target.id, mode: modes[0] });
+      onChange({ type: "layer", layer: target.id, mode: notch ? "toggle" : "hold" });
     }
   };
 
@@ -154,6 +153,8 @@ export function InputInspector({
       <ActionDetail action={action} recording={recording} onChange={onChange} onPick={onPick} onRecord={onRecord} />
     );
   } else if (action?.type === "layer") {
+    // "Maintenir" only shows on a notch that has it already, from a profile written by hand.
+    const modes = (Object.keys(MODES) as LayerMode[]).filter((m) => !notch || m !== "hold" || action.mode === "hold");
     detail = (
       <>
         <div className="lchips">
@@ -176,7 +177,11 @@ export function InputInspector({
             </button>
           ))}
         </div>
-        <p className="hint">{MODES[action.mode][1]}</p>
+        <p className="hint">
+          {notch && action.mode === "hold"
+            ? "Un cran ne se maintient pas : le layer s’active et se désactive aussitôt. Choisis un autre mode."
+            : MODES[action.mode][1]}
+        </p>
       </>
     );
   } else if (action?.type === "profile") {

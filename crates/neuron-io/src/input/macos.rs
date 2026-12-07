@@ -291,18 +291,14 @@ fn wheel_direction(event: &CGEvent) -> Option<Cardinal> {
     if event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS) != 0 {
         return None;
     }
-    let delta = |fixed, point| {
-        let value = event.get_double_value_field(fixed);
-        if value != 0.0 { value } else { event.get_integer_value_field(point) as f64 }
-    };
-    let vertical = delta(
-        EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_1,
-        EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1,
-    );
-    let horizontal = delta(
-        EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_2,
-        EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_2,
-    );
+    // Both axes in the same unit: lines, or points when the event has no line deltas.
+    let fixed = |field| event.get_double_value_field(field);
+    let mut vertical = fixed(EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_1);
+    let mut horizontal = fixed(EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_2);
+    if vertical == 0.0 && horizontal == 0.0 {
+        vertical = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1) as f64;
+        horizontal = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_2) as f64;
+    }
     // Positive deltas scroll up and left; with natural scrolling macOS has turned them around, and
     // the wheel moved the other way.
     let forward = |delta: f64| (delta > 0.0) != direction_inverted(event);

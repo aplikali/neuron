@@ -369,13 +369,13 @@ export function signalLabel(signal: string | undefined, narrow = false): string 
   return value ?? "";
 }
 
-/** What an input does without Neuron, in words where a cap's symbol would not say it; `short`
- * keeps the symbol. */
+/** What an input does without Neuron, in words where a cap's symbol would not say it. The way a
+ * notch scrolls depends on natural scrolling, so only its axis is named. */
 export function signalRole(signal: string | undefined, short = false): string {
   const [kind, value] = signal?.split(":") ?? [];
   if (kind !== "wheel") return signalLabel(signal);
-  if (short) return `défile ${signalLabel(signal)}`;
-  return `défile vers ${{ up: "le haut", down: "le bas", left: "la gauche", right: "la droite" }[value] ?? value}`;
+  if (short) return "défilement";
+  return value === "left" || value === "right" ? "défilement horizontal" : "défilement vertical";
 }
 
 /** The name of an input that stands for the signal it sends. */

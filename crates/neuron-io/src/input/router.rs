@@ -279,33 +279,46 @@ impl Router {
         };
         // Shortcuts look at the modifiers the app would see before this press.
         let in_effect = modifiers_of_flags(self.flags(flags)).without(key.map_or(Modifiers::NONE, Modifiers::of_key));
-        let reaction = match stroke {
+        let before = self.engine.current_layer();
+        let reactions = match stroke {
             Stroke::Repeat if !self.engine.is_pressed(device, &input) => {
-                Reaction { pass_through: true, ..Reaction::default() }
+                vec![Reaction { pass_through: true, ..Reaction::default() }]
             }
-            Stroke::Press | Stroke::Repeat => self.engine.press_key(device, &input, key, in_effect),
-            Stroke::Release => self.engine.release_key(device, &input, key),
-            Stroke::Notch => self.engine.press_and_release(device, &input),
+            Stroke::Press | Stroke::Repeat => vec![self.engine.press_key(device, &input, key, in_effect)],
+            Stroke::Release => vec![self.engine.release_key(device, &input, key)],
+            // Two reactions, each with the modifiers its own outputs must leave out.
+            Stroke::Notch => vec![
+                self.engine.press_key(device, &input, None, in_effect),
+                self.engine.release_key(device, &input, None),
+            ],
         };
+        // The press decides whether the event goes through.
+        let pass_through = reactions[0].pass_through;
         if let Some(key) = modifier {
-            count(if reaction.pass_through { &mut self.passed } else { &mut self.consumed }, key, pressed);
+            count(if pass_through { &mut self.passed } else { &mut self.consumed }, key, pressed);
         }
-        let verdict = if !reaction.pass_through {
-            Verdict::Replace(self.with_flags(&reaction.outputs, flags, reaction.lift))
-        } else if reaction.outputs.is_empty() {
-            Verdict::Pass { flags: self.flags(flags) }
+        let pass = self.flags(flags);
+        let mut posted = Vec::new();
+        for reaction in &reactions {
+            posted.extend(self.with_flags(&reaction.outputs, flags, reaction.lift));
+        }
+        let verdict = if !pass_through {
+            Verdict::Replace(posted)
+        } else if posted.is_empty() {
+            Verdict::Pass { flags: pass }
         } else {
-            let pass = self.flags(flags);
-            Verdict::PassAndPost { flags: pass, outputs: self.with_flags(&reaction.outputs, flags, reaction.lift) }
+            Verdict::PassAndPost { flags: pass, outputs: posted }
         };
+        let layer_changed = self.engine.current_layer() != before;
+        let outputs: Vec<Output> = reactions.into_iter().flat_map(|reaction| reaction.outputs).collect();
         let trace = Trace {
             device: Some(device.clone()),
             signal,
             input,
             pressed,
-            outputs: (!reaction.pass_through || !reaction.outputs.is_empty()).then_some(reaction.outputs),
+            outputs: (!pass_through || !outputs.is_empty()).then_some(outputs),
             layer: self.engine.current_layer_id().cloned(),
-            layer_changed: reaction.layer_changed,
+            layer_changed,
         };
         (verdict, Some(trace))
     }
@@ -580,6 +593,62 @@ mod tests {
         assert_eq!(trace.unwrap().input, InputId::from("wheel_up"));
         assert_eq!(r.wheel(naga().as_ref(), Cardinal::Down, 0).0, Verdict::Pass { flags: 0 });
         assert_eq!(r.wheel(None, Cardinal::Up, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
+    fn a_wheel_notch_meets_shortcuts_and_layers_as_a_key_would() {
+        let model = serde_json::from_str(
+            r#"{ "name": "Naga", "inputs": [
+                { "id": "wheel_up", "label": "Up", "signal": "wheel:up" },
+                { "id": "wheel_down", "label": "Down", "signal": "wheel:down" }
+            ] }"#,
+        )
+        .unwrap();
+        let profile = Profile {
+            name: "Wheel".into(),
+            layers: vec![
+                Layer::new("base", "Base").bind(NAGA, "wheel_down", Action::keys(&[key("e")])).bind(
+                    NAGA,
+                    "wheel_up",
+                    Action::layer(LayerMode::Toggle, "zoom"),
+                ),
+                Layer::new("zoom", "Zoom").bind(NAGA, "wheel_down", Action::layer(LayerMode::Hold, "base")),
+            ],
+        };
+        let mut r = Router::new(profile, [(NAGA.into(), model)]);
+        r.set_shortcuts(
+            serde_json::from_str(
+                r#"{ "shortcuts": [
+                    { "modifiers": ["alt"], "key": "e", "action": { "type": "keys", "keys": ["f1"] } },
+                    { "key": "e", "on": "release", "action": { "type": "keys", "keys": ["x"] } }
+                ] }"#,
+            )
+            .unwrap(),
+        );
+        let alt = modifier_bits(key("left_alt"));
+        r.modifier(mac().as_ref(), key("left_alt"), alt);
+        // ⌥ held: the notch is ⌥E, whose shortcut sends F1 without ⌥; the release shortcut's X
+        // keeps ⌥.
+        let (verdict, trace) = r.wheel(naga().as_ref(), Cardinal::Down, alt);
+        assert_eq!(
+            verdict,
+            Verdict::Replace(vec![
+                (Output::KeyDown(key("f1")), 0),
+                (Output::KeyUp(key("f1")), alt),
+                (Output::KeyDown(key("x")), alt),
+                (Output::KeyUp(key("x")), alt),
+            ])
+        );
+        assert!(!trace.unwrap().layer_changed);
+        r.modifier(mac().as_ref(), key("left_alt"), 0);
+
+        // A toggle changes the layer; a hold layer is engaged and let go at once.
+        let (_, trace) = r.wheel(naga().as_ref(), Cardinal::Up, 0);
+        assert!(trace.unwrap().layer_changed);
+        assert_eq!(r.current_layer(), Some((LayerId::from("zoom"), false)));
+        let (verdict, trace) = r.wheel(naga().as_ref(), Cardinal::Down, 0);
+        assert_eq!(verdict, Verdict::Replace(vec![]));
+        assert!(!trace.unwrap().layer_changed);
     }
 
     #[test]
