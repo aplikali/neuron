@@ -60,9 +60,10 @@ pub struct RazerControl {
 
 impl RazerControl {
     /// Finds the control interface by asking the HID interfaces of the device for its firmware
-    /// version, the one known to answer first: only the control interface answers with a valid
-    /// reply to that command (even a sleeping mouse answers "timeout" there). Returns the firmware
-    /// version when it was read.
+    /// version, the one known to answer first, and takes the first one that replies, even with
+    /// "timeout" (a sleeping mouse). Other interfaces echo the request back, but one may now and
+    /// then hand over a reply meant for the control interface: hence the known interfaces.
+    /// Returns the firmware version when it was read.
     pub fn open(api: &HidApi, vendor_id: u16, product_id: u16) -> Result<(RazerControl, Option<(u8, u8)>), Error> {
         // hidapi lists one entry per top-level collection: gather them by interface.
         let mut interfaces: BTreeMap<CString, (i32, Vec<(u16, u16)>)> = BTreeMap::new();
@@ -82,7 +83,10 @@ impl RazerControl {
                 Err(Error::Asleep) => None,
                 Err(_) => continue,
             };
-            CONTROL_INTERFACES.with_borrow_mut(|known| known.insert((vendor_id, product_id), number));
+            // hidapi gives -1 when it cannot tell the interface number: nothing to remember then.
+            if number >= 0 {
+                CONTROL_INTERFACES.with_borrow_mut(|known| known.insert((vendor_id, product_id), number));
+            }
             return Ok((control, firmware));
         }
         Err(Error::NoControlInterface)
