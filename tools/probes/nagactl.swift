@@ -2,7 +2,9 @@
 //   nagactl <pid> ringtest                      read-only: DPI/profile before & after one ring-finger click (voice prompt)
 //   nagactl <pid> get <id>                      read-only: one mapping record
 //   nagactl <pid> set <id> <10 record bytes>    write one record, then read it back and compare (never id 0x01)
-//   nagactl <pid> restore <backup.json> <id>    write back the record saved in the backup for that id
+//   nagactl <pid> restore <backup.json> <id>    write back the record saved in the backup for that id,
+//                                               on the normal layer: byte 2 of a record read is not the
+//                                               layer, but in a write it picks it (1 = Hypershift)
 import Foundation
 import IOKit.hid
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -75,6 +77,8 @@ case "restore":
           let entry = maps.first(where: { ($0["id"] as? Int) == Int(id) }), let rec = entry["record"] as? [Int] else {
         print("id not found in backup"); exit(1)
     }
-    write(id, rec.map { UInt8($0) })
+    var record = rec.map { UInt8($0) }
+    record[2] = 0
+    write(id, record)
 default: print("usage: nagactl <pid> ringtest | get <id> | set <id> <10 bytes> | restore <backup.json> <id>")
 }
