@@ -182,8 +182,7 @@ impl LayerEngine {
         self.tap = None;
     }
 
-    /// Something happened that Neuron does not route, such as a left click or Caps Lock: no
-    /// double tap spans it.
+    /// Something happened that Neuron does not route, such as Caps Lock: no double tap spans it.
     pub fn interrupt(&mut self) {
         self.tap = None;
     }

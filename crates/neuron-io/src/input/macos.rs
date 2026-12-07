@@ -1,6 +1,6 @@
-//! The macOS edge of input routing: an event tap sees every key, modifier and mouse button event
-//! (left click excepted), finds the device that sent it, lets the router decide, and posts what the
-//! router asks for. Needs the Accessibility permission.
+//! The macOS edge of input routing: an event tap sees every key, modifier and mouse button event,
+//! finds the device that sent it, lets the router decide, and posts what the router asks for. Needs
+//! the Accessibility permission.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
@@ -58,12 +58,17 @@ impl std::error::Error for InputError {}
 /// Marks the events Neuron posts, so that its own tap lets them through untouched ("NRON").
 const NEURON_MARK: i64 = 0x4E52_4F4E;
 
-/// Event types the tap sees. Left clicks are left out on purpose: Neuron never stands between the
-/// user and their primary button. Wheel and pointer movements are left out as well.
-const TAPPED: [CGEventType; 7] = [
+/// Event types the tap sees. Drags only to follow their button (see `held_buttons`); the wheel and
+/// plain pointer movements are left out.
+const TAPPED: [CGEventType; 12] = [
     CGEventType::KeyDown,
     CGEventType::KeyUp,
     CGEventType::FlagsChanged,
+    CGEventType::LeftMouseDown,
+    CGEventType::LeftMouseUp,
+    CGEventType::LeftMouseDragged,
+    CGEventType::RightMouseDragged,
+    CGEventType::OtherMouseDragged,
     CGEventType::RightMouseDown,
     CGEventType::RightMouseUp,
     CGEventType::OtherMouseDown,
@@ -94,8 +99,10 @@ struct State {
     router: Router,
     /// Device behind each HID service seen so far (`None`: not a device Neuron can name).
     devices: HashMap<u64, Option<DeviceId>>,
-    /// The system's count of left clicks at the last event, to see clicks the tap leaves out.
-    clicks: u32,
+    /// For each mouse button held, the button its press reached apps as (`None`: none, the press
+    /// was taken or turned into something else), so that its drags follow: a left click turned
+    /// into a right click drags as a right click, and one taken moves the pointer only.
+    held_buttons: HashMap<u8, Option<u8>>,
 }
 
 impl Shared {
@@ -123,7 +130,7 @@ impl InputService {
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { router, devices: HashMap::new(), clicks: left_clicks() }),
+            state: Mutex::new(State { router, devices: HashMap::new(), held_buttons: HashMap::new() }),
             observer,
             scripts,
             tap: AtomicPtr::new(ptr::null_mut()),
@@ -231,6 +238,10 @@ enum Read {
         button: u8,
         pressed: bool,
     },
+    /// The pointer moving with this button held.
+    Drag {
+        button: u8,
+    },
     /// A key Neuron lets through untouched, Caps Lock or fn: it still breaks a double tap.
     Other,
 }
@@ -247,6 +258,14 @@ fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
         CGEventType::FlagsChanged => {
             Some(key_for_code(code()?).filter(|key| key.is_modifier()).map_or(Read::Other, Read::Modifier))
         }
+        CGEventType::LeftMouseDragged => Some(Read::Drag { button: 1 }),
+        CGEventType::RightMouseDragged => Some(Read::Drag { button: 2 }),
+        CGEventType::OtherMouseDragged => {
+            let number = event.get_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER);
+            Some(Read::Drag { button: u8::try_from(number + 1).ok()? })
+        }
+        CGEventType::LeftMouseDown => Some(Read::Button { button: 1, pressed: true }),
+        CGEventType::LeftMouseUp => Some(Read::Button { button: 1, pressed: false }),
         CGEventType::RightMouseDown => Some(Read::Button { button: 2, pressed: true }),
         CGEventType::RightMouseUp => Some(Read::Button { button: 2, pressed: false }),
         CGEventType::OtherMouseDown | CGEventType::OtherMouseUp => {
@@ -277,25 +296,48 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
     };
     let flags = event.get_flags().bits();
     let mut state = shared.state();
+    if let Read::Drag { button } = read {
+        follow_drag(event, state.held_buttons.get(&button).copied());
+        return CallbackResult::Keep;
+    }
     let device = source_service(event).map(|service| state.device(service));
     // The tap runs as events arrive: now is the event's time, closely enough for double taps.
     state.router.set_time(shared.started.elapsed());
-    // Left clicks never reach the tap, so that Neuron never delays the primary button: a click
-    // since the last event shows in the system's count, and breaks a double tap (⇧, ⇧-click, ⇧).
-    let clicks = left_clicks();
-    if clicks != state.clicks {
-        state.clicks = clicks;
-        state.router.interrupt();
-    }
     let (verdict, trace) = match read {
         Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
         Read::Button { button, pressed } => state.router.button(device.as_ref(), button, pressed, flags),
+        Read::Drag { .. } => unreachable!("drags are handled above"),
         Read::Other => {
             state.router.interrupt();
             return CallbackResult::Keep;
         }
     };
+    if let Read::Button { button, pressed } = read {
+        // What reached apps of this press: the button itself, another one, or nothing.
+        let reached = match &verdict {
+            Verdict::Pass { .. } | Verdict::PassAndPost { .. } => Some(button),
+            Verdict::Replace(outputs) => outputs.iter().find_map(|(output, _)| match output {
+                Output::ButtonDown(b) => Some(*b),
+                _ => None,
+            }),
+        };
+        let passed = !matches!(verdict, Verdict::Replace(_));
+        if pressed {
+            state.held_buttons.insert(button, reached);
+            if passed {
+                count_passed_click(event, button);
+            } else if reached.is_none() {
+                // A click apps never got breaks their count: the next one is a first click.
+                *last_click() = None;
+            }
+        } else {
+            state.held_buttons.remove(&button);
+            if passed {
+                event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_count(button));
+            }
+        }
+    }
     if let (Some(observer), Some(trace)) = (&shared.observer, &trace) {
         observer(trace);
     }
@@ -446,14 +488,6 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
-    fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
-}
-
-/// How many left clicks the hardware made since startup (`kCGEventSourceStateHIDSystemState`,
-/// `kCGEventLeftMouseDown`).
-fn left_clicks() -> u32 {
-    // SAFETY: a plain query with constant arguments.
-    unsafe { CGEventSourceCounterForEventType(1, 1) }
 }
 
 #[link(name = "Carbon", kind = "framework")]
@@ -556,6 +590,74 @@ fn key_event(source: &CGEventSource, key: Key, pressed: bool, repeat: bool, flag
     Some(event)
 }
 
+/// Makes a drag follow what its button's press became: a drag of the button apps saw pressed, or a
+/// plain move when they saw none. Unknown or unchanged, it goes as it is.
+fn follow_drag(event: &CGEvent, reached: Option<Option<u8>>) {
+    let Some(reached) = reached else { return };
+    match reached {
+        None => event.set_type(CGEventType::MouseMoved),
+        Some(1) => event.set_type(CGEventType::LeftMouseDragged),
+        Some(2) => event.set_type(CGEventType::RightMouseDragged),
+        Some(button) => {
+            event.set_type(CGEventType::OtherMouseDragged);
+            event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, i64::from(button) - 1);
+        }
+    }
+}
+
+/// The last click that reached apps, for the click count apps read on each click (double and
+/// triple clicks): macOS counts the mouse's own clicks, not those Neuron posts, nor does it know
+/// about a click Neuron took.
+struct LastClick {
+    button: u8,
+    at: Instant,
+    location: CGPoint,
+    count: i64,
+}
+
+fn last_click() -> MutexGuard<'static, Option<LastClick>> {
+    static LAST: Mutex<Option<LastClick>> = Mutex::new(None);
+    LAST.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The count of a click of `button` at `location` now: one more than the last click if it was of
+/// the same button, close enough and within the double-click interval set in System Settings.
+fn next_click(button: u8, location: CGPoint) -> i64 {
+    let interval = Duration::from_secs_f64(NSEvent::doubleClickInterval().max(0.0));
+    match &*last_click() {
+        Some(last)
+            if last.button == button
+                && last.at.elapsed() <= interval
+                && (last.location.x - location.x).abs() <= 8.0
+                && (last.location.y - location.y).abs() <= 8.0 =>
+        {
+            last.count + 1
+        }
+        _ => 1,
+    }
+}
+
+fn record_click(button: u8, location: CGPoint, count: i64) {
+    *last_click() = Some(LastClick { button, at: Instant::now(), location, count });
+}
+
+/// The count to put on a release: that of its press.
+fn click_count(button: u8) -> i64 {
+    last_click().as_ref().filter(|last| last.button == button).map_or(1, |last| last.count)
+}
+
+/// A click from the mouse that goes through: macOS counted it, but never above what follows the
+/// clicks apps really got (a click Neuron took in between starts over).
+fn count_passed_click(event: &CGEvent, button: u8) {
+    let location = event.location();
+    let counted = event.get_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE);
+    let count = counted.min(next_click(button, location)).max(1);
+    if count != counted {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, count);
+    }
+    record_click(button, location, count);
+}
+
 fn button_event(source: &CGEventSource, button: u8, pressed: bool, flags: u64) -> Option<CGEvent> {
     let (event_type, cg_button) = match (button, pressed) {
         (1, true) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
@@ -570,6 +672,13 @@ fn button_event(source: &CGEventSource, button: u8, pressed: bool, flags: u64) -
     if button > 2 {
         event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, i64::from(button) - 1);
     }
+    // Clicks Neuron posts count like the mouse's own, so that a button turned into a left click can
+    // still double-click.
+    let count = if pressed { next_click(button, location) } else { click_count(button) };
+    if pressed {
+        record_click(button, location, count);
+    }
+    event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, count);
     event.set_flags(CGEventFlags::from_bits_retain(flags));
     Some(event)
 }

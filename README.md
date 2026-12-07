@@ -33,12 +33,12 @@ Windows support, sharing the same configuration, is planned.
 - Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
   ring-finger click and the button below the wheel.
 - Dygma Focus protocol over the keyboard's serial port.
-- Layer engine running on real input on macOS: every key and mouse button (except the left click) is
-  attributed to its device and routed through a profile, so a button on one device can change what another
-  device does. The menu bar app routes input through the active profile, read from JSON files in its
-  configuration folder. A left click on its icon opens a popover with the status, a pause switch, and one row
-  each for the active profile, the layer in effect and the devices, which unfolds to switch profiles, pick a
-  layer by hand or see each device's battery; a right click opens a plain menu.
+- Layer engine running on real input on macOS: every key and mouse button, left click included, is attributed to
+  its device and routed through a profile, so a button on one device can change what another device does. The
+  menu bar app routes input through the active profile, read from JSON files in its configuration folder. A left
+  click on its icon opens a popover with the status, a pause switch, and one row each for the active profile, the
+  layer in effect and the devices, which unfolds to switch profiles, pick a layer by hand or see each device's
+  battery; a right click opens a plain menu.
 - Shortcuts on key combinations, fired on press, release or double tap (⇧⇧, ⌘⌘) and filtered by profile and
   device, with a `text` action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
   The app lists them and edits each one: combination (picked or recorded), trigger, action, profiles and devices.

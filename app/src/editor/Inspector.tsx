@@ -103,6 +103,8 @@ export function InputInspector({
   const L = profile.layers[layer];
   const signal = signalOf(input, model);
   const label = inputLabel(input, model, drawing);
+  // Keys that send the same thing are one input, on a keyboard set up that way (the Defy).
+  const shared = drawing?.caps.filter((c) => c.id === input).length ?? 0;
   const head = (
     <>
       <div className="ey">{deviceName}</div>
@@ -223,6 +225,13 @@ export function InputInspector({
           )}
         </small>
       </div>
+      {shared > 1 && (
+        <div className="note">
+          {shared} touches envoient {signalLabel(signal)} : Neuron ne peut pas les distinguer, elles font la même chose.
+          Pour les séparer, donne-leur des codes différents dans le logiciel du clavier (⇧ droit pour l’une, ⇧ gauche
+          pour l’autre…).
+        </div>
+      )}
       <div className="sh">Action sur {L.name}</div>
       <div className="tiles" style={{ "--c": layerColor(layer) } as React.CSSProperties}>
         {TILES.map(([t, icon, name]) => (
@@ -233,6 +242,11 @@ export function InputInspector({
         ))}
       </div>
       <div className="dtl">{detail}</div>
+      {signal === "button:1" && layer === 0 && (
+        <p className="hint">
+          Garde un autre moyen de cliquer (trackpad, autre souris) avant de changer le clic gauche.
+        </p>
+      )}
       <div className="sh">À travers les layers</div>
       <div className="tlx">
         {[...profile.layers.keys()].reverse().map((i) => {
