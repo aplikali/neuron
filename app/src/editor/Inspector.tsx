@@ -135,7 +135,7 @@ export function InputInspector({
     } else if (t === "button") onChange({ type: "button", button: 3 });
     else if (t === "text") onChange({ type: "text", text: "" });
     else if (t === "script") onChange({ type: "script", code: "" });
-    else if (t === "profile") onChange({ type: "profile", profile: profiles[0]?.[0] ?? "" });
+    else if (t === "profile" && profiles[0]) onChange({ type: "profile", profile: profiles[0][0] });
     else if (t === "disabled") onChange({ type: "disabled" });
     else if (t === "layer") {
       const target = profile.layers.find((_, i) => i > 0 && i !== layer) ?? profile.layers[0];

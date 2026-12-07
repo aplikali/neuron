@@ -268,10 +268,15 @@ impl Routing {
         }
     }
 
-    pub fn select(&self, id: &str) {
+    /// Puts a profile in use. Returns whether the profile in use changed: asking for the one
+    /// already in use, or for one that does not exist, does nothing.
+    pub fn select(&self, id: &str) -> bool {
         let mut state = self.state();
+        if state.settings.active_profile.as_deref() == Some(id) {
+            return false;
+        }
         let Some(profile) = state.profiles.valid.get(id).cloned() else {
-            return;
+            return false;
         };
         state.settings.active_profile = Some(id.to_string());
         let _ = self.config.save_settings(&state.settings);
@@ -279,7 +284,8 @@ impl Routing {
             service.set_profile(id.to_string(), profile);
         }
         // Nothing a script started under the previous profile reaches the next one.
-        state.scripts.reload();
+        Self::reload_scripts(&state);
+        true
     }
 
     pub fn toggle_pause(&self) {

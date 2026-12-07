@@ -54,14 +54,6 @@ const TRIGGERS: [NonNullable<Shortcut["on"]>, string, string, string][] = [
 /** A new shortcut: F13, doing nothing until it is set. */
 const NEW: Shortcut = { key: "f13", action: { type: "disabled" } };
 
-/** Layer names by id, across profiles: a shortcut's layer action applies to whichever profile is in
- * use, through the layer of that id. Kept up to date by the panel. */
-const layerNames = new Map<string, string>();
-
-function layerName(id: string): string {
-  return layerNames.get(id) ?? id;
-}
-
 /** The layers a shortcut can engage: those of the profiles it applies to, by id, in order. */
 function layersOf(profiles: Profile[]): [string, string][] {
   const seen = new Map<string, string>();
@@ -70,7 +62,7 @@ function layersOf(profiles: Profile[]): [string, string][] {
 }
 
 /** What an action does, in a row of the list. */
-function ActionSummary({ action }: { action: Action }) {
+function ActionSummary({ action, layers }: { action: Action; layers: [string, string][] }) {
   switch (action.type) {
     case "keys":
       return (
@@ -98,7 +90,7 @@ function ActionSummary({ action }: { action: Action }) {
     case "layer":
       return (
         <span>
-          {MODES[action.mode][0]} {layerName(action.layer)}
+          {MODES[action.mode][0]} {layers.find(([id]) => id === action.layer)?.[1] ?? action.layer}
         </span>
       );
     case "profile":
@@ -111,10 +103,13 @@ function ActionSummary({ action }: { action: Action }) {
 /** Picks the layer and mode of a layer action. */
 function LayerChoice({
   layers,
+  hold,
   action,
   onChange,
 }: {
   layers: [string, string][];
+  /** Offer "Maintenir": only a press can hold a layer, a release or a double tap lets go at once. */
+  hold: boolean;
   action: Extract<Action, { type: "layer" }>;
   onChange: (action: Action) => void;
 }) {
@@ -134,11 +129,13 @@ function LayerChoice({
         ))}
       </div>
       <div className="seg">
-        {(Object.keys(MODES) as LayerMode[]).map((m) => (
-          <button key={m} className={action.mode === m ? "on" : ""} onClick={() => onChange({ ...action, mode: m })}>
-            {MODES[m][0]}
-          </button>
-        ))}
+        {(Object.keys(MODES) as LayerMode[])
+          .filter((m) => hold || m !== "hold")
+          .map((m) => (
+            <button key={m} className={action.mode === m ? "on" : ""} onClick={() => onChange({ ...action, mode: m })}>
+              {MODES[m][0]}
+            </button>
+          ))}
       </div>
       <p className="hint">
         {MODES[action.mode][1]} Le layer de ce nom dans le profil en service ; sans lui, le raccourci ne fait rien.
@@ -232,13 +229,11 @@ export function ShortcutsPanel({
   const list = shortcuts ?? [];
   const selected = index !== null ? list[index] : undefined;
   const names: [string, string][] = profiles.map(({ id, profile: p }) => [id, p.name || id]);
-  layerNames.clear();
-  layersOf(profiles.map((p) => p.profile)).forEach(([id, name]) => layerNames.set(id, name));
-  // A layer action engages the layer of that id in the profile in use: offer those of the profiles
-  // the shortcut applies to.
-  const layers = layersOf(
-    profiles.filter(({ id }) => !selected?.profiles || selected.profiles.includes(id)).map((p) => p.profile),
-  );
+  // A layer action engages the layer of that id in the profile in use: those of the profiles the
+  // shortcut applies to are the ones to offer and to name it by.
+  const layersFor = (s: Shortcut | undefined) =>
+    layersOf(profiles.filter(({ id }) => !s?.profiles || s.profiles.includes(id)).map((p) => p.profile));
+  const layers = layersFor(selected);
 
   // A shortcut just added sits at the end of the list: bring it into view.
   useEffect(() => document.querySelector(".scrow.on")?.scrollIntoView({ block: "nearest" }), [index]);
@@ -307,8 +302,10 @@ export function ShortcutsPanel({
     } else if (t === "button") setAction({ type: "button", button: 3 });
     else if (t === "text") setAction({ type: "text", text: "" });
     else if (t === "script") setAction({ type: "script", code: "" });
-    else if (t === "layer") setAction({ type: "layer", mode: "toggle", layer: layers[1]?.[0] ?? layers[0]?.[0] ?? "" });
-    else if (t === "profile") setAction({ type: "profile", profile: names[0]?.[0] ?? "" });
+    else if (t === "layer") {
+      const target = layers[1] ?? layers[0];
+      if (target) setAction({ type: "layer", mode: on === "press" ? "hold" : "toggle", layer: target[0] });
+    } else if (t === "profile" && names[0]) setAction({ type: "profile", profile: names[0][0] });
     else setAction({ type: "disabled" });
   };
 
@@ -336,7 +333,7 @@ export function ShortcutsPanel({
               </span>
               <span className="act">
                 <Icon name={ICONS[s.action.type]} />
-                <ActionSummary action={s.action} />
+                <ActionSummary action={s.action} layers={s.action.type === "layer" ? layersFor(s) : []} />
               </span>
               <span className="scope">{scope(s)}</span>
             </button>
@@ -375,7 +372,20 @@ export function ShortcutsPanel({
             <div className="sh">Déclenchement</div>
             <div className="seg">
               {TRIGGERS.map(([t, name]) => (
-                <button key={t} className={on === t ? "on" : ""} onClick={() => update({ ...selected, on: t })}>
+                <button
+                  key={t}
+                  className={on === t ? "on" : ""}
+                  onClick={() =>
+                    update({
+                      ...selected,
+                      on: t,
+                      // A layer held by a release or a double tap would be let go at once.
+                      ...(t !== "press" && selected.action.type === "layer" && selected.action.mode === "hold"
+                        ? { action: { ...selected.action, mode: "toggle" as LayerMode } }
+                        : {}),
+                    })
+                  }
+                >
                   {name}
                 </button>
               ))}
@@ -383,7 +393,13 @@ export function ShortcutsPanel({
             <div className="sh">Action</div>
             <div className="tiles">
               {TILES.map(([t, icon, name]) => (
-                <button key={t} className={`tl ${tile === t ? "on" : ""}`} onClick={() => setTile(t)}>
+                <button
+                  key={t}
+                  className={`tl ${tile === t ? "on" : ""}`}
+                  // Nothing to engage or to switch to.
+                  disabled={(t === "layer" && !layers.length) || (t === "profile" && !names.length)}
+                  onClick={() => setTile(t)}
+                >
                   <Icon name={icon} />
                   {name}
                 </button>
@@ -393,7 +409,7 @@ export function ShortcutsPanel({
               {selected.action.type === "disabled" ? (
                 <p className="hint flush">La combinaison ne fait rien : l’app ne la reçoit pas.</p>
               ) : selected.action.type === "layer" ? (
-                <LayerChoice layers={layers} action={selected.action} onChange={setAction} />
+                <LayerChoice layers={layers} hold={on === "press"} action={selected.action} onChange={setAction} />
               ) : selected.action.type === "profile" ? (
                 <ProfileChoice profiles={names} action={selected.action} onChange={setAction} />
               ) : (

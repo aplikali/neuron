@@ -75,6 +75,8 @@ struct Shared {
     outputs: Vec<Output>,
     timers: Vec<Timer>,
     next_timer: u32,
+    /// The profile `neuron.profile.set` asked for, handed to the host once the call is over.
+    profile: Option<String>,
 }
 
 struct Engine {
@@ -123,8 +125,10 @@ impl Engine {
         if dir.is_some() {
             engine.host.loaded(failed);
         }
-        // A module may type or set timers while loading; there is no call to hand its output to.
+        // A module may type, set timers or ask for a profile while loading; there is no call to hand
+        // its output to, and switching profile would load the modules again.
         engine.shared.borrow_mut().outputs.clear();
+        engine.shared.borrow_mut().profile = None;
         engine
     }
 
@@ -144,7 +148,17 @@ impl Engine {
             let what = call.combo.as_deref().or(call.input.as_deref()).unwrap_or("script");
             self.host.error(format!("{what} : {e}"));
         }
+        self.hand_profile();
         std::mem::take(&mut self.shared.borrow_mut().outputs)
+    }
+
+    /// A profile switch waits for the end of the call or timer that asked for it, so that the
+    /// rest of the script still runs under the profile it started in.
+    fn hand_profile(&self) {
+        let asked = self.shared.borrow_mut().profile.take();
+        if let Some(id) = asked {
+            self.host.set_profile(id);
+        }
     }
 
     fn next_timer(&self) -> Option<Instant> {
@@ -177,6 +191,7 @@ impl Engine {
             if let Err(e) = result {
                 self.host.error(format!("setTimeout : {e}"));
             }
+            self.hand_profile();
         }
         std::mem::take(&mut self.shared.borrow_mut().outputs)
     }
@@ -276,8 +291,8 @@ fn install_api<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, host: &Arc<dyn
     neuron.set("hud", hud)?;
 
     let profile = Object::new(ctx.clone())?;
-    let h = host.clone();
-    profile.set("set", Function::new(ctx.clone(), move |id: String| h.set_profile(id))?)?;
+    let s = shared.clone();
+    profile.set("set", Function::new(ctx.clone(), move |id: String| s.borrow_mut().profile = Some(id))?)?;
     neuron.set("profile", profile)?;
     ctx.globals().set("neuron", neuron)?;
 

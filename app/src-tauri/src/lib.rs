@@ -117,8 +117,9 @@ fn act(app: &AppHandle, command: Request) {
     let routing = app.state::<Routing>();
     match command {
         Request::Select(profile) => {
-            routing.select(&profile);
-            app.state::<Hud>().hide();
+            if routing.select(&profile) {
+                app.state::<Hud>().hide();
+            }
         }
         Request::PickLayer(layer) => routing.pick_layer(&layer),
         Request::TogglePause => {

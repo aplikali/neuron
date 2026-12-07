@@ -1966,3 +1966,6 @@ kbd svg.mi {
 .cstat.off i {
   background: var(--fa);
 }
+.tl:disabled {
+  opacity: 0.35;
+}

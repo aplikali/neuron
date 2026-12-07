@@ -219,9 +219,11 @@ mod tests {
 
     #[test]
     fn a_script_switches_profile_through_the_host() {
-        let (s, host) = scripts("profile", &[]);
-        assert_eq!(s.run(call("neuron.profile.set(\"elden\")", "f13")), vec![]);
-        assert_eq!(host.events(), vec!["profile elden".to_string()]);
+        // Asked for while loading, it is dropped: switching would load the module again.
+        let (s, host) = scripts("profile", &[("boot.js", "neuron.profile.set(\"desk\");")]);
+        // Handed over once the call is over: what the call shows after asking comes first.
+        s.run(call("neuron.profile.set(\"elden\"); neuron.hud.text(\"ok\")", "f13"));
+        assert_eq!(host.events(), vec!["text ok".to_string(), "profile elden".to_string()]);
     }
 
     #[test]
