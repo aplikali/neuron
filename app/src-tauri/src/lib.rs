@@ -295,7 +295,12 @@ pub fn run() {
             editor::editor_state,
             editor::save_profile,
             editor::create_profile,
-            editor::delete_profile
+            editor::delete_profile,
+            editor::save_shortcuts,
+            editor::suspend_shortcuts,
+            editor::save_script,
+            editor::create_script,
+            editor::delete_script
         ])
         .setup(|app| {
             // Menu bar app: no Dock icon.

@@ -34,6 +34,7 @@ export function KeyPicker({
   action,
   subtitle,
   color,
+  keysOnly = false,
   onPick,
   onToggleModifier,
   onClose,
@@ -41,13 +42,16 @@ export function KeyPicker({
   action: Action | undefined;
   subtitle: string;
   color: string;
+  /** Leave the media keys out, for what must be a keyboard key. */
+  keysOnly?: boolean;
   onPick: (key: string) => void;
   onToggleModifier: (key: string) => void;
   onClose: () => void;
 }) {
   const current = parts(action).key;
+  const categories = keysOnly ? CATEGORIES.filter((c) => c.id !== "media") : CATEGORIES;
   const [category, setCategory] = useState(
-    () => CATEGORIES.find((c) => current && c.keys.includes(current))?.id ?? "fn",
+    () => categories.find((c) => current && c.keys.includes(current))?.id ?? "fn",
   );
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -56,10 +60,10 @@ export function KeyPicker({
 
   const words = fold(query.trim()).split(/\s+/).filter(Boolean);
   const sections = words.length
-    ? CATEGORIES.map((c) => ({ c, keys: c.keys.filter((k) => words.every((w) => haystack(k).includes(w))) })).filter(
-        (s) => s.keys.length,
-      )
-    : CATEGORIES.filter((c) => c.id === category).map((c) => ({ c, keys: c.keys }));
+    ? categories
+        .map((c) => ({ c, keys: c.keys.filter((k) => words.every((w) => haystack(k).includes(w))) }))
+        .filter((s) => s.keys.length)
+    : categories.filter((c) => c.id === category).map((c) => ({ c, keys: c.keys }));
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -99,7 +103,7 @@ export function KeyPicker({
         </label>
         <div className="pk-b">
           <div className="pk-cats">
-            {CATEGORIES.map((c) => (
+            {categories.map((c) => (
               <button
                 key={c.id}
                 className={!words.length && category === c.id ? "on" : ""}

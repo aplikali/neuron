@@ -368,6 +368,77 @@ impl Routing {
         Ok(())
     }
 
+    /// The shortcut list, or why `shortcuts.json` could not be read.
+    pub fn shortcuts(&self) -> Result<Shortcuts, String> {
+        self.state().shortcuts.clone()
+    }
+
+    /// Saves the shortcut list, which applies at once. A file that could not be read is left for
+    /// the user to fix rather than replaced.
+    pub fn save_shortcuts(&self, shortcuts: Shortcuts) -> Result<(), String> {
+        let mut state = self.state();
+        if let Err(e) = &state.shortcuts {
+            return Err(format!(
+                "shortcuts.json ne peut pas être lu ({e}) : corrige-le, puis recharge la configuration"
+            ));
+        }
+        self.config.save_shortcuts(&shortcuts).map_err(|e| e.to_string())?;
+        state.shortcuts = Ok(shortcuts);
+        if let Some(service) = &state.service {
+            service.set_shortcuts(state.shortcuts());
+        }
+        Ok(())
+    }
+
+    /// While the editor records a combination, shortcuts let every key through, so that a
+    /// combination already in use can be recorded too.
+    pub fn suspend_shortcuts(&self, suspended: bool) {
+        let state = self.state();
+        if let Some(service) = &state.service {
+            service.set_shortcuts(if suspended { Shortcuts::default() } else { state.shortcuts() });
+        }
+    }
+
+    /// The script modules, by name, with their code.
+    pub fn scripts(&self) -> Vec<(String, String)> {
+        self.config.load_scripts().unwrap_or_default()
+    }
+
+    /// Saves a module; modules load again, so its new code applies at once.
+    pub fn save_script(&self, name: &str, code: &str) -> Result<(), String> {
+        let state = self.state();
+        self.config.save_script(name, code).map_err(|e| e.to_string())?;
+        Self::reload_scripts(&state);
+        Ok(())
+    }
+
+    pub fn create_script(&self, name: &str, code: &str) -> Result<(), String> {
+        let state = self.state();
+        self.config.create_script(name, code).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("le module {name} existe déjà"),
+            std::io::ErrorKind::InvalidInput => {
+                "un nom de module commence par une lettre, puis lettres, chiffres ou _".to_string()
+            }
+            _ => e.to_string(),
+        })?;
+        Self::reload_scripts(&state);
+        Ok(())
+    }
+
+    pub fn delete_script(&self, name: &str) -> Result<(), String> {
+        let state = self.state();
+        self.config.delete_script(name).map_err(|e| e.to_string())?;
+        Self::reload_scripts(&state);
+        Ok(())
+    }
+
+    /// Paused, modules stay unloaded.
+    fn reload_scripts(state: &State) {
+        if !state.settings.paused {
+            state.scripts.reload();
+        }
+    }
+
     /// Posts what a script produced outside of a call, such as from a timer.
     pub fn post_outputs(&self, outputs: Vec<Output>) {
         if let Some(service) = &self.state().service {

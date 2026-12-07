@@ -1,18 +1,31 @@
 //! What the editor window reads and changes: the profiles, and the device models it draws inputs
 //! from.
 
-use neuron_core::{DeviceModel, Profile};
+use neuron_core::{DeviceModel, Profile, Shortcuts};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use crate::routing::Routing;
+use crate::script_host::ScriptErrors;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EditorState {
     /// Every readable profile, by name.
     profiles: Vec<ProfileEntry>,
     /// The built-in device models.
     models: Vec<ModelEntry>,
+    /// The shortcut list; `None` when `shortcuts.json` could not be read, as `shortcuts_error` says.
+    shortcuts: Option<Shortcuts>,
+    shortcuts_error: Option<String>,
+    /// The script modules, by name.
+    scripts: Vec<ScriptEntry>,
+}
+
+#[derive(Serialize)]
+struct ScriptEntry {
+    name: String,
+    code: String,
 }
 
 #[derive(Serialize)]
@@ -29,13 +42,53 @@ struct ModelEntry {
 
 #[tauri::command]
 pub fn editor_state(app: AppHandle) -> EditorState {
-    let profiles = app.state::<Routing>().profiles();
+    let routing = app.state::<Routing>();
+    let profiles = routing.profiles();
+    let shortcuts = routing.shortcuts();
     EditorState {
         profiles: profiles.into_iter().map(|(id, profile)| ProfileEntry { id, profile }).collect(),
         models: (neuron_devices::models::builtin().into_iter())
             .map(|(id, model)| ModelEntry { id: id.to_string(), model })
             .collect(),
+        shortcuts: shortcuts.as_ref().ok().cloned(),
+        shortcuts_error: shortcuts.err(),
+        scripts: routing.scripts().into_iter().map(|(name, code)| ScriptEntry { name, code }).collect(),
     }
+}
+
+#[tauri::command]
+pub fn save_shortcuts(app: AppHandle, shortcuts: Shortcuts) -> Result<(), String> {
+    app.state::<Routing>().save_shortcuts(shortcuts)
+}
+
+#[tauri::command]
+pub fn suspend_shortcuts(app: AppHandle, suspended: bool) {
+    app.state::<Routing>().suspend_shortcuts(suspended);
+}
+
+/// Saving a module loads every module again: an error from the old code no longer applies.
+#[tauri::command]
+pub fn save_script(app: AppHandle, name: String, code: String) -> Result<(), String> {
+    app.state::<ScriptErrors>().set(None);
+    let saved = app.state::<Routing>().save_script(&name, &code);
+    crate::changed(&app);
+    saved
+}
+
+#[tauri::command]
+pub fn create_script(app: AppHandle, name: String, code: String) -> Result<(), String> {
+    app.state::<ScriptErrors>().set(None);
+    let created = app.state::<Routing>().create_script(&name, &code);
+    crate::changed(&app);
+    created
+}
+
+#[tauri::command]
+pub fn delete_script(app: AppHandle, name: String) -> Result<(), String> {
+    app.state::<ScriptErrors>().set(None);
+    let deleted = app.state::<Routing>().delete_script(&name);
+    crate::changed(&app);
+    deleted
 }
 
 #[tauri::command]

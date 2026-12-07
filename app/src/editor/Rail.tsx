@@ -5,13 +5,13 @@ import { lowestBattery } from "./device";
 /** A battery at or below this level is low. */
 export const LOW = 15;
 
-export type Section = "profiles" | "devices";
+export type Section = "profiles" | "devices" | "shortcuts" | "scripts";
 
-const SECTIONS: [Section | null, IconName, string][] = [
+const SECTIONS: [Section, IconName, string][] = [
   ["profiles", "sliders", "Profils"],
   ["devices", "devices", "Appareils"],
-  [null, "keys", "Raccourcis"],
-  [null, "script", "Scripts"],
+  ["shortcuts", "keys", "Raccourcis"],
+  ["scripts", "script", "Scripts"],
 ];
 
 /** One icon per section, and Neuron's on/off switch at the bottom. */
@@ -41,12 +41,7 @@ export function Rail({
       <div className="drag" data-tauri-drag-region />
       <Logo />
       {SECTIONS.map(([id, icon, label]) => (
-        <button
-          key={label}
-          className={`sec ${id === section ? "on" : ""} ${id ? "" : "soon"}`}
-          title={id ? undefined : "Arrive dans une prochaine version"}
-          onClick={() => id && onSection(id)}
-        >
+        <button key={id} className={`sec ${id === section ? "on" : ""}`} onClick={() => onSection(id)}>
           <span className="si">
             <Icon name={icon} />
             {id === "devices" && warning && <span className="badge" />}

@@ -23,12 +23,13 @@ Windows support, sharing the same configuration, is planned.
 
 - Menu bar app (Tauri) reading connected devices: battery, charging state, DPI and DPI stages, polling rate,
   firmware and the Defy's active layer.
-- Profile editor in the app window: a rail of sections (profiles, devices), a dropdown each for the profile, the
-  layer being edited and the device shown, every supported device drawn with each input's action on that layer
-  (the Defy from the keys set on the keyboard), and an inspector to set it (keys, with a searchable list or
-  captured from the keyboard; media keys, mouse buttons, text, script, layer changes, nothing, or inherit).
-  Profiles and layers can be added, renamed and deleted, and a profile put in use; every change is saved at once
-  and applies to the active profile. Devices without a drawing yet list the inputs the profile binds.
+- Profile editor in the app window: a rail of sections (profiles, devices, shortcuts, scripts), a dropdown each
+  for the profile, the layer being edited and the device shown, every supported device drawn with each input's
+  action on that layer (the Defy from the keys set on the keyboard), and an inspector to set it (keys, with a
+  searchable list or captured from the keyboard; media keys, mouse buttons, text, script, layer changes, nothing,
+  or inherit). Profiles and layers can be added, renamed and deleted, and a profile put in use; every change is
+  saved at once and applies to the active profile. Devices without a drawing yet list the inputs the profile
+  binds.
 - Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
   ring-finger click and the button below the wheel.
 - Dygma Focus protocol over the keyboard's serial port.
@@ -39,9 +40,11 @@ Windows support, sharing the same configuration, is planned.
   each for the active profile, the layer in effect and the devices, which unfolds to switch profiles, pick a
   layer by hand or see each device's battery; a right click opens a plain menu.
 - Shortcuts on key combinations, fired on press or release and filtered by profile and device, with a `text`
-  action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
+  action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`). The app lists them
+  and edits each one: combination (picked or recorded), trigger, action, profiles and devices.
 - JavaScript scripts run by an embedded engine (QuickJS): modules in the configuration folder, a `script` action
-  for shortcuts and layers, and a HUD. An accent picker in about thirty lines replaces a Hammerspoon setup.
+  for shortcuts and layers, and a HUD. An accent picker in about thirty lines replaces a Hammerspoon setup. The app
+  edits the modules in a code editor, says whether each one loads, and lists the shortcuts that call it.
 - Tartarus V2 Pro analog stick read in both of its modes (XInput and Razer analog report) and turned into
   directional keys, with dead zone, hysteresis and adjustable diagonals. Validated in GeForce NOW and Steam
   Link with the Swift prototype; the Rust port of the engine is in `neuron-core`.

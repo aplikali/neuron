@@ -1,5 +1,5 @@
-//! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json` and
-//! `settings.json`.
+//! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json`,
+//! `settings.json`, and the script modules in `scripts/`.
 //!
 //! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
@@ -133,8 +133,7 @@ impl Config {
     }
 
     pub fn save_profile(&self, id: &str, profile: &Profile) -> io::Result<()> {
-        let text = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
-        write_atomically(&self.profiles_dir().join(format!("{id}.json")), &text)
+        write_json(&self.profiles_dir().join(format!("{id}.json")), profile)
     }
 
     /// Writes a new profile, failing with `AlreadyExists` rather than replacing a file of that
@@ -161,6 +160,58 @@ impl Config {
         }
     }
 
+    pub fn save_shortcuts(&self, shortcuts: &Shortcuts) -> io::Result<()> {
+        write_json(&self.dir.join("shortcuts.json"), shortcuts)
+    }
+
+    /// The script modules, by name: each `*.js` file of `scripts/` and its code. None without the
+    /// folder.
+    pub fn load_scripts(&self) -> io::Result<Vec<(String, String)>> {
+        let entries = match fs::read_dir(self.dir.join("scripts")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut scripts = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("js") {
+                continue;
+            }
+            if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+                scripts.push((name.to_string(), fs::read_to_string(&path)?));
+            }
+        }
+        scripts.sort();
+        Ok(scripts)
+    }
+
+    pub fn save_script(&self, name: &str, code: &str) -> io::Result<()> {
+        write_atomically(&self.script_path(name)?, code)
+    }
+
+    /// Writes a new module, failing with `AlreadyExists` rather than replacing a file of that name.
+    pub fn create_script(&self, name: &str, code: &str) -> io::Result<()> {
+        let path = self.script_path(name)?;
+        fs::create_dir_all(self.dir.join("scripts"))?;
+        fs::OpenOptions::new().write(true).create_new(true).open(path)?.write_all(code.as_bytes())
+    }
+
+    pub fn delete_script(&self, name: &str) -> io::Result<()> {
+        fs::remove_file(self.script_path(name)?)
+    }
+
+    /// A module's file. Its name is what snippets call it by, so it follows the script engine's
+    /// rule: a letter or `_`, then letters, digits or `_`.
+    fn script_path(&self, name: &str) -> io::Result<PathBuf> {
+        let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("invalid module name: {name}")));
+        }
+        Ok(self.dir.join("scripts").join(format!("{name}.js")))
+    }
+
     /// The saved settings; defaults when the file is missing or unreadable.
     pub fn load_settings(&self) -> Settings {
         fs::read_to_string(self.dir.join("settings.json"))
@@ -170,9 +221,13 @@ impl Config {
     }
 
     pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
-        let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
-        write_atomically(&self.dir.join("settings.json"), &text)
+        write_json(&self.dir.join("settings.json"), settings)
     }
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    write_atomically(path, &format!("{text}\n"))
 }
 
 /// Writes next to the target, then renames, so a crash never leaves half a file.
@@ -180,8 +235,9 @@ fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, format!("{text}\n"))?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, text)?;
     fs::rename(tmp, path)
 }
 
@@ -268,6 +324,33 @@ mod tests {
         assert_eq!(profiles.valid.keys().collect::<Vec<_>>(), ["desk"]);
         assert_eq!(profiles.errors.len(), 1);
         assert_eq!(profiles.errors[0].id, "broken");
+    }
+
+    #[test]
+    fn script_modules_are_files_named_as_snippets_call_them() {
+        let dir = TempDir::new("scripts");
+        let config = Config::new(dir.0.clone());
+        assert_eq!(config.load_scripts().unwrap(), vec![]);
+        config.create_script("chars", "export function next() {}\n").unwrap();
+        assert_eq!(config.create_script("chars", "").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        config.save_script("chars", "export function commit() {}\n").unwrap();
+        fs::write(dir.0.join("scripts/notes.txt"), "not a module").unwrap();
+        assert_eq!(config.load_scripts().unwrap(), vec![("chars".into(), "export function commit() {}\n".into())]);
+        // A name snippets could not call, or one that leaves the folder, is refused.
+        for name in ["../chars", "2d", "my-module", ""] {
+            assert_eq!(config.save_script(name, "").unwrap_err().kind(), io::ErrorKind::InvalidInput, "{name}");
+        }
+        config.delete_script("chars").unwrap();
+        assert_eq!(config.load_scripts().unwrap(), vec![]);
+    }
+
+    #[test]
+    fn saved_shortcuts_read_back() {
+        let dir = TempDir::new("shortcuts-save");
+        let config = Config::new(dir.0.clone());
+        let shortcuts: Shortcuts = serde_json::from_str(include_str!("../examples/shortcuts.json")).unwrap();
+        config.save_shortcuts(&shortcuts).unwrap();
+        assert_eq!(config.load_shortcuts(), Ok(shortcuts));
     }
 
     #[test]

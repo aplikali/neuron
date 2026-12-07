@@ -110,89 +110,9 @@ export function InputInspector({
   };
 
   let detail;
-  if (action?.type === "keys" || action?.type === "media") {
-    const key = action.type === "media" ? action.media : mainKey(action.keys);
+  if (action && ["keys", "media", "button", "text", "script"].includes(action.type)) {
     detail = (
-      <>
-        <div className="flabel">Modificateurs</div>
-        <Modifiers action={action} onToggle={(k) => onChange(toggleModifier(action, k) ?? action)} />
-        <div className="flabel" style={{ marginTop: 12 }}>
-          Touche
-        </div>
-        <div className="keyrow">
-          <button className="keysel" title="Choisir dans la liste" onClick={onPick}>
-            {recording ? (
-              <span className="listen">Appuie sur une touche…</span>
-            ) : key ? (
-              <>
-                <kbd>{MEDIA[key] ? <MediaIcon media={key} /> : keyLabel(key)}</kbd>
-                <span className="kn">{keyName(key)}</span>
-              </>
-            ) : (
-              <span className="kn dim">Modificateur seul</span>
-            )}
-            <Icon name="chevronDown" />
-          </button>
-          <button
-            className={`capbtn ${recording ? "on" : ""}`}
-            title={recording ? "Annuler la capture" : "Capturer au clavier"}
-            onClick={() => onRecord(!recording)}
-          >
-            <i />
-          </button>
-        </div>
-        <p className="hint">
-          {action.type === "media"
-            ? "Touche multimédia : elle part seule, sans modificateur, comme les touches de lecture et de volume du Mac."
-            : "Choisis dans la liste ou capture au clavier. Neuron envoie la position de la touche, quelle que soit la disposition du clavier."}
-        </p>
-      </>
-    );
-  } else if (action?.type === "button") {
-    detail = (
-      <div className="bgrid">
-        {[1, 2, 3, 4, 5].map((b) => (
-          <button
-            key={b}
-            className={action.button === b ? "on" : ""}
-            onClick={() => onChange({ type: "button", button: b })}
-          >
-            {buttonName(b)}
-          </button>
-        ))}
-      </div>
-    );
-  } else if (action?.type === "text") {
-    detail = (
-      <>
-        <textarea
-          className="field"
-          rows={2}
-          autoFocus
-          placeholder="Texte à taper"
-          value={action.text}
-          onChange={(e) => onChange({ type: "text", text: e.target.value }, true)}
-        />
-        <p className="hint">Tapé tel quel, accents et symboles compris, quelle que soit la disposition du clavier.</p>
-      </>
-    );
-  } else if (action?.type === "script") {
-    detail = (
-      <>
-        <textarea
-          className="field code"
-          rows={4}
-          autoFocus
-          spellCheck={false}
-          placeholder='chars.next(event, "éèêë")'
-          value={action.code}
-          onChange={(e) => onChange({ type: "script", code: e.target.value }, true)}
-        />
-        <p className="hint">
-          Du JavaScript, le corps d’une fonction qui reçoit <code>event</code>. Les modules du dossier
-          <code> scripts</code> et l’API <code>neuron</code> sont disponibles.
-        </p>
-      </>
+      <ActionDetail action={action} recording={recording} onChange={onChange} onPick={onPick} onRecord={onRecord} />
     );
   } else if (action?.type === "layer") {
     detail = (
@@ -313,4 +233,122 @@ export function LayerSummary({ name }: { name: string }) {
       </p>
     </div>
   );
+}
+
+/** The fields of an action that inputs and shortcuts share: keys, mouse button, text, script. */
+export function ActionDetail({
+  action,
+  recording,
+  onChange,
+  onPick,
+  onRecord,
+  modifiers = true,
+  hint,
+}: {
+  action: Action;
+  recording: boolean;
+  /** Offer modifier toggles with the key. */
+  modifiers?: boolean;
+  /** In place of the hint under a key. */
+  hint?: string;
+  /** `typing` saves a little later. */
+  onChange: (action: Action, typing?: boolean) => void;
+  onPick: () => void;
+  onRecord: (on: boolean) => void;
+}) {
+  if (action.type === "keys" || action.type === "media") {
+    const key = action.type === "media" ? action.media : mainKey(action.keys);
+    return (
+      <>
+        {modifiers && (
+          <>
+            <div className="flabel">Modificateurs</div>
+            <Modifiers action={action} onToggle={(k) => onChange(toggleModifier(action, k) ?? action)} />
+          </>
+        )}
+        <div className="flabel" style={{ marginTop: modifiers ? 12 : 0 }}>
+          Touche
+        </div>
+        <div className="keyrow">
+          <button className="keysel" title="Choisir dans la liste" onClick={onPick}>
+            {recording ? (
+              <span className="listen">Appuie sur une touche…</span>
+            ) : key ? (
+              <>
+                <kbd>{MEDIA[key] ? <MediaIcon media={key} /> : keyLabel(key)}</kbd>
+                <span className="kn">{keyName(key)}</span>
+              </>
+            ) : (
+              <span className="kn dim">Modificateur seul</span>
+            )}
+            <Icon name="chevronDown" />
+          </button>
+          <button
+            className={`capbtn ${recording ? "on" : ""}`}
+            title={recording ? "Annuler la capture" : "Capturer au clavier"}
+            onClick={() => onRecord(!recording)}
+          >
+            <i />
+          </button>
+        </div>
+        <p className="hint">
+          {hint
+            ? hint
+            : action.type === "media"
+              ? "Touche multimédia : elle part seule, sans modificateur, comme les touches de lecture et de volume du Mac."
+              : "Choisis dans la liste ou capture au clavier. Neuron envoie la position de la touche, quelle que soit la disposition du clavier."}
+        </p>
+      </>
+    );
+  }
+  if (action.type === "button") {
+    return (
+      <div className="bgrid">
+        {[1, 2, 3, 4, 5].map((b) => (
+          <button
+            key={b}
+            className={action.button === b ? "on" : ""}
+            onClick={() => onChange({ type: "button", button: b })}
+          >
+            {buttonName(b)}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  if (action.type === "text") {
+    return (
+      <>
+        <textarea
+          className="field"
+          rows={2}
+          autoFocus
+          placeholder="Texte à taper"
+          value={action.text}
+          onChange={(e) => onChange({ type: "text", text: e.target.value }, true)}
+        />
+        <p className="hint">Tapé tel quel, accents et symboles compris, quelle que soit la disposition du clavier.</p>
+      </>
+    );
+  }
+  if (action.type === "script") {
+    return (
+      <>
+        <textarea
+          className="field code"
+          rows={4}
+          autoFocus
+          spellCheck={false}
+          placeholder='chars.next(event, "éèêë")'
+          value={action.code}
+          onChange={(e) => onChange({ type: "script", code: e.target.value }, true)}
+        />
+        <p className="hint">
+          Du JavaScript, le corps d’une fonction qui reçoit <code>event</code>. Les modules du dossier
+          <code> scripts</code> et l’API <code>neuron</code> sont disponibles.
+        </p>
+      </>
+    );
+  }
+  return null;
 }
