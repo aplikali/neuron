@@ -9,7 +9,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
@@ -86,6 +86,8 @@ struct Shared {
     tap: AtomicPtr<c_void>,
     /// Cleared to make the tap thread leave its run loop.
     running: AtomicBool,
+    /// Event times count from here, for double taps.
+    started: Instant,
 }
 
 struct State {
@@ -124,6 +126,7 @@ impl InputService {
             scripts,
             tap: AtomicPtr::new(ptr::null_mut()),
             running: AtomicBool::new(true),
+            started: Instant::now(),
         });
         let (ready, started) = mpsc::channel();
         let tap_shared = shared.clone();
@@ -262,6 +265,8 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
     let flags = event.get_flags().bits();
     let mut state = shared.state();
     let device = source_service(event).map(|service| state.device(service));
+    // The tap runs as events arrive: now is the event's time, closely enough for double taps.
+    state.router.set_time(shared.started.elapsed());
     let (verdict, trace) = match read {
         Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),

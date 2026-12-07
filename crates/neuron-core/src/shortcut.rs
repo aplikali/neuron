@@ -99,11 +99,14 @@ pub enum Trigger {
     Press,
     /// On every release of the key, whatever else is held. Consumes nothing.
     Release,
+    /// On the second of two taps of the key alone (see `DOUBLE_TAP`), when it is released.
+    /// Consumes nothing.
+    Double,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
-    /// Exactly the modifiers that must be in effect. Release shortcuts take none.
+    /// Exactly the modifiers that must be in effect. Release and double-tap shortcuts take none.
     #[serde(default, skip_serializing_if = "no_modifiers")]
     pub modifiers: Modifiers,
     /// A key position, like every key in Neuron. A modifier key stands for both sides.
@@ -140,11 +143,12 @@ impl Shortcut {
     }
 
     fn matches(&self, on: Trigger, key: Key, modifiers: Modifiers) -> bool {
-        self.on == on && same_key(self.key, key) && (on == Trigger::Release || self.modifiers == modifiers)
+        self.on == on && same_key(self.key, key) && (on != Trigger::Press || self.modifiers == modifiers)
     }
 }
 
-fn same_key(a: Key, b: Key) -> bool {
+/// The same key, a modifier on either side.
+pub(crate) fn same_key(a: Key, b: Key) -> bool {
     if a.is_modifier() && b.is_modifier() { Modifiers::of_key(a) == Modifiers::of_key(b) } else { a == b }
 }
 
@@ -160,7 +164,7 @@ pub struct Shortcuts {
 pub enum ShortcutProblem {
     /// Two shortcuts can fire for the same event with the same precedence; the first one wins.
     Conflict { first: usize, second: usize },
-    /// A release shortcut with modifiers: they are ignored.
+    /// A release or double-tap shortcut with modifiers: they are ignored.
     ModifiersOnRelease(usize),
 }
 
@@ -173,7 +177,7 @@ fn overlap<T: PartialEq>(a: &Option<Vec<T>>, b: &Option<Vec<T>>) -> bool {
 
 impl Shortcuts {
     /// The shortcut that fires for `key` with `modifiers` in effect, in `profile`, for a key from
-    /// `device`. On release, modifiers are not looked at.
+    /// `device`. On release and on double taps, modifiers are not looked at.
     pub fn find(
         &self,
         on: Trigger,
@@ -193,12 +197,12 @@ impl Shortcuts {
     pub fn problems(&self) -> Vec<ShortcutProblem> {
         let mut problems = Vec::new();
         for (i, a) in self.shortcuts.iter().enumerate() {
-            if a.on == Trigger::Release && !a.modifiers.is_empty() {
+            if a.on != Trigger::Press && !a.modifiers.is_empty() {
                 problems.push(ShortcutProblem::ModifiersOnRelease(i));
             }
             for (j, b) in self.shortcuts.iter().enumerate().skip(i + 1) {
                 let same_event =
-                    a.on == b.on && same_key(a.key, b.key) && (a.on == Trigger::Release || a.modifiers == b.modifiers);
+                    a.on == b.on && same_key(a.key, b.key) && (a.on != Trigger::Press || a.modifiers == b.modifiers);
                 if same_event
                     && a.rank() == b.rank()
                     && overlap(&a.profiles, &b.profiles)
@@ -315,5 +319,19 @@ mod tests {
             s.problems(),
             vec![ShortcutProblem::Conflict { first: 0, second: 2 }, ShortcutProblem::ModifiersOnRelease(3)]
         );
+    }
+    #[test]
+    fn double_taps_ignore_modifiers() {
+        let s = shortcuts(
+            r#"{ "shortcuts": [
+                { "key": "shift", "on": "double", "action": { "type": "text", "text": "x" } },
+                { "modifiers": ["alt"], "key": "cmd", "on": "double", "action": { "type": "disabled" } }
+            ] }"#,
+        );
+        assert_eq!(s.shortcuts[0].on, Trigger::Double);
+        // Either side, and whatever modifiers are said to be in effect.
+        assert_eq!(find(&s, Trigger::Double, "right_shift", Modifiers::GUI, "desk", MAC), Some(&text("x")));
+        assert_eq!(find(&s, Trigger::Release, "left_shift", Modifiers::NONE, "desk", MAC), None);
+        assert_eq!(s.problems(), vec![ShortcutProblem::ModifiersOnRelease(1)]);
     }
 }

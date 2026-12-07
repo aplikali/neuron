@@ -257,7 +257,11 @@ export function ActionDetail({
   onRecord: (on: boolean) => void;
 }) {
   if (action.type === "keys" || action.type === "media") {
-    const key = action.type === "media" ? action.media : mainKey(action.keys);
+    // A modifier alone is a key of its own, such as ⌘ tapped twice.
+    const key =
+      action.type === "media"
+        ? action.media
+        : (mainKey(action.keys) ?? (action.keys.length === 1 ? action.keys[0] : null));
     return (
       <>
         {modifiers && (

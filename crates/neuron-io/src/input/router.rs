@@ -141,6 +141,11 @@ impl Router {
         self.engine.set_shortcuts(shortcuts);
     }
 
+    /// The time of the next event, for double taps.
+    pub(crate) fn set_time(&mut self, now: std::time::Duration) {
+        self.engine.set_time(now);
+    }
+
     /// Puts `layer` in effect, as a `move_to` action would.
     pub(crate) fn move_to(&mut self, layer: &LayerId) {
         self.engine.move_to(layer);

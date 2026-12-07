@@ -39,9 +39,9 @@ Windows support, sharing the same configuration, is planned.
   configuration folder. A left click on its icon opens a popover with the status, a pause switch, and one row
   each for the active profile, the layer in effect and the devices, which unfolds to switch profiles, pick a
   layer by hand or see each device's battery; a right click opens a plain menu.
-- Shortcuts on key combinations, fired on press or release and filtered by profile and device, with a `text`
-  action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`). The app lists them
-  and edits each one: combination (picked or recorded), trigger, action, profiles and devices.
+- Shortcuts on key combinations, fired on press, release or double tap (⇧⇧, ⌘⌘) and filtered by profile and
+  device, with a `text` action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
+  The app lists them and edits each one: combination (picked or recorded), trigger, action, profiles and devices.
 - JavaScript scripts run by an embedded engine (QuickJS): modules in the configuration folder, a `script` action
   for shortcuts and layers, and a HUD. An accent picker in about thirty lines replaces a Hammerspoon setup. The app
   edits the modules in a code editor, says whether each one loads, and lists the shortcuts that call it.
