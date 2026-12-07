@@ -146,6 +146,11 @@ impl Router {
         self.engine.set_time(now);
     }
 
+    /// Something Neuron does not route happened: no double tap spans it.
+    pub(crate) fn interrupt(&mut self) {
+        self.engine.interrupt();
+    }
+
     /// Puts `layer` in effect, as a `move_to` action would.
     pub(crate) fn move_to(&mut self, layer: &LayerId) {
         self.engine.move_to(layer);

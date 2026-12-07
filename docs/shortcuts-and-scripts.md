@@ -50,12 +50,14 @@ out of the shortcuts that would get in its way.
   held, and its key can be a modifier, on either side. It consumes nothing: the release reaches the app if the
   press did, so no key is left stuck. Its action is pressed and released at once. Release shortcuts on the same
   key follow the same precedence.
-- **Double taps.** Two taps of the key alone, the second pressed less than 400 ms after the first, as for a double
-  click. A key pressed with either tap or between them spoils it, so ⌥ followed by ⌥E is no double tap. Like a
-  release shortcut, it has no modifiers, takes either side of a modifier, consumes nothing (both taps reach the
-  app: Neuron cannot know at the first one that a second will follow), and fires on the second release, pressed
-  and released at once, after the key's release shortcut if it has one. A third tap starts over. The engine
-  learns the time of each event from the platform layer.
+- **Double taps.** Two taps of the key alone, on one device, the second pressed less than 400 ms after the first,
+  as for a double click, and released less than 400 ms after its press. Anything else breaks it: a key pressed
+  with either tap or between them (⌥ followed by ⌥E is no double tap), a modifier in effect, a key held long
+  enough to repeat, a click, Caps Lock, or a change of the shortcut list. Like a release shortcut, it has no
+  modifiers, takes either side of a modifier, consumes nothing (both taps reach the app: Neuron cannot know at
+  the first one that a second will follow), and fires on the second release, pressed and released at once,
+  after the key's release shortcut if it has one. A third tap starts over. The engine learns the time of each
+  event from the platform layer.
 - **Neuron's own events are never matched.** Layer outputs, typed text, `neuron.press` and replayed input are
   marked as Neuron's, so a script that presses F17 does not trigger the F17 shortcut again.
 - **One-shot layers.** The action that counts is the one finally chosen: a press whose shortcut has a `layer`
