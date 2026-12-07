@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
 use hidapi::HidApi;
-use neuron_core::Signal;
+use neuron_core::{DeviceModel, Signal};
 use neuron_devices::defy::{self, Keymap};
 use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
 use crate::defy::{FocusPort, find_port};
 use crate::input::keycode::code_for_key;
+use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -42,6 +43,8 @@ pub struct DeviceStatus {
     /// sends on the keyboard's default layer, by position, `None` where the keyboard handles the
     /// key itself. Empty when unknown.
     pub keys: Vec<Option<Signal>>,
+    /// The device's profiles, for a device whose model sets buttons on the device itself.
+    pub onboard: Option<OnboardStatus>,
     pub asleep: bool,
     pub error: Option<String>,
 }
@@ -49,6 +52,7 @@ pub struct DeviceStatus {
 /// Queries every connected Razer and Dygma device. Only call it from the device thread
 /// (`DeviceService`): see the note there about hidapi and run loops.
 pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
+    let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface).
     let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
     for d in api.device_list() {
@@ -60,15 +64,18 @@ pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
     }
     products
         .into_iter()
-        .map(
-            |((vid, pid), name)| {
-                if vid == razer::VENDOR_ID { razer_status(api, pid, name) } else { defy_status(pid, name) }
-            },
-        )
+        .map(|((vid, pid), name)| {
+            if vid != razer::VENDOR_ID {
+                return defy_status(pid, name);
+            }
+            let id = format!("{vid:04x}:{pid:04x}");
+            let model = models.iter().find(|(model, _)| model.0 == id).map(|(_, model)| model);
+            razer_status(api, pid, name, model)
+        })
         .collect()
 }
 
-fn razer_status(api: &HidApi, pid: u16, name: String) -> DeviceStatus {
+fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {
     let mut s = DeviceStatus {
         id: format!("{:04x}:{pid:04x}", razer::VENDOR_ID),
         name,
@@ -101,13 +108,18 @@ fn razer_status(api: &HidApi, pid: u16, name: String) -> DeviceStatus {
     if let Some(r) = ok(commands::dpi()) {
         s.dpi = Some(decode::dpi(&r).0);
         s.kind = Some(DeviceKind::Mouse);
-        if let Some(r) = ok(commands::dpi_stages()) {
+        // The stages of the profile in use; the first profile's when the device does not say.
+        let profile = ok(commands::active_profile()).map_or(commands::VARSTORE, |r| decode::active_profile(&r));
+        if let Some(r) = ok(commands::dpi_stages(profile)) {
             let (active, stages) = decode::dpi_stages(&r);
             s.dpi_stage = Some(active);
             s.dpi_stages = stages;
         }
     }
     s.polling_hz = ok(commands::polling_rate()).and_then(|r| decode::polling_rate_hz(&r));
+    if let Some(model) = model {
+        s.onboard = onboard::status(&control, model);
+    }
     if s.kind.is_none() {
         s.kind = Some(if s.name.contains("Tartarus") { DeviceKind::Keypad } else { DeviceKind::Other });
     }

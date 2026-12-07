@@ -77,6 +77,7 @@ export function InputInspector({
   layer,
   selection,
   model,
+  setupNote,
   drawing,
   deviceName,
   profiles,
@@ -91,6 +92,8 @@ export function InputInspector({
   layer: number;
   selection: Selection;
   model: DeviceModel | undefined;
+  /** Why Neuron cannot see this input in the profile the device uses (see `DeviceSetup`). */
+  setupNote?: string;
   drawing: Drawing | undefined;
   deviceName: string;
   recording: boolean;
@@ -113,7 +116,7 @@ export function InputInspector({
       <div className="ih">{label}</div>
     </>
   );
-  const reason = unsupported(signal);
+  const reason = setupNote ?? unsupported(signal);
   if (reason) {
     return (
       <>

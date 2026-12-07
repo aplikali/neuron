@@ -109,7 +109,8 @@ Picking the base layer goes back to it.
   scrolling does. Bound, the event is replaced by its action; unbound, it scrolls as usual. Trackpads and
   smooth wheels such as the Magic Mouse's scroll continuously, with no notch: their scrolling goes through
   untouched. Wheel tilts that repeat a sideways scroll while the wheel leans, as Razer mice do in their factory
-  configuration, never say when they start or end: they become inputs once the device sends a key for each.
+  configuration, never say when they start or end: they become inputs once the device is prepared to send a key
+  for each (`onboard`, below).
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.
@@ -170,14 +171,35 @@ A device model:
 {
   "name": "Razer Naga V3 Pro",
   "inputs": [
-    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19" },
-    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18" },
-    { "id": "dpi", "label": "DPI button" }
+    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19", "onboard": 57 },
+    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18", "onboard": 106 },
+    { "id": "dpi", "label": "DPI button", "signal": "key:f20", "onboard": 11 }
   ]
 }
 ```
 
-An input without a signal is one Neuron cannot see, such as a button the device handles itself.
+An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
+keypad handles itself.
+
+`onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
+Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
+themselves (scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their
+wheel tilts repeat a sideways scroll that never says when a tilt starts or ends. In Neuron's profile, each of
+these buttons sends a key of its own.
+
+The Razer mice hold up to five profiles. Neuron's goes in the last slot, and the others are left as they are.
+The scan reads which profiles the device holds, the one in use, and what each of these buttons does in it. The
+app's device page shows it and creates Neuron's profile, only when the user clicks: with the DPI stages of the
+profile in use, so the pointer speed stays the same, and the keys read back. A profile already in that slot is
+replaced only after a second click. Once the profile is complete, Neuron records its slot and the profile the
+device used before in `devices/<vendor>-<product>.json` of the configuration folder; after a failure, the next
+attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
+made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
+
+Neuron switches the device to its profile when it starts, or as soon as a sleeping mouse answers, unless the
+user acted on the device in the app meanwhile. When it quits, it switches back to the profile used before,
+unless the user picked another one meanwhile; it waits a few seconds at most for devices that do not answer.
+A button that does not send its signal in the profile in use is grayed out in the editor.
 
 ## Planned
 

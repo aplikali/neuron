@@ -5,6 +5,7 @@ import { api, type DeviceStatus, type EditorState, type PanelState } from "../ap
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
+import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
 import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
@@ -128,11 +129,14 @@ function DevicePanel({
   devices,
   model,
   onSelect,
+  onChanged,
 }: {
   device: DeviceStatus | undefined;
   devices: DeviceStatus[];
   model: DeviceModel | undefined;
   onSelect: (id: string) => void;
+  /** Neuron wrote to the device: read it again. */
+  onChanged: () => void;
 }) {
   if (!device) {
     return (
@@ -218,7 +222,7 @@ function DevicePanel({
               drawing={drawing}
               profile={NEUTRAL}
               layer={0}
-              signals={(input) => signalOf(input, model)}
+              signals={(input) => (awaitsSetup(input, device) ? undefined : signalOf(input, model))}
               selection={null}
               onSelect={() => {}}
             />
@@ -241,9 +245,8 @@ function DevicePanel({
               </p>
             )}
           </div>
-          <p className="hint">
-            Les réglages de l’appareil (DPI, fréquence, configuration neutre) arrivent dans une prochaine version.
-          </p>
+          <DeviceSetup device={device} model={model} drawing={drawing} onDone={onChanged} />
+          <p className="hint">Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version.</p>
         </div>
       </div>
     </section>
@@ -345,6 +348,8 @@ export default function Editor() {
     loadDevices();
     const unlisten = [
       listen("routing-changed", loadPanel),
+      // Neuron switched a device to its profile by itself.
+      listen("devices-changed", loadDevices),
       // The files win over edits still waiting to be saved: "Recharger" means reading them.
       listen("profiles-reloaded", () => {
         timers.current.forEach((timer) => window.clearTimeout(timer));
@@ -549,6 +554,7 @@ export default function Editor() {
         devices={devices}
         model={device && modelOf(deviceId(device))}
         onSelect={setDeviceKey}
+        onChanged={loadDevices}
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {
@@ -789,7 +795,9 @@ export default function Editor() {
                     drawing={drawing}
                     profile={profile}
                     layer={current}
-                    signals={(input) => signalOf(input, modelOf(shown))}
+                    signals={(input) =>
+                      awaitsSetup(input, connected(shown)) ? undefined : signalOf(input, modelOf(shown))
+                    }
                     selection={selection}
                     onSelect={(s) => {
                       setSelection(s);
@@ -852,6 +860,7 @@ export default function Editor() {
               layer={current}
               selection={selection}
               model={modelOf(selection.device)}
+              setupNote={setupNote(selection.input, connected(selection.device))}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
               profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}

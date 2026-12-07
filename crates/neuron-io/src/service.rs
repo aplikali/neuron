@@ -12,10 +12,26 @@ use std::thread;
 
 use hidapi::HidApi;
 
+use crate::config::Config;
+use crate::onboard;
 use crate::scan::{DeviceStatus, scan_with};
 
 enum Request {
     Scan(mpsc::Sender<Vec<DeviceStatus>>),
+    /// Acts on Neuron's profile in a device's memory.
+    Onboard {
+        device: String,
+        config: Config,
+        action: Onboard,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+}
+
+enum Onboard {
+    Prepare { replace: bool },
+    Enter,
+    Leave,
+    Remove,
 }
 
 /// Handle to the device thread. Cheap to clone; every clone talks to the same thread.
@@ -42,6 +58,18 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
+                        Request::Onboard { device, config, action, reply } => {
+                            let models = neuron_devices::models::builtin();
+                            let result = ensure_api(&mut api).and_then(|api| match action {
+                                Onboard::Prepare { replace } => {
+                                    onboard::prepare(api, &device, &models, &config, replace)
+                                }
+                                Onboard::Enter => onboard::enter(api, &device, &models, &config),
+                                Onboard::Leave => onboard::leave(api, &device, &config),
+                                Onboard::Remove => onboard::remove(api, &device, &models, &config),
+                            });
+                            let _ = reply.send(result);
+                        }
                     }
                 }
             })
@@ -56,6 +84,37 @@ impl DeviceService {
             return Vec::new();
         }
         answer.recv().unwrap_or_default()
+    }
+
+    /// Creates Neuron's profile in the last slot of `device` (`1532:00e8`), or brings it up to date,
+    /// and switches the device to it. A profile in that slot that is not Neuron's is replaced only
+    /// with `replace`. It writes to the device's memory: only on the user's request. Blocks until done,
+    /// like the calls below.
+    pub fn prepare(&self, device: &str, config: Config, replace: bool) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Prepare { replace })
+    }
+
+    /// Switches `device` to Neuron's profile, if it holds one.
+    pub fn enter(&self, device: &str, config: Config) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Enter)
+    }
+
+    /// Switches `device` back to the profile it used before Neuron's, unless the user picked
+    /// another one since.
+    pub fn leave(&self, device: &str, config: Config) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Leave)
+    }
+
+    /// Deletes Neuron's profile from `device`, after switching back to the profile used before.
+    pub fn remove(&self, device: &str, config: Config) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Remove)
+    }
+
+    fn onboard(&self, device: &str, config: Config, action: Onboard) -> Result<(), String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Onboard { device: device.to_string(), config, action, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
 }
 

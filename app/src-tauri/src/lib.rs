@@ -4,13 +4,14 @@ mod popover;
 mod routing;
 mod script_host;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use hud::Hud;
+use neuron_io::config::Config;
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
 use popover::Popover;
@@ -23,12 +24,83 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 
 const TRAY: &str = "neuron";
 
+/// The devices Neuron still has to switch to its profile since launch: a wireless mouse asleep at
+/// launch is switched once it answers. A device the user acts on is left to the user, and quitting
+/// stops it all (`None`). The lock is held while switching, so that nothing switches after quitting
+/// put the profiles back.
+#[derive(Default)]
+struct PendingProfiles(Mutex<Option<BTreeSet<String>>>);
+
+impl PendingProfiles {
+    fn forget(&self, device: &str) {
+        if let Some(pending) = self.0.lock().expect("pending profiles").as_mut() {
+            pending.remove(device);
+        }
+    }
+}
+
 /// Snapshot of every connected device (battery, DPI, firmware…). The device thread does the
 /// work; we only wait for its answer off the async runtime.
 #[tauri::command]
-async fn devices(service: State<'_, DeviceService>) -> Result<Vec<DeviceStatus>, String> {
+async fn devices(service: State<'_, DeviceService>, routing: State<'_, Routing>) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || service.scan()).await.map_err(|e| e.to_string())
+    let config = Config::new(routing.config_dir());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut devices = service.scan();
+        for device in &mut devices {
+            if let Some(onboard) = &mut device.onboard {
+                let kept = config.load_onboard_profile(&device.id).ok().flatten();
+                onboard.owned = kept.is_some_and(|kept| kept.slot == onboard.slots);
+            }
+        }
+        devices
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Creates Neuron's profile in the device's memory, or brings it up to date, and switches the device
+/// to it. It writes to the device's memory: the app calls it only when the user asks, and with
+/// `replace` only once the user agreed to replace the profile in that slot.
+#[tauri::command]
+async fn prepare_device(
+    id: String,
+    replace: bool,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+    pending: State<'_, PendingProfiles>,
+) -> Result<(), String> {
+    pending.forget(&id);
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Switches the device to Neuron's profile.
+#[tauri::command]
+async fn use_device_profile(
+    id: String,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+    pending: State<'_, PendingProfiles>,
+) -> Result<(), String> {
+    pending.forget(&id);
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
+}
+
+/// Deletes Neuron's profile from the device's memory, after switching back to the profile it used.
+#[tauri::command]
+async fn remove_device_profile(
+    id: String,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+    pending: State<'_, PendingProfiles>,
+) -> Result<(), String> {
+    pending.forget(&id);
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -284,8 +356,12 @@ fn fit_popover(app: AppHandle, height: f64) {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(DeviceService::start())
+        .manage(PendingProfiles::default())
         .invoke_handler(tauri::generate_handler![
             devices,
+            prepare_device,
+            use_device_profile,
+            remove_device_profile,
             panel_state,
             select_profile,
             pick_layer,
@@ -385,6 +461,31 @@ pub fn run() {
                     }
                 }
             })?;
+
+            // Neuron uses its profile on each device while it runs (`PendingProfiles`).
+            let config = Config::new(app.state::<Routing>().config_dir());
+            *app.state::<PendingProfiles>().0.lock().expect("pending profiles") =
+                Some(config.onboard_profile_devices().into_iter().collect());
+            let handle = app.handle().clone();
+            thread::Builder::new().name("neuron-onboard".into()).spawn(move || {
+                loop {
+                    {
+                        let pending = handle.state::<PendingProfiles>();
+                        let mut pending = pending.0.lock().expect("pending profiles");
+                        let Some(devices) = pending.as_mut().filter(|devices| !devices.is_empty()) else { break };
+                        let switched: Vec<String> = devices
+                            .iter()
+                            .filter(|device| handle.state::<DeviceService>().enter(device, config.clone()).is_ok())
+                            .cloned()
+                            .collect();
+                        if !switched.is_empty() {
+                            devices.retain(|device| !switched.contains(device));
+                            let _ = handle.emit("devices-changed", ());
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(30));
+                }
+            })?;
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -401,11 +502,23 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Neuron");
     app.run(|app, event| {
-        // Release every key Neuron holds down, whatever the way it quits.
+        // Release every key Neuron holds down, whatever the way it quits, and put back the profile
+        // each device used before Neuron's.
         if let RunEvent::Exit = event
             && let Some(routing) = app.try_state::<Routing>()
         {
             routing.stop();
+            *app.state::<PendingProfiles>().0.lock().expect("pending profiles") = None;
+            // A device that does not answer must not hold Neuron up: a few seconds for them all.
+            let (service, config) = (app.state::<DeviceService>().inner().clone(), Config::new(routing.config_dir()));
+            let (done, finished) = mpsc::channel();
+            thread::spawn(move || {
+                for device in config.onboard_profile_devices() {
+                    let _ = service.leave(&device, config.clone());
+                }
+                let _ = done.send(());
+            });
+            let _ = finished.recv_timeout(Duration::from_secs(4));
         }
     });
 }

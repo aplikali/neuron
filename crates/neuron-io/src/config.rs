@@ -1,5 +1,6 @@
 //! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json`,
-//! `settings.json`, and the script modules in `scripts/`.
+//! `settings.json`, the script modules in `scripts/`, and in `devices/` the profile Neuron keeps in
+//! a device's memory.
 //!
 //! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
@@ -84,6 +85,7 @@ impl Profiles {
     }
 }
 
+#[derive(Clone)]
 pub struct Config {
     dir: PathBuf,
 }
@@ -231,6 +233,66 @@ impl Config {
     }
 }
 
+/// The profile Neuron keeps in a device's memory: the slot it created it in, and the profile the
+/// device used before Neuron switched to its own, to put back when Neuron quits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnboardProfile {
+    pub slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<u8>,
+}
+
+impl Config {
+    fn onboard_profile_path(&self, device: &str) -> io::Result<PathBuf> {
+        // Device ids are `vendor:product` in hex; anything else could leave the folder.
+        let valid = device.split_once(':').is_some_and(|(vendor, product)| {
+            [vendor, product].iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_hexdigit()))
+        });
+        if !valid {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{device}: not a device id")));
+        }
+        Ok(self.dir.join("devices").join(format!("{}.json", device.replace(':', "-"))))
+    }
+
+    /// Neuron's profile on `device` (`1532:00e8`), if it created one.
+    pub fn load_onboard_profile(&self, device: &str) -> io::Result<Option<OnboardProfile>> {
+        let path = self.onboard_profile_path(device)?;
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_json::from_str(&text).map(Some).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Saves Neuron's profile on `device`; with none, removes the file.
+    pub fn save_onboard_profile(&self, device: &str, profile: Option<OnboardProfile>) -> io::Result<()> {
+        let path = self.onboard_profile_path(device)?;
+        match profile {
+            Some(profile) => write_json(&path, &profile),
+            None => match fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        }
+    }
+
+    /// The devices Neuron keeps a profile on, by id.
+    pub fn onboard_profile_devices(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.dir.join("devices")) else { return Vec::new() };
+        let mut devices: Vec<String> = entries
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().into_string().ok()?;
+                let device = name.strip_suffix(".json")?.replacen('-', ":", 1);
+                self.load_onboard_profile(&device).ok()?.map(|_| device)
+            })
+            .collect();
+        devices.sort();
+        devices
+    }
+}
+
 fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     write_atomically(path, &format!("{text}\n"))
@@ -359,6 +421,23 @@ mod tests {
         let shortcuts: Shortcuts = serde_json::from_str(include_str!("../examples/shortcuts.json")).unwrap();
         config.save_shortcuts(&shortcuts).unwrap();
         assert_eq!(config.load_shortcuts(), Ok(shortcuts));
+    }
+
+    #[test]
+    fn onboard_profiles_read_back_and_stay_in_their_folder() {
+        let dir = TempDir::new("onboard");
+        let config = Config::new(dir.0.clone());
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
+        assert_eq!(config.onboard_profile_devices(), Vec::<String>::new());
+        let profile = OnboardProfile { slot: 5, previous: Some(1) };
+        config.save_onboard_profile("1532:00ab", Some(profile)).unwrap();
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile));
+        let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();
+        assert!(file.contains("\"slot\": 5"), "{file}");
+        assert_eq!(config.onboard_profile_devices(), vec!["1532:00ab".to_string()]);
+        config.save_onboard_profile("1532:00ab", None).unwrap();
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
+        assert!(config.save_onboard_profile("../x:1", Some(profile)).is_err());
     }
 
     #[test]

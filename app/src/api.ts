@@ -3,6 +3,20 @@ import type { DeviceModel, Profile } from "./editor/profile";
 import type { Shortcut } from "./editor/shortcuts";
 
 /** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
+/** The profiles in a device's memory. Neuron's goes in the last slot, `slots`. */
+export type OnboardStatus = {
+  slots: number;
+  /** The slot of each profile the device holds. */
+  profiles: number[];
+  /** The slot of the profile in use. */
+  active: number;
+  /** Neuron created the profile in the last slot. */
+  owned: boolean;
+  /** The buttons Neuron's profile sets, as they are in the profile in use: `current` is what the
+   * button sends (`key:f18`) or what the device does itself (`scroll_left`). */
+  items: { input: string; ready: boolean; current: string }[];
+};
+
 export type DeviceStatus = {
   id: string;
   name: string;
@@ -22,6 +36,8 @@ export type DeviceStatus = {
   /** What each key position of a keyboard configured on the device (the Defy) sends on its
    * default layer, `null` where the keyboard handles the key itself. Empty when unknown. */
   keys: (string | null)[];
+  /** The device's profiles, for a device whose model sets buttons on the device itself. */
+  onboard: OnboardStatus | null;
   asleep: boolean;
   error: string | null;
 };
@@ -66,6 +82,10 @@ export type EditorState = {
 
 export const api = {
   devices: () => invoke<DeviceStatus[]>("devices"),
+  /** Writes to the device's memory: only on the user's click. */
+  prepareDevice: (id: string, replace: boolean) => invoke<void>("prepare_device", { id, replace }),
+  useDeviceProfile: (id: string) => invoke<void>("use_device_profile", { id }),
+  removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
   panelState: () => invoke<PanelState>("panel_state"),
   selectProfile: (id: string) => invoke<void>("select_profile", { id }),
   pickLayer: (id: string) => invoke<void>("pick_layer", { id }),
