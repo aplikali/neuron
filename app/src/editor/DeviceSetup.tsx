@@ -38,10 +38,22 @@ function onboardLabel(current: string): string {
   return ONBOARD[current] ?? current;
 }
 
-/** Whether `input` sends nothing Neuron sees in the profile the device uses: its key comes with
- * Neuron's profile. */
+/** Whether `input` does not send its key in the profile the device uses: it comes with Neuron's
+ * profile. */
 export function awaitsSetup(input: string, status: DeviceStatus | undefined): boolean {
   return status?.onboard?.items.some((item) => item.input === input && !item.ready) ?? false;
+}
+
+/** Why `input` cannot be set yet, when `awaitsSetup`. */
+export function setupNote(input: string, status: DeviceStatus | undefined): string | undefined {
+  const item = status?.onboard?.items.find((item) => item.input === input && !item.ready);
+  if (!item) return undefined;
+  if (item.current === "unreadable")
+    return "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils.";
+  return (
+    `Dans le profil que l’appareil utilise, ce bouton fait « ${onboardLabel(item.current)} ». ` +
+    "Il envoie sa touche à Neuron avec le profil Neuron : voir Appareils."
+  );
 }
 
 export function DeviceSetup({

@@ -59,14 +59,14 @@ impl DeviceService {
                             let _ = reply.send(result);
                         }
                         Request::Onboard { device, config, action, reply } => {
+                            let models = neuron_devices::models::builtin();
                             let result = ensure_api(&mut api).and_then(|api| match action {
                                 Onboard::Prepare { replace } => {
-                                    let models = neuron_devices::models::builtin();
                                     onboard::prepare(api, &device, &models, &config, replace)
                                 }
-                                Onboard::Enter => onboard::enter(api, &device, &config),
+                                Onboard::Enter => onboard::enter(api, &device, &models, &config),
                                 Onboard::Leave => onboard::leave(api, &device, &config),
-                                Onboard::Remove => onboard::remove(api, &device, &config),
+                                Onboard::Remove => onboard::remove(api, &device, &models, &config),
                             });
                             let _ = reply.send(result);
                         }
@@ -87,8 +87,8 @@ impl DeviceService {
     }
 
     /// Creates Neuron's profile in the last slot of `device` (`1532:00e8`), or brings it up to date,
-    /// and switches the device to it. A profile the user keeps in that slot is replaced only with
-    /// `replace`. It writes to the device's memory: only on the user's request. Blocks until done,
+    /// and switches the device to it. A profile in that slot that is not Neuron's is replaced only
+    /// with `replace`. It writes to the device's memory: only on the user's request. Blocks until done,
     /// like the calls below.
     pub fn prepare(&self, device: &str, config: Config, replace: bool) -> Result<(), String> {
         self.onboard(device, config, Onboard::Prepare { replace })

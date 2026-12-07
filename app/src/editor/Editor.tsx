@@ -5,7 +5,7 @@ import { api, type DeviceStatus, type EditorState, type PanelState } from "../ap
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
-import { DeviceSetup, awaitsSetup } from "./DeviceSetup";
+import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
 import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
@@ -348,6 +348,8 @@ export default function Editor() {
     loadDevices();
     const unlisten = [
       listen("routing-changed", loadPanel),
+      // Neuron switched a device to its profile by itself.
+      listen("devices-changed", loadDevices),
       // The files win over edits still waiting to be saved: "Recharger" means reading them.
       listen("profiles-reloaded", () => {
         timers.current.forEach((timer) => window.clearTimeout(timer));
@@ -858,7 +860,7 @@ export default function Editor() {
               layer={current}
               selection={selection}
               model={modelOf(selection.device)}
-              awaitingSetup={awaitsSetup(selection.input, connected(selection.device))}
+              setupNote={setupNote(selection.input, connected(selection.device))}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
               profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}

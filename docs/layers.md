@@ -188,13 +188,18 @@ wheel tilts repeat a sideways scroll that never says when a tilt starts or ends.
 these buttons sends a key of its own.
 
 The Razer mice hold up to five profiles. Neuron's goes in the last slot, and the others are left as they are.
-The scan reads which profiles the device holds, the one in use, and what each of these buttons does. The app's
-device page shows it and creates Neuron's profile, only when the user clicks, with the DPI stages of the
-profile in use; a profile already in that slot is replaced only after a second click. Neuron's file in
-`devices/<vendor>-<product>.json` of the configuration folder records its slot and the profile the device used
-before. Neuron switches the device to its profile when it starts, or as soon as a sleeping mouse answers, and
-back to the profile used before when it quits, unless the user picked another one meanwhile. A button that
-does not send its signal in the profile in use is grayed out in the editor.
+The scan reads which profiles the device holds, the one in use, and what each of these buttons does in it. The
+app's device page shows it and creates Neuron's profile, only when the user clicks: with the DPI stages of the
+profile in use, so the pointer speed stays the same, and the keys read back. A profile already in that slot is
+replaced only after a second click. Once the profile is complete, Neuron records its slot and the profile the
+device used before in `devices/<vendor>-<product>.json` of the configuration folder; after a failure, the next
+attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
+made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
+
+Neuron switches the device to its profile when it starts, or as soon as a sleeping mouse answers, unless the
+user acted on the device in the app meanwhile. When it quits, it switches back to the profile used before,
+unless the user picked another one meanwhile; it waits a few seconds at most for devices that do not answer.
+A button that does not send its signal in the profile in use is grayed out in the editor.
 
 ## Planned
 
