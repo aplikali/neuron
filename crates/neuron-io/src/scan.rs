@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::defy::{FocusPort, find_port};
 use crate::input::keycode::code_for_key;
-use crate::onboard::{self, SetupItem};
+use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -43,11 +43,8 @@ pub struct DeviceStatus {
     /// sends on the keyboard's default layer, by position, `None` where the keyboard handles the
     /// key itself. Empty when unknown.
     pub keys: Vec<Option<Signal>>,
-    /// The buttons the device's neutral configuration sets on the device itself, as they are now.
-    pub setup: Vec<SetupItem>,
-    /// What those buttons did before Neuron set them is kept, so it can be put back. The scan
-    /// leaves it to the app, which owns the configuration folder.
-    pub restorable: bool,
+    /// The device's profiles, for a device whose model sets buttons on the device itself.
+    pub onboard: Option<OnboardStatus>,
     pub asleep: bool,
     pub error: Option<String>,
 }
@@ -111,7 +108,9 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     if let Some(r) = ok(commands::dpi()) {
         s.dpi = Some(decode::dpi(&r).0);
         s.kind = Some(DeviceKind::Mouse);
-        if let Some(r) = ok(commands::dpi_stages()) {
+        // The stages of the profile in use; the first profile's when the device does not say.
+        let profile = ok(commands::active_profile()).map_or(commands::VARSTORE, |r| decode::active_profile(&r));
+        if let Some(r) = ok(commands::dpi_stages(profile)) {
             let (active, stages) = decode::dpi_stages(&r);
             s.dpi_stage = Some(active);
             s.dpi_stages = stages;
@@ -119,7 +118,7 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     }
     s.polling_hz = ok(commands::polling_rate()).and_then(|r| decode::polling_rate_hz(&r));
     if let Some(model) = model {
-        s.setup = onboard::setup(&control, model);
+        s.onboard = onboard::status(&control, model);
     }
     if s.kind.is_none() {
         s.kind = Some(if s.name.contains("Tartarus") { DeviceKind::Keypad } else { DeviceKind::Other });

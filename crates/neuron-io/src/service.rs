@@ -18,13 +18,20 @@ use crate::scan::{DeviceStatus, scan_with};
 
 enum Request {
     Scan(mpsc::Sender<Vec<DeviceStatus>>),
-    /// Sets (or with `restore`, puts back) the buttons a device's model sets on the device.
+    /// Acts on Neuron's profile in a device's memory.
     Onboard {
         device: String,
         config: Config,
-        restore: bool,
+        action: Onboard,
         reply: mpsc::Sender<Result<(), String>>,
     },
+}
+
+enum Onboard {
+    Prepare { replace: bool },
+    Enter,
+    Leave,
+    Remove,
 }
 
 /// Handle to the device thread. Cheap to clone; every clone talks to the same thread.
@@ -51,14 +58,15 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
-                        Request::Onboard { device, config, restore, reply } => {
-                            let models = neuron_devices::models::builtin();
-                            let result = ensure_api(&mut api).and_then(|api| {
-                                if restore {
-                                    onboard::restore(api, &device, &models, &config)
-                                } else {
-                                    onboard::prepare(api, &device, &models, &config)
+                        Request::Onboard { device, config, action, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| match action {
+                                Onboard::Prepare { replace } => {
+                                    let models = neuron_devices::models::builtin();
+                                    onboard::prepare(api, &device, &models, &config, replace)
                                 }
+                                Onboard::Enter => onboard::enter(api, &device, &config),
+                                Onboard::Leave => onboard::leave(api, &device, &config),
+                                Onboard::Remove => onboard::remove(api, &device, &config),
                             });
                             let _ = reply.send(result);
                         }
@@ -78,21 +86,33 @@ impl DeviceService {
         answer.recv().unwrap_or_default()
     }
 
-    /// Sets the buttons the model of `device` (`1532:00e8`) sets on the device itself, keeping in
-    /// the configuration folder what they did. It writes to the device's memory: only on the user's
-    /// request. Blocks until done.
-    pub fn prepare(&self, device: &str, config: Config) -> Result<(), String> {
-        self.onboard(device, config, false)
+    /// Creates Neuron's profile in the last slot of `device` (`1532:00e8`), or brings it up to date,
+    /// and switches the device to it. A profile the user keeps in that slot is replaced only with
+    /// `replace`. It writes to the device's memory: only on the user's request. Blocks until done,
+    /// like the calls below.
+    pub fn prepare(&self, device: &str, config: Config, replace: bool) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Prepare { replace })
     }
 
-    /// Puts back what the buttons `prepare` set did before.
-    pub fn restore(&self, device: &str, config: Config) -> Result<(), String> {
-        self.onboard(device, config, true)
+    /// Switches `device` to Neuron's profile, if it holds one.
+    pub fn enter(&self, device: &str, config: Config) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Enter)
     }
 
-    fn onboard(&self, device: &str, config: Config, restore: bool) -> Result<(), String> {
+    /// Switches `device` back to the profile it used before Neuron's, unless the user picked
+    /// another one since.
+    pub fn leave(&self, device: &str, config: Config) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Leave)
+    }
+
+    /// Deletes Neuron's profile from `device`, after switching back to the profile used before.
+    pub fn remove(&self, device: &str, config: Config) -> Result<(), String> {
+        self.onboard(device, config, Onboard::Remove)
+    }
+
+    fn onboard(&self, device: &str, config: Config, action: Onboard) -> Result<(), String> {
         let (reply, answer) = mpsc::channel();
-        let request = Request::Onboard { device: device.to_string(), config, restore, reply };
+        let request = Request::Onboard { device: device.to_string(), config, action, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }

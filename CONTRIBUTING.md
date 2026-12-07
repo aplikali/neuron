@@ -66,8 +66,8 @@ These rules protect real hardware. They apply to code, tests, probes and manual 
 - **Never remap the Naga V3 Pro left button (button `0x01`)**, or any device's primary button: a wrong
   mapping leaves no way to click.
 - **Back up before writing** to a device's onboard memory, and **read back** after every write to verify it.
-  Probes and manual experiments back up into `tools/backups`; the app keeps what it overwrites in the
-  `devices/` folder of its configuration, until it is put back.
+  Probes and manual experiments back up into `tools/backups`. The app writes only to its own profile, in a
+  slot it created at the user's request, and never to the profiles the user keeps.
 - Writes to device memory and device mode changes (such as the Razer driver mode) only happen on purpose,
   never as a side effect of a scan or a test. Automated tests never touch hardware.
 - When a device sleeps (Razer status `0x04`), wake it and retry; do not loop on writes.

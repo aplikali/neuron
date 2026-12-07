@@ -109,7 +109,9 @@ impl Reply {
     }
 }
 
-/// Commands verified on the user's devices. Reads only, plus the two writes we rely on.
+/// Commands verified on the user's devices, the profile ones as rz3 documents them for the Basilisk
+/// V3 Pro 35K (github.com/cemozkeser/rz3, docs/PROTOCOL.md) and read on the Naga and Basilisk V3
+/// Pro. Reads, plus the writes Neuron relies on.
 pub mod commands {
     use super::Command;
 
@@ -134,8 +136,13 @@ pub mod commands {
     pub fn dpi() -> Command {
         Command::new(0x04, 0x85, 0x07, &[0x00])
     }
-    pub fn dpi_stages() -> Command {
-        Command::new(0x04, 0x86, 0x26, &[VARSTORE])
+    /// The DPI stages of `profile`: `[profile, active stage, count, 7 bytes per stage…]`.
+    pub fn dpi_stages(profile: u8) -> Command {
+        Command::new(0x04, 0x86, 0x26, &[profile])
+    }
+    /// Sets the DPI stages of a profile, in the layout `dpi_stages` reads, the profile first.
+    pub fn set_dpi_stages(table: &[u8]) -> Command {
+        Command::new(0x04, 0x06, 0x26, table)
     }
     pub fn battery() -> Command {
         Command::new(0x07, 0x80, 0x02, &[])
@@ -147,9 +154,23 @@ pub mod commands {
     pub fn scroll_mode() -> Command {
         Command::new(0x02, 0x94, 0x02, &[VARSTORE])
     }
-    /// The onboard profile in use, 1 to 5. The Basilisk V3 Pro answers; the Naga V3 Pro does not.
+    /// The onboard profile in use, by slot.
     pub fn active_profile() -> Command {
         Command::new(0x05, 0x84, 0x01, &[])
+    }
+    /// The profiles the device holds: how many slots it has, then the slot of each profile.
+    pub fn profiles() -> Command {
+        Command::new(0x05, 0x81, 0x50, &[])
+    }
+    pub fn set_active_profile(slot: u8) -> Command {
+        Command::new(0x05, 0x04, 0x01, &[slot])
+    }
+    /// Creates a profile in an empty slot, with the device's default settings.
+    pub fn create_profile(slot: u8) -> Command {
+        Command::new(0x05, 0x02, 0x01, &[slot])
+    }
+    pub fn delete_profile(slot: u8) -> Command {
+        Command::new(0x05, 0x03, 0x01, &[slot])
     }
     /// The mapping of `button` in `profile`, on the normal layer (third argument 0; 1 is Hypershift).
     pub fn button_mapping(profile: u8, button: u8) -> Command {
@@ -179,6 +200,12 @@ pub mod decode {
     }
     pub fn active_profile(r: &Reply) -> u8 {
         r.args[0]
+    }
+    /// (slots, the slot of each profile the device holds).
+    pub fn profiles(r: &Reply) -> (u8, Vec<u8>) {
+        let slots = r.args[0];
+        let held = r.args[1..=usize::from(slots).min(r.args.len() - 1)].iter().copied().filter(|&slot| slot != 0);
+        (slots, held.collect())
     }
     pub fn polling_rate_hz(r: &Reply) -> Option<u16> {
         match r.args[0] {
@@ -215,6 +242,14 @@ mod tests {
         r[..bytes.len()].copy_from_slice(&bytes);
         r[88] = checksum(&r);
         r
+    }
+
+    /// Replies read on 2026-12-07: the Basilisk holds profiles 1 and 3, the Naga profile 1.
+    #[test]
+    fn decodes_the_profiles_a_device_holds() {
+        let reply = |prefix: &str| Reply::parse(&padded(&format!("02 1f 00 00 00 50 05 81 {prefix}"))).unwrap();
+        assert_eq!(decode::profiles(&reply("05 01 03")), (5, vec![1, 3]));
+        assert_eq!(decode::profiles(&reply("05 01")), (5, vec![1]));
     }
 
     #[test]

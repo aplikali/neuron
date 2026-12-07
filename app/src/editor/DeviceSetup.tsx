@@ -1,5 +1,5 @@
-/** The buttons a device's neutral configuration sets on the device itself, and the write that sets
- * them, only when the user clicks. */
+/** Neuron's profile in the memory of a device whose model sets buttons on the device itself: the
+ * buttons it sets, and the writes that create it or switch to it, only when the user clicks. */
 
 import { useState } from "react";
 import { api, type DeviceStatus } from "../api";
@@ -38,9 +38,10 @@ function onboardLabel(current: string): string {
   return ONBOARD[current] ?? current;
 }
 
-/** Whether `input` waits for its device to be prepared: until then it sends nothing Neuron sees. */
+/** Whether `input` sends nothing Neuron sees in the profile the device uses: its key comes with
+ * Neuron's profile. */
 export function awaitsSetup(input: string, status: DeviceStatus | undefined): boolean {
-  return status?.setup.some((item) => item.input === input && !item.ready) ?? false;
+  return status?.onboard?.items.some((item) => item.input === input && !item.ready) ?? false;
 }
 
 export function DeviceSetup({
@@ -56,33 +57,64 @@ export function DeviceSetup({
   onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"replace" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (device.setup.length === 0 && !device.restorable) return null;
-  const pending = device.setup.some((item) => !item.ready);
+  const onboard = device.onboard;
+  if (!onboard) return null;
+  const id = deviceId(device);
+  const held = onboard.profiles.includes(onboard.slots);
+  const mine = held && onboard.owned;
+  const inUse = mine && onboard.active === onboard.slots;
+  const pending = onboard.items.some((item) => !item.ready);
 
-  const run = (write: (id: string) => Promise<void>) => {
+  const run = (write: () => Promise<void>) => {
     setBusy(true);
     setError(null);
-    write(deviceId(device))
+    write()
       .catch((e) => setError(String(e)))
       .finally(() => {
         setBusy(false);
-        setAsking(false);
+        setAsking(null);
         onDone();
       });
   };
+  /** A first click asks, a second one acts. */
+  const confirm = (what: "replace" | "remove", write: () => Promise<void>) =>
+    asking === what ? run(write) : setAsking(what);
+
+  let hint: string;
+  let action: { label: string; onClick: () => void } | null = null;
+  if (!mine) {
+    hint =
+      `Neuron crée son propre profil dans l’emplacement ${onboard.slots} de l’appareil : chaque bouton ci-dessus y ` +
+      "envoie une touche que Neuron voit. Tes autres profils ne changent pas, et Neuron remet celui que tu utilisais " +
+      "quand il quitte.";
+    action = held
+      ? {
+          label: asking === "replace" ? "Cliquer encore pour remplacer" : "Créer le profil Neuron",
+          onClick: () => confirm("replace", () => api.prepareDevice(id, true)),
+        }
+      : { label: "Créer le profil Neuron", onClick: () => run(() => api.prepareDevice(id, false)) };
+  } else if (!inUse) {
+    hint = `L’appareil utilise le profil ${onboard.active}. Neuron repasse sur le sien à son prochain lancement.`;
+    action = { label: "Utiliser le profil Neuron", onClick: () => run(() => api.useDeviceProfile(id)) };
+  } else if (pending) {
+    hint = "Des boutons du profil Neuron n’envoient pas encore leur touche.";
+    action = { label: "Mettre à jour le profil Neuron", onClick: () => run(() => api.prepareDevice(id, false)) };
+  } else {
+    hint = `L’appareil utilise le profil Neuron (emplacement ${onboard.slots}) tant que Neuron tourne.`;
+  }
 
   return (
     <div className="card setup">
-      <div className="ctitle">Préparation pour Neuron</div>
+      <div className="ctitle">Mémoire de l’appareil</div>
       <div className="rows">
-        {device.setup.map((item) => (
+        {onboard.items.map((item) => (
           <div key={item.input} className="r">
             <span>{inputLabel(item.input, model, drawing)}</span>
             {item.ready ? (
               <b className="ok">
-                {onboardLabel(item.current)}
+                {signalLabel(signalOf(item.input, model))}
                 <Icon name="check" />
               </b>
             ) : (
@@ -93,27 +125,23 @@ export function DeviceSetup({
           </div>
         ))}
       </div>
-      {pending ? (
-        <>
-          <p className="hint">
-            Pour que Neuron voie ces boutons, l’appareil doit leur faire envoyer une touche. Neuron l’écrit dans sa
-            mémoire et garde leurs fonctions d’origine pour pouvoir les rétablir.
-          </p>
-          <button className="act-btn" disabled={busy} onClick={() => run(api.prepareDevice)}>
-            {busy ? "Écriture…" : "Préparer pour Neuron"}
-          </button>
-        </>
-      ) : (
-        device.setup.length > 0 && <p className="hint">Prêt : Neuron voit tous ces boutons.</p>
+      <p className="hint">{hint}</p>
+      {held && !mine && (
+        <p className="hint warn">L’emplacement {onboard.slots} contient déjà un profil : il sera remplacé.</p>
       )}
-      {device.restorable && (
+      {action && (
+        <button className="act-btn" disabled={busy} onBlur={() => setAsking(null)} onClick={action.onClick}>
+          {busy ? "Écriture…" : action.label}
+        </button>
+      )}
+      {mine && (
         <button
-          className={`delbtn ${asking ? "ask" : ""}`}
+          className={`delbtn ${asking === "remove" ? "ask" : ""}`}
           disabled={busy}
-          onBlur={() => setAsking(false)}
-          onClick={() => (asking ? run(api.restoreDevice) : setAsking(true))}
+          onBlur={() => setAsking(null)}
+          onClick={() => confirm("remove", () => api.removeDeviceProfile(id))}
         >
-          {asking ? "Cliquer encore pour rétablir" : "Rétablir les fonctions d’origine"}
+          {asking === "remove" ? "Cliquer encore pour supprimer" : "Supprimer le profil Neuron"}
         </button>
       )}
       {error && <p className="hint warn">Impossible d’écrire dans l’appareil : {error}</p>}

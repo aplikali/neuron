@@ -4,7 +4,7 @@ mod popover;
 mod routing;
 mod script_host;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -33,7 +33,10 @@ async fn devices(service: State<'_, DeviceService>, routing: State<'_, Routing>)
     tauri::async_runtime::spawn_blocking(move || {
         let mut devices = service.scan();
         for device in &mut devices {
-            device.restorable = config.has_onboard_backup(&device.id);
+            if let Some(onboard) = &mut device.onboard {
+                let kept = config.load_onboard_profile(&device.id).ok().flatten();
+                onboard.owned = kept.is_some_and(|kept| kept.slot == onboard.slots);
+            }
         }
         devices
     })
@@ -41,30 +44,42 @@ async fn devices(service: State<'_, DeviceService>, routing: State<'_, Routing>)
     .map_err(|e| e.to_string())
 }
 
-/// Sets the buttons a device's model sets on the device itself, keeping what they did in the
-/// configuration folder. It writes to the device's memory: the app calls it only when the user
-/// asks.
+/// Creates Neuron's profile in the device's memory, or brings it up to date, and switches the device
+/// to it. It writes to the device's memory: the app calls it only when the user asks, and with
+/// `replace` only once the user agreed to replace the profile in that slot.
 #[tauri::command]
 async fn prepare_device(
     id: String,
+    replace: bool,
     service: State<'_, DeviceService>,
     routing: State<'_, Routing>,
 ) -> Result<(), String> {
-    let service = service.inner().clone();
-    let config = Config::new(routing.config_dir());
-    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config)).await.map_err(|e| e.to_string())?
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// Puts back what the buttons `prepare_device` set did before.
+/// Switches the device to Neuron's profile.
 #[tauri::command]
-async fn restore_device(
+async fn use_device_profile(
     id: String,
     service: State<'_, DeviceService>,
     routing: State<'_, Routing>,
 ) -> Result<(), String> {
-    let service = service.inner().clone();
-    let config = Config::new(routing.config_dir());
-    tauri::async_runtime::spawn_blocking(move || service.restore(&id, config)).await.map_err(|e| e.to_string())?
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
+}
+
+/// Deletes Neuron's profile from the device's memory, after switching back to the profile it used.
+#[tauri::command]
+async fn remove_device_profile(
+    id: String,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<(), String> {
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -323,7 +338,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             devices,
             prepare_device,
-            restore_device,
+            use_device_profile,
+            remove_device_profile,
             panel_state,
             select_profile,
             pick_layer,
@@ -423,6 +439,27 @@ pub fn run() {
                     }
                 }
             })?;
+
+            // Neuron uses its profile on each device while it runs. A wireless mouse asleep at
+            // launch switches once it answers; a device switched by hand afterwards stays as it is.
+            let service = app.state::<DeviceService>().inner().clone();
+            let config = Config::new(app.state::<Routing>().config_dir());
+            thread::Builder::new().name("neuron-onboard".into()).spawn(move || {
+                let mut done = BTreeSet::new();
+                loop {
+                    let pending: Vec<String> =
+                        config.onboard_profile_devices().into_iter().filter(|device| !done.contains(device)).collect();
+                    if pending.is_empty() {
+                        break;
+                    }
+                    for device in pending {
+                        if service.enter(&device, config.clone()).is_ok() {
+                            done.insert(device);
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(30));
+                }
+            })?;
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -439,11 +476,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Neuron");
     app.run(|app, event| {
-        // Release every key Neuron holds down, whatever the way it quits.
+        // Release every key Neuron holds down, whatever the way it quits, and put back the profile
+        // each device used before Neuron's.
         if let RunEvent::Exit = event
             && let Some(routing) = app.try_state::<Routing>()
         {
             routing.stop();
+            let config = Config::new(routing.config_dir());
+            for device in config.onboard_profile_devices() {
+                let _ = app.state::<DeviceService>().leave(&device, config.clone());
+            }
         }
     });
 }

@@ -92,7 +92,7 @@ export function InputInspector({
   layer: number;
   selection: Selection;
   model: DeviceModel | undefined;
-  /** The device must be prepared before Neuron sees this input (see `DeviceSetup`). */
+  /** The device must use Neuron's profile before Neuron sees this input (see `DeviceSetup`). */
   awaitingSetup: boolean;
   drawing: Drawing | undefined;
   deviceName: string;
@@ -117,7 +117,7 @@ export function InputInspector({
     </>
   );
   const reason = awaitingSetup
-    ? "L’appareil n’envoie encore rien pour ce bouton : prépare-le dans Appareils pour que Neuron le voie."
+    ? "Dans le profil que l’appareil utilise, ce bouton n’envoie rien que Neuron voie : utilise le profil Neuron (Appareils)."
     : unsupported(signal);
   if (reason) {
     return (

@@ -181,14 +181,20 @@ A device model:
 An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
 keypad handles itself.
 
-`onboard` is the device's own number for a button whose neutral configuration is set on the device itself: at
-the factory the Razer mice handle the buttons around their wheel themselves (scroll mode, DPI), as well as the
-Naga's ring-finger click and the Basilisk's trigger, and their wheel tilts repeat a sideways scroll that never
-says when a tilt starts or ends. The scan reads what each of these buttons
-does, and the app's device page lists those that do not send their signal yet. "Préparer pour Neuron" writes
-them to the device's memory, only on that click, after saving what they did in `devices/<vendor>-<product>.json`
-of the configuration folder; "Rétablir les fonctions d'origine" writes that back. Until a button is prepared,
-the editor grays it out.
+`onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
+Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
+themselves (scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their
+wheel tilts repeat a sideways scroll that never says when a tilt starts or ends. In Neuron's profile, each of
+these buttons sends a key of its own.
+
+The Razer mice hold up to five profiles. Neuron's goes in the last slot, and the others are left as they are.
+The scan reads which profiles the device holds, the one in use, and what each of these buttons does. The app's
+device page shows it and creates Neuron's profile, only when the user clicks, with the DPI stages of the
+profile in use; a profile already in that slot is replaced only after a second click. Neuron's file in
+`devices/<vendor>-<product>.json` of the configuration folder records its slot and the profile the device used
+before. Neuron switches the device to its profile when it starts, or as soon as a sleeping mouse answers, and
+back to the profile used before when it quits, unless the user picked another one meanwhile. A button that
+does not send its signal in the profile in use is grayed out in the editor.
 
 ## Planned
 

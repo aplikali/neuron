@@ -1,6 +1,6 @@
 //! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json`,
-//! `settings.json`, the script modules in `scripts/`, and in `devices/` what the buttons Neuron set
-//! on a device did before.
+//! `settings.json`, the script modules in `scripts/`, and in `devices/` the profile Neuron keeps in
+//! a device's memory.
 //!
 //! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
@@ -85,6 +85,7 @@ impl Profiles {
     }
 }
 
+#[derive(Clone)]
 pub struct Config {
     dir: PathBuf,
 }
@@ -232,15 +233,17 @@ impl Config {
     }
 }
 
-/// What the buttons Neuron set on a device did before, to put it back: the device's own records,
-/// 10 bytes each in hex (`01 34 00 0e 01 68 00 14 00 00`).
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct OnboardBackup {
-    records: Vec<String>,
+/// The profile Neuron keeps in a device's memory: the slot it created it in, and the profile the
+/// device used before Neuron switched to its own, to put back when Neuron quits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnboardProfile {
+    pub slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<u8>,
 }
 
 impl Config {
-    fn onboard_backup_path(&self, device: &str) -> io::Result<PathBuf> {
+    fn onboard_profile_path(&self, device: &str) -> io::Result<PathBuf> {
         // Device ids are `vendor:product` in hex; anything else could leave the folder.
         let valid = device.split_once(':').is_some_and(|(vendor, product)| {
             [vendor, product].iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_hexdigit()))
@@ -251,48 +254,39 @@ impl Config {
         Ok(self.dir.join("devices").join(format!("{}.json", device.replace(':', "-"))))
     }
 
-    /// The records kept for `device` (`1532:00e8`), oldest first; none when nothing was kept.
-    pub fn load_onboard_backup(&self, device: &str) -> io::Result<Vec<[u8; 10]>> {
-        let path = self.onboard_backup_path(device)?;
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e),
-        };
-        let backup: OnboardBackup = serde_json::from_str(&text).map_err(io::Error::other)?;
-        let record = |text: &String| -> Option<[u8; 10]> {
-            let bytes: Vec<u8> =
-                text.split_whitespace().map(|byte| u8::from_str_radix(byte, 16).ok()).collect::<Option<_>>()?;
-            bytes.try_into().ok()
-        };
-        backup
-            .records
-            .iter()
-            .map(|text| record(text).ok_or_else(|| io::Error::other(format!("{}: bad record {text}", path.display()))))
-            .collect()
+    /// Neuron's profile on `device` (`1532:00e8`), if it created one.
+    pub fn load_onboard_profile(&self, device: &str) -> io::Result<Option<OnboardProfile>> {
+        match fs::read_to_string(self.onboard_profile_path(device)?) {
+            Ok(text) => serde_json::from_str(&text).map(Some).map_err(io::Error::other),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
-    /// Saves the records kept for `device`; with none, removes the file.
-    pub fn save_onboard_backup(&self, device: &str, records: &[[u8; 10]]) -> io::Result<()> {
-        let path = self.onboard_backup_path(device)?;
-        if records.is_empty() {
-            return match fs::remove_file(&path) {
+    /// Saves Neuron's profile on `device`; with none, removes the file.
+    pub fn save_onboard_profile(&self, device: &str, profile: Option<OnboardProfile>) -> io::Result<()> {
+        let path = self.onboard_profile_path(device)?;
+        match profile {
+            Some(profile) => write_json(&path, &profile),
+            None => match fs::remove_file(&path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
-            };
+            },
         }
-        let hex = |record: &[u8; 10]| record.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-        let backup = OnboardBackup { records: records.iter().map(hex).collect() };
-        let text = serde_json::to_string_pretty(&backup).map_err(io::Error::other)?;
-        write_atomically(&path, &format!("{text}\n"))?;
-        // The device is written right after: the backup must survive a power cut by then.
-        fs::File::open(&path)?.sync_all()?;
-        fs::File::open(path.parent().expect("the backup is in a folder"))?.sync_all()
     }
 
-    /// Whether records are kept for `device`, which can then be put back.
-    pub fn has_onboard_backup(&self, device: &str) -> bool {
-        self.load_onboard_backup(device).is_ok_and(|records| !records.is_empty())
+    /// The devices Neuron keeps a profile on, by id.
+    pub fn onboard_profile_devices(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.dir.join("devices")) else { return Vec::new() };
+        let mut devices: Vec<String> = entries
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().into_string().ok()?;
+                let device = name.strip_suffix(".json")?.replacen('-', ":", 1);
+                self.load_onboard_profile(&device).ok()?.map(|_| device)
+            })
+            .collect();
+        devices.sort();
+        devices
     }
 }
 
@@ -427,23 +421,20 @@ mod tests {
     }
 
     #[test]
-    fn button_backups_read_back_and_stay_in_their_folder() {
+    fn onboard_profiles_read_back_and_stay_in_their_folder() {
         let dir = TempDir::new("onboard");
         let config = Config::new(dir.0.clone());
-        assert_eq!(config.load_onboard_backup("1532:00ab").unwrap(), Vec::<[u8; 10]>::new());
-        assert!(!config.has_onboard_backup("1532:00ab"));
-        let record = [0x01, 0x34, 0x01, 0x0e, 0x03, 0x68, 0x00, 0x14, 0x00, 0x00];
-        config.save_onboard_backup("1532:00ab", &[record]).unwrap();
-        assert!(config.has_onboard_backup("1532:00ab"));
-        assert_eq!(config.load_onboard_backup("1532:00ab").unwrap(), vec![record]);
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
+        assert_eq!(config.onboard_profile_devices(), Vec::<String>::new());
+        let profile = OnboardProfile { slot: 5, previous: Some(1) };
+        config.save_onboard_profile("1532:00ab", Some(profile)).unwrap();
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile));
         let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();
-        assert!(file.contains("01 34 01 0e 03 68 00 14 00 00"), "{file}");
-        config.save_onboard_backup("1532:00ab", &[]).unwrap();
-        assert!(!config.has_onboard_backup("1532:00ab"));
-        // A file left with no record has nothing to put back.
-        fs::write(dir.0.join("devices/1532-00ab.json"), r#"{ "records": [] }"#).unwrap();
-        assert!(!config.has_onboard_backup("1532:00ab"));
-        assert!(config.save_onboard_backup("../x:1", &[record]).is_err());
+        assert!(file.contains("\"slot\": 5"), "{file}");
+        assert_eq!(config.onboard_profile_devices(), vec!["1532:00ab".to_string()]);
+        config.save_onboard_profile("1532:00ab", None).unwrap();
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
+        assert!(config.save_onboard_profile("../x:1", Some(profile)).is_err());
     }
 
     #[test]
