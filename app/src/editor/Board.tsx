@@ -3,7 +3,7 @@ import { Icon } from "../icons";
 import { layerColor, monogram } from "../shared";
 import { buttonLabel, signalLabel, unsupported, type Cap, type Drawing } from "./drawings";
 import { MediaIcon, keyLabel } from "./keys";
-import { resolve, type Action, type Profile } from "./profile";
+import { profileNames, resolve, type Action, type Profile } from "./profile";
 
 export type Selection = { device: string; input: string };
 
@@ -23,6 +23,10 @@ export function actionLabel(action: Action, profile: Profile, narrow = false): s
     case "layer": {
       const name = profile.layers.find((l) => l.id === action.layer)?.name ?? "?";
       return narrow ? monogram(name) : name;
+    }
+    case "profile": {
+      const name = profileNames.get(action.profile) ?? action.profile;
+      return narrow ? monogram(name) : `⇄ ${name}`;
     }
     case "disabled":
       return "⊘";

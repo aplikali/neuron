@@ -42,6 +42,7 @@ Windows support, sharing the same configuration, is planned.
 - Shortcuts on key combinations, fired on press, release or double tap (⇧⇧, ⌘⌘) and filtered by profile and
   device, with a `text` action that types any character (`shortcuts.json`, see `docs/shortcuts-and-scripts.md`).
   The app lists them and edits each one: combination (picked or recorded), trigger, action, profiles and devices.
+  A key or a shortcut can also engage a layer or put another profile in use.
 - JavaScript scripts run by an embedded engine (QuickJS): modules in the configuration folder, a `script` action
   for shortcuts and layers, and a HUD. An accent picker in about thirty lines replaces a Hammerspoon setup. The app
   edits the modules in a code editor, says whether each one loads, and lists the shortcuts that call it.

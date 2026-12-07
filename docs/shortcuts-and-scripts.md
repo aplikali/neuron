@@ -1,7 +1,7 @@
 # Shortcuts and scripts
 
-Status: implemented, except where marked "not yet": `neuron.layer.toggle`, `neuron.profile.set`, the HUD position
-setting and the approval of scripts that come from someone else.
+Status: implemented, except where marked "not yet": `neuron.layer.toggle`, the HUD position setting and the
+approval of scripts that come from someone else.
 
 Layers say what each device input does. Shortcuts add actions on key combinations, wherever the keys come
 from. Two new actions, `text` and `script`, cover what a fixed list of actions cannot: typing characters the
@@ -68,11 +68,15 @@ carry out, `text` and `script` included, for the app to run.
 
 ## Actions
 
-Shortcuts take the actions of layers (`keys`, `media`, `button`, `layer`, `disabled`) and two new ones, which
-inputs on layers can use too:
+Shortcuts take the actions of layers (`keys`, `media`, `button`, `layer`, `profile`, `disabled`) and two new
+ones, which inputs on layers can use too:
 
 - `text`: types a string, accented characters and emoji included, whatever the keyboard layout.
 - `script`: runs JavaScript, see [Scripts](#scripts).
+
+A `layer` action on a shortcut engages the layer of that id in the profile in use; a profile without one does
+nothing with it. A shortcut for every profile thus engages "hypershift" in each profile that has a layer of
+that id.
 
 On a shortcut, a `keys` action sends exactly its keys: the events it posts leave the shortcut's modifiers out of
 their flags, so ⌥E set to F1 sends F1. An app that follows modifier keys on its own rather than through the flags
@@ -125,7 +129,7 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
 | `neuron.hud.text(message)`      | Shows a short message, which hides itself.                                       |
 | `neuron.hud.hide()`             | Hides the HUD.                                                                   |
 | `neuron.layer.toggle(id)`       | Not yet: engages or disengages a layer, as a `toggle` layer action.              |
-| `neuron.profile.set(id)`        | Not yet: switches profile.                                                       |
+| `neuron.profile.set(id)`        | Puts a profile in use, as the `profile` action does, once the call is over.      |
 | `neuron.shell(command)`         | Runs a command with the system shell, without waiting for it.                    |
 | `setTimeout`, `clearTimeout`    | As in a browser.                                                                 |
 | `console.log`                   | Writes to Neuron's log.                                                          |

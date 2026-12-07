@@ -23,9 +23,39 @@ const TILES: [Tile, IconName, string][] = [
   ["text", "text", "Texte"],
   ["script", "script", "Script"],
   ["layer", "layers", "Layer"],
+  ["profile", "sliders", "Profil"],
   ["disabled", "off", "Rien"],
   ["inherit", "inherit", "Hériter"],
 ];
+
+/** Picks the profile a `profile` action puts in use. */
+export function ProfileChoice({
+  profiles,
+  action,
+  onChange,
+}: {
+  profiles: [string, string][];
+  action: Extract<Action, { type: "profile" }>;
+  onChange: (action: Action) => void;
+}) {
+  return (
+    <>
+      <div className="lchips">
+        {profiles.map(([id, name]) => (
+          <button
+            key={id}
+            className={`lch ${action.profile === id ? "on" : ""}`}
+            style={{ "--c": "var(--acc)" } as React.CSSProperties}
+            onClick={() => onChange({ type: "profile", profile: id })}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <p className="hint">Met ce profil en service, comme le choisir dans la barre de menus.</p>
+    </>
+  );
+}
 
 /** Modifier pressed alone with the others, or toggled in a combination. */
 export function toggleModifier(action: Action | undefined, key: string): Action | null {
@@ -49,12 +79,15 @@ export function InputInspector({
   model,
   drawing,
   deviceName,
+  profiles,
   recording,
   onChange,
   onPick,
   onRecord,
 }: {
   profile: Profile;
+  /** Every profile, by id and name, for `profile` actions. */
+  profiles: [string, string][];
   layer: number;
   selection: Selection;
   model: DeviceModel | undefined;
@@ -102,6 +135,7 @@ export function InputInspector({
     } else if (t === "button") onChange({ type: "button", button: 3 });
     else if (t === "text") onChange({ type: "text", text: "" });
     else if (t === "script") onChange({ type: "script", code: "" });
+    else if (t === "profile" && profiles[0]) onChange({ type: "profile", profile: profiles[0][0] });
     else if (t === "disabled") onChange({ type: "disabled" });
     else if (t === "layer") {
       const target = profile.layers.find((_, i) => i > 0 && i !== layer) ?? profile.layers[0];
@@ -140,6 +174,8 @@ export function InputInspector({
         <p className="hint">{MODES[action.mode][1]}</p>
       </>
     );
+  } else if (action?.type === "profile") {
+    detail = <ProfileChoice profiles={profiles} action={action} onChange={onChange} />;
   } else if (action?.type === "disabled") {
     detail = <p className="hint flush">L’entrée ne fait rien sur {L.name}, même si un layer inférieur la définit.</p>;
   } else {

@@ -39,6 +39,14 @@ pub struct Snapshot {
     pub manual_layer: bool,
 }
 
+/// What an input tells the app.
+pub enum InputEvent {
+    /// The layer in effect changed.
+    LayerChanged,
+    /// A `profile` action asks for this profile.
+    Profile(ProfileId),
+}
+
 /// A layer as the popover shows it: its name, and the inputs that engage it.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,8 +121,8 @@ struct State {
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
-    /// Told when an input changes the layer in effect.
-    layer_events: mpsc::Sender<()>,
+    /// Told when an input changes the layer in effect or asks for another profile.
+    events: mpsc::Sender<InputEvent>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
 }
@@ -151,8 +159,9 @@ impl State {
 impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
-    /// `layer_events` is told when an input changes the layer in effect, so that the app can follow.
-    pub fn new(dir: PathBuf, scripts: Arc<Scripts>, layer_events: mpsc::Sender<()>) -> Routing {
+    /// `events` is told when an input changes the layer in effect, so that the app can follow, or
+    /// asks for another profile, which the app puts in use.
+    pub fn new(dir: PathBuf, scripts: Arc<Scripts>, events: mpsc::Sender<InputEvent>) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
@@ -173,7 +182,7 @@ impl Routing {
             service: None,
             scripts,
             status: Status::Paused,
-            layer_events,
+            events,
             shortcuts_suspended: false,
         };
         if state.fix_active() {
@@ -218,10 +227,17 @@ impl Routing {
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
         let models = neuron_devices::models::builtin();
-        let events = state.layer_events.clone();
+        let events = state.events.clone();
+        // The observer runs on the input thread, in the middle of an event: what it asks for is
+        // done elsewhere.
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
-                let _ = events.send(());
+                let _ = events.send(InputEvent::LayerChanged);
+            }
+            for output in trace.outputs.iter().flatten() {
+                if let Output::Profile(id) = output {
+                    let _ = events.send(InputEvent::Profile(id.clone()));
+                }
             }
         });
         match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer)) {
@@ -252,10 +268,15 @@ impl Routing {
         }
     }
 
-    pub fn select(&self, id: &str) {
+    /// Puts a profile in use. Returns whether the profile in use changed: asking for the one
+    /// already in use, or for one that does not exist, does nothing.
+    pub fn select(&self, id: &str) -> bool {
         let mut state = self.state();
+        if state.settings.active_profile.as_deref() == Some(id) {
+            return false;
+        }
         let Some(profile) = state.profiles.valid.get(id).cloned() else {
-            return;
+            return false;
         };
         state.settings.active_profile = Some(id.to_string());
         let _ = self.config.save_settings(&state.settings);
@@ -263,7 +284,8 @@ impl Routing {
             service.set_profile(id.to_string(), profile);
         }
         // Nothing a script started under the previous profile reaches the next one.
-        state.scripts.reload();
+        Self::reload_scripts(&state);
+        true
     }
 
     pub fn toggle_pause(&self) {

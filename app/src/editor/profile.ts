@@ -10,6 +10,7 @@ export type Action =
   | { type: "text"; text: string }
   | { type: "script"; code: string }
   | { type: "layer"; mode: LayerMode; layer: string }
+  | { type: "profile"; profile: string }
   | { type: "disabled" };
 
 export type ActionType = Action["type"];
@@ -26,6 +27,9 @@ export type DeviceModel = {
   name: string;
   inputs: { id: string; label: string; signal?: string }[];
 };
+
+/** Profile names by id, for actions that name a profile. The editor keeps it up to date. */
+export const profileNames = new Map<string, string>();
 
 /** What `layer` itself binds `input` of `device` to. */
 export function own(profile: Profile, layer: number, device: string, input: string): Action | undefined {

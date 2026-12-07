@@ -15,6 +15,7 @@ import {
   boundInputs,
   newLayerId,
   own,
+  profileNames,
   withAction,
   withoutLayer,
   type Action,
@@ -453,6 +454,8 @@ export default function Editor() {
   }
 
   const modelOf = (device: string) => data.models.find((m) => m.id === device)?.model;
+  profileNames.clear();
+  data.profiles.forEach(({ id, profile: p }) => profileNames.set(id, p.name || id));
   const deviceName = (device: string) =>
     drawingFor(device)?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device);
 
@@ -532,7 +535,7 @@ export default function Editor() {
             ? `shortcuts.json ne peut pas être lu : ${data.shortcutsError}. Corrige-le, puis recharge la configuration.`
             : error && `Impossible d’enregistrer : ${error}`
         }
-        profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}
+        profiles={data.profiles}
         devices={[...new Set([...devices.map(deviceId), ...named])]}
         deviceName={deviceName}
         onChange={commitShortcuts}
@@ -851,6 +854,7 @@ export default function Editor() {
               model={modelOf(selection.device)}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
+              profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}
               recording={recording}
               onChange={setAction}
               onPick={() => {

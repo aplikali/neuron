@@ -14,7 +14,7 @@ use hud::Hud;
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
 use popover::Popover;
-use routing::{LayerInfo, Routing, Snapshot, Status};
+use routing::{InputEvent, LayerInfo, Routing, Snapshot, Status};
 use script_host::{ModuleErrors, ScriptErrors, ScriptHost};
 use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -117,8 +117,9 @@ fn act(app: &AppHandle, command: Request) {
     let routing = app.state::<Routing>();
     match command {
         Request::Select(profile) => {
-            routing.select(&profile);
-            app.state::<Hud>().hide();
+            if routing.select(&profile) {
+                app.state::<Hud>().hide();
+            }
         }
         Request::PickLayer(layer) => routing.pick_layer(&layer),
         Request::TogglePause => {
@@ -319,17 +320,21 @@ pub fn run() {
             let (posts, outbox) = mpsc::channel();
             let host = Arc::new(ScriptHost::new(app.handle().clone(), posts));
             let scripts = Arc::new(Scripts::start(config_dir.join("scripts"), host));
-            let (layer_events, layers) = mpsc::channel();
-            let routing = Routing::new(config_dir, scripts, layer_events);
+            let (input_events, inputs) = mpsc::channel();
+            let routing = Routing::new(config_dir, scripts, input_events);
             routing.start(true);
             app.manage(routing);
 
-            // An input changed the layer in effect: the popover shows it.
+            // An input changed the layer in effect, which the popover shows, or asked for another
+            // profile.
             let handle = app.handle().clone();
-            thread::Builder::new().name("neuron-layers".into()).spawn(move || {
-                for () in layers {
+            thread::Builder::new().name("neuron-inputs".into()).spawn(move || {
+                for event in inputs {
                     let main = handle.clone();
-                    let _ = handle.run_on_main_thread(move || changed(&main));
+                    let _ = handle.run_on_main_thread(move || match event {
+                        InputEvent::LayerChanged => changed(&main),
+                        InputEvent::Profile(id) => act(&main, Request::Select(id)),
+                    });
                 }
             })?;
 

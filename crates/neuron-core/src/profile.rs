@@ -69,6 +69,10 @@ pub enum Action {
         mode: LayerMode,
         layer: LayerId,
     },
+    /// Puts another profile in use, as picking it in the menu bar does. Its id is its file name.
+    Profile {
+        profile: String,
+    },
 }
 
 impl Action {
