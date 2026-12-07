@@ -3,21 +3,27 @@
 
 use neuron_core::{DeviceId, DeviceModel};
 
-/// Razer Naga V3 Pro. Its neutral configuration has five buttons set on the mouse (`onboard`):
-/// the wheel tilts send F13 and F16 instead of a repeated sideways scroll, which never says when a
-/// tilt starts or ends; the button below the wheel sends F18 instead of switching the scroll mode,
-/// and the DPI button below it F20 instead of raising the DPI (button 0x0B, which raised it when
-/// pressed; the firmware also lists a 0x0C that lowers it); the ring finger click, which sends
-/// nothing at the factory, sends F19. The 12 side buttons keep their default number-row keys, and
-/// the two buttons left of the left click are mouse buttons 4 and 5.
+/// Razer Naga V3 Pro. Its neutral configuration has seven buttons set on the mouse (`onboard`):
+/// - the wheel tilts send F13 and F16 instead of a repeated sideways scroll, which never says when
+///   a tilt starts or ends;
+/// - the button below the wheel sends F18 instead of switching the scroll mode;
+/// - the second button below it, which does nothing at the factory, sends F17. It is 0x80: set to
+///   "DPI up", it raised the DPI (2026-12-08);
+/// - the ring finger click, which sends nothing at the factory either, sends F19;
+/// - the two buttons left of the left click, DPI up (0x0B, front) and down (0x0C, rear) at the
+///   factory, send mouse buttons 5 and 4. The mouse's own 0x04 and 0x05 belong to the 2-button
+///   side plate.
+///
+/// The 12 side buttons keep their default number-row keys.
 const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-naga-v3-pro.json"));
 
 /// Razer Basilisk V3 Pro. Its neutral configuration sets every button the mouse handles itself
 /// to a key, with the same keys as the Naga's buttons of the same role: the wheel tilts send F13
-/// and F16, the scroll mode button (0x60) F18, the DPI button (0x6A) F20 and the multi-function
-/// trigger (0x0F) F19. The button numbers are those the mouse lists (13 records for its 13
-/// buttons) and that rz3 documents (github.com/cemozkeser/rz3, docs/PROTOCOL.md). The profile
-/// button underneath is left alone.
+/// and F16, the scroll mode button right below the wheel (0x6A, as on the Naga) F18, the DPI
+/// button below it (0x60) F17 and the multi-function trigger (0x0F) F19. The mouse lists 13
+/// records for its 13 buttons; the maintainer found which top button is which on 2026-12-07 (rz3,
+/// github.com/cemozkeser/rz3, names them the other way round). The profile button underneath is
+/// left alone.
 const BASILISK_V3_PRO: (&str, &str) = ("1532:00ab", include_str!("../models/razer-basilisk-v3-pro.json"));
 
 /// Razer Tartarus Pro with its factory mapping, as Razer's guide gives it for this layout (keys 01

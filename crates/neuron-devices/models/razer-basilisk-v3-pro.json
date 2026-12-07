@@ -8,8 +8,8 @@
     { "id": "wheel_down", "label": "Wheel down", "signal": "wheel:down" },
     { "id": "tilt_left", "label": "Wheel tilt left", "signal": "key:f13", "onboard": 52 },
     { "id": "tilt_right", "label": "Wheel tilt right", "signal": "key:f16", "onboard": 53 },
-    { "id": "scroll_mode", "label": "Scroll mode button", "signal": "key:f18", "onboard": 96 },
-    { "id": "dpi_cycle", "label": "DPI cycle button", "signal": "key:f20", "onboard": 106 },
+    { "id": "scroll_mode", "label": "Scroll mode button", "signal": "key:f18", "onboard": 106 },
+    { "id": "dpi_cycle", "label": "DPI cycle button", "signal": "key:f17", "onboard": 96 },
     { "id": "trigger", "label": "Multi-function trigger", "signal": "key:f19", "onboard": 15 },
     { "id": "forward", "label": "Forward (mouse button 5)", "signal": "button:5" },
     { "id": "back", "label": "Back (mouse button 4)", "signal": "button:4" }

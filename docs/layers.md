@@ -178,7 +178,7 @@ A device model:
   "inputs": [
     { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19", "onboard": 57 },
     { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18", "onboard": 106 },
-    { "id": "dpi", "label": "DPI button", "signal": "key:f20", "onboard": 11 }
+    { "id": "dpi", "label": "Second button below the wheel", "signal": "key:f17", "onboard": 128 }
   ]
 }
 ```
