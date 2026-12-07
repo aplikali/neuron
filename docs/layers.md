@@ -100,7 +100,9 @@ Picking the base layer goes back to it.
 - Each event names the HID service that produced it, from which Neuron finds the device's USB vendor and product
   ids, its `DeviceId`. Events posted by software name no device and go through unchanged, as do Neuron's own.
 - Every mouse button is intercepted, left click included: a profile can give it another role, on one device and
-  not the others. Dragging is not: a drag reaches apps as it is, whatever its button does. The wheel is not
+  not the others. A drag follows what its button became: the drag of a button turned into another one reaches
+  apps as that button's drag, and the drag of a button Neuron drops only moves the pointer. Double and triple
+  clicks are counted for the clicks Neuron posts, with the interval set in System Settings. The wheel is not
   intercepted yet.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
