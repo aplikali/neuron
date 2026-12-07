@@ -381,7 +381,11 @@ impl Router {
                     }
                     output => output.clone(),
                 };
-                (output, (self.flags(flags) & !family_bits(lift)) | own)
+                let bits = (self.flags(flags) & !family_bits(lift)) | own;
+                // A notch holds no modifier of its own: the shortcut's are left out even when a
+                // remapped key holds them, or ⇧J set to scroll down would scroll sideways.
+                let bits = if matches!(output, Output::Scroll(_)) { bits & !family_bits(lift) } else { bits };
+                (output, bits)
             })
             .collect()
     }
@@ -593,6 +597,24 @@ mod tests {
         assert_eq!(trace.unwrap().input, InputId::from("wheel_up"));
         assert_eq!(r.wheel(naga().as_ref(), Cardinal::Down, 0).0, Verdict::Pass { flags: 0 });
         assert_eq!(r.wheel(None, Cardinal::Up, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
+    fn a_scroll_shortcut_leaves_out_its_modifiers_even_from_a_remapped_key() {
+        let mut r = router();
+        r.set_shortcuts(
+            serde_json::from_str(
+                r#"{ "shortcuts": [
+                    { "modifiers": ["shift"], "key": "j", "action": { "type": "scroll", "direction": "down" } }
+                ] }"#,
+            )
+            .unwrap(),
+        );
+        // Hypershift's side 1 holds ⇧ (and A): ⇧J scrolls down, without ⇧, which would scroll sideways.
+        r.key(naga().as_ref(), key("f19"), true, false, 0);
+        r.key(naga().as_ref(), key("1"), true, false, 0);
+        let (verdict, _) = r.key(defy().as_ref(), key("j"), true, false, 0);
+        assert_eq!(verdict, Verdict::Replace(vec![(Output::Scroll(Cardinal::Down), 0)]));
     }
 
     #[test]

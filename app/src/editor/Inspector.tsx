@@ -410,7 +410,9 @@ export function ActionDetail({
           ))}
         </div>
         {action.type === "scroll" && (
-          <p className="hint">Un cran de molette dans ce sens à chaque appui. Une touche maintenue le répète.</p>
+          <p className="hint">
+            Un cran de molette dans ce sens à chaque déclenchement, et à chaque répétition d’une touche maintenue.
+          </p>
         )}
       </>
     );

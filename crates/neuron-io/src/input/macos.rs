@@ -536,7 +536,7 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    static kCFPreferencesAnyApplication: CFStringRef;
+    static kCFPreferencesCurrentApplication: CFStringRef;
     fn CFPreferencesCopyAppValue(key: CFStringRef, application: CFStringRef) -> CFTypeRef;
 }
 
@@ -746,6 +746,8 @@ fn scroll_event(source: &CGEventSource, direction: Cardinal, flags: u64) -> Opti
         Cardinal::Right => (0, -1),
     };
     let sign = if natural_scrolling() { -1 } else { 1 };
+    // Arrow and function keys carry these bits by themselves: on a notch, they would read as Fn held.
+    let flags = flags & !(NUMERIC_PAD | SECONDARY_FN);
     let event =
         CGEvent::new_scroll_event(source.clone(), ScrollEventUnit::LINE, 2, sign * vertical, sign * horizontal, 0)
             .ok()?;
@@ -757,7 +759,8 @@ fn scroll_event(source: &CGEventSource, direction: Cardinal, flags: u64) -> Opti
 fn natural_scrolling() -> bool {
     let key = CFString::from_static_string("com.apple.swipescrolldirection");
     // SAFETY: both arguments are live CFStrings; the result follows the create rule.
-    let value = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), kCFPreferencesAnyApplication) };
+    // Neuron's own domain falls back to the global one, where the setting lives.
+    let value = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), kCFPreferencesCurrentApplication) };
     if value.is_null() {
         return true;
     }
