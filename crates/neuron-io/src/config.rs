@@ -282,12 +282,17 @@ impl Config {
             };
         }
         let hex = |record: &[u8; 10]| record.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-        write_json(&path, &OnboardBackup { records: records.iter().map(hex).collect() })
+        let backup = OnboardBackup { records: records.iter().map(hex).collect() };
+        let text = serde_json::to_string_pretty(&backup).map_err(io::Error::other)?;
+        write_atomically(&path, &format!("{text}\n"))?;
+        // The device is written right after: the backup must survive a power cut by then.
+        fs::File::open(&path)?.sync_all()?;
+        fs::File::open(path.parent().expect("the backup is in a folder"))?.sync_all()
     }
 
     /// Whether records are kept for `device`, which can then be put back.
     pub fn has_onboard_backup(&self, device: &str) -> bool {
-        self.onboard_backup_path(device).is_ok_and(|path| path.exists())
+        self.load_onboard_backup(device).is_ok_and(|records| !records.is_empty())
     }
 }
 
@@ -434,6 +439,9 @@ mod tests {
         let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();
         assert!(file.contains("01 34 01 0e 03 68 00 14 00 00"), "{file}");
         config.save_onboard_backup("1532:00ab", &[]).unwrap();
+        assert!(!config.has_onboard_backup("1532:00ab"));
+        // A file left with no record has nothing to put back.
+        fs::write(dir.0.join("devices/1532-00ab.json"), r#"{ "records": [] }"#).unwrap();
         assert!(!config.has_onboard_backup("1532:00ab"));
         assert!(config.save_onboard_backup("../x:1", &[record]).is_err());
     }

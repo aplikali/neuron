@@ -21,6 +21,7 @@ const ONBOARD: Record<string, string> = {
   firmware: "Rien",
   combination: "Combinaison",
   unknown: "Autre fonction",
+  unreadable: "Illisible",
 };
 
 function onboardLabel(current: string): string {
