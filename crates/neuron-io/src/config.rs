@@ -256,8 +256,11 @@ impl Config {
 
     /// Neuron's profile on `device` (`1532:00e8`), if it created one.
     pub fn load_onboard_profile(&self, device: &str) -> io::Result<Option<OnboardProfile>> {
-        match fs::read_to_string(self.onboard_profile_path(device)?) {
-            Ok(text) => serde_json::from_str(&text).map(Some).map_err(io::Error::other),
+        let path = self.onboard_profile_path(device)?;
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_json::from_str(&text).map(Some).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
