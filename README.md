@@ -31,8 +31,9 @@ Windows support, sharing the same configuration, is planned.
   saved at once and applies to the active profile. Devices without a drawing yet list the inputs the profile
   binds.
 - Razer control protocol (90-byte feature reports) and onboard button mappings. The device page prepares a
-  mouse for Neuron on request: the wheel tilts, and on the Naga V3 Pro the button below the wheel and the
-  ring-finger click, are set to send keys of their own, and what they did before is kept so it can be put back.
+  mouse for Neuron on request: the wheel tilts and the buttons the mouse handles itself (scroll mode, DPI, the
+  Naga's ring-finger click, the Basilisk's trigger) are set to send keys of their own, and what they did before
+  is kept so it can be put back.
 - Dygma Focus protocol over the keyboard's serial port.
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another

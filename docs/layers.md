@@ -173,16 +173,18 @@ A device model:
   "inputs": [
     { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19", "onboard": 57 },
     { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18", "onboard": 106 },
-    { "id": "dpi", "label": "DPI button" }
+    { "id": "dpi", "label": "DPI button", "signal": "key:f20", "onboard": 11 }
   ]
 }
 ```
 
-An input without a signal is one Neuron cannot see, such as a button the device handles itself.
+An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
+keypad handles itself.
 
 `onboard` is the device's own number for a button whose neutral configuration is set on the device itself: at
-the factory the button below the Naga's wheel switches the scroll mode, and the wheel tilts of the Razer mice
-repeat a sideways scroll that never says when a tilt starts or ends. The scan reads what each of these buttons
+the factory the Razer mice handle the buttons around their wheel themselves (scroll mode, DPI), as well as the
+Naga's ring-finger click and the Basilisk's trigger, and their wheel tilts repeat a sideways scroll that never
+says when a tilt starts or ends. The scan reads what each of these buttons
 does, and the app's device page lists those that do not send their signal yet. "Préparer pour Neuron" writes
 them to the device's memory, only on that click, after saving what they did in `devices/<vendor>-<product>.json`
 of the configuration folder; "Rétablir les fonctions d'origine" writes that back. Until a button is prepared,

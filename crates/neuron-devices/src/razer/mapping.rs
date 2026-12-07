@@ -48,6 +48,8 @@ pub enum Action {
         interval: u8,
     },
     ScrollModeToggle,
+    /// A media key: its usage on the HID consumer page (0xE2 mute, 0xCD play/pause…).
+    Media(u16),
     Unknown {
         kind: u8,
         data: Vec<u8>,
@@ -80,6 +82,16 @@ impl Action {
             Action::TiltScroll { direction: 0x69, .. } => "scroll_right".into(),
             Action::TiltScroll { .. } => "scroll".into(),
             Action::ScrollModeToggle => "scroll_mode".into(),
+            Action::Media(usage) => match usage {
+                0xE2 => "mute",
+                0xCD => "play_pause",
+                0xE9 => "volume_up",
+                0xEA => "volume_down",
+                0xB5 => "next_track",
+                0xB6 => "previous_track",
+                _ => "media",
+            }
+            .into(),
             Action::Unknown { .. } => "unknown".into(),
         }
     }
@@ -107,6 +119,7 @@ impl ButtonRecord {
             0x06 if data[0] == 0x01 => Action::DpiUp,
             0x06 if data[0] == 0x02 => Action::DpiDown,
             0x07 => Action::Profile(data[0]),
+            0x0A => Action::Media(u16::from_be_bytes([data[0], data[1]])),
             0x0C => Action::FirmwareDefault(data[0]),
             0x0E => Action::TiltScroll { direction: data[0], interval: data[2] },
             0x12 => Action::ScrollModeToggle,
@@ -126,12 +139,13 @@ impl ButtonRecord {
             Action::FirmwareDefault(x) => (0x0C, vec![*x]),
             Action::TiltScroll { direction, interval } => (0x0E, vec![*direction, 0x00, *interval]),
             Action::ScrollModeToggle => (0x12, vec![0x01]),
+            Action::Media(usage) => (0x0A, usage.to_be_bytes().to_vec()),
             Action::Unknown { kind, data } => (*kind, data.clone()),
         };
         // The "size" byte is not always the payload length: the Naga stores 2 for keys and 1 for
         // every other action seen, including the 3-byte tilt payload and disabled buttons.
         let size = match &self.action {
-            Action::Key { .. } => 2,
+            Action::Key { .. } | Action::Media(_) => 2,
             Action::Unknown { data, .. } => data.len().max(1) as u8,
             _ => 1,
         };
@@ -155,7 +169,7 @@ mod tests {
         v.try_into().unwrap()
     }
 
-    /// Every factory record read from the user's Naga round-trips byte for byte.
+    /// Every record read from the user's mice round-trips byte for byte.
     #[test]
     fn factory_records_round_trip() {
         for raw in [
@@ -167,6 +181,9 @@ mod tests {
             "01 39 01 0c 01 01 00 00 00 00",
             "01 40 00 02 02 00 1e 00 00 00",
             "01 6a 01 12 01 01 00 00 00 00",
+            // The Basilisk's top buttons, set to media keys (mute, play/pause).
+            "01 60 00 0a 02 00 e2 00 00 00",
+            "01 6a 00 0a 02 00 cd 00 00 00",
         ] {
             let bytes = rec(raw);
             assert_eq!(ButtonRecord::from_bytes(&bytes).to_bytes(), bytes, "{raw}");
@@ -176,6 +193,8 @@ mod tests {
     #[test]
     fn decodes_known_actions() {
         assert_eq!(ButtonRecord::from_bytes(&rec("01 6a 01 12 01 01 00 00 00 00")).action, Action::ScrollModeToggle);
+        let mute = ButtonRecord::from_bytes(&rec("01 60 00 0a 02 00 e2 00 00 00")).action;
+        assert_eq!((mute.clone(), mute.describe()), (Action::Media(0xE2), "mute".to_string()));
         assert_eq!(
             ButtonRecord::from_bytes(&rec("01 40 00 02 02 00 1e 00 00 00")).action,
             Action::Key { modifiers: 0, key: Key::from_name("1").unwrap() }
