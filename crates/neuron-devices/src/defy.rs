@@ -4,6 +4,8 @@
 //! The reply is the value (possibly multi-line) followed by a line holding a single `.`.
 //! Never send `upgrade.*` commands: they flash firmware.
 
+use neuron_core::{Key, Signal};
+
 pub const VENDOR_ID: u16 = 0x35EF;
 pub const PRODUCT_ID_DEFY_WIRED: u16 = 0x0012;
 /// Positions per layer on the Defy (keymap.custom holds `LAYERS × KEYS_PER_LAYER` values).
@@ -62,9 +64,28 @@ impl Keymap {
     }
 }
 
+/// What the key at a position sends to the computer, for a Kaleidoscope key code: plain keyboard
+/// keys (HID usages A to right GUI) arrive as themselves. Every other code is handled by the
+/// keyboard and has no signal of its own: no key (0), transparent (0xFFFF), keys with modifier
+/// flags, layer keys, one-shots, dual-use keys, superkeys, macros, media and mouse keys.
+pub fn signal(code: u16) -> Option<Signal> {
+    (0x04..=0xE7).contains(&code).then_some(Signal::Key(Key(code)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codes from the user's Defy (v2.6.0), layer 0.
+    #[test]
+    fn plain_keys_are_signals_and_the_rest_stays_on_the_keyboard() {
+        assert_eq!(signal(11), Some(Signal::Key(Key::from_name("h").unwrap())));
+        assert_eq!(signal(108), Some(Signal::Key(Key::F17)));
+        assert_eq!(signal(225), Some(Signal::Key(Key::LEFT_SHIFT)));
+        for code in [0, 65535, 2078, 17452, 17454, 53983] {
+            assert_eq!(signal(code), None, "{code}");
+        }
+    }
 
     #[test]
     fn builds_requests_and_blocks_firmware_commands() {

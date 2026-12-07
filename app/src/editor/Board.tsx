@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { Icon } from "../icons";
 import { layerColor, monogram } from "../shared";
-import { DRAWINGS, buttonLabel, signalLabel, unsupported, type Cap } from "./drawings";
+import { buttonLabel, signalLabel, unsupported, type Cap, type Drawing } from "./drawings";
 import { MediaIcon, keyLabel } from "./keys";
 import { resolve, type Action, type Profile } from "./profile";
 
@@ -115,6 +115,7 @@ export function CapButton({
 /** A device drawn with its inputs. */
 export function Board({
   device,
+  drawing,
   profile,
   layer,
   signals,
@@ -122,24 +123,30 @@ export function Board({
   onSelect,
 }: {
   device: string;
+  drawing: Drawing;
   profile: Profile;
   layer: number;
   signals: (input: string) => string | undefined;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
 }) {
-  const drawing = DRAWINGS[device];
   return (
     <div className="board" style={{ width: drawing.w, height: drawing.h }}>
       {drawing.body}
-      {drawing.caps.map((cap) => (
+      {drawing.caps.map((cap, i) => (
         <CapButton
-          key={cap.id}
+          // Two caps can stand for one input, on a keyboard where two keys send the same thing.
+          key={i}
           cap={cap}
           state={capState(profile, device, cap.id, signals(cap.id), layer, cap.w < 30)}
           selected={selection?.device === device && selection.input === cap.id}
           onSelect={() => onSelect({ device, input: cap.id })}
-          style={{ position: "absolute", left: cap.x, top: cap.y }}
+          style={{
+            position: "absolute",
+            left: cap.x,
+            top: cap.y,
+            ...(cap.rot ? { transform: `rotate(${cap.rot}deg)` } : {}),
+          }}
         />
       ))}
     </div>

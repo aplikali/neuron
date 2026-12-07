@@ -1,0 +1,33 @@
+{
+  "name": "Razer Tartarus Pro",
+  "inputs": [
+    { "id": "key_01", "label": "Key 01", "signal": "key:1" },
+    { "id": "key_02", "label": "Key 02", "signal": "key:2" },
+    { "id": "key_03", "label": "Key 03", "signal": "key:3" },
+    { "id": "key_04", "label": "Key 04", "signal": "key:4" },
+    { "id": "key_05", "label": "Key 05", "signal": "key:5" },
+    { "id": "key_06", "label": "Key 06", "signal": "key:tab" },
+    { "id": "key_07", "label": "Key 07", "signal": "key:q" },
+    { "id": "key_08", "label": "Key 08", "signal": "key:w" },
+    { "id": "key_09", "label": "Key 09", "signal": "key:e" },
+    { "id": "key_10", "label": "Key 10", "signal": "key:r" },
+    { "id": "key_11", "label": "Key 11", "signal": "key:caps_lock" },
+    { "id": "key_12", "label": "Key 12", "signal": "key:a" },
+    { "id": "key_13", "label": "Key 13", "signal": "key:s" },
+    { "id": "key_14", "label": "Key 14", "signal": "key:d" },
+    { "id": "key_15", "label": "Key 15", "signal": "key:f" },
+    { "id": "key_16", "label": "Key 16", "signal": "key:left_shift" },
+    { "id": "key_17", "label": "Key 17", "signal": "key:z" },
+    { "id": "key_18", "label": "Key 18", "signal": "key:x" },
+    { "id": "key_19", "label": "Key 19", "signal": "key:c" },
+    { "id": "key_20", "label": "Key 20 (thumb space bar)", "signal": "key:space" },
+    { "id": "thumb_key", "label": "Thumb key", "signal": "key:left_alt" },
+    { "id": "dpad_up", "label": "Thumbpad up", "signal": "key:up" },
+    { "id": "dpad_down", "label": "Thumbpad down", "signal": "key:down" },
+    { "id": "dpad_left", "label": "Thumbpad left", "signal": "key:left" },
+    { "id": "dpad_right", "label": "Thumbpad right", "signal": "key:right" },
+    { "id": "wheel_up", "label": "Wheel up", "signal": "wheel:up" },
+    { "id": "wheel_click", "label": "Wheel click", "signal": "button:3" },
+    { "id": "wheel_down", "label": "Wheel down", "signal": "wheel:down" }
+  ]
+}

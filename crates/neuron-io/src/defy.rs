@@ -26,12 +26,14 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Serial port of the first connected Dygma keyboard (prefers `/dev/cu.*` on macOS).
-pub fn find_port() -> Option<String> {
+/// Serial port of the connected Dygma keyboard with this product id (prefers `/dev/cu.*` on macOS).
+pub fn find_port(product_id: u16) -> Option<String> {
     let ports = serialport::available_ports().ok()?;
     let mut dygma: Vec<String> = ports
         .into_iter()
-        .filter(|p| matches!(&p.port_type, SerialPortType::UsbPort(usb) if usb.vid == defy::VENDOR_ID))
+        .filter(|p| {
+            matches!(&p.port_type, SerialPortType::UsbPort(usb) if usb.vid == defy::VENDOR_ID && usb.pid == product_id)
+        })
         .map(|p| p.port_name)
         .collect();
     dygma.sort_by_key(|name| !name.starts_with("/dev/cu."));

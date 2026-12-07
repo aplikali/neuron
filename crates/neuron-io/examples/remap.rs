@@ -88,7 +88,11 @@ fn main() {
         } else {
             String::new()
         };
-        println!("{device} {}{arrow} → {outputs}{layer}", trace.input);
+        // The signal too when a model names the input, which helps write or check a model.
+        let input = trace.input.to_string();
+        let signal = trace.signal.to_string();
+        let input = if input == signal { input } else { format!("{input} ({signal})") };
+        println!("{device} {input}{arrow} → {outputs}{layer}");
     });
 
     let service = match InputService::start(id, profile, shortcuts, models, None, Some(observer)) {

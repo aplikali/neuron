@@ -2,7 +2,7 @@ import type { LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { actionLabel, capState, type Selection } from "./Board";
-import { buttonName, inputLabel, signalLabel, signalOf, unsupported } from "./drawings";
+import { buttonName, inputLabel, signalLabel, signalOf, unsupported, type Drawing } from "./drawings";
 import { Modifiers } from "./KeyPicker";
 import { MEDIA, MediaIcon, keyLabel, keyName, mainKey, sortKeys } from "./keys";
 import { own, resolve, type Action, type ActionType, type DeviceModel, type Profile } from "./profile";
@@ -47,6 +47,7 @@ export function InputInspector({
   layer,
   selection,
   model,
+  drawing,
   deviceName,
   recording,
   onChange,
@@ -57,6 +58,7 @@ export function InputInspector({
   layer: number;
   selection: Selection;
   model: DeviceModel | undefined;
+  drawing: Drawing | undefined;
   deviceName: string;
   recording: boolean;
   /** A new action, or `null` to inherit; `typing` saves a little later. */
@@ -67,7 +69,7 @@ export function InputInspector({
   const { device, input } = selection;
   const L = profile.layers[layer];
   const signal = signalOf(input, model);
-  const label = inputLabel(device, input, model);
+  const label = inputLabel(input, model, drawing);
   const head = (
     <>
       <div className="ey">{deviceName}</div>

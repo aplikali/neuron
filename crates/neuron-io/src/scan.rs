@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 
 use hidapi::HidApi;
+use neuron_core::Signal;
+use neuron_devices::defy::{self, Keymap};
 use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
 use crate::defy::{FocusPort, find_port};
+use crate::input::keycode::code_for_key;
 use crate::razer::{Error, RazerControl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -35,6 +38,10 @@ pub struct DeviceStatus {
     pub dpi_stages: Vec<u16>,
     pub polling_hz: Option<u16>,
     pub active_layer: Option<usize>,
+    /// For a keyboard whose keys are configured on the device (the Defy): what each key position
+    /// sends on the keyboard's default layer, by position, `None` where the keyboard handles the
+    /// key itself. Empty when unknown.
+    pub keys: Vec<Option<Signal>>,
     pub asleep: bool,
     pub error: Option<String>,
 }
@@ -45,7 +52,7 @@ pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
     // One entry per physical device (hidapi lists one per HID interface).
     let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
     for d in api.device_list() {
-        if d.vendor_id() == razer::VENDOR_ID || d.vendor_id() == neuron_devices::defy::VENDOR_ID {
+        if d.vendor_id() == razer::VENDOR_ID || d.vendor_id() == defy::VENDOR_ID {
             products
                 .entry((d.vendor_id(), d.product_id()))
                 .or_insert_with(|| d.product_string().unwrap_or("?").to_string());
@@ -81,6 +88,8 @@ fn razer_status(api: &HidApi, pid: u16, name: String) -> DeviceStatus {
         }
     };
     if s.asleep {
+        // Only wireless devices sleep, and the wireless Razer devices Neuron knows are mice.
+        s.kind = Some(DeviceKind::Mouse);
         s.error = Some(Error::Asleep.to_string());
         return s;
     }
@@ -107,14 +116,14 @@ fn razer_status(api: &HidApi, pid: u16, name: String) -> DeviceStatus {
 
 fn defy_status(pid: u16, name: String) -> DeviceStatus {
     let mut s = DeviceStatus {
-        id: format!("{:04x}:{pid:04x}", neuron_devices::defy::VENDOR_ID),
+        id: format!("{:04x}:{pid:04x}", defy::VENDOR_ID),
         name,
         kind: Some(DeviceKind::Keyboard),
-        vendor_id: neuron_devices::defy::VENDOR_ID,
+        vendor_id: defy::VENDOR_ID,
         product_id: pid,
         ..Default::default()
     };
-    let Some(path) = find_port() else {
+    let Some(path) = find_port(pid) else {
         s.error = Some("serial port not found".into());
         return s;
     };
@@ -127,10 +136,30 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
     };
     let mut ask = |cmd: &str| port.request(cmd, &[]).ok();
     s.firmware = ask("version");
+    // A keyboard that does not answer would make every request below wait for its timeout.
+    if s.firmware.is_none() {
+        s.error = Some("the keyboard does not answer".into());
+        return s;
+    }
     s.battery_left = ask("wireless.battery.left.level").and_then(|v| v.trim().parse().ok());
     s.battery_right = ask("wireless.battery.right.level").and_then(|v| v.trim().parse().ok());
     // layer.state lists 1/0 per layer; the highest active layer is the one in effect.
-    s.active_layer =
-        ask("layer.state").and_then(|v| neuron_devices::defy::numbers(&v).iter().rposition(|&active| active == 1));
+    s.active_layer = ask("layer.state").and_then(|v| defy::numbers(&v).iter().rposition(|&active| active == 1));
+    // The keys as the keyboard sends them with no layer key held: its default layer, or layer 0
+    // when none is set (128 and above). With `keymap.onlyCustom` off, the firmware's own layers
+    // come before the custom ones (Kaleidoscope's EEPROM-Keymap). Keys macOS has no key code for
+    // (F21 to F24…) never reach Neuron, so they count as handled by the keyboard.
+    let default_layer = ask("settings.defaultLayer").and_then(|v| v.trim().parse::<usize>().ok());
+    let only_custom = ask("keymap.onlyCustom").map(|v| v.trim() == "1");
+    if let (Some(layer), Some(only_custom)) = (default_layer, only_custom) {
+        let layer = if layer >= 128 { 0 } else { layer };
+        let keymaps: &[&str] = if only_custom { &["keymap.custom"] } else { &["keymap.default", "keymap.custom"] };
+        let layers: Option<Vec<Vec<Vec<u16>>>> =
+            keymaps.iter().map(|cmd| ask(cmd).as_deref().and_then(Keymap::parse).map(|k| k.layers)).collect();
+        if let Some(codes) = layers.and_then(|layers| layers.into_iter().flatten().nth(layer)) {
+            let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
+            s.keys = codes.iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        }
+    }
     s
 }

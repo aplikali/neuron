@@ -15,7 +15,9 @@ export function deviceIcon(device: DeviceStatus | undefined): IconName {
 
 /** A device's name without its maker, which the rail has no room for. */
 export function shortName(name: string): string {
-  return name.replace(/^(Razer|Dygma|Logitech|Corsair|SteelSeries)\s+/, "");
+  const short = name.replace(/^(Razer|Dygma|Logitech|Corsair|SteelSeries)\s+/, "");
+  // Some devices shout their name ("DEFY").
+  return /^[A-Z]{4,}$/.test(short) ? short[0] + short.slice(1).toLowerCase() : short;
 }
 
 export function lowestBattery(device: DeviceStatus): number | null {
