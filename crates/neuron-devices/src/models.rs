@@ -12,7 +12,7 @@ use neuron_core::{DeviceId, DeviceModel};
 /// - the ring finger click, which sends nothing at the factory either, sends F19;
 /// - the two buttons left of the left click, DPI up (0x0B, front) and down (0x0C, rear) at the
 ///   factory, send mouse buttons 5 and 4. The mouse's own 0x04 and 0x05 belong to the 2-button
-///   side plate.
+///   side plate, which sends buttons 4 and 5 as well: the model is for the 12-button plate.
 ///
 /// The 12 side buttons keep their default number-row keys.
 const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-naga-v3-pro.json"));

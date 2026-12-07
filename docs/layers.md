@@ -190,7 +190,8 @@ keypad handles itself.
 Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
 themselves (scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their
 wheel tilts repeat a sideways scroll that never says when a tilt starts or ends. In Neuron's profile, each of
-these buttons sends a key of its own.
+these buttons sends a key of its own, or a mouse button (the Naga's DPI buttons, left of the left click, send
+buttons 5 and 4).
 
 The Razer mice hold up to five profiles. Neuron's goes in the last slot, and the others are left as they are.
 The scan reads which profiles the device holds, the one in use, and what each of these buttons does in it. The
