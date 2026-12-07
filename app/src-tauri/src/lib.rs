@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use hud::Hud;
+use neuron_io::config::Config;
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
 use popover::Popover;
@@ -26,9 +27,44 @@ const TRAY: &str = "neuron";
 /// Snapshot of every connected device (battery, DPI, firmware…). The device thread does the
 /// work; we only wait for its answer off the async runtime.
 #[tauri::command]
-async fn devices(service: State<'_, DeviceService>) -> Result<Vec<DeviceStatus>, String> {
+async fn devices(service: State<'_, DeviceService>, routing: State<'_, Routing>) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || service.scan()).await.map_err(|e| e.to_string())
+    let config = Config::new(routing.config_dir());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut devices = service.scan();
+        for device in &mut devices {
+            device.restorable = config.has_onboard_backup(&device.id);
+        }
+        devices
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Sets the buttons a device's model sets on the device itself, keeping what they did in the
+/// configuration folder. It writes to the device's memory: the app calls it only when the user
+/// asks.
+#[tauri::command]
+async fn prepare_device(
+    id: String,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<(), String> {
+    let service = service.inner().clone();
+    let config = Config::new(routing.config_dir());
+    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config)).await.map_err(|e| e.to_string())?
+}
+
+/// Puts back what the buttons `prepare_device` set did before.
+#[tauri::command]
+async fn restore_device(
+    id: String,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<(), String> {
+    let service = service.inner().clone();
+    let config = Config::new(routing.config_dir());
+    tauri::async_runtime::spawn_blocking(move || service.restore(&id, config)).await.map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -286,6 +322,8 @@ pub fn run() {
         .manage(DeviceService::start())
         .invoke_handler(tauri::generate_handler![
             devices,
+            prepare_device,
+            restore_device,
             panel_state,
             select_profile,
             pick_layer,

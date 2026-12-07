@@ -30,8 +30,9 @@ Windows support, sharing the same configuration, is planned.
   or inherit). Profiles and layers can be added, renamed and deleted, and a profile put in use; every change is
   saved at once and applies to the active profile. Devices without a drawing yet list the inputs the profile
   binds.
-- Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
-  ring-finger click and the button below the wheel.
+- Razer control protocol (90-byte feature reports) and onboard button mappings. The device page prepares a
+  mouse for Neuron on request: the wheel tilts, and on the Naga V3 Pro the button below the wheel and the
+  ring-finger click, are set to send keys of their own, and what they did before is kept so it can be put back.
 - Dygma Focus protocol over the keyboard's serial port.
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another

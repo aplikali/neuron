@@ -22,6 +22,11 @@ export type DeviceStatus = {
   /** What each key position of a keyboard configured on the device (the Defy) sends on its
    * default layer, `null` where the keyboard handles the key itself. Empty when unknown. */
   keys: (string | null)[];
+  /** The buttons the device's neutral configuration sets on the device itself, as they are now:
+   * `current` is what the button sends (`key:f18`) or what the device does itself (`scroll_left`). */
+  setup: { input: string; ready: boolean; current: string }[];
+  /** What those buttons did before Neuron set them is kept, and can be put back. */
+  restorable: boolean;
   asleep: boolean;
   error: string | null;
 };
@@ -66,6 +71,9 @@ export type EditorState = {
 
 export const api = {
   devices: () => invoke<DeviceStatus[]>("devices"),
+  /** Writes to the device's memory: only on the user's click. */
+  prepareDevice: (id: string) => invoke<void>("prepare_device", { id }),
+  restoreDevice: (id: string) => invoke<void>("restore_device", { id }),
   panelState: () => invoke<PanelState>("panel_state"),
   selectProfile: (id: string) => invoke<void>("select_profile", { id }),
   pickLayer: (id: string) => invoke<void>("pick_layer", { id }),

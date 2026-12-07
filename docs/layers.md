@@ -109,7 +109,8 @@ Picking the base layer goes back to it.
   scrolling does. Bound, the event is replaced by its action; unbound, it scrolls as usual. Trackpads and
   smooth wheels such as the Magic Mouse's scroll continuously, with no notch: their scrolling goes through
   untouched. Wheel tilts that repeat a sideways scroll while the wheel leans, as Razer mice do in their factory
-  configuration, never say when they start or end: they become inputs once the device sends a key for each.
+  configuration, never say when they start or end: they become inputs once the device is prepared to send a key
+  for each (`onboard`, below).
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.
@@ -170,14 +171,22 @@ A device model:
 {
   "name": "Razer Naga V3 Pro",
   "inputs": [
-    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19" },
-    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18" },
+    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19", "onboard": 57 },
+    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18", "onboard": 106 },
     { "id": "dpi", "label": "DPI button" }
   ]
 }
 ```
 
 An input without a signal is one Neuron cannot see, such as a button the device handles itself.
+
+`onboard` is the device's own number for a button whose neutral configuration is set on the device itself: at
+the factory the button below the Naga's wheel switches the scroll mode, and the wheel tilts of the Razer mice
+repeat a sideways scroll that never says when a tilt starts or ends. The scan reads what each of these buttons
+does, and the app's device page lists those that do not send their signal yet. "Préparer pour Neuron" writes
+them to the device's memory, only on that click, after saving what they did in `devices/<vendor>-<product>.json`
+of the configuration folder; "Rétablir les fonctions d'origine" writes that back. Until a button is prepared,
+the editor grays it out.
 
 ## Planned
 

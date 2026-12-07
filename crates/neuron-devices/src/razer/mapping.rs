@@ -4,7 +4,7 @@
 //! A record is 10 bytes: `[profile, button, mode, action type, data size, data…]`. Writes take
 //! effect immediately and persist; always read back to verify. Never write the left click.
 
-use neuron_core::Key;
+use neuron_core::{Key, Signal};
 
 pub const RECORD_LEN: usize = 10;
 
@@ -52,6 +52,37 @@ pub enum Action {
         kind: u8,
         data: Vec<u8>,
     },
+}
+
+impl Action {
+    /// The action that makes a button send `signal`, if a button can send it.
+    pub fn sending(signal: Signal) -> Option<Action> {
+        match signal {
+            Signal::Key(key) if key.usage() <= 0xFF && !key.is_modifier() => Some(Action::Key { modifiers: 0, key }),
+            Signal::Button(button) => Some(Action::MouseButton(button)),
+            _ => None,
+        }
+    }
+
+    /// What a button with this action does, for the app: the signal it sends (`key:f18`,
+    /// `button:4`), or what the device does itself (`scroll_left`, `scroll_mode`, `dpi_up`…).
+    pub fn describe(&self) -> String {
+        match self {
+            Action::Key { modifiers: 0, key } => Signal::Key(*key).to_string(),
+            Action::Key { .. } => "combination".into(),
+            Action::MouseButton(button) => Signal::Button(*button).to_string(),
+            Action::Disabled => "disabled".into(),
+            Action::DpiUp => "dpi_up".into(),
+            Action::DpiDown => "dpi_down".into(),
+            Action::Profile(_) => "profile".into(),
+            Action::FirmwareDefault(_) => "firmware".into(),
+            Action::TiltScroll { direction: 0x68, .. } => "scroll_left".into(),
+            Action::TiltScroll { direction: 0x69, .. } => "scroll_right".into(),
+            Action::TiltScroll { .. } => "scroll".into(),
+            Action::ScrollModeToggle => "scroll_mode".into(),
+            Action::Unknown { .. } => "unknown".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,5 +189,19 @@ mod tests {
         assert_eq!(below.to_bytes(), rec("01 6a 00 02 02 00 6d 00 00 00"));
         let ring = ButtonRecord::new(1, naga_v3_pro::RING_FINGER, Action::Key { modifiers: 0, key: Key::F19 });
         assert_eq!(ring.to_bytes(), rec("01 39 00 02 02 00 6e 00 00 00"));
+    }
+
+    #[test]
+    fn actions_say_what_a_button_sends() {
+        let f13 = Signal::Key(Key::from_name("f13").unwrap());
+        let tilt = ButtonRecord::new(1, naga_v3_pro::TILT_LEFT, Action::sending(f13).unwrap());
+        assert_eq!(tilt.to_bytes(), rec("01 34 00 02 02 00 68 00 00 00"));
+        assert_eq!(tilt.action.describe(), "key:f13");
+        assert_eq!(Action::sending(Signal::Button(4)), Some(Action::MouseButton(4)));
+        assert_eq!(Action::sending(Signal::Key(Key::LEFT_ALT)), None);
+        // The Basilisk's factory tilts, whose size byte differs from the Naga's.
+        let basilisk = ButtonRecord::from_bytes(&rec("01 34 01 0e 03 68 00 14 00 00"));
+        assert_eq!(basilisk.action.describe(), "scroll_left");
+        assert_eq!(ButtonRecord::from_bytes(&rec("01 6a 01 12 01 01 00 00 00 00")).action.describe(), "scroll_mode");
     }
 }

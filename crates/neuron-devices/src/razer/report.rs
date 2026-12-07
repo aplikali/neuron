@@ -147,6 +147,10 @@ pub mod commands {
     pub fn scroll_mode() -> Command {
         Command::new(0x02, 0x94, 0x02, &[VARSTORE])
     }
+    /// The onboard profile in use, 1 to 5. The Basilisk V3 Pro answers; the Naga V3 Pro does not.
+    pub fn active_profile() -> Command {
+        Command::new(0x05, 0x84, 0x01, &[])
+    }
     pub fn button_mapping(profile: u8, button: u8) -> Command {
         Command::new(0x02, 0x8C, 0x0A, &[profile, button, 0x00])
     }
@@ -171,6 +175,9 @@ pub mod decode {
     }
     pub fn charging(r: &Reply) -> bool {
         r.args[1] == 1
+    }
+    pub fn active_profile(r: &Reply) -> u8 {
+        r.args[0]
     }
     pub fn polling_rate_hz(r: &Reply) -> Option<u16> {
         match r.args[0] {
