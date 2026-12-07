@@ -11,5 +11,20 @@ pub const VENDOR_ID: u16 = 0x1532;
 pub mod pid {
     pub const BASILISK_V3_PRO_WIRELESS: u16 = 0x00AB;
     pub const NAGA_V3_PRO: u16 = 0x00E8;
+    pub const TARTARUS_PRO: u16 = 0x0244;
     pub const TARTARUS_V2_PRO: u16 = 0x02EB;
+}
+
+/// The USB interface that answers the control reports, on the devices where it was measured
+/// (2026-12-07, macOS). The other interfaces echo the request back without answering: asking one
+/// costs 300 ms, or 5 s when its reads time out (keyboard interfaces, the Tartarus V2 Pro's 64-byte
+/// vendor one), and one of the Naga receiver's sometimes hands over a reply meant for interface 3.
+pub fn control_interface(product_id: u16) -> Option<i32> {
+    match product_id {
+        pid::BASILISK_V3_PRO_WIRELESS => Some(0), // the mouse interface
+        pid::NAGA_V3_PRO => Some(3),              // generic desktop usage 3
+        pid::TARTARUS_PRO => Some(2),             // the mouse interface
+        pid::TARTARUS_V2_PRO => Some(3),          // a consumer-control collection
+        _ => None,
+    }
 }

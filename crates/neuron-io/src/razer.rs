@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
 use std::fmt;
 use std::thread;
@@ -37,6 +39,19 @@ impl From<hidapi::HidError> for Error {
     }
 }
 
+thread_local! {
+    /// The interface that answered for each device Neuron does not know, by vendor and product
+    /// id, asked first the next time. Kept by number, which stays the same when the device
+    /// reconnects; the device thread is the only one that opens devices.
+    static CONTROL_INTERFACES: RefCell<HashMap<(u16, u16), i32>> = RefCell::default();
+}
+
+/// Whether an interface with these collections (usage page, usage) is one whose feature reports
+/// time out, 5 s each on macOS: a keyboard's, or a vendor-defined one. Asked last.
+fn slow(collections: &[(u16, u16)]) -> bool {
+    collections.iter().any(|&collection| collection == (0x01, 0x06) || collection.0 >= 0xFF00)
+}
+
 /// The control channel of one Razer device.
 pub struct RazerControl {
     device: HidDevice,
@@ -44,24 +59,35 @@ pub struct RazerControl {
 }
 
 impl RazerControl {
-    /// Finds the control interface by asking each HID interface of the device for its firmware
-    /// version: only the control interface answers with a valid reply to that command (even a
-    /// sleeping mouse answers "timeout" there). Returns the firmware version when it was read.
+    /// Finds the control interface by asking the HID interfaces of the device for its firmware
+    /// version, the one known to answer first, and takes the first one that replies, even with
+    /// "timeout" (a sleeping mouse). Other interfaces echo the request back, but one may now and
+    /// then hand over a reply meant for the control interface: hence the known interfaces.
+    /// Returns the firmware version when it was read.
     pub fn open(api: &HidApi, vendor_id: u16, product_id: u16) -> Result<(RazerControl, Option<(u8, u8)>), Error> {
-        let mut paths: Vec<CString> = api
-            .device_list()
-            .filter(|d| d.vendor_id() == vendor_id && d.product_id() == product_id)
-            .map(|d| d.path().to_owned())
-            .collect();
-        paths.dedup();
-        for path in paths {
+        // hidapi lists one entry per top-level collection: gather them by interface.
+        let mut interfaces: BTreeMap<CString, (i32, Vec<(u16, u16)>)> = BTreeMap::new();
+        for d in api.device_list().filter(|d| d.vendor_id() == vendor_id && d.product_id() == product_id) {
+            let (_, collections) = interfaces.entry(d.path().to_owned()).or_insert((d.interface_number(), Vec::new()));
+            collections.push((d.usage_page(), d.usage()));
+        }
+        let known = neuron_devices::razer::control_interface(product_id)
+            .or_else(|| CONTROL_INTERFACES.with_borrow(|known| known.get(&(vendor_id, product_id)).copied()));
+        let mut interfaces: Vec<_> = interfaces.into_iter().collect();
+        interfaces.sort_by_key(|(_, (number, collections))| (Some(*number) != known, slow(collections)));
+        for (path, (number, _)) in interfaces {
             let Ok(device) = api.open_path(&path) else { continue };
             let control = RazerControl { device, transaction_id: TRANSACTION_ID };
-            match control.call(&commands::firmware(), 0) {
-                Ok(reply) => return Ok((control, Some(neuron_devices::razer::report::decode::firmware(&reply)))),
-                Err(Error::Asleep) => return Ok((control, None)),
+            let firmware = match control.call(&commands::firmware(), 0) {
+                Ok(reply) => Some(neuron_devices::razer::report::decode::firmware(&reply)),
+                Err(Error::Asleep) => None,
                 Err(_) => continue,
+            };
+            // hidapi gives -1 when it cannot tell the interface number: nothing to remember then.
+            if number >= 0 {
+                CONTROL_INTERFACES.with_borrow_mut(|known| known.insert((vendor_id, product_id), number));
             }
+            return Ok((control, firmware));
         }
         Err(Error::NoControlInterface)
     }
@@ -104,5 +130,20 @@ impl RazerControl {
             }
         }
         Err(if asleep { Error::Asleep } else { Error::NoReply })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The collections of the Tartarus Pro's interfaces, as hidapi lists them on macOS
+    /// (2026-12-07): the two keyboard ones time out, the mouse one answers.
+    #[test]
+    fn keyboard_interfaces_are_asked_last() {
+        assert!(slow(&[(0x01, 0x06)]));
+        assert!(slow(&[(0x01, 0x00), (0x01, 0x06), (0x01, 0x80), (0x0c, 0x01)]));
+        assert!(!slow(&[(0x01, 0x01), (0x01, 0x02)]));
+        assert!(slow(&[(0xff00, 0x00)]));
     }
 }
