@@ -336,8 +336,6 @@ export function drawingOf(device: string, status: DeviceStatus | undefined): Dra
 export function unsupported(signal: string | undefined): string | null {
   if (!signal)
     return "Neuron ne voit pas ce bouton : l’appareil le gère lui-même. Il garde son rôle d’origine sur tous les layers.";
-  if (signal === "button:1")
-    return "Neuron ne touche jamais au clic gauche, pour qu’aucun profil ne puisse te priver du bouton principal.";
   if (signal === "key:caps_lock")
     return "macOS gère Verr. maj avant toute app : Neuron ne peut pas changer cette touche.";
   if (signal.startsWith("wheel:")) return "Neuron ne lit pas encore la molette : elle garde son rôle d’origine.";

@@ -1,6 +1,6 @@
-//! The macOS edge of input routing: an event tap sees every key, modifier and mouse button event
-//! (left click excepted), finds the device that sent it, lets the router decide, and posts what the
-//! router asks for. Needs the Accessibility permission.
+//! The macOS edge of input routing: an event tap sees every key, modifier and mouse button event,
+//! finds the device that sent it, lets the router decide, and posts what the router asks for. Needs
+//! the Accessibility permission.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
@@ -58,12 +58,14 @@ impl std::error::Error for InputError {}
 /// Marks the events Neuron posts, so that its own tap lets them through untouched ("NRON").
 const NEURON_MARK: i64 = 0x4E52_4F4E;
 
-/// Event types the tap sees. Left clicks are left out on purpose: Neuron never stands between the
-/// user and their primary button. Wheel and pointer movements are left out as well.
-const TAPPED: [CGEventType; 7] = [
+/// Event types the tap sees. Wheel and pointer movements are left out: a drag reaches apps as it
+/// is, whatever its button does.
+const TAPPED: [CGEventType; 9] = [
     CGEventType::KeyDown,
     CGEventType::KeyUp,
     CGEventType::FlagsChanged,
+    CGEventType::LeftMouseDown,
+    CGEventType::LeftMouseUp,
     CGEventType::RightMouseDown,
     CGEventType::RightMouseUp,
     CGEventType::OtherMouseDown,
@@ -94,8 +96,6 @@ struct State {
     router: Router,
     /// Device behind each HID service seen so far (`None`: not a device Neuron can name).
     devices: HashMap<u64, Option<DeviceId>>,
-    /// The system's count of left clicks at the last event, to see clicks the tap leaves out.
-    clicks: u32,
 }
 
 impl Shared {
@@ -123,7 +123,7 @@ impl InputService {
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { router, devices: HashMap::new(), clicks: left_clicks() }),
+            state: Mutex::new(State { router, devices: HashMap::new() }),
             observer,
             scripts,
             tap: AtomicPtr::new(ptr::null_mut()),
@@ -247,6 +247,8 @@ fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
         CGEventType::FlagsChanged => {
             Some(key_for_code(code()?).filter(|key| key.is_modifier()).map_or(Read::Other, Read::Modifier))
         }
+        CGEventType::LeftMouseDown => Some(Read::Button { button: 1, pressed: true }),
+        CGEventType::LeftMouseUp => Some(Read::Button { button: 1, pressed: false }),
         CGEventType::RightMouseDown => Some(Read::Button { button: 2, pressed: true }),
         CGEventType::RightMouseUp => Some(Read::Button { button: 2, pressed: false }),
         CGEventType::OtherMouseDown | CGEventType::OtherMouseUp => {
@@ -280,13 +282,6 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
     let device = source_service(event).map(|service| state.device(service));
     // The tap runs as events arrive: now is the event's time, closely enough for double taps.
     state.router.set_time(shared.started.elapsed());
-    // Left clicks never reach the tap, so that Neuron never delays the primary button: a click
-    // since the last event shows in the system's count, and breaks a double tap (⇧, ⇧-click, ⇧).
-    let clicks = left_clicks();
-    if clicks != state.clicks {
-        state.clicks = clicks;
-        state.router.interrupt();
-    }
     let (verdict, trace) = match read {
         Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
@@ -446,14 +441,6 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
-    fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
-}
-
-/// How many left clicks the hardware made since startup (`kCGEventSourceStateHIDSystemState`,
-/// `kCGEventLeftMouseDown`).
-fn left_clicks() -> u32 {
-    // SAFETY: a plain query with constant arguments.
-    unsafe { CGEventSourceCounterForEventType(1, 1) }
 }
 
 #[link(name = "Carbon", kind = "framework")]

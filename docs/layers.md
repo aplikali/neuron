@@ -99,8 +99,9 @@ Picking the base layer goes back to it.
 - An event tap sees key presses, modifier changes and mouse buttons. It needs the Accessibility permission.
 - Each event names the HID service that produced it, from which Neuron finds the device's USB vendor and product
   ids, its `DeviceId`. Events posted by software name no device and go through unchanged, as do Neuron's own.
-- Left clicks are never intercepted, so a profile can never take the primary button away. The wheel and pointer
-  movements are not intercepted yet.
+- Every mouse button is intercepted, left click included: a profile can give it another role, on one device and
+  not the others. Dragging is not: a drag reaches apps as it is, whatever its button does. The wheel is not
+  intercepted yet.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.

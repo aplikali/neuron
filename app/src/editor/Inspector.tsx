@@ -242,6 +242,11 @@ export function InputInspector({
         ))}
       </div>
       <div className="dtl">{detail}</div>
+      {signal === "button:1" && layer === 0 && action && (
+        <p className="hint">
+          Garde un autre moyen de cliquer (trackpad, autre souris) avant de changer le clic gauche.
+        </p>
+      )}
       <div className="sh">À travers les layers</div>
       <div className="tlx">
         {[...profile.layers.keys()].reverse().map((i) => {
