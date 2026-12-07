@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::input::{DeviceId, InputId, Signal};
+use crate::input::{Cardinal, DeviceId, InputId, Signal};
 use crate::{DeviceModel, Key, MediaKey};
 
 /// Stable id of a layer. Actions refer to layers by id, so reordering layers keeps them valid.
@@ -56,6 +56,11 @@ pub enum Action {
     /// A mouse button, HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
     Button {
         button: u8,
+    },
+    /// One notch of the mouse wheel, the way the hand would turn it: `left` and `right` for a
+    /// horizontal wheel or a tilt. Held, it scrolls again as a key repeats.
+    Scroll {
+        direction: Cardinal,
     },
     /// Types a string, whatever the keyboard layout. Held, it types again as a key repeats.
     Text {
@@ -337,7 +342,8 @@ mod tests {
                             "r2c2": { "type": "button", "button": 1 },
                             "r2c3": { "type": "layer", "mode": "one_shot", "layer": "base" },
                             "r2c4": { "type": "layer", "mode": "move_to", "layer": "base" },
-                            "r2c5": { "type": "media", "media": "volume_up" }
+                            "r2c5": { "type": "media", "media": "volume_up" },
+                            "r2c6": { "type": "scroll", "direction": "left" }
                         }
                     }
                 },
@@ -353,6 +359,10 @@ mod tests {
         assert_eq!(
             profile.lookup(1, &DEFY.into(), &input("r2c5")),
             Some((1, &Action::Media { media: MediaKey::VolumeUp }))
+        );
+        assert_eq!(
+            profile.lookup(1, &DEFY.into(), &input("r2c6")),
+            Some((1, &Action::Scroll { direction: Cardinal::Left }))
         );
         // A device without a model: inputs are named after their signal.
         assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));

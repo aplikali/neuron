@@ -1174,6 +1174,12 @@ kbd svg.mi {
   font-size: 11.5px;
   font-weight: 550;
 }
+.bgrid.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+.flabel.scroll {
+  margin-top: 12px;
+}
 .bgrid button.on {
   color: #fff;
   background: rgba(255, 255, 255, 0.085);

@@ -2,7 +2,16 @@ import type { LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { actionLabel, capState, type Selection } from "./Board";
-import { buttonName, inputLabel, signalLabel, signalOf, signalRole, unsupported, type Drawing } from "./drawings";
+import {
+  SCROLLS,
+  buttonName,
+  inputLabel,
+  signalLabel,
+  signalOf,
+  signalRole,
+  unsupported,
+  type Drawing,
+} from "./drawings";
 import { Modifiers } from "./KeyPicker";
 import { MEDIA, MediaIcon, keyLabel, keyName, mainKey, sortKeys } from "./keys";
 import { own, resolve, type Action, type ActionType, type DeviceModel, type Profile } from "./profile";
@@ -14,8 +23,9 @@ export const MODES: Record<LayerMode, [string, string]> = {
   one_shot: ["Une fois", "Actif pour le prochain appui seulement."],
 };
 
-/** The tile an action belongs to; media keys are picked with the other keys. */
-type Tile = Exclude<ActionType, "media"> | "inherit";
+/** The tile an action belongs to; media keys are picked with the other keys, and scrolling with
+ * the mouse buttons. */
+type Tile = Exclude<ActionType, "media" | "scroll"> | "inherit";
 
 const TILES: [Tile, IconName, string][] = [
   ["keys", "keys", "Touches"],
@@ -129,7 +139,13 @@ export function InputInspector({
   const action = own(profile, layer, device, input);
   const state = capState(profile, device, input, signal, layer);
   const below = layer > 0 ? resolve(profile, device, input, layer - 1) : null;
-  const tile: Tile = !action ? "inherit" : action.type === "media" ? "keys" : action.type;
+  const tile: Tile = !action
+    ? "inherit"
+    : action.type === "media"
+      ? "keys"
+      : action.type === "scroll"
+        ? "button"
+        : action.type;
 
   const setTile = (t: Tile) => {
     if (t === tile) return;
@@ -151,7 +167,7 @@ export function InputInspector({
   };
 
   let detail;
-  if (action && ["keys", "media", "button", "text", "script"].includes(action.type)) {
+  if (action && ["keys", "media", "button", "scroll", "text", "script"].includes(action.type)) {
     detail = (
       <ActionDetail action={action} recording={recording} onChange={onChange} onPick={onPick} onRecord={onRecord} />
     );
@@ -366,19 +382,39 @@ export function ActionDetail({
       </>
     );
   }
-  if (action.type === "button") {
+  if (action.type === "button" || action.type === "scroll") {
     return (
-      <div className="bgrid">
-        {[1, 2, 3, 4, 5].map((b) => (
-          <button
-            key={b}
-            className={action.button === b ? "on" : ""}
-            onClick={() => onChange({ type: "button", button: b })}
-          >
-            {buttonName(b)}
-          </button>
-        ))}
-      </div>
+      <>
+        <div className="bgrid">
+          {[1, 2, 3, 4, 5].map((b) => (
+            <button
+              key={b}
+              className={action.type === "button" && action.button === b ? "on" : ""}
+              onClick={() => onChange({ type: "button", button: b })}
+            >
+              {buttonName(b)}
+            </button>
+          ))}
+        </div>
+        <div className="flabel scroll">Défiler</div>
+        <div className="bgrid four">
+          {SCROLLS.map(([direction, arrow, name]) => (
+            <button
+              key={direction}
+              title={name}
+              className={action.type === "scroll" && action.direction === direction ? "on" : ""}
+              onClick={() => onChange({ type: "scroll", direction })}
+            >
+              {arrow}
+            </button>
+          ))}
+        </div>
+        {action.type === "scroll" && (
+          <p className="hint">
+            Un cran de molette dans ce sens à chaque déclenchement, et à chaque répétition d’une touche maintenue.
+          </p>
+        )}
+      </>
     );
   }
   if (action.type === "text") {

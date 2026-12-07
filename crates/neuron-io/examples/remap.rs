@@ -63,6 +63,7 @@ fn main() {
         Output::MediaUp(media) => format!("{media:?}↑"),
         Output::ButtonDown(button) => format!("button {button}↓"),
         Output::ButtonUp(button) => format!("button {button}↑"),
+        Output::Scroll(direction) => format!("scroll {}", direction.name()),
         Output::Text(text) => format!("“{text}”"),
         Output::Script(call) => format!("script {}", call.code),
         Output::Profile(id) => format!("profile {id}"),

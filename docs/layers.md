@@ -42,6 +42,9 @@ the app can let the user name those inputs.
     `volume_up`, `brightness_down` and `brightness_up`. Media keys are HID consumer page usages and take no
     modifiers, so they are not part of `keys`;
   - `button`: a mouse button;
+  - `scroll`: one notch of the mouse wheel, `up`, `down`, `left` or `right`
+    (`{ "type": "scroll", "direction": "left" }`), the way the hand would turn it: with natural scrolling on,
+    Neuron turns the notch around as macOS does for the wheel itself;
   - `layer`: engage a layer (see the modes below);
   - `text`: type a string, whatever the keyboard layout (see [shortcuts-and-scripts.md](shortcuts-and-scripts.md));
   - `script`: run JavaScript (same document);
@@ -87,7 +90,9 @@ Picking the base layer goes back to it.
   that, even if the layer in effect changed in between. Keys and layers never get stuck.
 - **Shared outputs.** When several held inputs produce the same key, media key or button, it goes up when the
   last of them is released.
-- **Auto-repeat.** A repeated press of a held input repeats the last key of its action, or its media key.
+- **Auto-repeat.** A repeated press of a held input repeats the last key of its action, its media key, its text,
+  its script or its scroll. Mouse buttons do not repeat, so a mouse button bound to `scroll` scrolls one notch
+  per click.
 - **Wheel inputs** are pressed and released at once by the platform layer.
 - **Reset.** Disabling Neuron or switching profiles releases every output the engine holds and goes back to the
   base layer. Inputs still physically held are then ignored until released, except those that were passed
@@ -205,7 +210,7 @@ A button that does not send its signal in the profile in use is grayed out in th
 
 - Tap/hold: one input sends an action when tapped and engages a layer when held. Telling a tap from a hold
   delays the tap action, so it is opt-in.
-- More actions: macros, DPI, profile switching.
+- More actions: macros, DPI, the scroll mode.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.
 - On-screen indication of the layer in effect (HUD and menu bar icon).

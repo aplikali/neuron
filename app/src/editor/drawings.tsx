@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import type { DeviceStatus } from "../api";
-import type { DeviceModel } from "./profile";
+import type { DeviceModel, Direction } from "./profile";
 import { keyLabel } from "./keys";
 
 export type Cap = {
@@ -356,6 +356,22 @@ export function buttonName(button: number): string {
 
 export function buttonLabel(button: number): string {
   return BUTTONS[String(button)]?.[0] ?? `B${button}`;
+}
+
+/** The ways to scroll: the arrow a cap shows, as the wheel's own caps, and the name. */
+export const SCROLLS: [Direction, string, string][] = [
+  ["up", "▲", "Défiler vers le haut"],
+  ["down", "▼", "Défiler vers le bas"],
+  ["left", "‹", "Défiler vers la gauche"],
+  ["right", "›", "Défiler vers la droite"],
+];
+
+export function scrollLabel(direction: Direction): string {
+  return SCROLLS.find(([d]) => d === direction)?.[1] ?? "";
+}
+
+export function scrollName(direction: Direction): string {
+  return SCROLLS.find(([d]) => d === direction)?.[2] ?? "";
 }
 
 /** What an input sends without Neuron, as a cap shows it. */

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use crate::input::{DeviceId, InputId};
+use crate::input::{Cardinal, DeviceId, InputId};
 use crate::profile::{Action, LayerId, LayerMode, Profile};
 use crate::script::{ScriptCall, combo_name};
 use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger, same_key};
@@ -25,6 +25,8 @@ pub enum Output {
     /// Mouse buttons use HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
     ButtonDown(u8),
     ButtonUp(u8),
+    /// One notch of the mouse wheel, the way the hand would turn it. Nothing to hold or release.
+    Scroll(Cardinal),
     /// Characters to type, whatever the keyboard layout, without modifiers.
     Text(String),
     /// A script to run, which may produce outputs of its own.
@@ -75,6 +77,7 @@ enum Pressed {
     Keys(Vec<Key>),
     Media(MediaKey),
     Button(u8),
+    Scroll(Cardinal),
     Text(String),
     Script(ScriptCall),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
@@ -377,6 +380,10 @@ impl LayerEngine {
                 self.output_down(Target::Button(*button), &mut reaction.outputs);
                 Pressed::Button(*button)
             }
+            Some(Action::Scroll { direction }) => {
+                reaction.outputs.push(Output::Scroll(*direction));
+                Pressed::Scroll(*direction)
+            }
             Some(Action::Text { text }) => {
                 reaction.outputs.push(Output::Text(text.clone()));
                 Pressed::Text(text.clone())
@@ -409,7 +416,7 @@ impl LayerEngine {
     fn finish(&mut self, pressed: Pressed, source: &Source, reaction: &mut Reaction) {
         match pressed {
             Pressed::PassThrough => reaction.pass_through = true,
-            Pressed::Nothing | Pressed::Text(_) | Pressed::Script(_) => {}
+            Pressed::Nothing | Pressed::Scroll(_) | Pressed::Text(_) | Pressed::Script(_) => {}
             Pressed::Keys(keys) => {
                 for key in keys.iter().rev() {
                     self.output_up(Target::Key(*key), &mut reaction.outputs);
@@ -506,6 +513,7 @@ impl LayerEngine {
             Pressed::PassThrough => return Reaction { pass_through: true, ..Reaction::default() },
             Pressed::Keys(keys) => keys.last().map(|k| Output::KeyRepeat(*k)).into_iter().collect(),
             Pressed::Media(media) => vec![Output::MediaRepeat(*media)],
+            Pressed::Scroll(direction) => vec![Output::Scroll(*direction)],
             Pressed::Text(text) => vec![Output::Text(text.clone())],
             Pressed::Script(call) => vec![Output::Script(ScriptCall { repeat: true, ..call.clone() })],
             Pressed::Nothing | Pressed::Button(_) | Pressed::Hold => Vec::new(),
@@ -814,6 +822,20 @@ mod tests {
         });
         assert_eq!(e.press(&defy(), &i("thumb_1")), outputs(&[Output::ButtonDown(1)]));
         assert_eq!(e.release(&defy(), &i("thumb_1")), outputs(&[Output::ButtonUp(1)]));
+    }
+
+    #[test]
+    fn a_scroll_scrolls_on_each_press_and_repeat() {
+        let left = Action::Scroll { direction: Cardinal::Left };
+        let mut e = LayerEngine::new(Profile {
+            name: "Scroll".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "tilt_left", left)],
+        });
+        let tilt = (DeviceId::from(NAGA), i("tilt_left"));
+        assert_eq!(e.press(&tilt.0, &tilt.1), outputs(&[Output::Scroll(Cardinal::Left)]));
+        assert_eq!(e.press(&tilt.0, &tilt.1), outputs(&[Output::Scroll(Cardinal::Left)]));
+        // Nothing was held: the release posts nothing.
+        assert_eq!(e.release(&tilt.0, &tilt.1), Reaction::default());
     }
 
     #[test]
