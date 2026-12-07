@@ -74,6 +74,12 @@ impl neuron_script::Host for ScriptHost {
         let _ = self.app.run_on_main_thread(move || crate::changed(&app));
     }
 
+    fn set_profile(&self, id: String) {
+        // On the main thread, after the call: switching profile reloads the modules.
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || crate::act(&app, crate::Request::Select(id)));
+    }
+
     fn loaded(&self, failed: Vec<(String, String)>) {
         *self.app.state::<ModuleErrors>().0.lock().unwrap_or_else(PoisonError::into_inner) =
             failed.into_iter().collect();

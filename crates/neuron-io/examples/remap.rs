@@ -65,6 +65,7 @@ fn main() {
         Output::ButtonUp(button) => format!("button {button}↑"),
         Output::Text(text) => format!("“{text}”"),
         Output::Script(call) => format!("script {}", call.code),
+        Output::Profile(id) => format!("profile {id}"),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());

@@ -1,21 +1,25 @@
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "../icons";
+import { layerColor } from "../shared";
 import { useCapture } from "./capture";
 import { buttonName } from "./drawings";
-import { ActionDetail, pickKey, toggleModifier } from "./Inspector";
+import { ActionDetail, MODES, ProfileChoice, pickKey, toggleModifier } from "./Inspector";
 import { KeyPicker } from "./KeyPicker";
 import { MEDIA, MediaIcon, keyLabel } from "./keys";
-import type { Action } from "./profile";
+import type { LayerMode } from "../api";
+import { profileNames, type Action, type Profile } from "./profile";
 import { comboAction, comboCaps, comboOf, tidy, type Shortcut } from "./shortcuts";
 
-/** Shortcuts have no layer: their tiles are those of inputs, without layer changes and inheritance. */
-type Tile = "keys" | "button" | "text" | "script" | "disabled";
+/** The tiles of inputs, without inheritance: a shortcut sits on no layer. */
+type Tile = "keys" | "button" | "text" | "script" | "layer" | "profile" | "disabled";
 
 const TILES: [Tile, IconName, string][] = [
   ["keys", "keys", "Touches"],
   ["button", "mouse", "Souris"],
   ["text", "text", "Texte"],
   ["script", "script", "Script"],
+  ["layer", "layers", "Layer"],
+  ["profile", "sliders", "Profil"],
   ["disabled", "off", "Rien"],
 ];
 
@@ -26,6 +30,7 @@ const ICONS: Record<Action["type"], IconName> = {
   text: "text",
   script: "script",
   layer: "layers",
+  profile: "sliders",
   disabled: "off",
 };
 
@@ -48,6 +53,21 @@ const TRIGGERS: [NonNullable<Shortcut["on"]>, string, string, string][] = [
 
 /** A new shortcut: F13, doing nothing until it is set. */
 const NEW: Shortcut = { key: "f13", action: { type: "disabled" } };
+
+/** Layer names by id, across profiles: a shortcut's layer action applies to whichever profile is in
+ * use, through the layer of that id. Kept up to date by the panel. */
+const layerNames = new Map<string, string>();
+
+function layerName(id: string): string {
+  return layerNames.get(id) ?? id;
+}
+
+/** The layers a shortcut can engage: those of the profiles it applies to, by id, in order. */
+function layersOf(profiles: Profile[]): [string, string][] {
+  const seen = new Map<string, string>();
+  profiles.forEach((p) => p.layers.forEach((l) => !seen.has(l.id) && seen.set(l.id, l.name || l.id)));
+  return [...seen];
+}
 
 /** What an action does, in a row of the list. */
 function ActionSummary({ action }: { action: Action }) {
@@ -76,10 +96,55 @@ function ActionSummary({ action }: { action: Action }) {
     case "script":
       return <code>{action.code || "Script vide"}</code>;
     case "layer":
-      return <span>Layer {action.layer}</span>;
+      return (
+        <span>
+          {MODES[action.mode][0]} {layerName(action.layer)}
+        </span>
+      );
+    case "profile":
+      return <span>Profil « {profileNames.get(action.profile) ?? action.profile} »</span>;
     case "disabled":
       return <span className="dim">Rien</span>;
   }
+}
+
+/** Picks the layer and mode of a layer action. */
+function LayerChoice({
+  layers,
+  action,
+  onChange,
+}: {
+  layers: [string, string][];
+  action: Extract<Action, { type: "layer" }>;
+  onChange: (action: Action) => void;
+}) {
+  return (
+    <>
+      <div className="lchips">
+        {layers.map(([id, name], i) => (
+          <button
+            key={id}
+            className={`lch ${action.layer === id ? "on" : ""}`}
+            style={{ "--c": layerColor(i) } as React.CSSProperties}
+            onClick={() => onChange({ ...action, layer: id })}
+          >
+            <i />
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="seg">
+        {(Object.keys(MODES) as LayerMode[]).map((m) => (
+          <button key={m} className={action.mode === m ? "on" : ""} onClick={() => onChange({ ...action, mode: m })}>
+            {MODES[m][0]}
+          </button>
+        ))}
+      </div>
+      <p className="hint">
+        {MODES[action.mode][1]} Le layer de ce nom dans le profil en service ; sans lui, le raccourci ne fait rien.
+      </p>
+    </>
+  );
 }
 
 /** Two clicks to delete: the first one asks. */
@@ -153,8 +218,8 @@ export function ShortcutsPanel({
   /** `null` when `shortcuts.json` could not be read. */
   shortcuts: Shortcut[] | null;
   error: string | null;
-  /** Profile ids and names. */
-  profiles: [string, string][];
+  /** Every profile, by id. */
+  profiles: { id: string; profile: Profile }[];
   /** Ids of the devices to offer: connected, or named by a shortcut. */
   devices: string[];
   deviceName: (id: string) => string;
@@ -166,6 +231,14 @@ export function ShortcutsPanel({
   const [recording, setRecording] = useState<"combo" | "action" | null>(null);
   const list = shortcuts ?? [];
   const selected = index !== null ? list[index] : undefined;
+  const names: [string, string][] = profiles.map(({ id, profile: p }) => [id, p.name || id]);
+  layerNames.clear();
+  layersOf(profiles.map((p) => p.profile)).forEach(([id, name]) => layerNames.set(id, name));
+  // A layer action engages the layer of that id in the profile in use: offer those of the profiles
+  // the shortcut applies to.
+  const layers = layersOf(
+    profiles.filter(({ id }) => !selected?.profiles || selected.profiles.includes(id)).map((p) => p.profile),
+  );
 
   // A shortcut just added sits at the end of the list: bring it into view.
   useEffect(() => document.querySelector(".scrow.on")?.scrollIntoView({ block: "nearest" }), [index]);
@@ -216,7 +289,7 @@ export function ShortcutsPanel({
   const scope = (s: Shortcut) =>
     [
       ...(s.profiles
-        ? [s.profiles.map((id) => profiles.find(([p]) => p === id)?.[1] ?? id).join(", ") || "aucun profil"]
+        ? [s.profiles.map((id) => names.find(([p]) => p === id)?.[1] ?? id).join(", ") || "aucun profil"]
         : []),
       ...(s.devices ? [s.devices.map(deviceName).join(", ") || "aucun appareil"] : []),
     ].join(" · ");
@@ -224,13 +297,7 @@ export function ShortcutsPanel({
   const on = selected?.on ?? "press";
   // Release and double-tap shortcuts take no modifiers.
   const bare = on !== "press";
-  const tile: Tile | null = !selected
-    ? null
-    : selected.action.type === "media"
-      ? "keys"
-      : selected.action.type === "layer"
-        ? null
-        : selected.action.type;
+  const tile: Tile | null = !selected ? null : selected.action.type === "media" ? "keys" : selected.action.type;
   const setTile = (t: Tile) => {
     if (t === tile) return;
     setRecording(null);
@@ -240,6 +307,8 @@ export function ShortcutsPanel({
     } else if (t === "button") setAction({ type: "button", button: 3 });
     else if (t === "text") setAction({ type: "text", text: "" });
     else if (t === "script") setAction({ type: "script", code: "" });
+    else if (t === "layer") setAction({ type: "layer", mode: "toggle", layer: layers[1]?.[0] ?? layers[0]?.[0] ?? "" });
+    else if (t === "profile") setAction({ type: "profile", profile: names[0]?.[0] ?? "" });
     else setAction({ type: "disabled" });
   };
 
@@ -312,7 +381,7 @@ export function ShortcutsPanel({
               ))}
             </div>
             <div className="sh">Action</div>
-            <div className="tiles five">
+            <div className="tiles">
               {TILES.map(([t, icon, name]) => (
                 <button key={t} className={`tl ${tile === t ? "on" : ""}`} onClick={() => setTile(t)}>
                   <Icon name={icon} />
@@ -324,7 +393,9 @@ export function ShortcutsPanel({
               {selected.action.type === "disabled" ? (
                 <p className="hint flush">La combinaison ne fait rien : l’app ne la reçoit pas.</p>
               ) : selected.action.type === "layer" ? (
-                <p className="hint flush">Un changement de layer, écrit dans le fichier.</p>
+                <LayerChoice layers={layers} action={selected.action} onChange={setAction} />
+              ) : selected.action.type === "profile" ? (
+                <ProfileChoice profiles={names} action={selected.action} onChange={setAction} />
               ) : (
                 <ActionDetail
                   action={selected.action}
@@ -338,7 +409,7 @@ export function ShortcutsPanel({
             <Scope
               title="Profils"
               all="Tous les profils"
-              items={profiles}
+              items={names}
               chosen={selected.profiles}
               onChange={(chosen) => update({ ...selected, profiles: chosen })}
             />

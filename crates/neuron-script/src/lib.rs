@@ -33,6 +33,10 @@ pub trait Host: Send + Sync + 'static {
     fn loaded(&self, failed: Vec<(String, String)>) {
         let _ = failed;
     }
+    /// `neuron.profile.set`: put this profile in use, once the call is over.
+    fn set_profile(&self, id: String) {
+        let _ = id;
+    }
 }
 
 /// How long the input waits for a call. A call running longer lets input go on, and its output is
@@ -146,6 +150,9 @@ mod tests {
         fn error(&self, message: String) {
             self.record(format!("error {message}"));
         }
+        fn set_profile(&self, id: String) {
+            self.record(format!("profile {id}"));
+        }
     }
 
     /// The accent picker of `docs/shortcuts-and-scripts.md`, as shipped in the examples.
@@ -208,6 +215,13 @@ mod tests {
         let events = host.events();
         assert_eq!(events[0], "log hello 2 {\"a\":1}");
         assert!(events[1].contains("unknown key 'nope'"), "{events:?}");
+    }
+
+    #[test]
+    fn a_script_switches_profile_through_the_host() {
+        let (s, host) = scripts("profile", &[]);
+        assert_eq!(s.run(call("neuron.profile.set(\"elden\")", "f13")), vec![]);
+        assert_eq!(host.events(), vec!["profile elden".to_string()]);
     }
 
     #[test]

@@ -29,6 +29,9 @@ pub enum Output {
     Text(String),
     /// A script to run, which may produce outputs of its own.
     Script(ScriptCall),
+    /// Put this profile in use. The app does it once the event is handled: switching releases
+    /// what the engine holds, which cannot happen in the middle of a press.
+    Profile(ProfileId),
 }
 
 /// What the platform layer must do with one input event.
@@ -396,6 +399,10 @@ impl LayerEngine {
                 Some(target) => self.engage(*mode, target, source),
                 None => Pressed::Nothing,
             },
+            Some(Action::Profile { profile }) => {
+                reaction.outputs.push(Output::Profile(profile.clone()));
+                Pressed::Nothing
+            }
         }
     }
 
@@ -943,6 +950,19 @@ mod tests {
         // Either side, and even for a press made before the engine started.
         let released = e.release_key(&naga(), &i("key:right_alt"), Some(key("right_alt")));
         assert_eq!(released, Reaction { pass_through: true, outputs: vec![typed("!")], ..Reaction::default() });
+    }
+
+    #[test]
+    fn a_profile_action_asks_the_app_once() {
+        let mut e = LayerEngine::new(Profile {
+            name: "Desk".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "side_1", Action::Profile { profile: "elden".into() })],
+        });
+        let asked = Reaction { outputs: vec![Output::Profile("elden".into())], ..Reaction::default() };
+        assert_eq!(e.press(&naga(), &i("side_1")), asked);
+        // Held, it asks nothing more, and its release does nothing.
+        assert_eq!(e.press(&naga(), &i("side_1")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("side_1")), Reaction::default());
     }
 
     #[test]

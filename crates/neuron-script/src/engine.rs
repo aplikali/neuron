@@ -274,6 +274,11 @@ fn install_api<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, host: &Arc<dyn
     let h = host.clone();
     hud.set("hide", Function::new(ctx.clone(), move || h.hud_hide())?)?;
     neuron.set("hud", hud)?;
+
+    let profile = Object::new(ctx.clone())?;
+    let h = host.clone();
+    profile.set("set", Function::new(ctx.clone(), move |id: String| h.set_profile(id))?)?;
+    neuron.set("profile", profile)?;
     ctx.globals().set("neuron", neuron)?;
 
     let console = Object::new(ctx.clone())?;

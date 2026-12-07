@@ -45,6 +45,9 @@ the app can let the user name those inputs.
   - `layer`: engage a layer (see the modes below);
   - `text`: type a string, whatever the keyboard layout (see [shortcuts-and-scripts.md](shortcuts-and-scripts.md));
   - `script`: run JavaScript (same document);
+  - `profile`: put another profile in use, named by its id (`{ "type": "profile", "profile": "elden" }`), as
+    picking it in the menu bar does. The switch happens once the press is handled, and releases what Neuron
+    holds, as any profile switch does;
   - `disabled`: do nothing.
 
   An input with no action on a layer is **transparent**. `disabled` is not transparent: it hides what the

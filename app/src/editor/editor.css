@@ -1864,9 +1864,6 @@ kbd svg.mi {
   color: var(--bad);
   border-color: color-mix(in oklab, var(--bad) 40%, transparent);
 }
-.tiles.five {
-  grid-template-columns: repeat(5, 1fr);
-}
 
 /* ---------- Scripts ---------- */
 .stage.sp {
