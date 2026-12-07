@@ -25,9 +25,9 @@ out of the shortcuts that would get in its way.
   by their id, the name of their file (see [layers.md](layers.md#profile-format)), while the app shows their
   names. Devices are named by the `DeviceId` the I/O layer gives them, and a press whose device cannot be told
   only matches shortcuts without `devices`.
-- **Trigger.** A shortcut fires when its key is pressed or, with `"on": "release"`, when it is released. Nothing
-  about releases is built into actions: typing a choice when ⌥ is let go, for instance, is a release shortcut
-  on ⌥ that calls a script.
+- **Trigger.** A shortcut fires when its key is pressed, with `"on": "release"` when it is released, or with
+  `"on": "double"` when it is tapped twice, as ⇧⇧ or ⌘⌘ in some apps. Nothing about releases is built into
+  actions: typing a choice when ⌥ is let go, for instance, is a release shortcut on ⌥ that calls a script.
 
 ### Matching
 
@@ -50,6 +50,14 @@ out of the shortcuts that would get in its way.
   held, and its key can be a modifier, on either side. It consumes nothing: the release reaches the app if the
   press did, so no key is left stuck. Its action is pressed and released at once. Release shortcuts on the same
   key follow the same precedence.
+- **Double taps.** Two taps of the key alone, on one device, the second pressed less than 400 ms after the first,
+  as for a double click, and released less than 400 ms after its press. Anything else breaks it: a key pressed
+  with either tap or between them (⌥ followed by ⌥E is no double tap), a modifier in effect, a key held long
+  enough to repeat, a click, Caps Lock, or a change of the shortcut list. Like a release shortcut, it has no
+  modifiers, takes either side of a modifier, consumes nothing (both taps reach the app: Neuron cannot know at
+  the first one that a second will follow), and fires on the second release, pressed and released at once,
+  after the key's release shortcut if it has one. A third tap starts over. The engine learns the time of each
+  event from the platform layer.
 - **Neuron's own events are never matched.** Layer outputs, typed text, `neuron.press` and replayed input are
   marked as Neuron's, so a script that presses F17 does not trigger the F17 shortcut again.
 - **One-shot layers.** The action that counts is the one finally chosen: a press whose shortcut has a `layer`
@@ -139,10 +147,10 @@ taking the focus; making its position a user setting, as for the layer HUD, is n
 | `event.device`   | Id of the device the key came from (`"35ef:0012"`), or `null`.         |
 | `event.capsLock` | Caps Lock is on.                                                       |
 | `event.repeat`   | The press is an auto-repeat.                                           |
-| `event.release`  | The shortcut fires on release.                                         |
+| `event.release`  | The shortcut fires on release, or on a double tap.                     |
 
 `event.combo` is `null` for a script on a layer, and `event.input` is `null` for a shortcut. For a release
-shortcut, `event.combo` is the key alone, such as `"alt"`.
+or double-tap shortcut, `event.combo` is the key alone, such as `"alt"`.
 
 ### Runtime rules
 
@@ -204,9 +212,10 @@ Shortcuts are stored in a file of their own, `shortcuts.json` in Neuron's config
 ```
 
 Without the file there are no shortcuts; a file that cannot be read gives none either, and the menu bar says so.
-"Recharger les profils et raccourcis" reads it again. In a shortcut, `on` (`"press"` by default), `modifiers`,
-`profiles` and `devices` are optional. `desk` is the id of a profile. `crates/neuron-io/examples` has a complete
-`shortcuts.json` and `scripts/chars.js`, the maintainer's own, which rebuild a Hammerspoon setup.
+"Recharger les profils et raccourcis" reads it again. In a shortcut, `on` (`"press"` by default, `"release"` or
+`"double"`), `modifiers`, `profiles` and `devices` are optional. `desk` is the id of a profile.
+`crates/neuron-io/examples` has a complete `shortcuts.json` and `scripts/chars.js`, the maintainer's own, which
+rebuild a Hammerspoon setup.
 
 ## Example: an accent picker
 

@@ -3,11 +3,12 @@
 //! `docs/shortcuts-and-scripts.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use crate::input::{DeviceId, InputId};
 use crate::profile::{Action, LayerId, LayerMode, Profile};
 use crate::script::{ScriptCall, combo_name};
-use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger};
+use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger, same_key};
 use crate::{Key, MediaKey};
 
 /// An event to post in place of the original one.
@@ -42,6 +43,24 @@ pub struct Reaction {
     pub lift: Modifiers,
     /// The layer in effect changed (show it in the HUD).
     pub layer_changed: bool,
+}
+
+/// Two taps of a key make a double tap when the second press comes less than this after the first
+/// one, as for a double click, and is released less than this after it.
+pub const DOUBLE_TAP: Duration = Duration::from_millis(400);
+
+/// A key tapped alone, which a second tap may turn into a double tap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Tap {
+    key: Key,
+    /// Both taps come from one device, so that a shortcut's `devices` hold for both.
+    device: DeviceId,
+    /// When the tap under way was pressed.
+    at: Duration,
+    /// The second tap is under way.
+    second: bool,
+    /// The key is down.
+    down: bool,
 }
 
 /// What a press did, remembered so that its release undoes exactly that, whatever happened to
@@ -116,6 +135,10 @@ pub struct LayerEngine {
     picked: Option<usize>,
     /// How many presses hold each output down: an output goes up when the last of them is released.
     down: BTreeMap<Target, u32>,
+    /// The time of the event being handled, on any clock that only goes forward.
+    now: Duration,
+    /// The key tapped alone last, for double taps.
+    tap: Option<Tap>,
 }
 
 impl LayerEngine {
@@ -130,7 +153,14 @@ impl LayerEngine {
             one_shot: None,
             picked: None,
             down: BTreeMap::new(),
+            now: Duration::ZERO,
+            tap: None,
         }
+    }
+
+    /// The time of the next event, for double taps.
+    pub fn set_time(&mut self, now: Duration) {
+        self.now = now;
     }
 
     pub fn profile(&self) -> &Profile {
@@ -144,6 +174,21 @@ impl LayerEngine {
 
     pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
         self.shortcuts = shortcuts;
+        // A tap made under other shortcuts (or none, while the editor records a key) counts for
+        // nothing.
+        self.tap = None;
+    }
+
+    /// Something happened that Neuron does not route, such as a left click or Caps Lock: no
+    /// double tap spans it.
+    pub fn interrupt(&mut self) {
+        self.tap = None;
+    }
+
+    /// Time since the tap under way was pressed, if it is within `DOUBLE_TAP`. A clock that went
+    /// back counts as too long.
+    fn tap_in_time(&self, tap: &Tap) -> bool {
+        self.now.checked_sub(tap.at).is_some_and(|elapsed| elapsed < DOUBLE_TAP)
     }
 
     /// Index of the layer in effect.
@@ -185,6 +230,8 @@ impl LayerEngine {
     ) -> Reaction {
         let source = (device.clone(), input.clone());
         if let Some(held) = self.pressed.get(&source) {
+            // A key held long enough to repeat is no tap.
+            self.tap = None;
             return Reaction { lift: held.lift, ..Self::repeat(&held.pressed) };
         }
         let before = self.current_layer();
@@ -200,6 +247,25 @@ impl LayerEngine {
                 None => (None, modifiers),
             },
             Some(_) => (None, modifiers),
+        };
+        // A tap counts when the key is pressed alone: no other input held, no modifier in effect
+        // (a modifier held from before Neuron started, or one of a `keys` action).
+        let lone = self.pressed.is_empty() && modifiers.is_empty();
+        self.tap = match (self.tap.take(), key) {
+            (Some(tap), Some(key))
+                if lone
+                    && !tap.down
+                    && !tap.second
+                    && same_key(tap.key, key)
+                    && &tap.device == device
+                    && self.tap_in_time(&tap) =>
+            {
+                Some(Tap { second: true, down: true, at: self.now, ..tap })
+            }
+            (_, Some(key)) if lone => {
+                Some(Tap { key, device: device.clone(), at: self.now, second: false, down: true })
+            }
+            _ => None,
         };
         let shortcut = key.and_then(|key| {
             self.shortcuts.find(Trigger::Press, key, modifiers, self.profile_id.as_deref(), device).cloned()
@@ -229,6 +295,8 @@ impl LayerEngine {
         let before = self.current_layer();
         let mut reaction = Reaction::default();
         let held = self.pressed.remove(&source);
+        // Only a press the engine saw can end a tap.
+        let seen = held.is_some();
         let key = held.as_ref().map_or(key, |held| held.key);
         match held {
             // Not pressed through the engine (pressed before it started): the system saw the press.
@@ -238,18 +306,39 @@ impl LayerEngine {
                 self.finish(held.pressed, &source, &mut reaction);
             }
         }
-        let shortcut = key.and_then(|key| {
-            self.shortcuts.find(Trigger::Release, key, Modifiers::NONE, self.profile_id.as_deref(), device).cloned()
-        });
-        if let Some(shortcut) = shortcut {
-            // Pressed and released at once: a release shortcut has nothing to hold.
+        let Some(key) = key else {
+            reaction.layer_changed = self.current_layer() != before;
+            return reaction;
+        };
+        // The end of a tap: the first one waits for a second, the second one makes a double tap
+        // unless it was held too long.
+        let double = match self.tap.take() {
+            Some(tap) if seen && tap.down && same_key(tap.key, key) && &tap.device == device => {
+                let double = tap.second && self.tap_in_time(&tap);
+                if !tap.second {
+                    self.tap = Some(Tap { down: false, ..tap });
+                }
+                double
+            }
+            other => {
+                self.tap = other;
+                false
+            }
+        };
+        let triggers = [Some(Trigger::Release), double.then_some(Trigger::Double)];
+        for on in triggers.into_iter().flatten() {
+            let profile = self.profile_id.as_deref();
+            let Some(shortcut) = self.shortcuts.find(on, key, Modifiers::NONE, profile, device).cloned() else {
+                continue;
+            };
+            // Pressed and released at once: these shortcuts have nothing to hold.
             let mut tap = Reaction::default();
-            let combo = key.map(|key| combo_name(Modifiers::NONE, key));
+            let combo = Some(combo_name(Modifiers::NONE, key));
             let pressed = self.start(Some(&shortcut.action), &source, combo, true, &mut tap);
             self.finish(pressed, &source, &mut tap);
             reaction.outputs.extend(tap.outputs);
-            // The release shortcut's outputs must keep the modifiers held; masking only mattered
-            // for key downs, and the press's are gone.
+            // Their outputs must keep the modifiers held; masking only mattered for key downs,
+            // and the press's are gone.
             reaction.lift = Modifiers::NONE;
         }
         reaction.layer_changed = self.current_layer() != before;
@@ -337,6 +426,7 @@ impl LayerEngine {
         self.toggled.clear();
         self.one_shot = None;
         self.picked = None;
+        self.tap = None;
         for held in self.pressed.values_mut() {
             if held.pressed != Pressed::PassThrough {
                 // Ignored until released: no release shortcut either, from this profile or the next.
@@ -853,6 +943,118 @@ mod tests {
         // Either side, and even for a press made before the engine started.
         let released = e.release_key(&naga(), &i("key:right_alt"), Some(key("right_alt")));
         assert_eq!(released, Reaction { pass_through: true, outputs: vec![typed("!")], ..Reaction::default() });
+    }
+
+    #[test]
+    fn two_lone_taps_of_a_key_make_a_double_tap() {
+        let mut e = engine();
+        e.set_shortcuts(Shortcuts {
+            shortcuts: vec![crate::Shortcut {
+                modifiers: Modifiers::NONE,
+                key: key("left_shift"),
+                on: Trigger::Double,
+                profiles: None,
+                devices: None,
+                action: text("search"),
+            }],
+        });
+        let shift = |e: &mut LayerEngine, side: &str, pressed: bool, ms: u64| {
+            e.set_time(Duration::from_millis(ms));
+            let input = i(&format!("key:{side}_shift"));
+            let key = Some(key(&format!("{side}_shift")));
+            if pressed {
+                e.press_key(&defy(), &input, key, Modifiers::NONE)
+            } else {
+                e.release_key(&defy(), &input, key)
+            }
+        };
+        let double = Reaction { pass_through: true, outputs: vec![typed("search")], ..Reaction::default() };
+        // Both taps go through; the second release fires, on either side.
+        assert_eq!(shift(&mut e, "left", true, 1000), pass());
+        assert_eq!(shift(&mut e, "left", false, 1080), pass());
+        assert_eq!(shift(&mut e, "right", true, 1250), pass());
+        assert_eq!(shift(&mut e, "right", false, 1320), double);
+        // A third tap starts over.
+        shift(&mut e, "left", true, 1400);
+        assert_eq!(shift(&mut e, "left", false, 1450), pass());
+        // Too slow: the second press comes more than DOUBLE_TAP after the first.
+        shift(&mut e, "left", true, 3000);
+        shift(&mut e, "left", false, 3100);
+        shift(&mut e, "left", true, 3500);
+        assert_eq!(shift(&mut e, "left", false, 3550), pass());
+        // A key pressed with the second tap (⇧A) spoils it.
+        shift(&mut e, "left", true, 5000);
+        shift(&mut e, "left", false, 5050);
+        shift(&mut e, "left", true, 5100);
+        e.press_key(&defy(), &i("key:a"), Some(key("a")), Modifiers::SHIFT);
+        e.release_key(&defy(), &i("key:a"), Some(key("a")));
+        assert_eq!(shift(&mut e, "left", false, 5200), pass());
+        // So does a key between the taps.
+        shift(&mut e, "left", true, 7000);
+        shift(&mut e, "left", false, 7050);
+        e.press_key(&defy(), &i("key:a"), Some(key("a")), Modifiers::NONE);
+        e.release_key(&defy(), &i("key:a"), Some(key("a")));
+        shift(&mut e, "left", true, 7150);
+        assert_eq!(shift(&mut e, "left", false, 7200), pass());
+        // Exactly DOUBLE_TAP between the presses is too slow.
+        shift(&mut e, "left", true, 9000);
+        shift(&mut e, "left", false, 9050);
+        shift(&mut e, "left", true, 9400);
+        assert_eq!(shift(&mut e, "left", false, 9450), pass());
+        // A second tap held too long is no tap.
+        shift(&mut e, "left", true, 11000);
+        shift(&mut e, "left", false, 11050);
+        shift(&mut e, "left", true, 11100);
+        assert_eq!(shift(&mut e, "left", false, 11600), pass());
+        // Nor is one that repeats.
+        let key_tap = |e: &mut LayerEngine, pressed: bool, ms: u64| {
+            e.set_time(Duration::from_millis(ms));
+            if pressed {
+                e.press_key(&defy(), &i("key:a"), Some(key("a")), Modifiers::NONE)
+            } else {
+                e.release_key(&defy(), &i("key:a"), Some(key("a")))
+            }
+        };
+        e.set_shortcuts(Shortcuts {
+            shortcuts: vec![crate::Shortcut {
+                modifiers: Modifiers::NONE,
+                key: key("a"),
+                on: Trigger::Double,
+                profiles: None,
+                devices: None,
+                action: text("aa"),
+            }],
+        });
+        key_tap(&mut e, true, 13000);
+        key_tap(&mut e, false, 13050);
+        key_tap(&mut e, true, 13100);
+        key_tap(&mut e, true, 13150);
+        assert_eq!(key_tap(&mut e, false, 13200), pass());
+        // A modifier in effect (held from before Neuron started) spoils a tap.
+        key_tap(&mut e, true, 15000);
+        key_tap(&mut e, false, 15050);
+        e.set_time(Duration::from_millis(15100));
+        e.press_key(&defy(), &i("key:a"), Some(key("a")), Modifiers::GUI);
+        assert_eq!(key_tap(&mut e, false, 15150), pass());
+        // Both taps come from one device.
+        key_tap(&mut e, true, 17000);
+        key_tap(&mut e, false, 17050);
+        e.set_time(Duration::from_millis(17100));
+        e.press_key(&naga(), &i("key:a"), Some(key("a")), Modifiers::NONE);
+        e.set_time(Duration::from_millis(17150));
+        assert_eq!(e.release_key(&naga(), &i("key:a"), Some(key("a"))), pass());
+        // A click or Caps Lock between the taps, or new shortcuts, start over.
+        key_tap(&mut e, true, 19000);
+        key_tap(&mut e, false, 19050);
+        e.interrupt();
+        key_tap(&mut e, true, 19100);
+        assert_eq!(key_tap(&mut e, false, 19150), pass());
+        // While all is well, it fires.
+        key_tap(&mut e, true, 21000);
+        key_tap(&mut e, false, 21050);
+        key_tap(&mut e, true, 21100);
+        let double = Reaction { pass_through: true, outputs: vec![typed("aa")], ..Reaction::default() };
+        assert_eq!(key_tap(&mut e, false, 21150), double);
     }
 
     #[test]

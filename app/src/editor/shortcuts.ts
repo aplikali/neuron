@@ -9,7 +9,8 @@ export type Shortcut = {
   modifiers?: Modifier[];
   /** A key name, as in profiles: `"e"`, `"f17"`, `"left_alt"` for a release of ⌥. */
   key: string;
-  on?: "press" | "release";
+  /** `double`: two taps of the key alone, firing on the second release. */
+  on?: "press" | "release" | "double";
   /** Profile ids; left out, every profile. */
   profiles?: string[];
   /** Device ids; left out, every device. */
@@ -33,8 +34,9 @@ function family(key: string): Modifier | null {
   return m ? FAMILIES[m[1]] : null;
 }
 
-/** What a shortcut shows on its caps: modifiers, then its key. */
+/** What a shortcut shows on its caps: modifiers, then its key; a double tap shows its key twice. */
 export function comboCaps(shortcut: Shortcut): string[] {
+  if (shortcut.on === "double") return [keyLabel(shortcut.key), keyLabel(shortcut.key)];
   const mods = SHORTCUT_MODIFIERS.filter(([m]) => shortcut.modifiers?.includes(m)).map(([, symbol]) => symbol);
   return [...mods, keyLabel(shortcut.key)];
 }
@@ -57,8 +59,8 @@ export function comboAction(shortcut: Shortcut): Action {
 /** `shortcut` without the fields that hold their default value, as the file would have it. */
 export function tidy(shortcut: Shortcut): Shortcut {
   const next: Shortcut = { ...shortcut };
-  if (!next.modifiers?.length || next.on === "release") delete next.modifiers;
-  if (next.on !== "release") delete next.on;
+  if (!next.modifiers?.length || (next.on && next.on !== "press")) delete next.modifiers;
+  if (next.on === "press") delete next.on;
   if (!next.profiles) delete next.profiles;
   if (!next.devices) delete next.devices;
   return next;

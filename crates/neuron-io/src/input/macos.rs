@@ -9,7 +9,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
@@ -86,12 +86,16 @@ struct Shared {
     tap: AtomicPtr<c_void>,
     /// Cleared to make the tap thread leave its run loop.
     running: AtomicBool,
+    /// Event times count from here, for double taps.
+    started: Instant,
 }
 
 struct State {
     router: Router,
     /// Device behind each HID service seen so far (`None`: not a device Neuron can name).
     devices: HashMap<u64, Option<DeviceId>>,
+    /// The system's count of left clicks at the last event, to see clicks the tap leaves out.
+    clicks: u32,
 }
 
 impl Shared {
@@ -119,11 +123,12 @@ impl InputService {
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { router, devices: HashMap::new() }),
+            state: Mutex::new(State { router, devices: HashMap::new(), clicks: left_clicks() }),
             observer,
             scripts,
             tap: AtomicPtr::new(ptr::null_mut()),
             running: AtomicBool::new(true),
+            started: Instant::now(),
         });
         let (ready, started) = mpsc::channel();
         let tap_shared = shared.clone();
@@ -216,9 +221,18 @@ fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError
 
 /// What an intercepted event says, in Neuron's terms.
 enum Read {
-    Key { key: Key, pressed: bool, repeat: bool },
+    Key {
+        key: Key,
+        pressed: bool,
+        repeat: bool,
+    },
     Modifier(Key),
-    Button { button: u8, pressed: bool },
+    Button {
+        button: u8,
+        pressed: bool,
+    },
+    /// A key Neuron lets through untouched, Caps Lock or fn: it still breaks a double tap.
+    Other,
 }
 
 fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
@@ -230,7 +244,9 @@ fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
         }
         CGEventType::KeyUp => Some(Read::Key { key: key_for_code(code()?)?, pressed: false, repeat: false }),
         // Caps lock and fn also send modifier changes; they always go through untouched.
-        CGEventType::FlagsChanged => key_for_code(code()?).filter(|key| key.is_modifier()).map(Read::Modifier),
+        CGEventType::FlagsChanged => {
+            Some(key_for_code(code()?).filter(|key| key.is_modifier()).map_or(Read::Other, Read::Modifier))
+        }
         CGEventType::RightMouseDown => Some(Read::Button { button: 2, pressed: true }),
         CGEventType::RightMouseUp => Some(Read::Button { button: 2, pressed: false }),
         CGEventType::OtherMouseDown | CGEventType::OtherMouseUp => {
@@ -262,10 +278,23 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
     let flags = event.get_flags().bits();
     let mut state = shared.state();
     let device = source_service(event).map(|service| state.device(service));
+    // The tap runs as events arrive: now is the event's time, closely enough for double taps.
+    state.router.set_time(shared.started.elapsed());
+    // Left clicks never reach the tap, so that Neuron never delays the primary button: a click
+    // since the last event shows in the system's count, and breaks a double tap (⇧, ⇧-click, ⇧).
+    let clicks = left_clicks();
+    if clicks != state.clicks {
+        state.clicks = clicks;
+        state.router.interrupt();
+    }
     let (verdict, trace) = match read {
         Read::Key { key, pressed, repeat } => state.router.key(device.as_ref(), key, pressed, repeat, flags),
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
         Read::Button { button, pressed } => state.router.button(device.as_ref(), button, pressed, flags),
+        Read::Other => {
+            state.router.interrupt();
+            return CallbackResult::Keep;
+        }
     };
     if let (Some(observer), Some(trace)) = (&shared.observer, &trace) {
         observer(trace);
@@ -417,6 +446,14 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
+    fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
+}
+
+/// How many left clicks the hardware made since startup (`kCGEventSourceStateHIDSystemState`,
+/// `kCGEventLeftMouseDown`).
+fn left_clicks() -> u32 {
+    // SAFETY: a plain query with constant arguments.
+    unsafe { CGEventSourceCounterForEventType(1, 1) }
 }
 
 #[link(name = "Carbon", kind = "framework")]

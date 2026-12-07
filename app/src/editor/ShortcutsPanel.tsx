@@ -29,6 +29,23 @@ const ICONS: Record<Action["type"], IconName> = {
   disabled: "off",
 };
 
+/** Triggers: value, button, how the combination well says it, hint under the key. */
+const TRIGGERS: [NonNullable<Shortcut["on"]>, string, string, string][] = [
+  ["press", "Appui", "à l’appui", "Exactement ces modificateurs : ⌥E et ⌥⇧E sont deux raccourcis."],
+  [
+    "release",
+    "Relâchement",
+    "au relâchement",
+    "Se déclenche à chaque relâchement de la touche, quoi qu’on tienne d’autre. La touche passe quand même.",
+  ],
+  [
+    "double",
+    "Double appui",
+    "en double appui",
+    "Deux appuis rapprochés sur la touche seule, comme ⇧⇧ ou ⌘⌘. Se déclenche au deuxième relâchement ; la touche passe quand même.",
+  ],
+];
+
 /** A new shortcut: F13, doing nothing until it is set. */
 const NEW: Shortcut = { key: "f13", action: { type: "disabled" } };
 
@@ -204,7 +221,9 @@ export function ShortcutsPanel({
       ...(s.devices ? [s.devices.map(deviceName).join(", ") || "aucun appareil"] : []),
     ].join(" · ");
 
-  const release = selected?.on === "release";
+  const on = selected?.on ?? "press";
+  // Release and double-tap shortcuts take no modifiers.
+  const bare = on !== "press";
   const tile: Tile | null = !selected
     ? null
     : selected.action.type === "media"
@@ -273,29 +292,24 @@ export function ShortcutsPanel({
                   comboCaps(selected).map((c, j) => <kbd key={j}>{c}</kbd>)
                 )}
               </span>
-              <small>{release ? "au relâchement" : "à l’appui"}</small>
+              <small>{TRIGGERS.find(([t]) => t === on)?.[2]}</small>
             </div>
             <ActionDetail
               action={comboAction(selected)}
               recording={recording === "combo"}
-              modifiers={!release}
-              hint={
-                release
-                  ? "Se déclenche à chaque relâchement de la touche, quoi qu’on tienne d’autre. La touche passe quand même."
-                  : "Exactement ces modificateurs : ⌥E et ⌥⇧E sont deux raccourcis."
-              }
+              modifiers={!bare}
+              hint={TRIGGERS.find(([t]) => t === on)?.[3]}
               onChange={(a) => a.type === "keys" && setCombo(a.keys)}
               onPick={() => setPicker("combo")}
               onRecord={(on) => setRecording(on ? "combo" : null)}
             />
             <div className="sh">Déclenchement</div>
             <div className="seg">
-              <button className={release ? "" : "on"} onClick={() => update({ ...selected, on: "press" })}>
-                À l’appui
-              </button>
-              <button className={release ? "on" : ""} onClick={() => update({ ...selected, on: "release" })}>
-                Au relâchement
-              </button>
+              {TRIGGERS.map(([t, name]) => (
+                <button key={t} className={on === t ? "on" : ""} onClick={() => update({ ...selected, on: t })}>
+                  {name}
+                </button>
+              ))}
             </div>
             <div className="sh">Action</div>
             <div className="tiles five">
@@ -356,8 +370,8 @@ export function ShortcutsPanel({
           keysOnly={picker === "combo"}
           subtitle={picker === "combo" ? "Combinaison du raccourci" : "Action du raccourci"}
           onPick={(key) => {
-            // The key picked replaces the shortcut's key; its modifiers stay, unless it fires on release.
-            if (picker === "combo") update({ ...selected, key, modifiers: release ? [] : selected.modifiers });
+            // The key picked replaces the shortcut's key; its modifiers stay, unless it takes none.
+            if (picker === "combo") update({ ...selected, key, modifiers: bare ? [] : selected.modifiers });
             else setAction(pickKey(selected.action, key));
             setPicker(null);
           }}
