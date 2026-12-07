@@ -9,7 +9,7 @@ import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
 import { KeyPicker } from "./KeyPicker";
-import { isModifier, keyOfCode, sortKeys } from "./keys";
+import { useCapture } from "./capture";
 import {
   boundDevices,
   boundInputs,
@@ -23,6 +23,9 @@ import {
 } from "./profile";
 import { deviceIcon, deviceId, lowestBattery, shortName } from "./device";
 import { Rail, LOW, type Section } from "./Rail";
+import { ScriptsPanel } from "./ScriptsPanel";
+import { ShortcutsPanel } from "./ShortcutsPanel";
+import type { Shortcut } from "./shortcuts";
 import { ConfirmItem, Rename, Switcher } from "./Switcher";
 import "./editor.css";
 
@@ -261,7 +264,12 @@ export default function Editor() {
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timers = useRef(new Map<string, number>());
-  const pending = useRef(new Map<string, Profile>());
+  /** Saves waiting to run, by what they save: `profile:<id>`, `shortcuts` or `script:<name>`. */
+  const pending = useRef(new Map<string, () => Promise<void>>());
+  /** Saves running, which quitting waits for too. */
+  const running = useRef(new Map<string, Promise<void>>());
+  /** Counts the reloads of the configuration: editors holding text of their own start again. */
+  const [generation, setGeneration] = useState(0);
   const deskBox = useRef<HTMLDivElement>(null);
   const desk = useRef<HTMLDivElement>(null);
 
@@ -288,20 +296,47 @@ export default function Editor() {
   const profile = entry?.profile;
   const current = profile ? Math.min(layer, profile.layers.length - 1) : 0;
 
-  const flush = useCallback((id: string): Promise<void> => {
-    const next = pending.current.get(id);
-    pending.current.delete(id);
-    window.clearTimeout(timers.current.get(id));
-    timers.current.delete(id);
-    if (!next) return Promise.resolve();
-    return api.saveProfile(id, next).then(
+  /** Runs the save waiting for `what`, if any. A save that fails is kept, to run again with the
+   * next flush, and the promise rejects. */
+  const flush = useCallback((what: string): Promise<void> => {
+    const save = pending.current.get(what);
+    pending.current.delete(what);
+    window.clearTimeout(timers.current.get(what));
+    timers.current.delete(what);
+    if (!save) return running.current.get(what) ?? Promise.resolve();
+    const run = save().then(
       () => setError(null),
-      (e) => setError(String(e)),
+      (e) => {
+        setError(String(e));
+        if (!pending.current.has(what)) pending.current.set(what, save);
+        throw e;
+      },
     );
+    running.current.set(what, run);
+    const done = () => running.current.get(what) === run && running.current.delete(what);
+    run.then(done, done);
+    return run;
   }, []);
 
-  /** Saves what is still waiting, such as the last letters typed. */
-  const flushAll = useCallback(() => Promise.all([...pending.current.keys()].map(flush)), [flush]);
+  /** Saves at once, or a little later while typing. */
+  const schedule = useCallback(
+    (what: string, save: () => Promise<void>, typing: boolean) => {
+      pending.current.set(what, save);
+      window.clearTimeout(timers.current.get(what));
+      timers.current.set(
+        what,
+        window.setTimeout(() => flush(what).catch(() => {}), typing ? TYPING_MS : 0),
+      );
+    },
+    [flush],
+  );
+
+  /** Saves what is still waiting, such as the last letters typed, and waits for saves running;
+   * rejects if one fails. */
+  const flushAll = useCallback(
+    () => Promise.all([...new Set([...pending.current.keys(), ...running.current.keys()])].map(flush)),
+    [flush],
+  );
 
   useEffect(() => {
     loadData();
@@ -314,15 +349,22 @@ export default function Editor() {
         timers.current.forEach((timer) => window.clearTimeout(timer));
         timers.current.clear();
         pending.current.clear();
+        setGeneration((g) => g + 1);
         loadData();
       }),
-      getCurrentWindow().onFocusChanged(({ payload: focused }) => (focused ? loadDevices() : flushAll())),
+      getCurrentWindow().onFocusChanged(({ payload: focused }) =>
+        focused ? loadDevices() : flushAll().catch(() => {}),
+      ),
     ];
     // ⌘Q quits once everything is saved.
     const quit = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === "q") {
         e.preventDefault();
-        flushAll().then(() => api.quit());
+        // A save that fails keeps the window open, with the error.
+        flushAll().then(
+          () => api.quit(),
+          () => {},
+        );
       }
     };
     window.addEventListener("keydown", quit);
@@ -336,14 +378,26 @@ export default function Editor() {
   const commit = useCallback(
     (id: string, next: Profile, typing = false) => {
       setData((d) => d && { ...d, profiles: d.profiles.map((p) => (p.id === id ? { id, profile: next } : p)) });
-      pending.current.set(id, next);
-      window.clearTimeout(timers.current.get(id));
-      timers.current.set(
-        id,
-        window.setTimeout(() => void flush(id), typing ? TYPING_MS : 0),
-      );
+      schedule(`profile:${id}`, () => api.saveProfile(id, next), typing);
     },
-    [flush],
+    [schedule],
+  );
+
+  /** A module's new code, saved once typing pauses; saving loads the modules again. */
+  const editScript = useCallback(
+    (name: string, code: string) => {
+      setData((d) => d && { ...d, scripts: d.scripts.map((s) => (s.name === name ? { name, code } : s)) });
+      schedule(`script:${name}`, () => api.saveScript(name, code), true);
+    },
+    [schedule],
+  );
+
+  const commitShortcuts = useCallback(
+    (next: Shortcut[], typing = false) => {
+      setData((d) => d && { ...d, shortcuts: { shortcuts: next } });
+      schedule("shortcuts", () => api.saveShortcuts(next), typing);
+    },
+    [schedule],
   );
 
   const setAction = useCallback(
@@ -354,57 +408,15 @@ export default function Editor() {
     [entry, selection, current, commit],
   );
 
-  // Capture: the next key or combination typed becomes the action; a modifier alone counts when
-  // it is released without another key.
-  useEffect(() => {
-    if (!recording) return;
-    let lone: string | null = null;
-    // Modifiers held, by side, as their own key events tell.
-    const held = new Set<string>();
-    const down = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (target.closest("input, textarea")) return;
-      e.preventDefault();
-      e.stopPropagation();
-      // Escape cancels; the list still offers the Escape key.
-      if (e.code === "Escape") return setRecording(false);
-      const key = keyOfCode(e.code);
-      if (!key) return;
-      if (isModifier(key)) {
-        held.add(key);
-        lone = key;
-        return;
-      }
-      // Modifiers held since before the capture started only show in the flags.
-      const flags: [boolean, string][] = [
-        [e.ctrlKey, "control"],
-        [e.altKey, "alt"],
-        [e.shiftKey, "shift"],
-        [e.metaKey, "gui"],
-      ];
-      const mods = flags.flatMap(([on, family]) => {
-        if (!on) return [];
-        const sides = [...held].filter((k) => k.endsWith(`_${family}`));
-        return sides.length ? sides : [`left_${family}`];
-      });
-      setAction({ type: "keys", keys: sortKeys([...mods, key]) });
+  // Capture: the next key or combination typed becomes the action.
+  useCapture(
+    recording,
+    (keys) => {
+      setAction({ type: "keys", keys });
       setRecording(false);
-    };
-    const up = (e: KeyboardEvent) => {
-      const key = keyOfCode(e.code);
-      if (lone && key === lone) {
-        setAction({ type: "keys", keys: [lone] });
-        setRecording(false);
-      }
-      if (key) held.delete(key);
-    };
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-    return () => {
-      window.removeEventListener("keydown", down, true);
-      window.removeEventListener("keyup", up, true);
-    };
-  }, [recording, setAction]);
+    },
+    () => setRecording(false),
+  );
 
   // A capture only ever applies to what it was started on.
   useEffect(() => setRecording(false), [selection, current, profileId, section, renaming]);
@@ -472,8 +484,61 @@ export default function Editor() {
       (e) => setError(String(e)),
     );
 
+  const createScript = async (name: string, code: string) => {
+    try {
+      await api.createScript(name, code);
+      setError(null);
+      setData((d) => d && { ...d, scripts: [...d.scripts, { name, code }].sort((a, b) => (a.name < b.name ? -1 : 1)) });
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  };
+  const deleteScript = (name: string) => {
+    // A save still waiting would bring the file back.
+    window.clearTimeout(timers.current.get(`script:${name}`));
+    pending.current.delete(`script:${name}`);
+    api.deleteScript(name).then(
+      () => setData((d) => d && { ...d, scripts: d.scripts.filter((s) => s.name !== name) }),
+      (e) => setError(String(e)),
+    );
+  };
+
   let main;
-  if (section === "devices") {
+  if (section === "scripts") {
+    main = (
+      <ScriptsPanel
+        generation={generation}
+        paused={panel?.paused ?? false}
+        moduleErrors={panel?.moduleErrors ?? {}}
+        scripts={data.scripts}
+        shortcuts={data.shortcuts?.shortcuts ?? []}
+        scriptError={panel?.scriptError ?? null}
+        saveError={error && `Impossible d’enregistrer : ${error}`}
+        onEdit={editScript}
+        onCreate={createScript}
+        onDelete={deleteScript}
+      />
+    );
+  } else if (section === "shortcuts") {
+    // Devices to offer: those connected, and those a shortcut names.
+    const named = (data.shortcuts?.shortcuts ?? []).flatMap((s) => s.devices ?? []);
+    main = (
+      <ShortcutsPanel
+        shortcuts={data.shortcuts?.shortcuts ?? null}
+        error={
+          data.shortcutsError
+            ? `shortcuts.json ne peut pas être lu : ${data.shortcutsError}. Corrige-le, puis recharge la configuration.`
+            : error && `Impossible d’enregistrer : ${error}`
+        }
+        profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}
+        devices={[...new Set([...devices.map(deviceId), ...named])]}
+        deviceName={deviceName}
+        onChange={commitShortcuts}
+      />
+    );
+  } else if (section === "devices") {
     const device = devices.find((d) => deviceId(d) === deviceKey) ?? devices[0];
     main = (
       <DevicePanel

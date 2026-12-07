@@ -29,6 +29,10 @@ pub trait Host: Send + Sync + 'static {
     fn log(&self, line: String);
     /// A module or a call failed; the message says which.
     fn error(&self, message: String);
+    /// The modules were loaded again: `failed` names those left out, with why.
+    fn loaded(&self, failed: Vec<(String, String)>) {
+        let _ = failed;
+    }
 }
 
 /// How long the input waits for a call. A call running longer lets input go on, and its output is

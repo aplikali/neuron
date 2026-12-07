@@ -110,13 +110,18 @@ impl Engine {
                 engine.host.error(format!("API : {e}"));
             }
         });
+        let mut failed = Vec::new();
         for (name, source) in dir.map(modules).unwrap_or_default() {
             engine.deadline.set(Some(Instant::now() + TIME_LIMIT));
             let loaded = engine.context.with(|ctx| load_module(&ctx, &name, source));
             engine.deadline.set(None);
             if let Err(e) = loaded {
                 engine.host.error(format!("{name}.js : {e}"));
+                failed.push((name, e));
             }
+        }
+        if dir.is_some() {
+            engine.host.loaded(failed);
         }
         // A module may type or set timers while loading; there is no call to hand its output to.
         engine.shared.borrow_mut().outputs.clear();

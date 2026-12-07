@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DeviceModel, Profile } from "./editor/profile";
+import type { Shortcut } from "./editor/shortcuts";
 
 /** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
 export type DeviceStatus = {
@@ -44,6 +45,8 @@ export type PanelState = {
   broken: string[];
   shortcutsBroken: boolean;
   scriptError: string | null;
+  /** Modules that failed at the last load, with why. */
+  moduleErrors: Record<string, string>;
   layers: LayerInfo[];
   /** The layer in effect, while routing runs. */
   currentLayer: string | null;
@@ -55,6 +58,10 @@ export type PanelState = {
 export type EditorState = {
   profiles: { id: string; profile: Profile }[];
   models: { id: string; model: DeviceModel }[];
+  /** `null` when `shortcuts.json` could not be read, as `shortcutsError` says. */
+  shortcuts: { shortcuts: Shortcut[] } | null;
+  shortcutsError: string | null;
+  scripts: { name: string; code: string }[];
 };
 
 export const api = {
@@ -74,4 +81,9 @@ export const api = {
   saveProfile: (id: string, profile: Profile) => invoke<void>("save_profile", { id, profile }),
   createProfile: (name: string) => invoke<string>("create_profile", { name }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
+  saveShortcuts: (shortcuts: Shortcut[]) => invoke<void>("save_shortcuts", { shortcuts: { shortcuts } }),
+  suspendShortcuts: (suspended: boolean) => invoke<void>("suspend_shortcuts", { suspended }),
+  saveScript: (name: string, code: string) => invoke<void>("save_script", { name, code }),
+  createScript: (name: string, code: string) => invoke<void>("create_script", { name, code }),
+  deleteScript: (name: string) => invoke<void>("delete_script", { name }),
 };
