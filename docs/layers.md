@@ -138,15 +138,17 @@ Profiles are stored as JSON:
       "name": "Hypershift",
       "devices": {
         "1532:00e8": { "side_1": { "type": "keys", "keys": ["f1"] } },
-        "1532:02eb": { "r3c4": { "type": "media", "media": "volume_up" } },
-        "35ef:0012": { "r2c1": { "type": "disabled" } }
+        "1532:02eb": { "key_16": { "type": "media", "media": "volume_up" } },
+        "35ef:0012": { "key:caps_lock": { "type": "disabled" } }
       }
     }
   ]
 }
 ```
 
-`046d:c52b` stands for a device without a model: its inputs are named after their signal.
+`046d:c52b` stands for a device without a model: its inputs are named after their signal. The Dygma Defy has
+none either, since its keys are set on the keyboard itself: the app reads which key each position sends on the
+keyboard's default layer to draw it, and positions that send the same key are one input.
 
 A device model:
 
@@ -156,7 +158,7 @@ A device model:
   "inputs": [
     { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19" },
     { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18" },
-    { "id": "dpi_up", "label": "DPI up" }
+    { "id": "dpi", "label": "DPI button" }
   ]
 }
 ```

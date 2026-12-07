@@ -804,6 +804,15 @@ button.cap.def:hover {
 .r-pill {
   border-radius: 9px;
 }
+.r-round {
+  border-radius: 50%;
+}
+.r-left {
+  border-radius: 9px 3px 3px 9px;
+}
+.r-right {
+  border-radius: 3px 9px 9px 3px;
+}
 .cap.wheel {
   font-size: 9px;
 }
@@ -1486,6 +1495,7 @@ kbd svg.mi {
   overflow: auto;
   background: var(--stage);
 }
+.desk .empty,
 .dp .empty {
   margin: auto;
   color: var(--mu);

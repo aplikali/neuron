@@ -18,6 +18,9 @@ export type DeviceStatus = {
   dpiStages: number[];
   pollingHz: number | null;
   activeLayer: number | null;
+  /** What each key position of a keyboard configured on the device (the Defy) sends on its
+   * default layer, `null` where the keyboard handles the key itself. Empty when unknown. */
+  keys: (string | null)[];
   asleep: boolean;
   error: string | null;
 };

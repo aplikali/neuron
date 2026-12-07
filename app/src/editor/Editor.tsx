@@ -5,7 +5,7 @@ import { api, type DeviceStatus, type EditorState, type PanelState } from "../ap
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
-import { DRAWINGS, inputLabel, signalOf } from "./drawings";
+import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
 import { KeyPicker } from "./KeyPicker";
@@ -33,6 +33,7 @@ const TYPING_MS = 500;
 function InputList({
   device,
   name,
+  note,
   model,
   profile,
   layer,
@@ -41,6 +42,8 @@ function InputList({
 }: {
   device: string;
   name: string;
+  /** Why the device is not drawn. */
+  note: string;
   model: DeviceModel | undefined;
   profile: Profile;
   layer: number;
@@ -51,7 +54,7 @@ function InputList({
     <div className="dev">
       <div className="plain">
         {boundInputs(profile, device).map((input) => {
-          const label = inputLabel(device, input, model);
+          const label = inputLabel(input, model, undefined);
           return (
             <div key={input} className="pin">
               <CapButton
@@ -67,7 +70,7 @@ function InputList({
       </div>
       <div className="devlab">
         <b>{name}</b>
-        <span>Dessin à venir · entrées du profil</span>
+        <span>{note}</span>
       </div>
     </div>
   );
@@ -130,7 +133,8 @@ function DevicePanel({
       </section>
     );
   }
-  const name = (d: DeviceStatus) => DRAWINGS[deviceId(d)]?.short ?? shortName(d.name);
+  const name = (d: DeviceStatus) => drawingOf(deviceId(d), d)?.short ?? shortName(d.name);
+  const drawing = drawingOf(deviceId(device), device);
   const rows: [string, string][] = [
     ["Identifiant", deviceId(device)],
     ...(device.firmware ? ([["Firmware", device.firmware]] as [string, string][]) : []),
@@ -192,14 +196,17 @@ function DevicePanel({
           {device.battery !== null && <Battery level={device.battery} charging={device.charging} />}
           {device.batteryLeft !== null && <Battery label="G" level={device.batteryLeft} />}
           {device.batteryRight !== null && <Battery label="D" level={device.batteryRight} />}
-          {device.battery === null && device.batteryLeft === null && <span className="chip">Filaire</span>}
+          {device.battery === null && device.batteryLeft === null && (
+            <span className="chip">{device.asleep ? "En veille" : "Filaire"}</span>
+          )}
         </span>
       </header>
       <div className="dbody">
-        {DRAWINGS[deviceId(device)] && (
+        {drawing && (
           <div className="hero">
             <Board
               device={deviceId(device)}
+              drawing={drawing}
               profile={NEUTRAL}
               layer={0}
               signals={(input) => signalOf(input, model)}
@@ -219,7 +226,11 @@ function DevicePanel({
                 </div>
               ))}
             </div>
-            {device.error && <p className="hint warn">{device.error}</p>}
+            {device.error && (
+              <p className="hint warn">
+                {device.asleep ? "L’appareil est en veille : bouge-le pour le réveiller." : device.error}
+              </p>
+            )}
           </div>
           <p className="hint">
             Les réglages de l’appareil (DPI, fréquence, configuration neutre) arrivent dans une prochaine version.
@@ -237,6 +248,7 @@ export default function Editor() {
   const [section, setSection] = useState<Section>("profiles");
   const [profileId, setProfileId] = useState<string | null>(null);
   const [deviceKey, setDeviceKey] = useState<string | null>(null);
+  const [deskKey, setDeskKey] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<"profile" | "layer" | null>(null);
   const [layer, setLayer] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -400,7 +412,7 @@ export default function Editor() {
     return () => window.removeEventListener("keydown", onKey);
   }, [picker, recording]);
 
-  useFit(deskBox, desk, `${section}/${profileId}/${data ? "ready" : ""}`);
+  useFit(deskBox, desk, `${section}/${profileId}/${deskKey}/${data ? "ready" : ""}`);
 
   if (!data) {
     return <div className="win">{error && <p className="fatal">{error}</p>}</div>;
@@ -408,8 +420,9 @@ export default function Editor() {
 
   const modelOf = (device: string) => data.models.find((m) => m.id === device)?.model;
   const connected = (device: string) => devices.find((d) => deviceId(d) === device);
+  const drawingFor = (device: string) => drawingOf(device, connected(device));
   const deviceName = (device: string) =>
-    DRAWINGS[device]?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device);
+    drawingFor(device)?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device);
 
   const editProfile = (id: string) => {
     setProfileId(id);
@@ -453,7 +466,13 @@ export default function Editor() {
   } else if (entry && profile && profile.layers.length > 0) {
     const L = profile.layers[current];
     const isActive = entry.id === panel?.active;
-    const deskDevices = [...new Set([...Object.keys(DRAWINGS), ...boundDevices(profile)])];
+    // The devices the profile can be edited on, one at a time: those it binds an input of, the
+    // connected ones first, then the other connected devices Neuron can draw.
+    const bound = boundDevices(profile);
+    const drawn = devices.map(deviceId).filter((d) => drawingFor(d));
+    const deskDevices = [...new Set([...bound.filter((d) => connected(d)), ...drawn, ...bound])];
+    const shown = deskKey && deskDevices.includes(deskKey) ? deskKey : deskDevices[0];
+    const drawing = shown ? drawingFor(shown) : undefined;
     const update = (next: Profile, typing = false) => commit(entry.id, next, typing);
     const action = selection ? own(profile, current, selection.device, selection.input) : undefined;
     const running = panel?.status === "active";
@@ -632,44 +651,90 @@ export default function Editor() {
                 )}
               </Switcher>
             )}
+            {shown && (
+              <Switcher
+                lead={
+                  <span className="lead dev">
+                    <Icon name={deviceIcon(connected(shown))} />
+                  </span>
+                }
+                title={deviceName(shown)}
+              >
+                {(close) => (
+                  <>
+                    <div className="mh">Appareils</div>
+                    {deskDevices.map((d) => (
+                      <button
+                        key={d}
+                        className={`opt ${d === shown ? "on" : ""}`}
+                        onClick={() => {
+                          setDeskKey(d);
+                          setSelection(null);
+                          close();
+                        }}
+                      >
+                        <span className="mini dev">
+                          <Icon name={deviceIcon(connected(d))} />
+                        </span>
+                        <span className="nm">{deviceName(d)}</span>
+                        {!connected(d) && <span className="tag">non connecté</span>}
+                        {d === shown && (
+                          <span className="ck">
+                            <Icon name="check" />
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </Switcher>
+            )}
           </header>
           {error && <p className="save-error">Impossible d’enregistrer : {error}</p>}
           <div className="deskwrap" ref={deskBox}>
             <div className="desk" ref={desk}>
-              {deskDevices.map((device) =>
-                DRAWINGS[device] ? (
-                  <div key={device} className="dev">
-                    <Board
-                      device={device}
-                      profile={profile}
-                      layer={current}
-                      signals={(input) => signalOf(input, modelOf(device))}
-                      selection={selection}
-                      onSelect={(s) => {
-                        setSelection(s);
-                        setRecording(false);
-                      }}
-                    />
-                    <div className="devlab">
-                      <b>{deviceName(device)}</b>
-                      {!connected(device) && <span>non connecté</span>}
-                    </div>
-                  </div>
-                ) : (
-                  <InputList
-                    key={device}
-                    device={device}
-                    name={deviceName(device)}
-                    model={modelOf(device)}
+              {!shown ? (
+                <p className="empty">Branche un appareil Razer ou Dygma pour le configurer.</p>
+              ) : drawing ? (
+                <div className="dev">
+                  <Board
+                    device={shown}
+                    drawing={drawing}
                     profile={profile}
                     layer={current}
+                    signals={(input) => signalOf(input, modelOf(shown))}
                     selection={selection}
                     onSelect={(s) => {
                       setSelection(s);
                       setRecording(false);
                     }}
                   />
-                ),
+                  {!connected(shown) && (
+                    <div className="devlab">
+                      <span>non connecté</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <InputList
+                  device={shown}
+                  name={deviceName(shown)}
+                  note={
+                    connected(shown)?.error
+                      ? "Appareil indisponible · entrées du profil"
+                      : connected(shown)
+                        ? "Dessin à venir · entrées du profil"
+                        : "Non connecté · entrées du profil"
+                  }
+                  model={modelOf(shown)}
+                  profile={profile}
+                  layer={current}
+                  selection={selection}
+                  onSelect={(s) => {
+                    setSelection(s);
+                    setRecording(false);
+                  }}
+                />
               )}
             </div>
           </div>
@@ -683,6 +748,7 @@ export default function Editor() {
               layer={current}
               selection={selection}
               model={modelOf(selection.device)}
+              drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
               recording={recording}
               onChange={setAction}
@@ -700,7 +766,7 @@ export default function Editor() {
           <KeyPicker
             action={action}
             color={layerColor(current)}
-            subtitle={`${deviceName(selection.device)} · ${inputLabel(selection.device, selection.input, modelOf(selection.device))} · ${L.name}`}
+            subtitle={`${deviceName(selection.device)} · ${inputLabel(selection.input, modelOf(selection.device), drawingFor(selection.device))} · ${L.name}`}
             onPick={(key) => {
               setAction(pickKey(action, key));
               setPicker(false);

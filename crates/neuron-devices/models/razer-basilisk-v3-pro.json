@@ -1,0 +1,17 @@
+{
+  "name": "Razer Basilisk V3 Pro",
+  "inputs": [
+    { "id": "left_click", "label": "Left click", "signal": "button:1" },
+    { "id": "right_click", "label": "Right click", "signal": "button:2" },
+    { "id": "wheel_click", "label": "Wheel click", "signal": "button:3" },
+    { "id": "wheel_up", "label": "Wheel up", "signal": "wheel:up" },
+    { "id": "wheel_down", "label": "Wheel down", "signal": "wheel:down" },
+    { "id": "tilt_left", "label": "Wheel tilt left" },
+    { "id": "tilt_right", "label": "Wheel tilt right" },
+    { "id": "scroll_mode", "label": "Scroll mode button" },
+    { "id": "dpi_cycle", "label": "DPI cycle button" },
+    { "id": "trigger", "label": "Multi-function trigger" },
+    { "id": "forward", "label": "Forward (mouse button 5)", "signal": "button:5" },
+    { "id": "back", "label": "Back (mouse button 4)", "signal": "button:4" }
+  ]
+}

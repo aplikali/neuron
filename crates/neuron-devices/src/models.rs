@@ -5,11 +5,27 @@ use neuron_core::{DeviceId, DeviceModel};
 
 /// Razer Naga V3 Pro, as configured on 2026-11-28 (backup in `tools/backups`): the button below
 /// the wheel sends F18 and the ring finger click sends F19 instead of their onboard functions; the
-/// 12 side buttons keep their default number-row keys. The wheel tilts never reach macOS in normal
-/// device mode and the DPI buttons are handled by the mouse itself, so they have no signal.
+/// 12 side buttons keep their default number-row keys, and the two buttons left of the left click
+/// are mouse buttons 4 and 5. The wheel tilts never reach macOS in normal device mode and the DPI
+/// button is handled by the mouse itself, so they have no signal.
 const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-naga-v3-pro.json"));
 
-const MODELS: &[(&str, &str)] = &[NAGA_V3_PRO];
+/// Razer Basilisk V3 Pro with its factory mapping: the scroll mode, DPI cycle and multi-function
+/// trigger buttons work on the mouse itself, and the wheel tilts never reach macOS.
+const BASILISK_V3_PRO: (&str, &str) = ("1532:00ab", include_str!("../models/razer-basilisk-v3-pro.json"));
+
+/// Razer Tartarus Pro with its factory mapping, as Razer's guide gives it for this layout (keys 01
+/// to 19 from 1 to C, space bar on key 20, Alt on the thumb key, arrows on the thumbpad); checked
+/// key by key on 2026-12-07.
+const TARTARUS_PRO: (&str, &str) = ("1532:0244", include_str!("../models/razer-tartarus-pro.json"));
+
+/// Razer Tartarus V2 Pro with its factory mapping, captured key by key on 2026-12-07 (firmware
+/// 1.02). Caps lock on key 13 never reaches Neuron (macOS handles it first), like the Hypershift,
+/// keymap and profile buttons, which work on the keypad itself. The stick is read apart from the
+/// keys; its click only shows in XInput mode.
+const TARTARUS_V2_PRO: (&str, &str) = ("1532:02eb", include_str!("../models/razer-tartarus-v2-pro.json"));
+
+const MODELS: &[(&str, &str)] = &[NAGA_V3_PRO, BASILISK_V3_PRO, TARTARUS_PRO, TARTARUS_V2_PRO];
 
 /// Every built-in model, keyed by the id the I/O layer gives the device.
 pub fn builtin() -> Vec<(DeviceId, DeviceModel)> {
@@ -38,5 +54,20 @@ mod tests {
         assert_eq!(naga.input_for(Signal::Key(Key::F18)), InputId::from("below_wheel"));
         assert_eq!(naga.input_for(Signal::Key(Key::from_name("equal").unwrap())), InputId::from("side_12"));
         assert_eq!(naga.input_for(Signal::Button(3)), InputId::from("wheel_click"));
+    }
+
+    #[test]
+    fn basilisk_side_buttons_and_tartarus_keys() {
+        let model = |id: &str| builtin().into_iter().find(|(d, _)| d == &DeviceId::from(id)).unwrap().1;
+        let basilisk = model("1532:00ab");
+        assert_eq!(basilisk.input_for(Signal::Button(4)), InputId::from("back"));
+        assert_eq!(basilisk.input_for(Signal::Button(5)), InputId::from("forward"));
+        let tartarus = model("1532:0244");
+        assert_eq!(tartarus.input_for(Signal::Key(Key::SPACE)), InputId::from("key_20"));
+        assert_eq!(tartarus.input_for(Signal::Key(Key::LEFT_ALT)), InputId::from("thumb_key"));
+        assert_eq!(tartarus.inputs.len(), 28);
+        let v2 = model("1532:02eb");
+        assert_eq!(v2.input_for(Signal::Key(Key::from_name("grave").unwrap())), InputId::from("key_1"));
+        assert_eq!(v2.input_for(Signal::Key(Key::SPACE)), InputId::from("key_27"));
     }
 }

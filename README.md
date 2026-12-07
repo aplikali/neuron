@@ -23,12 +23,12 @@ Windows support, sharing the same configuration, is planned.
 
 - Menu bar app (Tauri) reading connected devices: battery, charging state, DPI and DPI stages, polling rate,
   firmware and the Defy's active layer.
-- Profile editor in the app window: a rail of sections (profiles, devices), a dropdown each for the profile and
-  the layer being edited, the Naga V3 Pro drawn with each button's action on that layer, and an inspector to set
-  it (keys, with a searchable list or captured from the keyboard; media keys, mouse buttons, text, script, layer
-  changes, nothing, or inherit). Profiles and layers can be added, renamed and deleted, and a profile put in use;
-  every change is saved at once and applies to the active profile. Devices without a drawing yet list the inputs
-  the profile binds.
+- Profile editor in the app window: a rail of sections (profiles, devices), a dropdown each for the profile, the
+  layer being edited and the device shown, every supported device drawn with each input's action on that layer
+  (the Defy from the keys set on the keyboard), and an inspector to set it (keys, with a searchable list or
+  captured from the keyboard; media keys, mouse buttons, text, script, layer changes, nothing, or inherit).
+  Profiles and layers can be added, renamed and deleted, and a profile put in use; every change is saved at once
+  and applies to the active profile. Devices without a drawing yet list the inputs the profile binds.
 - Razer control protocol (90-byte feature reports) and onboard button mappings, including the Naga V3 Pro's
   ring-finger click and the button below the wheel.
 - Dygma Focus protocol over the keyboard's serial port.
@@ -48,13 +48,13 @@ Windows support, sharing the same configuration, is planned.
 
 ## Devices
 
-| Device                      | Status                                                         |
-| --------------------------- | -------------------------------------------------------------- |
-| Razer Naga V3 Pro           | Status, onboard button mappings decoded                        |
-| Razer Basilisk V3 Pro       | Status                                                         |
-| Razer Tartarus V2 Pro       | Status, analog stick to keys (prototype)                       |
-| Razer Tartarus Pro          | Detected                                                       |
-| Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, keymap parsing   |
+| Device                      | Status                                                          |
+| --------------------------- | --------------------------------------------------------------- |
+| Razer Naga V3 Pro           | Status, onboard button mappings decoded, model and drawing      |
+| Razer Basilisk V3 Pro       | Status, model and drawing                                       |
+| Razer Tartarus V2 Pro       | Status, model and drawing, analog stick to keys (prototype)     |
+| Razer Tartarus Pro          | Model and drawing                                               |
+| Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, drawn from keymap |
 
 ## Repository layout
 
