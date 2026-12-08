@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
+use neuron_io::DeviceService;
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
-use neuron_io::{DeviceService, DpiRequest};
 use neuron_script::Scripts;
 use serde::Serialize;
 
@@ -132,7 +132,7 @@ struct State {
     status: Status,
     /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
-    /// Where `dpi` and `dpi_hold` actions go.
+    /// Where `device` actions go.
     devices: DeviceService,
     /// The device models (`all_models`).
     models: Vec<(DeviceId, DeviceModel)>,
@@ -249,8 +249,8 @@ impl Routing {
         let models = state.models.clone();
         // The observer runs on the input thread, in the middle of an event, and so do the requests,
         // unless a profile switch or routing stopping releases something: what they ask for is
-        // done elsewhere. DPI changes go straight to the device thread, so that those of routing
-        // stopping are queued before Neuron quits.
+        // done elsewhere. Device commands go straight to the device thread, so that the releases of
+        // routing stopping are queued before Neuron quits.
         let events = state.events.clone();
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
@@ -262,9 +262,8 @@ impl Routing {
             Output::Profile(id) => {
                 let _ = events.send(InputEvent::Profile(id.clone()));
             }
-            Output::Dpi { device, step } => devices.dpi(&device.0, DpiRequest::Step(*step)),
-            Output::DpiHold { device, dpi } => devices.dpi(&device.0, DpiRequest::Hold(*dpi)),
-            Output::DpiRelease { device, dpi } => devices.dpi(&device.0, DpiRequest::Release(*dpi)),
+            Output::Device { device, command } => devices.command(&device.0, *command, false),
+            Output::DeviceRelease { device, command } => devices.command(&device.0, *command, true),
             _ => {}
         });
         let service =

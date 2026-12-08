@@ -37,7 +37,7 @@ use super::router::{Router, Trace, Verdict};
 pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
 
 /// Called with each output that asks something of the app rather than of macOS (`Output::Profile`,
-/// the DPI outputs), whatever produced it: an event, or the releases of a profile switch or of
+/// the device commands), whatever produced it: an event, or the releases of a profile switch or of
 /// routing stopping. From the thread that posts it, the tap's among others: keep it quick.
 pub type Requests = Box<dyn Fn(&Output) + Send + Sync>;
 
@@ -131,7 +131,7 @@ impl Shared {
 
 /// Whether `output` asks something of the app rather than of macOS.
 fn for_app(output: &Output) -> bool {
-    matches!(output, Output::Profile(_) | Output::Dpi { .. } | Output::DpiHold { .. } | Output::DpiRelease { .. })
+    matches!(output, Output::Profile(_) | Output::Device { .. } | Output::DeviceRelease { .. })
 }
 
 impl InputService {
@@ -640,11 +640,7 @@ fn post(outputs: &[(Output, u64)], via: Via) {
             }
             // Scripts are run before posting; one left here has nowhere to go. The app's requests
             // went to it (`Shared::post`).
-            Output::Script(_)
-            | Output::Profile(_)
-            | Output::Dpi { .. }
-            | Output::DpiHold { .. }
-            | Output::DpiRelease { .. } => continue,
+            Output::Script(_) | Output::Profile(_) | Output::Device { .. } | Output::DeviceRelease { .. } => continue,
             Output::Text(ref text) => {
                 post_text(&source, text, via);
                 continue;

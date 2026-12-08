@@ -171,7 +171,7 @@ fn defy_status(pid: u16, name: String, kept: Option<&OnboardProfile>) -> DeviceS
     let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
     // With the keyboard's own layers only, the ones Neuron's layer needs: the keys of Neuron's
     // layer once it is on the keyboard, else those of the default layer.
-    if let Ok(layers) = Layers::read(&mut port) {
+    if let Ok(layers) = Layers::read(&mut port, &s.id) {
         s.active_layer = Some(layers.in_effect());
         s.keys = layers.keys(kept).iter().map(|&code| defy::signal(code).filter(seen)).collect();
         s.onboard = layers.status(kept);

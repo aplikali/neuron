@@ -3,8 +3,8 @@
  * (the Defy), the signal each key sends. */
 
 import type { ReactNode } from "react";
-import type { DeviceStatus } from "../api";
-import type { DeviceModel, Direction, DpiStep } from "./profile";
+import type { DeviceStatus, LayerMode } from "../api";
+import type { Action, DeviceCommand, DeviceModel, Direction, DpiStep } from "./profile";
 import { keyLabel } from "./keys";
 
 export type Cap = {
@@ -270,9 +270,14 @@ function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing 
     ]) {
       const signal = keys[p];
       const input = model?.inputs.find((i) => i.signal === signal)?.id ?? signal;
+      const role = input ? roleAction(input, model) : undefined;
       caps.push({
         id: input ?? `pos_${p}`,
-        label: input && signal ? signalName(roleOf(input, model) ?? signal) : "Touche gérée par la Defy",
+        label: role
+          ? roleName(role)
+          : input && signal
+            ? signalName(roleOf(input, model) ?? signal)
+            : "Touche gérée par la Defy",
         x: (left - DEFY_X0) * DEFY_SCALE,
         y: (y - DEFY_Y0) * DEFY_SCALE,
         w: w * DEFY_SCALE,
@@ -417,13 +422,52 @@ export function dpiShown(step: DpiStep): DpiShown {
   return DPI_STEPS.find((shown) => shown.step === step) ?? DPI_STEPS[0];
 }
 
-/** The DPI a `dpi_hold` action holds the mouse at, as a cap shows it. */
+/** The DPI a `dpi_hold` command holds the mouse at, as a cap shows it. */
 export function dpiHoldLabel(dpi: number, narrow = false): string {
   return narrow ? "◎" : `◎${dpi}`;
 }
 
-/** The DPI a `dpi_hold` action may hold: what the Razer mice's sensors take. */
+/** The DPI a `dpi_hold` command may hold: what the Razer mice's sensors take. */
 export const DPI_RANGE: [number, number] = [100, 30000];
+
+/** The ways a keyboard's own layer is engaged (`layer` commands): by name, and a hint. */
+export const KEYBOARD_MODES: [LayerMode, string, string][] = [
+  ["hold", "Maintenir", "Le layer du clavier est actif tant que l’entrée est maintenue."],
+  ["toggle", "Basculer", "Chaque appui active ou désactive le layer du clavier."],
+  [
+    "move_to",
+    "Aller à",
+    "Le clavier ne garde que ce layer, au-dessus du layer Neuron quand il l’utilise : ses touches transparentes restent celles de Neuron.",
+  ],
+];
+
+/** What a `device` command does, in words. */
+export function commandName(command: DeviceCommand): string {
+  switch (command.type) {
+    case "dpi":
+      return dpiShown(command.step).name;
+    case "dpi_hold":
+      return `${command.dpi} DPI maintenus`;
+    case "profile":
+      return `Profil ${command.profile}`;
+    case "layer":
+      return `Layer ${command.layer} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
+  }
+}
+
+/** A `device` command as a cap shows it; shorter still on a `narrow` cap. */
+export function commandLabel(command: DeviceCommand, narrow = false): string {
+  switch (command.type) {
+    case "dpi":
+      return dpiShown(command.step)[narrow ? "narrow" : "label"];
+    case "dpi_hold":
+      return dpiHoldLabel(command.dpi, narrow);
+    case "profile":
+      return `P${command.profile}`;
+    case "layer":
+      return `L${command.layer}`;
+  }
+}
 
 /** What an input sends without Neuron, as a cap shows it. */
 export function signalLabel(signal: string | undefined, narrow = false): string {
@@ -466,7 +510,21 @@ export function inputLabel(input: string, model: DeviceModel | undefined, drawin
  * tells it apart from another one (`role`, the Defy's keys in Neuron's layer), else its signal. */
 export function roleOf(input: string, model: DeviceModel | undefined): string | undefined {
   const role = model?.inputs.find((i) => i.id === input)?.role;
-  return role ? `key:${role}` : signalOf(input, model);
+  return role?.type === "keys" && role.keys.length === 1 ? `key:${role.keys[0]}` : signalOf(input, model);
+}
+
+/** What an input does where no layer binds it, when that is more than a key (`roleOf`): a key with
+ * modifiers, or one of the keyboard's layers. */
+export function roleAction(input: string, model: DeviceModel | undefined): Action | undefined {
+  const role = model?.inputs.find((i) => i.id === input)?.role;
+  return role && !(role.type === "keys" && role.keys.length === 1) ? role : undefined;
+}
+
+/** A role (`roleAction`) in words. */
+export function roleName(role: Action): string {
+  if (role.type === "keys") return `Touche ${role.keys.map(keyLabel).join("")}`;
+  if (role.type === "device") return commandName(role.command);
+  return role.type;
 }
 
 /** The signal behind an input: from the model, or the input itself on a device without one. */

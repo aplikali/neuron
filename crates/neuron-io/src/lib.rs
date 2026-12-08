@@ -6,7 +6,7 @@
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
 //! - `onboard`: Neuron's own profile in the memory of a device whose model sets buttons there.
 //! - `defy_layer`: Neuron's own layer on the Dygma Defy.
-//! - `dpi`: a mouse's DPI, for `dpi` and `dpi_hold` actions.
+//! - `dpi`: a mouse's DPI, for the `dpi` and `dpi_hold` commands of `device` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
 //! - `config`: the configuration folder (profiles, settings, Neuron's profile on each device).
@@ -21,7 +21,6 @@ pub mod razer;
 pub mod scan;
 pub mod service;
 
-pub use dpi::DpiRequest;
 pub use onboard::{OnboardStatus, SetupItem};
 pub use scan::{DeviceKind, DeviceStatus};
 pub use service::DeviceService;

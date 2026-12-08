@@ -7,12 +7,17 @@
 //!
 //! On the Defy, the layer in effect is the one activated last, and a key is looked up on the layers
 //! below only where it is transparent: Neuron's layer has no transparent key, so nothing below it
-//! shows through, and holds no layer key, so the keyboard stays on it.
+//! shows through, and holds no layer key, so the keyboard stays on it. Its keys stand for the layer
+//! keys of the default layer instead: Neuron asks the keyboard to engage their layers (`command`),
+//! on top of its own, so that their transparent keys still tell the others apart.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
-use neuron_core::{DeviceModel, Signal};
-use neuron_devices::defy::{self, KEYS_PER_LAYER, Keymap, LAYERS, NO_KEY, TRANSPARENT, is_key, neuron_layer};
+use neuron_core::{DeviceId, DeviceModel, LayerMode, Signal};
+use neuron_devices::defy::{
+    self, KEYS_PER_LAYER, Keymap, LAYERS, NO_KEY, TRANSPARENT, is_key, layer_key, neuron_layer,
+};
 
 use crate::config::{Config, OnboardProfile};
 use crate::defy::{FocusPort, find_port};
@@ -24,6 +29,8 @@ const LAST: usize = LAYERS - 1;
 
 /// What Neuron reads of the keyboard's layers.
 pub(crate) struct Layers {
+    /// The keyboard (`35ef:0012`).
+    pub device: DeviceId,
     /// Every layer's keys.
     pub keymap: Vec<Vec<u16>>,
     /// The layer the keyboard starts on.
@@ -35,7 +42,7 @@ pub(crate) struct Layers {
 impl Layers {
     /// Reads the keyboard's layers. Neuron's layer needs the keyboard's own ten layers only
     /// (`keymap.onlyCustom`), whose numbers are those of its software.
-    pub(crate) fn read(port: &mut FocusPort) -> Result<Layers, String> {
+    pub(crate) fn read(port: &mut FocusPort, device: &str) -> Result<Layers, String> {
         if ask(port, "keymap.onlyCustom")?.trim() != "1" {
             return Err("the keyboard also uses its built-in layers (keymap.onlyCustom)".into());
         }
@@ -44,7 +51,7 @@ impl Layers {
             return Err(format!("the keyboard has {} layers, not {LAYERS}", keymap.len()));
         }
         let (default, active) = state(port)?;
-        Ok(Layers { keymap, default, active })
+        Ok(Layers { device: DeviceId::new(device), keymap, default, active })
     }
 
     /// The layer in effect: the only active one. With several, the firmware does not say which one
@@ -61,7 +68,7 @@ impl Layers {
 
     /// Neuron's layer for the keyboard's default layer, and the inputs it adds.
     fn neuron(&self) -> Result<(Vec<u16>, DeviceModel), String> {
-        let (layer, inputs) = neuron_layer(&self.base())?;
+        let (layer, inputs) = neuron_layer(&self.base(), &self.device)?;
         Ok((layer, DeviceModel { name: "Dygma Defy".into(), inputs }))
     }
 
@@ -131,17 +138,16 @@ fn empty(layer: &[u16]) -> bool {
     (0..KEYS_PER_LAYER).filter(|&p| is_key(p)).all(|p| layer[p] == TRANSPARENT)
 }
 
-/// Kaleidoscope's keys that engage a layer while held, from layer 0 on.
-const LAYER_SHIFTS: std::ops::Range<u16> = 17450..17460;
-
-/// What a key does, as the device page names it (`Action::describe` for the Razer mice).
+/// What a key does, as the device page names it (`Action::describe` for the Razer mice). Layers
+/// are numbered from 1, as the keyboard's software does.
 fn describe(code: u16) -> String {
-    match (code, defy::signal(code)) {
-        (_, Some(signal)) => signal.to_string(),
-        (TRANSPARENT, _) => "transparent".into(),
-        (NO_KEY, _) => "disabled".into(),
-        // Numbered from 1, as the keyboard's software does.
-        _ if LAYER_SHIFTS.contains(&code) => format!("layer_shift:{}", code - LAYER_SHIFTS.start + 1),
+    match (code, defy::signal(code), layer_key(code)) {
+        (_, Some(signal), _) => signal.to_string(),
+        (TRANSPARENT, ..) => "transparent".into(),
+        (NO_KEY, ..) => "disabled".into(),
+        (.., Some((layer, LayerMode::Toggle))) => format!("layer_lock:{layer}"),
+        (.., Some((layer, LayerMode::MoveTo))) => format!("layer_move:{layer}"),
+        (.., Some((layer, _))) => format!("layer_shift:{layer}"),
         _ => "keyboard".into(),
     }
 }
@@ -188,7 +194,7 @@ fn write_last(port: &mut FocusPort, keymap: &[Vec<u16>], layer: &[u16]) -> Resul
 /// keyboard to it. A layer there that is not Neuron's is replaced only with `replace`.
 pub(crate) fn prepare(device: &str, config: &Config, replace: bool) -> Result<(), String> {
     let mut port = open(device)?;
-    let layers = Layers::read(&mut port)?;
+    let layers = Layers::read(&mut port, device)?;
     if layers.default == LAST {
         return Err(format!("the keyboard starts on layer {SLOT}, which Neuron needs"));
     }
@@ -220,7 +226,7 @@ pub(crate) fn prepare(device: &str, config: &Config, replace: bool) -> Result<()
 pub(crate) fn enter(device: &str, config: &Config) -> Result<(), String> {
     let Some(mut kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(()) };
     let mut port = open(device)?;
-    let layers = Layers::read(&mut port)?;
+    let layers = Layers::read(&mut port, device)?;
     if !layers.holds_neuron_layer(Some(&kept)) {
         return config.save_onboard_profile(device, None).map_err(text);
     }
@@ -255,7 +261,7 @@ fn leave_on(port: &mut FocusPort, kept: &OnboardProfile) -> Result<(), String> {
 pub(crate) fn remove(device: &str, config: &Config) -> Result<(), String> {
     let Some(kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(()) };
     let mut port = open(device)?;
-    let layers = Layers::read(&mut port)?;
+    let layers = Layers::read(&mut port, device)?;
     if !layers.holds_neuron_layer(Some(&kept)) {
         config.save_onboard_profile(device, None).map_err(text)?;
         return Err(format!("layer {SLOT} holds keys that are not Neuron's: it stays"));
@@ -266,6 +272,95 @@ pub(crate) fn remove(device: &str, config: &Config) -> Result<(), String> {
     leave_on(&mut port, &kept)?;
     write_last(&mut port, &layers.keymap, &[TRANSPARENT; KEYS_PER_LAYER])?;
     config.save_onboard_profile(device, None).map_err(text)
+}
+
+/// The layers inputs hold on the keyboards, while they are held: how many inputs hold each one, and
+/// whether Neuron engaged it, so that their release lets go of it only then. One that was on before
+/// stays on.
+#[derive(Default)]
+pub(crate) struct LayerHolds(HashMap<(String, usize), (u32, bool)>);
+
+impl LayerHolds {
+    /// An input holds `layer`, `on` already or not. Returns whether to engage it.
+    fn press(&mut self, device: &str, layer: usize, on: bool) -> bool {
+        let (count, ours) = self.0.entry((device.to_string(), layer)).or_insert((0, false));
+        *count += 1;
+        let engage = *count == 1 && !on;
+        *ours |= engage;
+        engage
+    }
+
+    /// An input lets go of `layer`. Returns whether to disengage it: Neuron engaged it, and no
+    /// other input holds it.
+    fn release(&mut self, device: &str, layer: usize) -> bool {
+        let key = (device.to_string(), layer);
+        let Some((count, ours)) = self.0.get_mut(&key) else { return false };
+        *count -= 1;
+        if *count > 0 {
+            return false;
+        }
+        let ours = *ours;
+        self.0.remove(&key);
+        ours
+    }
+
+    /// The keyboard moved to another layer: what inputs hold is no longer theirs to disengage.
+    fn moved(&mut self, device: &str) {
+        self.0.iter_mut().filter(|((held, _), _)| held == device).for_each(|(_, (_, ours))| *ours = false);
+    }
+}
+
+/// Carries out a `layer` command (`DeviceCommand::Layer`) on the keyboard `device`, for a press or
+/// the release of an input holding the layer. Neuron's layer stays under the layer moved to, while
+/// the keyboard is on it: the keys that layer leaves transparent keep telling themselves apart.
+/// Nothing is written to the keyboard's memory.
+pub(crate) fn command(
+    device: &str,
+    holds: &mut LayerHolds,
+    layer: u8,
+    mode: LayerMode,
+    release: bool,
+) -> Result<(), String> {
+    if !(1..=SLOT).contains(&layer) {
+        return Err(format!("the keyboard has no layer {layer}"));
+    }
+    let n = usize::from(layer) - 1;
+    let mut port = open(device)?;
+    let on = |port: &mut FocusPort| state(port).map(|(_, active)| active.contains(&n));
+    match (mode, release) {
+        (LayerMode::Hold, false) => {
+            let active = on(&mut port)?;
+            if holds.press(device, n, active) {
+                return switch(&mut port, "layer.activate", n);
+            }
+        }
+        (LayerMode::Hold, true) => {
+            if holds.release(device, n) {
+                return switch(&mut port, "layer.deactivate", n);
+            }
+        }
+        (LayerMode::Toggle, false) => {
+            let command = if on(&mut port)? { "layer.deactivate" } else { "layer.activate" };
+            return switch(&mut port, command, n);
+        }
+        (LayerMode::MoveTo, false) => {
+            let (_, active) = state(&mut port)?;
+            holds.moved(device);
+            if n != LAST && active.contains(&LAST) {
+                switch(&mut port, "layer.moveTo", LAST)?;
+                return switch(&mut port, "layer.activate", n);
+            }
+            return switch(&mut port, "layer.moveTo", n);
+        }
+        (LayerMode::OneShot, _) => return Err("a keyboard layer is held, toggled or moved to".into()),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Sends a layer command for layer `n`, which writes nothing to the keyboard's memory.
+fn switch(port: &mut FocusPort, command: &str, n: usize) -> Result<(), String> {
+    port.request(command, &[&n.to_string()]).map(drop).map_err(|e| format!("{command}: {e}"))
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -294,7 +389,7 @@ mod tests {
         }
         keymap[0][2] = keymap[0][1];
         keymap[1][0] = 0x4A;
-        Layers { keymap, default: 1, active: vec![1] }
+        Layers { device: "35ef:0012".into(), keymap, default: 1, active: vec![1] }
     }
 
     #[test]
@@ -305,7 +400,8 @@ mod tests {
         assert_eq!(layer[..3], [0x4A, 0x05, 0x68]);
         let input = &model.inputs[..];
         assert_eq!(input.len(), 1, "{model:?}");
-        assert_eq!((&input[0].id, input[0].role), (&"pos_2".into(), Some(neuron_core::Key(0x05))));
+        let role = Some(neuron_core::Action::keys(&[neuron_core::Key(0x05)]));
+        assert_eq!((&input[0].id, &input[0].role), (&"pos_2".into(), &role));
     }
 
     #[test]
@@ -331,6 +427,25 @@ mod tests {
         assert_eq!(describe(TRANSPARENT), "transparent");
         assert_eq!(describe(NO_KEY), "disabled");
         assert_eq!(describe(17452), "layer_shift:3");
+        assert_eq!(describe(17409), "layer_lock:2");
+        assert_eq!(describe(17501), "layer_move:10");
         assert_eq!(describe(53983), "keyboard");
+    }
+
+    #[test]
+    fn a_held_layer_goes_off_with_the_last_input_holding_it_if_neuron_put_it_on() {
+        let mut holds = LayerHolds::default();
+        assert!(holds.press("defy", 2, false));
+        assert!(!holds.press("defy", 2, true), "a second input holds it too");
+        assert!(!holds.release("defy", 2));
+        assert!(holds.release("defy", 2));
+        assert!(!holds.release("defy", 2), "a release without a press");
+        // On before the press: it stays on.
+        assert!(!holds.press("defy", 4, true));
+        assert!(!holds.release("defy", 4));
+        // Moved to another layer while held: the release leaves the new layer alone.
+        assert!(holds.press("defy", 2, false));
+        holds.moved("defy");
+        assert!(!holds.release("defy", 2));
     }
 }

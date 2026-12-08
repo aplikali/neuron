@@ -1,16 +1,15 @@
-import { useEffect, useState } from "react";
-import type { LayerMode } from "../api";
+import type { DeviceStatus, LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { actionLabel, capState, type Selection } from "./Board";
+import { DeviceChoice, newDeviceAction } from "./DeviceCommands";
 import {
-  DPI_RANGE,
-  DPI_STEPS,
   SCROLLS,
   buttonName,
-  dpiShown,
   inputLabel,
   signalLabel,
+  roleAction,
+  roleName,
   roleOf,
   signalRole,
   unsupported,
@@ -27,9 +26,9 @@ export const MODES: Record<LayerMode, [string, string]> = {
   one_shot: ["Une fois", "Actif pour le prochain appui seulement."],
 };
 
-/** The tile an action belongs to; media keys are picked with the other keys, and scrolling and DPI
- * steps with the mouse buttons. */
-type Tile = Exclude<ActionType, "media" | "scroll" | "dpi" | "dpi_hold"> | "inherit";
+/** The tile an action belongs to; media keys are picked with the other keys, and scrolling with the
+ * mouse buttons. */
+type Tile = Exclude<ActionType, "media" | "scroll"> | "inherit";
 
 const TILES: [Tile, IconName, string][] = [
   ["keys", "keys", "Touches"],
@@ -38,6 +37,7 @@ const TILES: [Tile, IconName, string][] = [
   ["script", "script", "Script"],
   ["layer", "layers", "Layer"],
   ["profile", "sliders", "Profil"],
+  ["device", "devices", "Appareil"],
   ["disabled", "off", "Rien"],
   ["inherit", "inherit", "Hériter"],
 ];
@@ -94,7 +94,8 @@ export function InputInspector({
   setupNote,
   drawing,
   deviceName,
-  mouse,
+  devices,
+  nameOf,
   profiles,
   recording,
   onChange,
@@ -111,8 +112,10 @@ export function InputInspector({
   setupNote?: string;
   drawing: Drawing | undefined;
   deviceName: string;
-  /** The device is a mouse whose DPI stages Neuron can move. */
-  mouse: boolean;
+  /** The connected devices, for `device` actions. */
+  devices: DeviceStatus[];
+  /** The name of any device. */
+  nameOf: (device: string) => string;
   recording: boolean;
   /** A new action, or `null` to inherit; `typing` saves a little later. */
   onChange: (action: Action | null, typing?: boolean) => void;
@@ -121,8 +124,10 @@ export function InputInspector({
 }) {
   const { device, input } = selection;
   const L = profile.layers[layer];
-  // A key that only tells itself apart from another one shows as the key it stands for.
+  // A key that only tells itself apart from another one shows as the key it stands for, or as what
+  // it does, when that is more than a key.
   const signal = roleOf(input, model);
+  const role = roleAction(input, model);
   const label = inputLabel(input, model, drawing);
   // Keys that send the same thing are one input, on a keyboard set up that way (the Defy).
   const shared = drawing?.caps.filter((c) => c.id === input).length ?? 0;
@@ -145,21 +150,25 @@ export function InputInspector({
   }
 
   const action = own(profile, layer, device, input);
-  const state = capState(profile, device, input, signal, layer);
+  const state = capState(profile, device, input, signal, layer, false, role);
   const below = layer > 0 ? resolve(profile, device, input, layer - 1) : null;
   const tile: Tile = !action
     ? "inherit"
     : action.type === "media"
       ? "keys"
-      : action.type === "scroll" || action.type === "dpi" || action.type === "dpi_hold"
+      : action.type === "scroll"
         ? "button"
         : action.type;
+  // Nothing to command without a device that takes commands.
+  const firstDevice = newDeviceAction(device, devices, !notch);
 
   const setTile = (t: Tile) => {
     if (t === tile) return;
     onRecord(false);
     if (t === "inherit") return onChange(null);
     if (t === "keys") {
+      // A key with modifiers stays itself.
+      if (role?.type === "keys") return onChange(role);
       const native = signal?.startsWith("key:") ? signal.slice(4) : null;
       onChange({ type: "keys", keys: [native ?? "f13"] });
       if (!native) onPick();
@@ -167,6 +176,7 @@ export function InputInspector({
     else if (t === "text") onChange({ type: "text", text: "" });
     else if (t === "script") onChange({ type: "script", code: "" });
     else if (t === "profile" && profiles[0]) onChange({ type: "profile", profile: profiles[0][0] });
+    else if (t === "device" && firstDevice) onChange(firstDevice);
     else if (t === "disabled") onChange({ type: "disabled" });
     else if (t === "layer") {
       const target = profile.layers.find((_, i) => i > 0 && i !== layer) ?? profile.layers[0];
@@ -175,18 +185,12 @@ export function InputInspector({
   };
 
   let detail;
-  if (action && ["keys", "media", "button", "scroll", "dpi", "dpi_hold", "text", "script"].includes(action.type)) {
+  if (action && ["keys", "media", "button", "scroll", "text", "script"].includes(action.type)) {
     detail = (
-      <ActionDetail
-        action={action}
-        recording={recording}
-        dpi={mouse}
-        held={!notch}
-        onChange={onChange}
-        onPick={onPick}
-        onRecord={onRecord}
-      />
+      <ActionDetail action={action} recording={recording} onChange={onChange} onPick={onPick} onRecord={onRecord} />
     );
+  } else if (action?.type === "device") {
+    detail = <DeviceChoice action={action} devices={devices} held={!notch} deviceName={nameOf} onChange={onChange} />;
   } else if (action?.type === "layer") {
     // "Maintenir" only shows on a notch that has it already, from a profile written by hand.
     const modes = (Object.keys(MODES) as LayerMode[]).filter((m) => !notch || m !== "hold" || action.mode === "hold");
@@ -227,7 +231,7 @@ export function InputInspector({
     detail = (
       <p className="hint flush">
         {layer === 0 ? (
-          `Pas d’action : l’entrée garde son rôle d’origine (${signalRole(signal) || "son signal"}), comme sans Neuron.`
+          `Pas d’action : l’entrée garde son rôle d’origine (${role ? roleName(role) : signalRole(signal) || "son signal"}), comme sans Neuron.`
         ) : below ? (
           <>
             Reprend l’action de {profile.layers[below.from].name} : <b>{actionLabel(below.action, profile)}</b>.
@@ -276,9 +280,14 @@ export function InputInspector({
         </div>
       )}
       <div className="sh">Action sur {L.name}</div>
-      <div className="tiles" style={{ "--c": layerColor(layer) } as React.CSSProperties}>
+      <div className="tiles five" style={{ "--c": layerColor(layer) } as React.CSSProperties}>
         {TILES.map(([t, icon, name]) => (
-          <button key={t} className={`tl ${tile === t ? "on" : ""}`} onClick={() => setTile(t)}>
+          <button
+            key={t}
+            className={`tl ${tile === t ? "on" : ""}`}
+            disabled={t === "device" && tile !== "device" && !firstDevice}
+            onClick={() => setTile(t)}
+          >
             <Icon name={icon} />
             {t === "inherit" && layer === 0 ? "Origine" : name}
           </button>
@@ -309,7 +318,7 @@ export function InputInspector({
         <div className={`row nat ${effective ? "" : "use"}`}>
           <i />
           <span className="nm">Rôle d’origine</span>
-          <span className="v dim">{signalRole(signal, true) || "—"}</span>
+          <span className="v dim">{role ? roleName(role) : signalRole(signal, true) || "—"}</span>
         </div>
       </div>
     </div>
@@ -336,19 +345,12 @@ export function ActionDetail({
   onPick,
   onRecord,
   modifiers = true,
-  dpi = false,
-  held = true,
   hint,
 }: {
   action: Action;
   recording: boolean;
   /** Offer modifier toggles with the key. */
   modifiers?: boolean;
-  /** Offer the DPI steps with the mouse buttons: the input belongs to a mouse. */
-  dpi?: boolean;
-  /** The action lasts while the input is held: not on a wheel notch, nor on a release or a double
-   * tap. */
-  held?: boolean;
   /** In place of the hint under a key. */
   hint?: string;
   /** `typing` saves a little later. */
@@ -405,7 +407,7 @@ export function ActionDetail({
       </>
     );
   }
-  if (action.type === "button" || action.type === "scroll" || action.type === "dpi" || action.type === "dpi_hold") {
+  if (action.type === "button" || action.type === "scroll") {
     return (
       <>
         <div className="bgrid">
@@ -432,50 +434,9 @@ export function ActionDetail({
             </button>
           ))}
         </div>
-        {(dpi || action.type === "dpi" || action.type === "dpi_hold") && (
-          <>
-            <div className="flabel scroll">Palier DPI</div>
-            <div className="bgrid">
-              {DPI_STEPS.map(({ step, button, name }) => (
-                <button
-                  key={step}
-                  title={name}
-                  className={action.type === "dpi" && action.step === step ? "on" : ""}
-                  onClick={() => onChange({ type: "dpi", step })}
-                >
-                  {button}
-                </button>
-              ))}
-            </div>
-            {(held || action.type === "dpi_hold") && (
-              <>
-                <div className="flabel scroll">DPI maintenue</div>
-                <div className="bgrid dpihold">
-                  <button
-                    className={action.type === "dpi_hold" ? "on" : ""}
-                    onClick={() => action.type !== "dpi_hold" && onChange({ type: "dpi_hold", dpi: 400 })}
-                  >
-                    Précision
-                  </button>
-                  {action.type === "dpi_hold" && (
-                    <DpiField dpi={action.dpi} onChange={(dpi) => onChange({ type: "dpi_hold", dpi }, true)} />
-                  )}
-                </div>
-              </>
-            )}
-          </>
-        )}
         {action.type === "scroll" && (
           <p className="hint">
             Un cran de molette dans ce sens à chaque déclenchement, et à chaque répétition d’une touche maintenue.
-          </p>
-        )}
-        {action.type === "dpi" && (
-          <p className="hint">{dpiShown(action.step).hint} Les paliers sont ceux du profil que la souris utilise.</p>
-        )}
-        {action.type === "dpi_hold" && (
-          <p className="hint">
-            Tant que l’entrée est maintenue, la souris passe à cette DPI, puis revient à celle d’avant au relâchement.
           </p>
         )}
       </>
@@ -516,32 +477,4 @@ export function ActionDetail({
     );
   }
   return null;
-}
-
-/** The DPI of a `dpi_hold` action. What is typed is kept while it is not a DPI the field takes yet
- * ("4" on the way to "400"). */
-function DpiField({ dpi, onChange }: { dpi: number; onChange: (dpi: number) => void }) {
-  const [text, setText] = useState(String(dpi));
-  // Another action shown in the same place, such as another shortcut's: its DPI.
-  useEffect(() => setText((typed) => (Number(typed) === dpi ? typed : String(dpi))), [dpi]);
-  const [min, max] = DPI_RANGE;
-  return (
-    <label className="dpival">
-      <input
-        className="field"
-        type="number"
-        min={min}
-        max={max}
-        step={50}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          // Within the bounds, by steps of 50.
-          if (e.target.value && e.target.validity.valid) onChange(Number(e.target.value));
-        }}
-        onBlur={() => setText(String(dpi))}
-      />
-      DPI
-    </label>
-  );
 }

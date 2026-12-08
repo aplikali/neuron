@@ -1,7 +1,7 @@
-//! The DPI of a Razer mouse, for `dpi` and `dpi_hold` actions. Everything goes to profile 0, the
-//! volatile copy of the profile in use: a change takes effect at once and never writes to the
-//! device's memory. It stays while the mouse sleeps, and the profile's own stages come back when the
-//! device switches profile.
+//! The DPI of a Razer mouse, for the `dpi` and `dpi_hold` commands of `device` actions. Everything
+//! goes to profile 0, the volatile copy of the profile in use: a change takes effect at once and
+//! never writes to the device's memory. It stays while the mouse sleeps, and the profile's own
+//! stages come back when the device switches profile.
 
 use std::collections::HashMap;
 
@@ -15,9 +15,9 @@ use neuron_devices::razer::{
 use crate::onboard::{ids, read_dpi_stages, write_dpi_stages};
 use crate::razer::RazerControl;
 
-/// What a `dpi` or `dpi_hold` action asks of a mouse.
+/// What a `dpi` or `dpi_hold` command asks of a mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DpiRequest {
+pub(crate) enum DpiRequest {
     /// Move to another stage. Nothing while a `Hold` lasts: the held DPI wins.
     Step(DpiStep),
     /// Hold the mouse at this DPI until the `Release` at the same DPI.

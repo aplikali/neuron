@@ -316,6 +316,20 @@ pub(crate) fn leave(api: &HidApi, device: &str, config: &Config) -> Result<(), S
     set_active(&control, back)
 }
 
+/// Puts the profile `profile` of `device` in use, for a `profile` command
+/// (`DeviceCommand::Profile`). Neuron's profile too: then it is Neuron's to leave when it quits.
+pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8) -> Result<(), String> {
+    let control = open(api, device)?;
+    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
+    if !profiles.contains(&profile) {
+        return Err(format!("the device holds no profile {profile}"));
+    }
+    if active == profile {
+        return Ok(());
+    }
+    set_active(&control, profile)
+}
+
 /// Deletes Neuron's profile from `device`, after switching back to the profile used before.
 pub(crate) fn remove(
     api: &HidApi,

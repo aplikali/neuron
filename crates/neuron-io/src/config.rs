@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub use neuron_core::ProfileId;
 use neuron_core::{DeviceId, DeviceModel, Profile, Shortcuts};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -120,9 +121,7 @@ impl Config {
             let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
                 continue;
             };
-            let parsed = fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| serde_json::from_str::<Profile>(&text).map_err(|e| e.to_string()));
+            let parsed = fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| parse_profile(&text));
             match parsed {
                 Ok(profile) => {
                     profiles.valid.insert(id, profile);
@@ -311,6 +310,37 @@ impl Config {
     }
 }
 
+/// Reads a profile file, written by this version or an earlier one. The file follows on the next save.
+fn parse_profile(text: &str) -> Result<Profile, String> {
+    serde_json::from_str(text).or_else(|error| {
+        let mut value: Value = serde_json::from_str(text).map_err(|_| error.to_string())?;
+        if !upgrade(&mut value) {
+            return Err(error.to_string());
+        }
+        serde_json::from_value(value).map_err(|e| e.to_string())
+    })
+}
+
+/// Turns the `dpi` and `dpi_hold` actions of earlier versions, which acted on the mouse the input
+/// belongs to, into `device` actions that name it. Returns whether anything changed.
+fn upgrade(profile: &mut Value) -> bool {
+    let mut changed = false;
+    let layers = profile.get_mut("layers").and_then(Value::as_array_mut).into_iter().flatten();
+    for devices in layers.filter_map(|layer| layer.get_mut("devices")?.as_object_mut()) {
+        for (device, inputs) in
+            devices.iter_mut().filter_map(|(device, inputs)| Some((device, inputs.as_object_mut()?)))
+        {
+            for action in inputs.values_mut() {
+                if matches!(action.get("type").and_then(Value::as_str), Some("dpi" | "dpi_hold")) {
+                    *action = json!({ "type": "device", "device": device, "command": action.take() });
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
 fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     write_atomically(path, &format!("{text}\n"))
@@ -410,6 +440,29 @@ mod tests {
         assert_eq!(profiles.valid.keys().collect::<Vec<_>>(), ["desk"]);
         assert_eq!(profiles.errors.len(), 1);
         assert_eq!(profiles.errors[0].id, "broken");
+    }
+
+    #[test]
+    fn dpi_actions_of_earlier_versions_become_commands_of_their_mouse() {
+        let dir = TempDir::new("upgrade");
+        let config = Config::new(&dir.0);
+        fs::create_dir_all(config.profiles_dir()).unwrap();
+        let old = r#"{ "name": "Old", "layers": [ { "id": "base", "name": "Base", "devices": {
+            "1532:00e8": { "forward": { "type": "dpi_hold", "dpi": 400 }, "back": { "type": "keys", "keys": ["a"] } },
+            "1532:00ab": { "dpi": { "type": "dpi", "step": "down" } }
+        } } ] }"#;
+        fs::write(config.profiles_dir().join("old.json"), old).unwrap();
+        let profiles = config.load_profiles().unwrap();
+        let bindings = &profiles.valid["old"].layers[0].devices;
+        let device = |device: &str, command| neuron_core::Action::Device { device: device.into(), command };
+        let naga = &bindings[&DeviceId::from("1532:00e8")];
+        assert_eq!(naga[&"forward".into()], device("1532:00e8", neuron_core::DeviceCommand::DpiHold { dpi: 400 }));
+        assert_eq!(naga[&"back".into()], neuron_core::Action::keys(&[neuron_core::Key::A]));
+        let step = neuron_core::DeviceCommand::Dpi { step: neuron_core::DpiStep::Down };
+        assert_eq!(bindings[&DeviceId::from("1532:00ab")][&"dpi".into()], device("1532:00ab", step));
+        // A broken file still says where it breaks.
+        fs::write(config.profiles_dir().join("old.json"), "{ \"name\": \"Old\", \"layers\": [ 1 ] }").unwrap();
+        assert!(config.load_profiles().unwrap().errors[0].message.contains("line 1"));
     }
 
     #[test]

@@ -67,9 +67,8 @@ fn main() {
         Output::Text(text) => format!("“{text}”"),
         Output::Script(call) => format!("script {}", call.code),
         Output::Profile(id) => format!("profile {id}"),
-        Output::Dpi { device, step } => format!("DPI {step:?} on {device}"),
-        Output::DpiHold { device, dpi } => format!("DPI held at {dpi} on {device}"),
-        Output::DpiRelease { device, dpi } => format!("DPI {dpi} released on {device}"),
+        Output::Device { device, command } => format!("{command:?} on {device}"),
+        Output::DeviceRelease { device, command } => format!("{command:?} released on {device}"),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());
