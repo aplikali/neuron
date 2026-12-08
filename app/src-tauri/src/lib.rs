@@ -397,25 +397,21 @@ pub fn run() {
             let host = Arc::new(ScriptHost::new(app.handle().clone(), posts));
             let scripts = Arc::new(Scripts::start(config_dir.join("scripts"), host));
             let (input_events, inputs) = mpsc::channel();
-            let routing = Routing::new(config_dir, scripts, input_events);
+            let devices = app.state::<DeviceService>().inner().clone();
+            let routing = Routing::new(config_dir, scripts, input_events, devices);
             routing.start(true);
             app.manage(routing);
 
-            // An input changed the layer in effect, which the popover shows, asked for another
-            // profile, or for a DPI change.
+            // An input changed the layer in effect, which the popover shows, or asked for another
+            // profile.
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-inputs".into()).spawn(move || {
                 for event in inputs {
                     let main = handle.clone();
-                    match event {
-                        InputEvent::LayerChanged => {
-                            let _ = handle.run_on_main_thread(move || changed(&main));
-                        }
-                        InputEvent::Profile(id) => {
-                            let _ = handle.run_on_main_thread(move || act(&main, Request::Select(id)));
-                        }
-                        InputEvent::Dpi(device, request) => handle.state::<DeviceService>().dpi(&device.0, request),
-                    }
+                    let _ = handle.run_on_main_thread(move || match event {
+                        InputEvent::LayerChanged => changed(&main),
+                        InputEvent::Profile(id) => act(&main, Request::Select(id)),
+                    });
                 }
             })?;
 
@@ -518,6 +514,8 @@ pub fn run() {
             let (service, config) = (app.state::<DeviceService>().inner().clone(), Config::new(routing.config_dir()));
             let (done, finished) = mpsc::channel();
             thread::spawn(move || {
+                // Routing stopping put back the DPI of the mice an input held: done first.
+                service.flush();
                 for device in config.onboard_profile_devices() {
                     let _ = service.leave(&device, config.clone());
                 }

@@ -58,8 +58,9 @@ the app can let the user name those inputs.
     and the profile's own stage comes back when the mouse switches profile. On an input of a device whose DPI
     Neuron cannot change, it does nothing;
   - `dpi_hold`: hold the mouse the input belongs to at a DPI while the input is held, a sniper button
-    (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press, as
-    `dpi` does, in the mouse's volatile copy of its profile;
+    (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press,
+    unless it switched profile meanwhile. Like `dpi`, it only changes the mouse's volatile copy of its profile.
+    While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing;
   - `disabled`: do nothing.
 
   An input with no action on a layer is **transparent**. `disabled` is not transparent: it hides what the

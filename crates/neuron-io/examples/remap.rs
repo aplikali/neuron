@@ -69,7 +69,7 @@ fn main() {
         Output::Profile(id) => format!("profile {id}"),
         Output::Dpi { device, step } => format!("DPI {step:?} on {device}"),
         Output::DpiHold { device, dpi } => format!("DPI held at {dpi} on {device}"),
-        Output::DpiRelease { device } => format!("DPI released on {device}"),
+        Output::DpiRelease { device, dpi } => format!("DPI {dpi} released on {device}"),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());

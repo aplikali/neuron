@@ -432,6 +432,7 @@ export function ShortcutsPanel({
                 <ActionDetail
                   action={selected.action}
                   recording={recording === "action"}
+                  held={!bare}
                   onChange={setAction}
                   onPick={() => setPicker("action")}
                   onRecord={(on) => setRecording(on ? "action" : null)}

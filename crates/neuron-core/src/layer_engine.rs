@@ -45,9 +45,10 @@ pub enum Output {
         device: DeviceId,
         dpi: u16,
     },
-    /// Put back the DPI this mouse had before `DpiHold`.
+    /// End the `DpiHold` at `dpi` of this mouse.
     DpiRelease {
         device: DeviceId,
+        dpi: u16,
     },
 }
 
@@ -97,8 +98,8 @@ enum Pressed {
     Script(ScriptCall),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
     Hold,
-    /// Holds the DPI of the mouse the input belongs to.
-    DpiHold,
+    /// Holds the mouse the input belongs to at this DPI.
+    DpiHold(u16),
 }
 
 /// A press the engine is following until its release.
@@ -433,7 +434,7 @@ impl LayerEngine {
             }
             Some(Action::DpiHold { dpi }) => {
                 reaction.outputs.push(Output::DpiHold { device: source.0.clone(), dpi: *dpi });
-                Pressed::DpiHold
+                Pressed::DpiHold(*dpi)
             }
         }
     }
@@ -453,7 +454,7 @@ impl LayerEngine {
             Pressed::Hold => {
                 self.held.remove(source);
             }
-            Pressed::DpiHold => reaction.outputs.push(Output::DpiRelease { device: source.0.clone() }),
+            Pressed::DpiHold(dpi) => reaction.outputs.push(Output::DpiRelease { device: source.0.clone(), dpi }),
         }
     }
 
@@ -468,8 +469,8 @@ impl LayerEngine {
         self.picked = None;
         self.tap = None;
         for ((device, _), held) in &mut self.pressed {
-            if held.pressed == Pressed::DpiHold {
-                outputs.push(Output::DpiRelease { device: device.clone() });
+            if let Pressed::DpiHold(dpi) = held.pressed {
+                outputs.push(Output::DpiRelease { device: device.clone(), dpi });
             }
             if held.pressed != Pressed::PassThrough {
                 // Ignored until released: no release shortcut either, from this profile or the next.
@@ -546,7 +547,7 @@ impl LayerEngine {
             Pressed::Scroll(direction) => vec![Output::Scroll(*direction)],
             Pressed::Text(text) => vec![Output::Text(text.clone())],
             Pressed::Script(call) => vec![Output::Script(ScriptCall { repeat: true, ..call.clone() })],
-            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold | Pressed::DpiHold => Vec::new(),
+            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold | Pressed::DpiHold(_) => Vec::new(),
         };
         Reaction { outputs, ..Reaction::default() }
     }
@@ -1037,14 +1038,14 @@ mod tests {
             layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", hold)],
         });
         let held = outputs(&[Output::DpiHold { device: naga(), dpi: 400 }]);
-        let released = outputs(&[Output::DpiRelease { device: naga() }]);
+        let released = outputs(&[Output::DpiRelease { device: naga(), dpi: 400 }]);
         assert_eq!(e.press(&naga(), &i("forward")), held);
         assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
         assert_eq!(e.release(&naga(), &i("forward")), released);
         // Switching profiles or pausing Neuron puts the DPI back too, and the release then does
         // nothing more.
         assert_eq!(e.press(&naga(), &i("forward")), held);
-        assert_eq!(e.reset(), vec![Output::DpiRelease { device: naga() }]);
+        assert_eq!(e.reset(), vec![Output::DpiRelease { device: naga(), dpi: 400 }]);
         assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
     }
 

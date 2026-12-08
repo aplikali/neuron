@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
@@ -180,6 +180,7 @@ export function InputInspector({
         action={action}
         recording={recording}
         dpi={mouse}
+        held={!notch}
         onChange={onChange}
         onPick={onPick}
         onRecord={onRecord}
@@ -335,6 +336,7 @@ export function ActionDetail({
   onRecord,
   modifiers = true,
   dpi = false,
+  held = true,
   hint,
 }: {
   action: Action;
@@ -343,6 +345,9 @@ export function ActionDetail({
   modifiers?: boolean;
   /** Offer the DPI steps with the mouse buttons: the input belongs to a mouse. */
   dpi?: boolean;
+  /** The action lasts while the input is held: not on a wheel notch, nor on a release or a double
+   * tap. */
+  held?: boolean;
   /** In place of the hint under a key. */
   hint?: string;
   /** `typing` saves a little later. */
@@ -441,18 +446,22 @@ export function ActionDetail({
                 </button>
               ))}
             </div>
-            <div className="flabel scroll">DPI maintenue</div>
-            <div className="bgrid dpihold">
-              <button
-                className={action.type === "dpi_hold" ? "on" : ""}
-                onClick={() => action.type !== "dpi_hold" && onChange({ type: "dpi_hold", dpi: 400 })}
-              >
-                Précision
-              </button>
-              {action.type === "dpi_hold" && (
-                <DpiField dpi={action.dpi} onChange={(dpi) => onChange({ type: "dpi_hold", dpi }, true)} />
-              )}
-            </div>
+            {(held || action.type === "dpi_hold") && (
+              <>
+                <div className="flabel scroll">DPI maintenue</div>
+                <div className="bgrid dpihold">
+                  <button
+                    className={action.type === "dpi_hold" ? "on" : ""}
+                    onClick={() => action.type !== "dpi_hold" && onChange({ type: "dpi_hold", dpi: 400 })}
+                  >
+                    Précision
+                  </button>
+                  {action.type === "dpi_hold" && (
+                    <DpiField dpi={action.dpi} onChange={(dpi) => onChange({ type: "dpi_hold", dpi }, true)} />
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
         {action.type === "scroll" && (
@@ -508,10 +517,12 @@ export function ActionDetail({
   return null;
 }
 
-/** The DPI of a `dpi_hold` action. What is typed is kept while it is not a DPI the mouse takes yet
+/** The DPI of a `dpi_hold` action. What is typed is kept while it is not a DPI the field takes yet
  * ("4" on the way to "400"). */
 function DpiField({ dpi, onChange }: { dpi: number; onChange: (dpi: number) => void }) {
   const [text, setText] = useState(String(dpi));
+  // Another action shown in the same place, such as another shortcut's: its DPI.
+  useEffect(() => setText((typed) => (Number(typed) === dpi ? typed : String(dpi))), [dpi]);
   const [min, max] = DPI_RANGE;
   return (
     <label className="dpival">
@@ -524,8 +535,8 @@ function DpiField({ dpi, onChange }: { dpi: number; onChange: (dpi: number) => v
         value={text}
         onChange={(e) => {
           setText(e.target.value);
-          const value = Number(e.target.value);
-          if (Number.isInteger(value) && value >= min && value <= max) onChange(value);
+          // Within the bounds, by steps of 50.
+          if (e.target.value && e.target.validity.valid) onChange(Number(e.target.value));
         }}
         onBlur={() => setText(String(dpi))}
       />

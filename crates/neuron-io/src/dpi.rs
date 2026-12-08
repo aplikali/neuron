@@ -18,45 +18,94 @@ use crate::razer::RazerControl;
 /// What a `dpi` or `dpi_hold` action asks of a mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DpiRequest {
-    /// Move to another stage.
+    /// Move to another stage. Nothing while a `Hold` lasts: the held DPI wins.
     Step(DpiStep),
-    /// Hold the mouse at this DPI until `Release`.
+    /// Hold the mouse at this DPI until the `Release` at the same DPI.
     Hold(u16),
-    /// Put back the DPI the mouse had before `Hold`.
-    Release,
+    /// End a `Hold` at this DPI. The latest hold still on is back in effect, and once none is left,
+    /// the stages the mouse had before the first one.
+    Release(u16),
 }
 
-/// For each mouse held at a DPI, by device id: its stages as they were before, to put back, and
-/// how many presses hold it.
+/// A mouse held at a DPI.
 #[derive(Default)]
-pub(crate) struct Holds(HashMap<String, (Vec<u8>, u32)>);
+struct Held {
+    /// The DPI of each hold still on, oldest first: the last one is in effect.
+    dpis: Vec<u16>,
+    /// The onboard profile in use and its stages before the first hold, to put back. Kept until
+    /// they are, so that a mouse that did not answer then gets them back later.
+    before: Option<(u8, Vec<u8>)>,
+}
 
-/// Carries out `request` on the mouse `device` (`1532:00e8`). Only call it from the device thread.
-pub(crate) fn apply(api: &HidApi, holds: &mut Holds, device: &str, request: DpiRequest) -> Result<(), String> {
+impl Held {
+    /// Ends the hold at `dpi`. Returns the DPI now in effect, if a hold is still on.
+    fn release(&mut self, dpi: u16) -> Option<u16> {
+        if let Some(i) = self.dpis.iter().rposition(|&held| held == dpi) {
+            self.dpis.remove(i);
+        }
+        self.dpis.last().copied()
+    }
+}
+
+/// The mice held at a DPI, by device id.
+#[derive(Default)]
+pub(crate) struct Holds(HashMap<String, Held>);
+
+/// Carries out `request` on the mouse `device` (`1532:00e8`). Holds and releases are counted before
+/// talking to the mouse, so that one it cannot reach leaves no hold behind. Only call it from the
+/// device thread.
+pub(crate) fn apply(
+    api: Result<&HidApi, String>,
+    holds: &mut Holds,
+    device: &str,
+    request: DpiRequest,
+) -> Result<(), String> {
     match request {
-        DpiRequest::Step(step) => move_stage(&open(api, device)?, step),
+        DpiRequest::Step(step) => {
+            if holds.0.get(device).is_some_and(|held| !held.dpis.is_empty()) {
+                return Ok(());
+            }
+            let control = open(api?, device)?;
+            put_back(&control, holds, device)?;
+            move_stage(&control, step)
+        }
         DpiRequest::Hold(dpi) => {
-            let control = open(api, device)?;
-            match holds.0.get_mut(device) {
-                Some((_, presses)) => *presses += 1,
-                None => {
-                    let stages = read_dpi_stages(&control, LIVE)?;
-                    holds.0.insert(device.to_string(), (stages, 1));
-                }
+            let held = holds.0.entry(device.to_string()).or_default();
+            held.dpis.push(dpi);
+            let control = open(api?, device)?;
+            if held.before.is_none() {
+                held.before = Some((active_profile(&control)?, read_dpi_stages(&control, LIVE)?));
             }
             set_dpi(&control, dpi)
         }
-        DpiRequest::Release => {
-            // Counted before talking to the mouse, so that a failure leaves no hold behind.
-            let Some((_, presses)) = holds.0.get_mut(device) else { return Ok(()) };
-            *presses -= 1;
-            if *presses > 0 {
-                return Ok(());
+        DpiRequest::Release(dpi) => {
+            let Some(held) = holds.0.get_mut(device) else { return Ok(()) };
+            let still = held.release(dpi);
+            let control = open(api?, device)?;
+            match still {
+                Some(dpi) => set_dpi(&control, dpi),
+                None => put_back(&control, holds, device),
             }
-            let Some((stages, _)) = holds.0.remove(device) else { return Ok(()) };
-            write_dpi_stages(&open(api, device)?, LIVE, stages)
         }
     }
+}
+
+/// Puts back the stages `device` had before its holds, once none is left. Not when the mouse
+/// changed onboard profile since: that put back the new profile's own stages.
+fn put_back(control: &RazerControl, holds: &mut Holds, device: &str) -> Result<(), String> {
+    let Some(held) = holds.0.get(device).filter(|held| held.dpis.is_empty()) else { return Ok(()) };
+    if let Some((profile, stages)) = &held.before
+        && active_profile(control)? == *profile
+    {
+        write_dpi_stages(control, LIVE, stages.clone())?;
+    }
+    holds.0.remove(device);
+    Ok(())
+}
+
+fn active_profile(control: &RazerControl) -> Result<u8, String> {
+    let reply = control.call(&commands::active_profile(), 1).map_err(|e| format!("profile in use: {e}"))?;
+    Ok(decode::active_profile(&reply))
 }
 
 /// Opens the control channel of the Razer mouse `device`.
@@ -106,6 +155,16 @@ fn next_stage(stage: u8, count: u8, step: DpiStep) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_hold_still_on_wins() {
+        let mut held = Held { dpis: vec![400, 800, 400], before: None };
+        assert_eq!(held.release(800), Some(400));
+        assert_eq!(held.release(400), Some(400));
+        // A release whose hold never counted changes nothing.
+        assert_eq!(held.release(1600), Some(400));
+        assert_eq!(held.release(400), None);
+    }
 
     #[test]
     fn steps_stop_at_the_ends_and_cycling_wraps() {

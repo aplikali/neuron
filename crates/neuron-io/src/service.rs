@@ -31,6 +31,8 @@ enum Request {
         device: String,
         request: DpiRequest,
     },
+    /// Answered once everything asked before is done.
+    Flush(mpsc::Sender<()>),
 }
 
 enum Onboard {
@@ -78,11 +80,12 @@ impl DeviceService {
                             let _ = reply.send(result);
                         }
                         Request::Dpi { device, request } => {
-                            let result =
-                                ensure_api(&mut api).and_then(|api| dpi::apply(api, &mut holds, &device, request));
-                            if let Err(e) = result {
+                            if let Err(e) = dpi::apply(ensure_api(&mut api), &mut holds, &device, request) {
                                 eprintln!("[dpi] {device}: {e}");
                             }
+                        }
+                        Request::Flush(reply) => {
+                            let _ = reply.send(());
                         }
                     }
                 }
@@ -128,6 +131,15 @@ impl DeviceService {
     /// it is busy with, in order.
     pub fn dpi(&self, device: &str, request: DpiRequest) {
         let _ = self.requests.send(Request::Dpi { device: device.to_string(), request });
+    }
+
+    /// Waits until the device thread has done everything asked before, such as the DPI changes
+    /// asked without waiting.
+    pub fn flush(&self) {
+        let (reply, answer) = mpsc::channel();
+        if self.requests.send(Request::Flush(reply)).is_ok() {
+            let _ = answer.recv();
+        }
     }
 
     fn onboard(&self, device: &str, config: Config, action: Onboard) -> Result<(), String> {
