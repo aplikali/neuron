@@ -186,12 +186,17 @@ pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<Onbo
     Some(OnboardStatus { slots, profiles, active, owned: false, items })
 }
 
-/// Opens the control channel of the Razer device `device` (`1532:00e8`).
-pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
+/// The USB vendor and product ids of `device` (`1532:00e8`).
+pub(crate) fn ids(device: &str) -> Result<(u16, u16), String> {
     let ids = device.split_once(':').and_then(|(vendor, product)| {
         Some((u16::from_str_radix(vendor, 16).ok()?, u16::from_str_radix(product, 16).ok()?))
     });
-    let (vendor, product) = ids.ok_or_else(|| format!("{device}: not a device id"))?;
+    ids.ok_or_else(|| format!("{device}: not a device id"))
+}
+
+/// Opens the control channel of the Razer device `device` (`1532:00e8`).
+fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
+    let (vendor, product) = ids(device)?;
     match RazerControl::open(api, vendor, product) {
         Ok((_, None)) => Err(Error::Asleep.to_string()),
         Ok((control, Some(_))) => Ok(control),
@@ -228,8 +233,9 @@ pub(crate) fn prepare(
     if held && !replace {
         return Err(format!("profile {slot} is not Neuron's"));
     }
-    // The pointer speed of the profile in use, read before anything changes.
-    let dpi = read_dpi_stages(&control, active)?;
+    // The pointer speed in use, read before anything changes: from the volatile copy of the
+    // profile in use, whose stage `dpi` actions may have moved.
+    let dpi = read_dpi_stages(&control, commands::LIVE)?;
     let mut back = active;
     if held {
         // Deleting the profile in use would make the device pick another one: pick it first.

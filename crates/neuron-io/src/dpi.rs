@@ -7,15 +7,19 @@ use hidapi::HidApi;
 use neuron_core::DpiStep;
 use neuron_devices::razer::{self, report::commands::LIVE};
 
-use crate::onboard::{open, read_dpi_stages, write_dpi_stages};
+use crate::onboard::{ids, read_dpi_stages, write_dpi_stages};
+use crate::razer::RazerControl;
 
 /// Moves the mouse `device` (`1532:00e8`) one stage. Only call it from the device thread.
 pub(crate) fn step(api: &HidApi, device: &str, step: DpiStep) -> Result<(), String> {
+    let (vendor, product) = ids(device)?;
     // Other devices do not speak the Razer protocol: nothing to send them.
-    if !device.starts_with(&format!("{:04x}:", razer::VENDOR_ID)) {
+    if vendor != razer::VENDOR_ID {
         return Err("Neuron cannot change the DPI of this device".into());
     }
-    let control = open(api, device)?;
+    // A mouse the press just woke up may still answer "asleep" for a moment: the reads below ask
+    // again.
+    let (control, _) = RazerControl::open(api, vendor, product).map_err(|e| e.to_string())?;
     let mut table = read_dpi_stages(&control, LIVE)?;
     let (stage, count) = (table[1], table[2]);
     let next = next_stage(stage, count, step);

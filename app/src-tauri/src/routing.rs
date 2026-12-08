@@ -125,7 +125,7 @@ struct State {
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
-    /// Told when an input changes the layer in effect or asks for another profile.
+    /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
@@ -163,8 +163,7 @@ impl State {
 impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
-    /// `events` is told when an input changes the layer in effect, so that the app can follow, or
-    /// asks for another profile, which the app puts in use.
+    /// `events` is told what inputs ask of the app (`InputEvent`).
     pub fn new(dir: PathBuf, scripts: Arc<Scripts>, events: mpsc::Sender<InputEvent>) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
