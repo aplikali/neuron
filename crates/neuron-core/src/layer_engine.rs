@@ -34,10 +34,21 @@ pub enum Output {
     /// Put this profile in use. The app does it once the event is handled: switching releases
     /// what the engine holds, which cannot happen in the middle of a press.
     Profile(ProfileId),
-    /// Move this mouse through its DPI stages. The app does it, away from the event.
+    /// Move this mouse through its DPI stages. The app does it, away from the event, as the two
+    /// below.
     Dpi {
         device: DeviceId,
         step: DpiStep,
+    },
+    /// Hold this mouse at a DPI until `DpiRelease`.
+    DpiHold {
+        device: DeviceId,
+        dpi: u16,
+    },
+    /// End the `DpiHold` at `dpi` of this mouse.
+    DpiRelease {
+        device: DeviceId,
+        dpi: u16,
     },
 }
 
@@ -87,6 +98,8 @@ enum Pressed {
     Script(ScriptCall),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
     Hold,
+    /// Holds the mouse the input belongs to at this DPI.
+    DpiHold(u16),
 }
 
 /// A press the engine is following until its release.
@@ -419,6 +432,10 @@ impl LayerEngine {
                 reaction.outputs.push(Output::Dpi { device: source.0.clone(), step: *step });
                 Pressed::Nothing
             }
+            Some(Action::DpiHold { dpi }) => {
+                reaction.outputs.push(Output::DpiHold { device: source.0.clone(), dpi: *dpi });
+                Pressed::DpiHold(*dpi)
+            }
         }
     }
 
@@ -437,6 +454,7 @@ impl LayerEngine {
             Pressed::Hold => {
                 self.held.remove(source);
             }
+            Pressed::DpiHold(dpi) => reaction.outputs.push(Output::DpiRelease { device: source.0.clone(), dpi }),
         }
     }
 
@@ -444,13 +462,16 @@ impl LayerEngine {
     /// when Neuron is disabled. Inputs still physically held are then ignored until released,
     /// except those that were passed through, whose release still reaches the system.
     pub fn reset(&mut self) -> Vec<Output> {
-        let outputs = std::mem::take(&mut self.down).into_keys().rev().map(Target::up).collect();
+        let mut outputs: Vec<Output> = std::mem::take(&mut self.down).into_keys().rev().map(Target::up).collect();
         self.held.clear();
         self.toggled.clear();
         self.one_shot = None;
         self.picked = None;
         self.tap = None;
-        for held in self.pressed.values_mut() {
+        for ((device, _), held) in &mut self.pressed {
+            if let Pressed::DpiHold(dpi) = held.pressed {
+                outputs.push(Output::DpiRelease { device: device.clone(), dpi });
+            }
             if held.pressed != Pressed::PassThrough {
                 // Ignored until released: no release shortcut either, from this profile or the next.
                 held.pressed = Pressed::Nothing;
@@ -526,7 +547,7 @@ impl LayerEngine {
             Pressed::Scroll(direction) => vec![Output::Scroll(*direction)],
             Pressed::Text(text) => vec![Output::Text(text.clone())],
             Pressed::Script(call) => vec![Output::Script(ScriptCall { repeat: true, ..call.clone() })],
-            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold => Vec::new(),
+            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold | Pressed::DpiHold(_) => Vec::new(),
         };
         Reaction { outputs, ..Reaction::default() }
     }
@@ -1006,6 +1027,25 @@ mod tests {
             Reaction { outputs: vec![Output::Dpi { device: naga(), step: DpiStep::Up }], ..Reaction::default() };
         assert_eq!(e.press(&naga(), &i("forward")), asked);
         assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
+    }
+
+    #[test]
+    fn a_dpi_hold_lasts_until_its_release_or_a_reset() {
+        let hold = Action::DpiHold { dpi: 400 };
+        let mut e = LayerEngine::new(Profile {
+            name: "Desk".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", hold)],
+        });
+        let held = outputs(&[Output::DpiHold { device: naga(), dpi: 400 }]);
+        let released = outputs(&[Output::DpiRelease { device: naga(), dpi: 400 }]);
+        assert_eq!(e.press(&naga(), &i("forward")), held);
+        assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("forward")), released);
+        // Switching profiles or pausing Neuron puts the DPI back too, and the release then does
+        // nothing more.
+        assert_eq!(e.press(&naga(), &i("forward")), held);
+        assert_eq!(e.reset(), vec![Output::DpiRelease { device: naga(), dpi: 400 }]);
         assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
     }
 

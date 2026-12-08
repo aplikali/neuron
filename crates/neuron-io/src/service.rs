@@ -11,11 +11,11 @@ use std::sync::mpsc;
 use std::thread;
 
 use hidapi::HidApi;
-use neuron_core::DpiStep;
 
 use crate::config::Config;
+use crate::dpi::{self, DpiRequest, Holds};
+use crate::onboard;
 use crate::scan::{DeviceStatus, scan_with};
-use crate::{dpi, onboard};
 
 enum Request {
     Scan(mpsc::Sender<Vec<DeviceStatus>>),
@@ -26,11 +26,13 @@ enum Request {
         action: Onboard,
         reply: mpsc::Sender<Result<(), String>>,
     },
-    /// Moves a mouse through its DPI stages, for a `dpi` action. Nobody waits for it.
+    /// Changes a mouse's DPI, for a `dpi` or `dpi_hold` action. Nobody waits for it.
     Dpi {
         device: String,
-        step: DpiStep,
+        request: DpiRequest,
     },
+    /// Answered once everything asked before is done.
+    Flush(mpsc::Sender<()>),
 }
 
 enum Onboard {
@@ -53,6 +55,7 @@ impl DeviceService {
             .name("neuron-devices".into())
             .spawn(move || {
                 let mut api: Option<HidApi> = None;
+                let mut holds = Holds::default();
                 for request in inbox {
                     match request {
                         Request::Scan(reply) => {
@@ -76,10 +79,13 @@ impl DeviceService {
                             });
                             let _ = reply.send(result);
                         }
-                        Request::Dpi { device, step } => {
-                            if let Err(e) = ensure_api(&mut api).and_then(|api| dpi::step(api, &device, step)) {
+                        Request::Dpi { device, request } => {
+                            if let Err(e) = dpi::apply(ensure_api(&mut api), &mut holds, &device, request) {
                                 eprintln!("[dpi] {device}: {e}");
                             }
+                        }
+                        Request::Flush(reply) => {
+                            let _ = reply.send(());
                         }
                     }
                 }
@@ -121,10 +127,19 @@ impl DeviceService {
         self.onboard(device, config, Onboard::Remove)
     }
 
-    /// Moves the mouse `device` through its DPI stages, without waiting: the device thread does it
-    /// after what it is busy with.
-    pub fn step_dpi(&self, device: &str, step: DpiStep) {
-        let _ = self.requests.send(Request::Dpi { device: device.to_string(), step });
+    /// Changes the DPI of the mouse `device`, without waiting: the device thread does it after what
+    /// it is busy with, in order.
+    pub fn dpi(&self, device: &str, request: DpiRequest) {
+        let _ = self.requests.send(Request::Dpi { device: device.to_string(), request });
+    }
+
+    /// Waits until the device thread has done everything asked before, such as the DPI changes
+    /// asked without waiting.
+    pub fn flush(&self) {
+        let (reply, answer) = mpsc::channel();
+        if self.requests.send(Request::Flush(reply)).is_ok() {
+            let _ = answer.recv();
+        }
     }
 
     fn onboard(&self, device: &str, config: Config, action: Onboard) -> Result<(), String> {

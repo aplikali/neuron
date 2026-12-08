@@ -2006,3 +2006,17 @@ kbd svg.mi {
 .tl:disabled {
   opacity: 0.35;
 }
+.bgrid.dpihold {
+  grid-template-columns: 1fr 2fr;
+}
+.dpival {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--mu);
+  font-size: 11.5px;
+}
+.dpival .field {
+  padding: 5px 8px;
+  font-variant-numeric: tabular-nums;
+}

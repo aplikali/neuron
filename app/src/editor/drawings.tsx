@@ -409,6 +409,14 @@ export function dpiShown(step: DpiStep): DpiShown {
   return DPI_STEPS.find((shown) => shown.step === step) ?? DPI_STEPS[0];
 }
 
+/** The DPI a `dpi_hold` action holds the mouse at, as a cap shows it. */
+export function dpiHoldLabel(dpi: number, narrow = false): string {
+  return narrow ? "◎" : `◎${dpi}`;
+}
+
+/** The DPI a `dpi_hold` action may hold: what the Razer mice's sensors take. */
+export const DPI_RANGE: [number, number] = [100, 30000];
+
 /** What an input sends without Neuron, as a cap shows it. */
 export function signalLabel(signal: string | undefined, narrow = false): string {
   if (!signal) return "";

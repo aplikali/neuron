@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use neuron_core::{
-    Action, DeviceId, DeviceModel, DpiStep, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts,
-};
+use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
-use neuron_io::input::{InputError, InputService, Observer, accessibility_granted};
+use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
+use neuron_io::{DeviceService, DpiRequest};
 use neuron_script::Scripts;
 use serde::Serialize;
 
@@ -47,8 +46,6 @@ pub enum InputEvent {
     LayerChanged,
     /// A `profile` action asks for this profile.
     Profile(ProfileId),
-    /// A `dpi` action asks to move this mouse through its DPI stages.
-    Dpi(DeviceId, DpiStep),
 }
 
 /// A layer as the popover shows it: its name, and the inputs that engage it.
@@ -127,6 +124,8 @@ struct State {
     status: Status,
     /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
+    /// Where `dpi` and `dpi_hold` actions go.
+    devices: DeviceService,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
 }
@@ -164,7 +163,12 @@ impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
     /// `events` is told what inputs ask of the app (`InputEvent`).
-    pub fn new(dir: PathBuf, scripts: Arc<Scripts>, events: mpsc::Sender<InputEvent>) -> Routing {
+    pub fn new(
+        dir: PathBuf,
+        scripts: Arc<Scripts>,
+        events: mpsc::Sender<InputEvent>,
+        devices: DeviceService,
+    ) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
@@ -186,6 +190,7 @@ impl Routing {
             scripts,
             status: Status::Paused,
             events,
+            devices,
             shortcuts_suspended: false,
         };
         if state.fix_active() {
@@ -230,26 +235,29 @@ impl Routing {
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
         let models = neuron_devices::models::builtin();
+        // The observer runs on the input thread, in the middle of an event, and so do the requests,
+        // unless a profile switch or routing stopping releases something: what they ask for is
+        // done elsewhere. DPI changes go straight to the device thread, so that those of routing
+        // stopping are queued before Neuron quits.
         let events = state.events.clone();
-        // The observer runs on the input thread, in the middle of an event: what it asks for is
-        // done elsewhere.
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
                 let _ = events.send(InputEvent::LayerChanged);
             }
-            for output in trace.outputs.iter().flatten() {
-                match output {
-                    Output::Profile(id) => {
-                        let _ = events.send(InputEvent::Profile(id.clone()));
-                    }
-                    Output::Dpi { device, step } => {
-                        let _ = events.send(InputEvent::Dpi(device.clone(), *step));
-                    }
-                    _ => {}
-                }
-            }
         });
-        match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer)) {
+        let (events, devices) = (state.events.clone(), state.devices.clone());
+        let requests: Requests = Box::new(move |output| match output {
+            Output::Profile(id) => {
+                let _ = events.send(InputEvent::Profile(id.clone()));
+            }
+            Output::Dpi { device, step } => devices.dpi(&device.0, DpiRequest::Step(*step)),
+            Output::DpiHold { device, dpi } => devices.dpi(&device.0, DpiRequest::Hold(*dpi)),
+            Output::DpiRelease { device, dpi } => devices.dpi(&device.0, DpiRequest::Release(*dpi)),
+            _ => {}
+        });
+        let service =
+            InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer), Some(requests));
+        match service {
             Ok(service) => {
                 state.service = Some(service);
                 state.status = Status::Active;

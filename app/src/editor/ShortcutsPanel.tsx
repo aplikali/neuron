@@ -29,6 +29,7 @@ const ICONS: Record<Action["type"], IconName> = {
   button: "mouse",
   scroll: "mouse",
   dpi: "mouse",
+  dpi_hold: "mouse",
   text: "text",
   script: "script",
   layer: "layers",
@@ -89,6 +90,8 @@ function ActionSummary({ action, layers }: { action: Action; layers: [string, st
       return <span>{scrollName(action.direction)}</span>;
     case "dpi":
       return <span>{dpiShown(action.step).name}</span>;
+    case "dpi_hold":
+      return <span>{action.dpi} DPI maintenus</span>;
     case "text":
       return <span className="txt">{action.text ? `« ${action.text} »` : "Texte vide"}</span>;
     case "script":
@@ -303,7 +306,7 @@ export function ShortcutsPanel({
     ? null
     : type === "media"
       ? "keys"
-      : type === "scroll" || type === "dpi"
+      : type === "scroll" || type === "dpi" || type === "dpi_hold"
         ? "button"
         : type;
   const setTile = (t: Tile) => {
@@ -429,6 +432,7 @@ export function ShortcutsPanel({
                 <ActionDetail
                   action={selected.action}
                   recording={recording === "action"}
+                  held={!bare}
                   onChange={setAction}
                   onPick={() => setPicker("action")}
                   onRecord={(on) => setRecording(on ? "action" : null)}

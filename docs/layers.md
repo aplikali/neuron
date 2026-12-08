@@ -57,6 +57,10 @@ the app can let the user name those inputs.
     volatile copy of that profile, so nothing is written to its memory. The stage stays while the mouse sleeps,
     and the profile's own stage comes back when the mouse switches profile. On an input of a device whose DPI
     Neuron cannot change, it does nothing;
+  - `dpi_hold`: hold the mouse the input belongs to at a DPI while the input is held, a sniper button
+    (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press,
+    unless it switched profile meanwhile. Like `dpi`, it only changes the mouse's volatile copy of its profile.
+    While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing;
   - `disabled`: do nothing.
 
   An input with no action on a layer is **transparent**. `disabled` is not transparent: it hides what the
@@ -100,9 +104,9 @@ Picking the base layer goes back to it.
   its script or its scroll. Mouse buttons do not repeat, so a mouse button bound to `scroll` scrolls one notch
   per click, and neither do DPI steps.
 - **Wheel inputs** are pressed and released at once by the platform layer.
-- **Reset.** Disabling Neuron or switching profiles releases every output the engine holds and goes back to the
-  base layer. Inputs still physically held are then ignored until released, except those that were passed
-  through.
+- **Reset.** Disabling Neuron or switching profiles releases every output the engine holds, puts back the DPI of a
+  mouse a `dpi_hold` holds, and goes back to the base layer. Inputs still physically held are then ignored until
+  released, except those that were passed through.
 - When Neuron is not running or is disabled, devices behave according to their neutral configuration.
 
 ## On macOS
@@ -217,7 +221,7 @@ A button that does not send its signal in the profile in use is grayed out in th
 
 - Tap/hold: one input sends an action when tapped and engages a layer when held. Telling a tap from a hold
   delays the tap action, so it is opt-in.
-- More actions: macros, a DPI held while an input is (a sniper button), the scroll mode.
+- More actions: macros, the scroll mode.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.
 - On-screen indication of the layer in effect (HUD and menu bar icon).

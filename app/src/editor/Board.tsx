@@ -1,7 +1,16 @@
 import type { CSSProperties } from "react";
 import { Icon } from "../icons";
 import { layerColor, monogram } from "../shared";
-import { buttonLabel, dpiShown, scrollLabel, signalLabel, unsupported, type Cap, type Drawing } from "./drawings";
+import {
+  buttonLabel,
+  dpiHoldLabel,
+  dpiShown,
+  scrollLabel,
+  signalLabel,
+  unsupported,
+  type Cap,
+  type Drawing,
+} from "./drawings";
 import { MediaIcon, keyLabel } from "./keys";
 import { profileNames, resolve, type Action, type Profile } from "./profile";
 
@@ -20,6 +29,8 @@ export function actionLabel(action: Action, profile: Profile, narrow = false): s
       return scrollLabel(action.direction);
     case "dpi":
       return dpiShown(action.step)[narrow ? "narrow" : "label"];
+    case "dpi_hold":
+      return dpiHoldLabel(action.dpi, narrow);
     case "text":
       return [...action.text].length > 6 ? `${[...action.text].slice(0, 5).join("")}…` : action.text || "“”";
     case "script":
