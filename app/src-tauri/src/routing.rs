@@ -530,14 +530,18 @@ impl Routing {
 
     /// Sets what Neuron does with `device`'s profiles when routing starts and stops, from the next
     /// start or stop on.
+    /// Kept only once saved.
     pub fn set_device_switching(&self, device: &str, switching: Switching) -> Result<(), String> {
         let mut state = self.state();
+        let mut settings = state.settings.clone();
         if switching == Switching::default() {
-            state.settings.devices.remove(device);
+            settings.devices.remove(device);
         } else {
-            state.settings.devices.insert(device.to_string(), switching);
+            settings.devices.insert(device.to_string(), switching);
         }
-        self.config.save_settings(&state.settings).map_err(|e| e.to_string())
+        self.config.save_settings(&settings).map_err(|e| e.to_string())?;
+        state.settings = settings;
+        Ok(())
     }
 
     /// The device models.

@@ -43,6 +43,11 @@ enum Request {
         from: Option<u8>,
         reply: mpsc::Sender<Result<Option<u8>, String>>,
     },
+    /// Reads the profile a device uses (the layer, on a keyboard).
+    Active {
+        device: String,
+        reply: mpsc::Sender<Result<u8, String>>,
+    },
     /// Answered once everything asked before is done.
     Flush(mpsc::Sender<()>),
 }
@@ -69,8 +74,9 @@ impl DeviceService {
                 let mut api: Option<HidApi> = None;
                 let mut holds = Holds::default();
                 let mut layers = LayerHolds::default();
-                // The Dygma keyboards Neuron moved to its own layer.
-                let mut on_neuron_layer = HashSet::new();
+                // The Dygma keyboards whose last layer Neuron found to be its own, when it wrote it or
+                // moved the keyboard to it.
+                let mut neuron_layers = HashSet::new();
                 for request in inbox {
                     match request {
                         Request::Scan(config, reply) => {
@@ -84,19 +90,19 @@ impl DeviceService {
                         }
                         // A Dygma keyboard's layer, over its serial port.
                         Request::Onboard { device, config, action, reply } if defy_layer::handles(&device) => {
-                            // Whether the keyboard is on Neuron's layer after it.
+                            // Whether the last layer is Neuron's after it, when it tells.
                             let result = match action {
                                 Onboard::Prepare { replace } => {
-                                    defy_layer::prepare(&device, &config, replace).map(|_| true)
+                                    defy_layer::prepare(&device, &config, replace).map(|_| Some(true))
                                 }
-                                Onboard::Enter => defy_layer::enter(&device, &config),
-                                Onboard::Leave => defy_layer::leave(&device, &config).map(|_| false),
-                                Onboard::Remove => defy_layer::remove(&device, &config).map(|_| false),
+                                Onboard::Enter => defy_layer::enter(&device, &config).map(Some),
+                                Onboard::Leave => defy_layer::leave(&device, &config).map(|_| None),
+                                Onboard::Remove => defy_layer::remove(&device, &config).map(|_| Some(false)),
                             };
                             match result {
-                                Ok(true) => on_neuron_layer.insert(device),
-                                Ok(false) => on_neuron_layer.remove(&device),
-                                Err(_) => false,
+                                Ok(Some(true)) => neuron_layers.insert(device),
+                                Ok(Some(false)) => neuron_layers.remove(&device),
+                                _ => false,
                             };
                             let _ = reply.send(result.map(drop));
                         }
@@ -115,7 +121,7 @@ impl DeviceService {
                         Request::Command { device, command, release } => {
                             let result = match command {
                                 DeviceCommand::Layer { layer, mode } if defy_layer::handles(&device) => {
-                                    let neuron = on_neuron_layer.contains(&device);
+                                    let neuron = neuron_layers.contains(&device);
                                     defy_layer::command(&device, &mut layers, neuron, layer, mode, release)
                                 }
                                 DeviceCommand::Layer { .. } => {
@@ -138,16 +144,21 @@ impl DeviceService {
                             }
                         }
                         Request::Use { device, profile, from, reply } if defy_layer::handles(&device) => {
-                            let result = defy_layer::use_layer(&device, profile, from);
-                            if matches!(result, Ok(Some(_))) {
-                                on_neuron_layer.remove(&device);
-                            }
-                            let _ = reply.send(result);
+                            let neuron = neuron_layers.contains(&device);
+                            let _ = reply.send(defy_layer::use_layer(&device, neuron, profile, from));
                         }
                         Request::Use { device, profile, from, reply } => {
                             let result =
                                 ensure_api(&mut api).and_then(|api| onboard::use_profile(api, &device, profile, from));
                             let _ = reply.send(result);
+                        }
+                        Request::Active { device, reply } if defy_layer::handles(&device) => {
+                            let neuron = neuron_layers.contains(&device);
+                            let _ = reply.send(defy_layer::active_layer(&device, neuron));
+                        }
+                        Request::Active { device, reply } => {
+                            let _ =
+                                reply.send(ensure_api(&mut api).and_then(|api| onboard::active_profile(api, &device)));
                         }
                         Request::Flush(reply) => {
                             let _ = reply.send(());
@@ -206,6 +217,14 @@ impl DeviceService {
     pub fn use_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
         let (reply, answer) = mpsc::channel();
         let request = Request::Use { device: device.to_string(), profile, from, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
+    }
+
+    /// The profile `device` uses (the layer in effect, on a keyboard), numbered from 1.
+    pub fn active_profile(&self, device: &str) -> Result<u8, String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Active { device: device.to_string(), reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }

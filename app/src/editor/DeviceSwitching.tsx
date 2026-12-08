@@ -13,7 +13,8 @@ function same(a: Choice, b: Choice): boolean {
   return typeof a === "string" || typeof b === "string" ? a === b : a.profile === b.profile;
 }
 
-/** A compact dropdown of `options`, on `value`. */
+/** A compact dropdown of `options`, on `value`. `onPick` also gets the option shown as picked:
+ * what is shown can differ from what is saved. */
 function Pick<T extends Choice>({
   value,
   options,
@@ -32,7 +33,7 @@ function Pick<T extends Choice>({
             key={label}
             className={`opt ${same(option, value) ? "on" : ""}`}
             onClick={() => {
-              if (!same(option, value)) onPick(option);
+              onPick(option);
               close();
             }}
           >
@@ -88,11 +89,19 @@ export function DeviceSwitching({
       <div className="rows">
         <div className="r">
           <span>Au démarrage</span>
-          <Pick value={start} options={starts} onPick={(start) => onChange({ ...current, start })} />
+          <Pick
+            value={start}
+            options={starts}
+            onPick={(start) => same(start, current.start) || onChange({ ...current, start })}
+          />
         </div>
         <div className="r">
           <span>À l’arrêt</span>
-          <Pick value={current.stop} options={stops} onPick={(stop) => onChange({ ...current, stop })} />
+          <Pick
+            value={current.stop}
+            options={stops}
+            onPick={(stop) => same(stop, current.stop) || onChange({ ...current, stop })}
+          />
         </div>
       </div>
       <p className="hint">Neuron démarre à son lancement ou après une pause, et s’arrête en pause ou en quittant.</p>

@@ -316,6 +316,12 @@ pub(crate) fn leave(api: &HidApi, device: &str, config: &Config) -> Result<(), S
     set_active(&control, back)
 }
 
+/// The profile `device` uses, for a mouse switched when routing starts (`config::Switching`).
+pub(crate) fn active_profile(api: &HidApi, device: &str) -> Result<u8, String> {
+    let control = crate::dpi::open(api, device)?;
+    read_profiles(&control).map(|(_, _, active)| active).map_err(text)
+}
+
 /// Puts the profile `profile` of `device` in use, for a `profile` command
 /// (`DeviceCommand::Profile`) or when routing starts or stops (`config::Switching`), only while
 /// the device uses the profile `from`, if given. Returns the profile it used, or `None` when it

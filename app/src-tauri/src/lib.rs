@@ -40,15 +40,24 @@ struct PendingProfiles {
 
 #[derive(Default)]
 struct Switched {
-    /// Whether the devices were switched for routing; `None` before the first switch.
+    /// Whether routing ran at the last switch; `None` before the first one.
     on: Option<bool>,
     /// Counts the switches, so that a thread still waiting on a device stops after the next one.
     round: u64,
-    /// The devices still to switch for routing: a wireless mouse asleep is switched once it
-    /// answers. A device the user acts on in the app is left to the user.
-    waiting: BTreeSet<String>,
-    /// What routing starting did to each device, to undo when it stops.
+    /// The devices still to switch for the last switch, a start or a stop: a wireless mouse asleep
+    /// is switched once it answers. A device the user acts on in the app is left to the user.
+    waiting: BTreeMap<String, Pending>,
+    /// What a start did to each device, until a stop undid it.
     started: BTreeMap<String, Started>,
+}
+
+/// A device still to switch: with its setting as it was at the switch, which a change applies to
+/// from the next one, and for a start on another profile than Neuron's, the profile the device
+/// used before the first try.
+#[derive(Clone, Copy)]
+struct Pending {
+    switching: Switching,
+    from: Option<u8>,
 }
 
 /// What Neuron did to a device when routing started.
@@ -73,6 +82,45 @@ fn switchable(config: &Config, settings: &BTreeMap<String, Switching>) -> BTreeS
     config.onboard_profile_devices().into_iter().chain(settings.keys().cloned()).collect()
 }
 
+/// The devices to switch when routing starts, with their setting.
+fn to_start(
+    config: &Config,
+    settings: &BTreeMap<String, Switching>,
+    started: &BTreeMap<String, Started>,
+) -> BTreeMap<String, Pending> {
+    (switchable(config, settings).into_iter())
+        .map(|device| {
+            let switching = settings.get(&device).copied().unwrap_or_default();
+            // A stop that never reached the device: the profile it used before is still the one.
+            let from = match started.get(&device) {
+                Some(Started::Profile { from, .. }) => Some(*from),
+                _ => None,
+            };
+            (device, Pending { switching, from })
+        })
+        .collect()
+}
+
+/// The devices to switch when routing stops, with their setting, and those a start moved. Unless
+/// routing ran (`ran`), at launch while paused: only a device an earlier run left on Neuron's
+/// profile goes back.
+fn to_stop(
+    config: &Config,
+    settings: &BTreeMap<String, Switching>,
+    started: &BTreeMap<String, Started>,
+    ran: bool,
+) -> BTreeMap<String, Pending> {
+    (switchable(config, settings).into_iter().chain(started.keys().cloned()))
+        .map(|device| {
+            let mut switching = settings.get(&device).copied().unwrap_or_default();
+            if !ran {
+                switching.stop = OnStop::Previous;
+            }
+            (device, Pending { switching, from: None })
+        })
+        .collect()
+}
+
 /// Whether `device` goes to Neuron's profile when routing starts: it holds one, and the user did
 /// not pick another profile or none.
 fn starts_on_neuron(config: &Config, device: &str, switching: Switching) -> bool {
@@ -84,36 +132,49 @@ fn starts_on_neuron(config: &Config, device: &str, switching: Switching) -> bool
     }
 }
 
-/// Switches `device` when routing starts. Returns what it did, or `None` when nothing changed.
+/// Switches `device` when routing starts. Returns what it did, or `None` when nothing changed. The
+/// profile it used is read once, before the first try: one that switched without confirming it
+/// is not taken for the profile to go back to.
 fn start_device(
     service: &DeviceService,
     config: &Config,
     device: &str,
-    switching: Switching,
+    pending: &mut Pending,
 ) -> Result<Option<Started>, String> {
-    if starts_on_neuron(config, device, switching) {
+    if starts_on_neuron(config, device, pending.switching) {
         return service.enter(device, config.clone()).map(|_| Some(Started::Neuron));
     }
-    let OnStart::Profile(to) = switching.start else { return Ok(None) };
-    Ok(service.use_profile(device, to, None)?.map(|from| Started::Profile { to, from }))
+    let OnStart::Profile(to) = pending.switching.start else { return Ok(None) };
+    let from = match pending.from {
+        Some(from) => from,
+        None => *pending.from.insert(service.active_profile(device)?),
+    };
+    service.use_profile(device, to, None)?;
+    Ok(Some(Started::Profile { to, from }))
 }
 
 /// Switches `device` when routing stops, after `started` when routing started.
-fn stop_device(service: &DeviceService, config: &Config, device: &str, switching: Switching, started: Option<Started>) {
-    let _ = match (switching.stop, started) {
+fn stop_device(
+    service: &DeviceService,
+    config: &Config,
+    device: &str,
+    switching: Switching,
+    started: Option<Started>,
+) -> Result<(), String> {
+    match (switching.stop, started) {
         (OnStop::Keep, _) => Ok(()),
         (OnStop::Profile(to), _) => service.use_profile(device, to, None).map(drop),
         (OnStop::Previous, Some(Started::Profile { to, from })) => {
             service.use_profile(device, from, Some(to)).map(drop)
         }
         (OnStop::Previous, Some(Started::Neuron)) => service.leave(device, config.clone()),
-        // Also for a device routing started without reaching it: one still on Neuron's profile,
-        // from an earlier run, goes back too.
+        // Also for a device the start never reached: one still on Neuron's profile, from an
+        // earlier run, goes back too.
         (OnStop::Previous, None) if starts_on_neuron(config, device, switching) => {
             service.leave(device, config.clone())
         }
-        (OnStop::Previous, _) => Ok(()),
-    };
+        (OnStop::Previous, None) => Ok(()),
+    }
 }
 
 /// Switches the devices when routing starts or stops. Main thread only: called whenever routing
@@ -138,39 +199,36 @@ fn switch_devices(app: &AppHandle) {
             let mut switched = pending.switched.lock().expect("pending profiles");
             let Some(switched) = switched.as_mut() else { return };
             let wanted = pending.wanted.load(Ordering::SeqCst);
-            let settings = routing.device_switching();
-            let switching = |device: &str| settings.get(device).copied().unwrap_or_default();
             if switched.on != Some(wanted) {
+                let settings = routing.device_switching();
+                switched.waiting = if wanted {
+                    to_start(&config, &settings, &switched.started)
+                } else {
+                    to_stop(&config, &settings, &switched.started, switched.on == Some(true))
+                };
                 switched.on = Some(wanted);
                 switched.round += 1;
-                switched.waiting = BTreeSet::new();
-                if wanted {
-                    switched.started.clear();
-                }
-                for device in switchable(&config, &settings) {
-                    if wanted {
-                        switched.waiting.insert(device);
-                    } else {
-                        let started = switched.started.remove(&device);
-                        stop_device(&service, &config, &device, switching(&device), started);
-                    }
-                }
-                if !wanted {
-                    let _ = app.emit("devices-changed", ());
-                }
             }
             if *round.get_or_insert(switched.round) != switched.round {
                 return;
             }
             let mut done = Vec::new();
-            for device in &switched.waiting {
-                if let Ok(started) = start_device(&service, &config, device, switching(device)) {
-                    done.push(device.clone());
-                    switched.started.extend(started.map(|started| (device.clone(), started)));
+            for (device, pending) in switched.waiting.iter_mut() {
+                if wanted {
+                    if let Ok(started) = start_device(&service, &config, device, pending) {
+                        switched.started.extend(started.map(|started| (device.clone(), started)));
+                        done.push(device.clone());
+                    }
+                } else {
+                    let started = switched.started.get(device).copied();
+                    if stop_device(&service, &config, device, pending.switching, started).is_ok() {
+                        switched.started.remove(device);
+                        done.push(device.clone());
+                    }
                 }
             }
             if !done.is_empty() {
-                switched.waiting.retain(|device| !done.contains(device));
+                switched.waiting.retain(|device, _| !done.contains(device));
                 // A layer that is no longer Neuron's was forgotten, with its inputs.
                 routing.refresh_models();
                 let _ = app.emit("devices-changed", ());
@@ -180,6 +238,27 @@ fn switch_devices(app: &AppHandle) {
             }
         }
         thread::sleep(Duration::from_secs(30));
+    }
+}
+
+/// Switches the devices back when Neuron quits: as a stop after routing ran, else only those whose
+/// stop has not reached them yet, or at launch while paused, the devices an earlier run left on
+/// Neuron's profile.
+fn stop_devices_on_quit(app: &AppHandle) {
+    let (service, routing) = (app.state::<DeviceService>(), app.state::<Routing>());
+    let config = Config::new(routing.config_dir());
+    // Waits for a switch in progress, which a few seconds at most cover (`run`).
+    let switched = app.state::<PendingProfiles>().switched.lock().expect("pending profiles").take();
+    let Switched { on, waiting, started, .. } = switched.unwrap_or_default();
+    let stops = match on {
+        Some(false) => waiting,
+        _ => to_stop(&config, &routing.device_switching(), &started, on == Some(true)),
+    };
+    // Routing stopping ended the commands inputs held (a mouse's DPI, a keyboard's layer): done
+    // first.
+    service.flush();
+    for (device, pending) in stops {
+        let _ = stop_device(&service, &config, &device, pending.switching, started.get(&device).copied());
     }
 }
 
@@ -638,20 +717,10 @@ pub fn run() {
             && let Some(routing) = app.try_state::<Routing>()
         {
             routing.stop();
-            let switched = app.state::<PendingProfiles>().switched.lock().expect("pending profiles").take();
-            let started = switched.map(|switched| switched.started).unwrap_or_default();
             // A device that does not answer must not hold Neuron up: a few seconds for them all.
-            let (service, config) = (app.state::<DeviceService>().inner().clone(), Config::new(routing.config_dir()));
-            let settings = routing.device_switching();
-            let (done, finished) = mpsc::channel();
+            let (handle, (done, finished)) = (app.clone(), mpsc::channel());
             thread::spawn(move || {
-                // Routing stopping ended the commands inputs held (a mouse's DPI, a keyboard's
-                // layer): done first.
-                service.flush();
-                for device in switchable(&config, &settings) {
-                    let switching = settings.get(&device).copied().unwrap_or_default();
-                    stop_device(&service, &config, &device, switching, started.get(&device).copied());
-                }
+                stop_devices_on_quit(&handle);
                 let _ = done.send(());
             });
             let _ = finished.recv_timeout(Duration::from_secs(4));

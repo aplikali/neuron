@@ -265,15 +265,17 @@ is taken away, and when Neuron quits. The device page sets, for each device whos
 ```
 
 - `start`: `neuron`, Neuron's profile, the default, which changes nothing on a device that does not hold one; a
-  profile, `{ "profile": 2 }`; or `keep`, nothing changes. A sleeping mouse is switched as soon as it answers,
-  unless the user acted on the device in the app meanwhile.
+  profile, `{ "profile": 2 }`; or `keep`, nothing changes.
 - `stop`: `previous`, the default, back to the profile the device used before routing started, unless it is no
   longer on the profile Neuron put it on: the user picked another one, with the device or a `profile` command; a
-  profile, `{ "profile": 1 }`; or `keep`. On quitting, Neuron waits a few seconds at most for devices that do not
-  answer.
+  profile, `{ "profile": 1 }`; or `keep`.
 
-These switches write nothing to the device's memory, and a change of the setting applies from the next start or
-stop. A button that does not send its signal in the profile in use is grayed out in the editor.
+A device that does not answer, such as a sleeping mouse, is switched as soon as it does, unless the user acted on
+it in the app meanwhile; on quitting, Neuron waits a few seconds at most for them all. Launched while paused,
+Neuron only puts back a device an earlier run left on Neuron's profile. These switches write nothing to the
+device's memory, and a change of the setting applies from the next start or stop. On a keyboard, they need its own
+ten layers only (`keymap.onlyCustom`), whose numbers the device page shows. A button that does not send its signal
+in the profile in use is grayed out in the editor.
 
 ## Planned
 
