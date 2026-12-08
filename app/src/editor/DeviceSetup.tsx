@@ -43,6 +43,8 @@ function keyboardLabel(code: string): string {
 function onboardLabel(current: string): string {
   const [kind, value] = current.split(":");
   if (kind === "layer_shift") return `Layer Shift ${value}`;
+  if (kind === "layer_lock") return `Layer Lock ${value}`;
+  if (kind === "layer_move") return `Layer Move ${value}`;
   if (kind === "button") return buttonName(Number(value));
   if (kind === "key") return signalLabel(current);
   return ONBOARD[current] ?? current;

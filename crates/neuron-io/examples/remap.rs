@@ -12,7 +12,8 @@ fn main() {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Mutex;
 
-    use neuron_core::{DeviceId, Output, Profile, Shortcuts};
+    use neuron_core::{DeviceId, Output, Shortcuts};
+    use neuron_io::config::parse_profile;
     use neuron_io::input::{InputService, Observer, secure_input_enabled};
 
     fn read<T: serde::de::DeserializeOwned>(path: &str) -> T {
@@ -40,7 +41,12 @@ fn main() {
         eprintln!("usage: remap <profile.json> [--shortcuts <shortcuts.json>] [--all]");
         std::process::exit(2);
     };
-    let profile: Profile = read(&path);
+    // Written by this version or an earlier one, as the app reads it.
+    let profile = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| parse_profile(&text));
+    let profile = profile.unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(2);
+    });
     for problem in profile.problems() {
         eprintln!("warning: {problem:?}");
     }
@@ -67,9 +73,8 @@ fn main() {
         Output::Text(text) => format!("“{text}”"),
         Output::Script(call) => format!("script {}", call.code),
         Output::Profile(id) => format!("profile {id}"),
-        Output::Dpi { device, step } => format!("DPI {step:?} on {device}"),
-        Output::DpiHold { device, dpi } => format!("DPI held at {dpi} on {device}"),
-        Output::DpiRelease { device, dpi } => format!("DPI {dpi} released on {device}"),
+        Output::Device { device, command } => format!("{command:?} on {device}"),
+        Output::DeviceRelease { device, command } => format!("{command:?} released on {device}"),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());

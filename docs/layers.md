@@ -51,16 +51,34 @@ the app can let the user name those inputs.
   - `profile`: put another profile in use, named by its id (`{ "type": "profile", "profile": "elden" }`), as
     picking it in the menu bar does. The switch happens once the press is handled, and releases what Neuron
     holds, as any profile switch does;
-  - `dpi`: move the mouse the input belongs to through its DPI stages, those of the profile it uses
-    (`{ "type": "dpi", "step": "up" }`): `up` to the next stage and `down` to the previous one, stopping at the
-    ends, or `cycle`, back to the first stage after the last. Neuron changes the stage in use in the mouse's
-    volatile copy of that profile, so nothing is written to its memory. The stage stays while the mouse sleeps,
-    and the profile's own stage comes back when the mouse switches profile. On an input of a device whose DPI
-    Neuron cannot change, it does nothing;
-  - `dpi_hold`: hold the mouse the input belongs to at a DPI while the input is held, a sniper button
-    (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press,
-    unless it switched profile meanwhile. Like `dpi`, it only changes the mouse's volatile copy of its profile.
-    While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing;
+  - `device`: send a command to a device, any of them and not only the one the input belongs to
+    (`{ "type": "device", "device": "1532:00e8", "command": { "type": "dpi", "step": "up" } }`). Neuron sends it
+    away from the input event, a few milliseconds later; a device that is not connected, or that cannot carry
+    the command out, does nothing. The commands:
+    - `dpi`: move a Razer mouse through its DPI stages, those of the profile it uses: `up` to the next stage and
+      `down` to the previous one, stopping at the ends, or `cycle`, back to the first stage after the last. Neuron
+      changes the stage in use in the mouse's volatile copy of that profile, so nothing is written to its memory.
+      The stage stays while the mouse sleeps, and the profile's own stage comes back when the mouse switches
+      profile;
+    - `dpi_hold`: hold a Razer mouse at a DPI while the input is held, a sniper button
+      (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press.
+      Like `dpi`, it only changes the mouse's volatile copy of its profile.
+      While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing. A mouse that switches
+      profile meanwhile, with a `profile` command or otherwise, gets that profile's stages: the holds from before
+      end, and their releases leave it alone;
+    - `profile`: put one of the profiles in a Razer mouse's memory in use, numbered from 1
+      (`{ "type": "profile", "profile": 2 }`), as its profile button does. Away from Neuron's profile (see
+      [Device models](#device-models)), the buttons Neuron's profile sets do what the other profile makes them do;
+    - `layer`: engage one of a Dygma keyboard's own layers, numbered from 1 as its software does
+      (`{ "type": "layer", "layer": 3, "mode": "hold" }`): `hold` while the input is held, `toggle` at each press,
+      or `move_to`, that layer alone. While the keyboard is on Neuron's layer, `move_to` puts the layer on top of
+      it, so that the keys the layer leaves transparent still tell themselves apart. A layer that was on before
+      an input holds it stays on after, and so does one a `toggle` or a `move_to` changed while it was held: the
+      last release turns off only a layer Neuron turned on for the inputs holding it. Nothing is written to the
+      keyboard's memory.
+
+    Profiles written before `device` actions had `dpi` and `dpi_hold` actions, on the mouse the input belongs
+    to: Neuron reads them as `device` actions naming that mouse, and the file follows on the next save;
   - `disabled`: do nothing.
 
   An input with no action on a layer is **transparent**. `disabled` is not transparent: it hides what the
@@ -102,10 +120,10 @@ Picking the base layer goes back to it.
   last of them is released.
 - **Auto-repeat.** A repeated press of a held input repeats the last key of its action, its media key, its text,
   its script or its scroll. Mouse buttons do not repeat, so a mouse button bound to `scroll` scrolls one notch
-  per click, and neither do DPI steps.
+  per click, and neither do device commands.
 - **Wheel inputs** are pressed and released at once by the platform layer.
-- **Reset.** Disabling Neuron or switching profiles releases every output the engine holds, puts back the DPI of a
-  mouse a `dpi_hold` holds, and goes back to the base layer. Inputs still physically held are then ignored until
+- **Reset.** Disabling Neuron or switching profiles releases every output the engine holds, ends the device
+  commands inputs hold (the DPI of a `dpi_hold`, a keyboard layer held), and goes back to the base layer. Inputs still physically held are then ignored until
   released, except those that were passed through.
 - When Neuron is not running or is disabled, devices behave according to their neutral configuration.
 
@@ -196,8 +214,9 @@ A device model:
 An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
 keypad handles itself.
 
-`role`, on an input whose signal only tells it apart from another one, is the key it presses where no layer binds
-it (Neuron's layer on the Defy, below).
+`role`, on an input whose signal only tells it apart from another one, is the action it does where no layer
+binds it (Neuron's layer on the Defy, below): a `keys` action, or any other. A role written as a key name, as
+before roles were actions, reads as that key.
 
 `onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
 Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
@@ -223,10 +242,13 @@ covers the keys that sent the same key as another one, such as the Defy's four S
 handled itself, such as layer keys and superkeys, which Neuron's layer leaves out: nothing on it is transparent, so
 the keyboard's own layers no longer apply while it is in use. The keys that changed are inputs of a model Neuron
 makes for the keyboard and keeps in `devices/35ef-0012.json`, named after their position (`pos_64`) so that a
-binding stays on its key when the default layer changes and the spare keys move. Each one has a `role`: the key it
-sent on the default layer, which it presses where no layer binds it, so that the four Shift keys still shift until
-the user gives them other actions. Keys the keyboard handled itself have no role yet: until the profile gives them
-an action, they send their spare key. The app writes the layer when the user clicks, replacing what the last layer
+binding stays on its key when the default layer changes and the spare keys move. Each one has a `role`: what it
+did on the default layer, which it does where no layer binds it, so that the four Shift keys still shift until
+the user gives them other actions. A key with modifiers (Shift + 1) presses them along with its key, and a layer
+key (Layer Shift, Layer Lock, Layer Move) engages its layer with a `device` action, as a `layer` command held,
+toggled or moved to. The keyboard's other keys (superkeys, macros, media keys, keys that do something else when
+tapped) have no role: until the profile gives them an action, they send their spare key. While a layer key holds
+another layer, the keys that layer defines send what it gives them, the others still Neuron's. The app writes the layer when the user clicks, replacing what the last layer
 held only after a second click, and reads it back. Neuron records the layer it wrote: once the last layer holds
 other keys, even one changed with the keyboard's software, it is no longer Neuron's, and Neuron neither updates,
 uses nor empties it without asking again. Moving the keyboard to it writes nothing; the keyboard goes back to its

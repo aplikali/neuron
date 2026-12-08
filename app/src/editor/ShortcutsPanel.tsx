@@ -2,16 +2,17 @@ import { useEffect, useState } from "react";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { useCapture } from "./capture";
-import { buttonName, dpiShown, scrollName } from "./drawings";
+import { DeviceChoice, newDeviceAction, unheld } from "./DeviceCommands";
+import { buttonName, commandName, scrollName } from "./drawings";
 import { ActionDetail, MODES, ProfileChoice, pickKey, toggleModifier } from "./Inspector";
 import { KeyPicker } from "./KeyPicker";
 import { MEDIA, MediaIcon, keyLabel } from "./keys";
-import type { LayerMode } from "../api";
+import type { DeviceStatus, LayerMode } from "../api";
 import { profileNames, type Action, type Profile } from "./profile";
 import { comboAction, comboCaps, comboOf, tidy, type Shortcut } from "./shortcuts";
 
 /** The tiles of inputs, without inheritance: a shortcut sits on no layer. */
-type Tile = "keys" | "button" | "text" | "script" | "layer" | "profile" | "disabled";
+type Tile = "keys" | "button" | "text" | "script" | "layer" | "profile" | "device" | "disabled";
 
 const TILES: [Tile, IconName, string][] = [
   ["keys", "keys", "Touches"],
@@ -20,6 +21,7 @@ const TILES: [Tile, IconName, string][] = [
   ["script", "script", "Script"],
   ["layer", "layers", "Layer"],
   ["profile", "sliders", "Profil"],
+  ["device", "devices", "Appareil"],
   ["disabled", "off", "Rien"],
 ];
 
@@ -28,12 +30,11 @@ const ICONS: Record<Action["type"], IconName> = {
   media: "keys",
   button: "mouse",
   scroll: "mouse",
-  dpi: "mouse",
-  dpi_hold: "mouse",
   text: "text",
   script: "script",
   layer: "layers",
   profile: "sliders",
+  device: "devices",
   disabled: "off",
 };
 
@@ -65,7 +66,15 @@ function layersOf(profiles: Profile[]): [string, string][] {
 }
 
 /** What an action does, in a row of the list. */
-function ActionSummary({ action, layers }: { action: Action; layers: [string, string][] }) {
+function ActionSummary({
+  action,
+  layers,
+  deviceName,
+}: {
+  action: Action;
+  layers: [string, string][];
+  deviceName: (id: string) => string;
+}) {
   switch (action.type) {
     case "keys":
       return (
@@ -88,10 +97,12 @@ function ActionSummary({ action, layers }: { action: Action; layers: [string, st
       return <span>{buttonName(action.button)}</span>;
     case "scroll":
       return <span>{scrollName(action.direction)}</span>;
-    case "dpi":
-      return <span>{dpiShown(action.step).name}</span>;
-    case "dpi_hold":
-      return <span>{action.dpi} DPI maintenus</span>;
+    case "device":
+      return (
+        <span>
+          {deviceName(action.device)} · {commandName(action.command)}
+        </span>
+      );
     case "text":
       return <span className="txt">{action.text ? `« ${action.text} »` : "Texte vide"}</span>;
     case "script":
@@ -218,6 +229,7 @@ export function ShortcutsPanel({
   error,
   profiles,
   devices,
+  connected,
   deviceName,
   onChange,
 }: {
@@ -228,6 +240,8 @@ export function ShortcutsPanel({
   profiles: { id: string; profile: Profile }[];
   /** Ids of the devices to offer: connected, or named by a shortcut. */
   devices: string[];
+  /** The connected devices, for `device` actions. */
+  connected: DeviceStatus[];
   deviceName: (id: string) => string;
   /** `typing` saves a little later. */
   onChange: (shortcuts: Shortcut[], typing?: boolean) => void;
@@ -302,13 +316,9 @@ export function ShortcutsPanel({
   // Release and double-tap shortcuts take no modifiers.
   const bare = on !== "press";
   const type = selected?.action.type;
-  const tile: Tile | null = !type
-    ? null
-    : type === "media"
-      ? "keys"
-      : type === "scroll" || type === "dpi" || type === "dpi_hold"
-        ? "button"
-        : type;
+  const tile: Tile | null = !type ? null : type === "media" ? "keys" : type === "scroll" ? "button" : type;
+  // Nothing to command without a device that takes commands.
+  const firstDevice = newDeviceAction(undefined, connected, on === "press");
   const setTile = (t: Tile) => {
     if (t === tile) return;
     setRecording(null);
@@ -322,7 +332,8 @@ export function ShortcutsPanel({
       const target = layers[1] ?? layers[0];
       if (target) setAction({ type: "layer", mode: on === "press" ? "hold" : "toggle", layer: target[0] });
     } else if (t === "profile" && names[0]) setAction({ type: "profile", profile: names[0][0] });
-    else setAction({ type: "disabled" });
+    else if (t === "device" && firstDevice) setAction(firstDevice);
+    else if (t === "disabled") setAction({ type: "disabled" });
   };
 
   return (
@@ -349,7 +360,11 @@ export function ShortcutsPanel({
               </span>
               <span className="act">
                 <Icon name={ICONS[s.action.type]} />
-                <ActionSummary action={s.action} layers={s.action.type === "layer" ? layersFor(s) : []} />
+                <ActionSummary
+                  action={s.action}
+                  layers={s.action.type === "layer" ? layersFor(s) : []}
+                  deviceName={deviceName}
+                />
               </span>
               <span className="scope">{scope(s)}</span>
             </button>
@@ -395,10 +410,12 @@ export function ShortcutsPanel({
                     update({
                       ...selected,
                       on: t,
-                      // A layer held by a release or a double tap would be let go at once.
+                      // A layer or a DPI held by a release or a double tap would be let go at once.
                       ...(t !== "press" && selected.action.type === "layer" && selected.action.mode === "hold"
                         ? { action: { ...selected.action, mode: "toggle" as LayerMode } }
-                        : {}),
+                        : t !== "press"
+                          ? { action: unheld(selected.action) }
+                          : {}),
                     })
                   }
                 >
@@ -412,8 +429,12 @@ export function ShortcutsPanel({
                 <button
                   key={t}
                   className={`tl ${tile === t ? "on" : ""}`}
-                  // Nothing to engage or to switch to.
-                  disabled={(t === "layer" && !layers.length) || (t === "profile" && !names.length)}
+                  // Nothing to engage, to switch to or to command.
+                  disabled={
+                    (t === "layer" && !layers.length) ||
+                    (t === "profile" && !names.length) ||
+                    (t === "device" && tile !== "device" && !firstDevice)
+                  }
                   onClick={() => setTile(t)}
                 >
                   <Icon name={icon} />
@@ -428,11 +449,18 @@ export function ShortcutsPanel({
                 <LayerChoice layers={layers} hold={on === "press"} action={selected.action} onChange={setAction} />
               ) : selected.action.type === "profile" ? (
                 <ProfileChoice profiles={names} action={selected.action} onChange={setAction} />
+              ) : selected.action.type === "device" ? (
+                <DeviceChoice
+                  action={selected.action}
+                  devices={connected}
+                  held={!bare}
+                  deviceName={deviceName}
+                  onChange={setAction}
+                />
               ) : (
                 <ActionDetail
                   action={selected.action}
                   recording={recording === "action"}
-                  held={!bare}
                   onChange={setAction}
                   onPick={() => setPicker("action")}
                   onRecord={(on) => setRecording(on ? "action" : null)}

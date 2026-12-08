@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
-import { drawingOf, inputLabel, roleOf } from "./drawings";
+import { drawingOf, inputLabel, roleAction, roleOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
 import { KeyPicker } from "./KeyPicker";
@@ -69,7 +69,7 @@ function InputList({
             <div key={input} className="pin">
               <CapButton
                 cap={{ w: 48, h: 44, label }}
-                state={capState(profile, device, input, roleOf(input, model), layer)}
+                state={capState(profile, device, input, roleOf(input, model), layer, false, roleAction(input, model))}
                 selected={selection?.device === device && selection.input === input}
                 onSelect={() => onSelect({ device, input })}
               />
@@ -224,6 +224,7 @@ function DevicePanel({
               profile={NEUTRAL}
               layer={0}
               signals={(input) => (awaitsSetup(input, device) ? undefined : roleOf(input, model))}
+              roles={(input) => roleAction(input, model)}
               selection={null}
               onSelect={() => {}}
             />
@@ -551,6 +552,7 @@ export default function Editor() {
         }
         profiles={data.profiles}
         devices={[...new Set([...devices.map(deviceId), ...named])]}
+        connected={devices}
         deviceName={deviceName}
         onChange={commitShortcuts}
       />
@@ -807,6 +809,7 @@ export default function Editor() {
                     signals={(input) =>
                       awaitsSetup(input, connected(shown)) ? undefined : roleOf(input, modelOf(shown))
                     }
+                    roles={(input) => roleAction(input, modelOf(shown))}
                     selection={selection}
                     onSelect={(s) => {
                       setSelection(s);
@@ -872,7 +875,8 @@ export default function Editor() {
               setupNote={setupNote(selection.input, connected(selection.device))}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
-              mouse={connected(selection.device)?.kind === "mouse"}
+              devices={devices}
+              nameOf={deviceName}
               profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}
               recording={recording}
               onChange={setAction}

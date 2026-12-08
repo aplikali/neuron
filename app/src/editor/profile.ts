@@ -12,11 +12,18 @@ export type Action =
   | { type: "script"; code: string }
   | { type: "layer"; mode: LayerMode; layer: string }
   | { type: "profile"; profile: string }
-  | { type: "dpi"; step: DpiStep }
-  | { type: "dpi_hold"; dpi: number }
+  | { type: "device"; device: string; command: DeviceCommand }
   | { type: "disabled" };
 
 export type ActionType = Action["type"];
+
+/** What a `device` action asks of its device, which can be any device, not only the one the input
+ * belongs to. Profiles and layers are numbered from 1, as the devices' own software does. */
+export type DeviceCommand =
+  | { type: "dpi"; step: DpiStep }
+  | { type: "dpi_hold"; dpi: number }
+  | { type: "profile"; profile: number }
+  | { type: "layer"; layer: number; mode: LayerMode };
 
 /** A way to turn the mouse wheel: `left` and `right` for a horizontal wheel or a tilt. */
 export type Direction = "up" | "down" | "left" | "right";
@@ -35,8 +42,9 @@ export type Profile = { name: string; layers: Layer[] };
 export type DeviceModel = {
   name: string;
   /** `onboard`: the device's own number for the input, when Neuron sets it on the device. `role`:
-   * the key the input stands for, when its signal only tells it apart from another one. */
-  inputs: { id: string; label: string; signal?: string; onboard?: number; role?: string }[];
+   * what the input does where no layer binds it, when its signal only tells it apart from another
+   * one. */
+  inputs: { id: string; label: string; signal?: string; onboard?: number; role?: Action }[];
 };
 
 /** Profile names by id, for actions that name a profile. The editor keeps it up to date. */

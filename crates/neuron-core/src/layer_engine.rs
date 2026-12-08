@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::input::{Cardinal, DeviceId, InputId};
-use crate::profile::{Action, DpiStep, LayerId, LayerMode, Profile};
+use crate::profile::{Action, DeviceCommand, LayerId, LayerMode, Profile};
 use crate::script::{ScriptCall, combo_name};
 use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger, same_key};
 use crate::{Key, MediaKey};
@@ -34,21 +34,17 @@ pub enum Output {
     /// Put this profile in use. The app does it once the event is handled: switching releases
     /// what the engine holds, which cannot happen in the middle of a press.
     Profile(ProfileId),
-    /// Move this mouse through its DPI stages. The app does it, away from the event, as the two
-    /// below.
-    Dpi {
+    /// Send this command to the device. The app does it, away from the event. A command that lasts
+    /// while its input is held (`DeviceCommand::held`) ends with `DeviceRelease`.
+    Device {
         device: DeviceId,
-        step: DpiStep,
+        command: DeviceCommand,
     },
-    /// Hold this mouse at a DPI until `DpiRelease`.
-    DpiHold {
+    /// End the command the device got with `Device`: its input was released, or Neuron let go of
+    /// it.
+    DeviceRelease {
         device: DeviceId,
-        dpi: u16,
-    },
-    /// End the `DpiHold` at `dpi` of this mouse.
-    DpiRelease {
-        device: DeviceId,
-        dpi: u16,
+        command: DeviceCommand,
     },
 }
 
@@ -98,8 +94,8 @@ enum Pressed {
     Script(ScriptCall),
     /// Holds a layer; the layer itself is in `LayerEngine::held`.
     Hold,
-    /// Holds the mouse the input belongs to at this DPI.
-    DpiHold(u16),
+    /// Holds a command of this device (`DeviceCommand::held`).
+    Device(DeviceId, DeviceCommand),
 }
 
 /// A press the engine is following until its release.
@@ -164,7 +160,7 @@ pub struct LayerEngine {
     /// The key tapped alone last, for double taps.
     tap: Option<Tap>,
     /// What inputs do where no layer binds them, when that is not their own signal (`InputDef::role`).
-    defaults: BTreeMap<Source, Action>,
+    roles: BTreeMap<Source, Action>,
 }
 
 impl LayerEngine {
@@ -181,15 +177,14 @@ impl LayerEngine {
             down: BTreeMap::new(),
             now: Duration::ZERO,
             tap: None,
-            defaults: BTreeMap::new(),
+            roles: BTreeMap::new(),
         }
     }
 
-    /// The key each input stands for where no layer binds it, from the device models: such an
-    /// input then presses that key instead of letting its own signal through.
-    pub fn set_roles(&mut self, roles: impl IntoIterator<Item = (DeviceId, InputId, Key)>) {
-        self.defaults =
-            roles.into_iter().map(|(device, input, key)| ((device, input), Action::Keys { keys: vec![key] })).collect();
+    /// What each input stands for where no layer binds it, from the device models: such an input
+    /// does that instead of letting its own signal through.
+    pub fn set_roles(&mut self, roles: impl IntoIterator<Item = (DeviceId, InputId, Action)>) {
+        self.roles = roles.into_iter().map(|(device, input, action)| ((device, input), action)).collect();
     }
 
     /// The time of the next event, for double taps.
@@ -269,7 +264,7 @@ impl LayerEngine {
         }
         let before = self.current_layer();
         let layer_action = (self.profile.lookup(before, device, input).map(|(_, action)| action))
-            .or_else(|| self.defaults.get(&source))
+            .or_else(|| self.roles.get(&source))
             .cloned();
         // What the press amounts to: the key itself when the layers pass it through, or the last
         // key of a `keys` action along with the action's own modifiers.
@@ -439,14 +434,10 @@ impl LayerEngine {
                 reaction.outputs.push(Output::Profile(profile.clone()));
                 Pressed::Nothing
             }
-            // Not repeated: holding the input moves one stage, as the mouse's own buttons do.
-            Some(Action::Dpi { step }) => {
-                reaction.outputs.push(Output::Dpi { device: source.0.clone(), step: *step });
-                Pressed::Nothing
-            }
-            Some(Action::DpiHold { dpi }) => {
-                reaction.outputs.push(Output::DpiHold { device: source.0.clone(), dpi: *dpi });
-                Pressed::DpiHold(*dpi)
+            // Not repeated: held, a DPI step moves one stage, as the mouse's own buttons do.
+            Some(Action::Device { device, command }) => {
+                reaction.outputs.push(Output::Device { device: device.clone(), command: *command });
+                if command.held() { Pressed::Device(device.clone(), *command) } else { Pressed::Nothing }
             }
         }
     }
@@ -466,12 +457,12 @@ impl LayerEngine {
             Pressed::Hold => {
                 self.held.remove(source);
             }
-            Pressed::DpiHold(dpi) => reaction.outputs.push(Output::DpiRelease { device: source.0.clone(), dpi }),
+            Pressed::Device(device, command) => reaction.outputs.push(Output::DeviceRelease { device, command }),
         }
     }
 
-    /// Releases every output the engine holds down and goes back to the base layer, for instance
-    /// when Neuron is disabled. Inputs still physically held are then ignored until released,
+    /// Releases every output and device command the engine holds and goes back to the base layer,
+    /// for instance when Neuron is disabled. Inputs still physically held are then ignored until released,
     /// except those that were passed through, whose release still reaches the system.
     pub fn reset(&mut self) -> Vec<Output> {
         let mut outputs: Vec<Output> = std::mem::take(&mut self.down).into_keys().rev().map(Target::up).collect();
@@ -480,9 +471,9 @@ impl LayerEngine {
         self.one_shot = None;
         self.picked = None;
         self.tap = None;
-        for ((device, _), held) in &mut self.pressed {
-            if let Pressed::DpiHold(dpi) = held.pressed {
-                outputs.push(Output::DpiRelease { device: device.clone(), dpi });
+        for held in self.pressed.values_mut() {
+            if let Pressed::Device(device, command) = &held.pressed {
+                outputs.push(Output::DeviceRelease { device: device.clone(), command: *command });
             }
             if held.pressed != Pressed::PassThrough {
                 // Ignored until released: no release shortcut either, from this profile or the next.
@@ -559,7 +550,7 @@ impl LayerEngine {
             Pressed::Scroll(direction) => vec![Output::Scroll(*direction)],
             Pressed::Text(text) => vec![Output::Text(text.clone())],
             Pressed::Script(call) => vec![Output::Script(ScriptCall { repeat: true, ..call.clone() })],
-            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold | Pressed::DpiHold(_) => Vec::new(),
+            Pressed::Nothing | Pressed::Button(_) | Pressed::Hold | Pressed::Device(..) => Vec::new(),
         };
         Reaction { outputs, ..Reaction::default() }
     }
@@ -1029,14 +1020,19 @@ mod tests {
         assert_eq!(e.release(&naga(), &i("side_1")), Reaction::default());
     }
 
+    fn device(device: &str, command: DeviceCommand) -> Action {
+        Action::Device { device: device.into(), command }
+    }
+
     #[test]
-    fn a_dpi_action_moves_the_mouse_it_belongs_to_once_per_press() {
+    fn a_device_command_goes_to_its_device_once_per_press() {
+        // A Naga button steps the DPI of another mouse.
+        let step = DeviceCommand::Dpi { step: crate::DpiStep::Up };
         let mut e = LayerEngine::new(Profile {
             name: "Desk".into(),
-            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", Action::Dpi { step: DpiStep::Up })],
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", device("1532:00ab", step))],
         });
-        let asked =
-            Reaction { outputs: vec![Output::Dpi { device: naga(), step: DpiStep::Up }], ..Reaction::default() };
+        let asked = outputs(&[Output::Device { device: "1532:00ab".into(), command: step }]);
         assert_eq!(e.press(&naga(), &i("forward")), asked);
         assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
         assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
@@ -1051,7 +1047,7 @@ mod tests {
                 Layer::new("fn", "Fn").bind(DEFY, "key:f13", Action::keys(&[key("f1")])),
             ],
         });
-        e.set_roles([(defy(), i("key:f13"), Key::LEFT_SHIFT)]);
+        e.set_roles([(defy(), i("key:f13"), Action::keys(&[Key::LEFT_SHIFT]))]);
         assert_eq!(e.press(&defy(), &i("key:f13")), outputs(&[Output::KeyDown(Key::LEFT_SHIFT)]));
         assert_eq!(e.release(&defy(), &i("key:f13")), outputs(&[Output::KeyUp(Key::LEFT_SHIFT)]));
         // A layer that binds it wins, and inputs without a role still let their signal through.
@@ -1061,22 +1057,25 @@ mod tests {
     }
 
     #[test]
-    fn a_dpi_hold_lasts_until_its_release_or_a_reset() {
-        let hold = Action::DpiHold { dpi: 400 };
-        let mut e = LayerEngine::new(Profile {
-            name: "Desk".into(),
-            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", hold)],
-        });
-        let held = outputs(&[Output::DpiHold { device: naga(), dpi: 400 }]);
-        let released = outputs(&[Output::DpiRelease { device: naga(), dpi: 400 }]);
+    fn a_held_device_command_lasts_until_its_release_or_a_reset() {
+        // A Naga button holds the Defy on its layer 3: the Defy's own layer key, as a role.
+        let hold = DeviceCommand::Layer { layer: 3, mode: LayerMode::Hold };
+        let mut e = LayerEngine::new(Profile { name: "Desk".into(), layers: vec![Layer::new("base", "Base")] });
+        e.set_roles([(naga(), i("forward"), device(DEFY, hold))]);
+        let held = outputs(&[Output::Device { device: defy(), command: hold }]);
+        let released = outputs(&[Output::DeviceRelease { device: defy(), command: hold }]);
         assert_eq!(e.press(&naga(), &i("forward")), held);
         assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
         assert_eq!(e.release(&naga(), &i("forward")), released);
-        // Switching profiles or pausing Neuron puts the DPI back too, and the release then does
-        // nothing more.
+        // Switching profiles or pausing Neuron ends it too, and the release then does nothing more.
         assert_eq!(e.press(&naga(), &i("forward")), held);
-        assert_eq!(e.reset(), vec![Output::DpiRelease { device: naga(), dpi: 400 }]);
+        assert_eq!(e.reset(), vec![Output::DeviceRelease { device: defy(), command: hold }]);
         assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
+        // Toggling lasts no longer than the press.
+        let toggle = DeviceCommand::Layer { layer: 3, mode: LayerMode::Toggle };
+        e.set_roles([(naga(), i("back"), device(DEFY, toggle))]);
+        assert_eq!(e.press(&naga(), &i("back")), outputs(&[Output::Device { device: defy(), command: toggle }]));
+        assert_eq!(e.release(&naga(), &i("back")), Reaction::default());
     }
 
     #[test]

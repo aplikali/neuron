@@ -26,8 +26,9 @@ Windows support, sharing the same configuration, is planned.
 - Profile editor in the app window: a rail of sections (profiles, devices, shortcuts, scripts), a dropdown each
   for the profile, the layer being edited and the device shown, every supported device drawn with each input's
   action on that layer (the Defy from the keys set on the keyboard), and an inspector to set it (keys, with a
-  searchable list or captured from the keyboard; media keys, mouse buttons, scrolling, DPI stages, a held DPI,
-  text, script, layer changes, nothing, or inherit). Profiles and layers can be added, renamed and deleted, and a
+  searchable list or captured from the keyboard; media keys, mouse buttons, scrolling, text, script, layer
+  changes, a command for any device, nothing, or inherit). Device commands step or hold a Razer mouse's DPI, put
+  one of its profiles in use, or engage one of a Dygma keyboard's layers, from any input or shortcut. Profiles and layers can be added, renamed and deleted, and a
   profile put in use; every change is saved at once and applies to the active profile. Devices without a drawing
   yet list the inputs the profile binds.
 - Razer control protocol (90-byte feature reports), onboard profiles and button mappings. On request, the
@@ -38,7 +39,7 @@ Windows support, sharing the same configuration, is planned.
 - Dygma Focus protocol over the keyboard's serial port. On request, the device page writes Neuron's own layer in
   the Defy's last layer, where every key sends a key of its own, so that Neuron tells apart keys that sent the
   same one (the four Shift keys) and those the keyboard handled itself (layer keys); each keeps its role until the
-  profile gives it another. Neuron uses that layer while it routes input and puts back the previous one when it is
+  profile gives it another, layer keys included: Neuron asks the keyboard to engage their layers. Neuron uses that layer while it routes input and puts back the previous one when it is
   paused or quits.
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another

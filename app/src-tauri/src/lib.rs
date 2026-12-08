@@ -566,7 +566,8 @@ pub fn run() {
             let (service, config) = (app.state::<DeviceService>().inner().clone(), Config::new(routing.config_dir()));
             let (done, finished) = mpsc::channel();
             thread::spawn(move || {
-                // Routing stopping put back the DPI of the mice an input held: done first.
+                // Routing stopping ended the commands inputs held (a mouse's DPI, a keyboard's
+                // layer): done first.
                 service.flush();
                 for device in config.onboard_profile_devices() {
                     let _ = service.leave(&device, config.clone());

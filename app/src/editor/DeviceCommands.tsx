@@ -1,0 +1,252 @@
+/** The `device` action: a command for a device, any of them, not only the one the input belongs to.
+ * A Razer mouse takes DPI steps, a held DPI and its profiles; a Dygma keyboard takes its layers. */
+
+import { useEffect, useState } from "react";
+import type { DeviceStatus } from "../api";
+import { deviceId } from "./device";
+import { DPI_RANGE, DPI_STEPS, KEYBOARD_MODES, dpiShown } from "./drawings";
+import type { Action, DeviceCommand } from "./profile";
+
+type DeviceAction = Extract<Action, { type: "device" }>;
+
+/** What Neuron can ask of a device: the profiles a mouse holds, or how many layers a keyboard has. */
+type Commands = { kind: "mouse"; profiles: number[] } | { kind: "keyboard"; layers: number };
+
+const RAZER = 0x1532;
+const DYGMA = 0x35ef;
+
+/** The commands `device` takes, from its id and what it reports while connected. */
+export function commandsOf(device: string, status: DeviceStatus | undefined): Commands | null {
+  const vendor = parseInt(device.split(":")[0], 16);
+  if (vendor === DYGMA) return { kind: "keyboard", layers: status?.onboard?.slots ?? 10 };
+  if (vendor === RAZER && status?.kind === "mouse")
+    return { kind: "mouse", profiles: status.onboard?.profiles ?? numbers(5) };
+  return null;
+}
+
+/** `command` for a device that takes `commands`: as it is when the device can carry it out, else the
+ * closest one it can (another profile it holds), else a first command. */
+function fit(command: DeviceCommand, commands: Commands, held: boolean): DeviceCommand {
+  if (commands.kind === "keyboard")
+    return command.type === "layer" && command.layer <= commands.layers ? command : firstCommand(commands, held);
+  if (command.type === "layer") return firstCommand(commands, held);
+  if (command.type !== "profile" || commands.profiles.includes(command.profile)) return command;
+  return commands.profiles.length ? { type: "profile", profile: commands.profiles[0] } : firstCommand(commands, held);
+}
+
+/** A first command for a device: a DPI cycle, like a mouse's own DPI button, or the keyboard's second
+ * layer, held when the input can be held. */
+function firstCommand(commands: Commands, held: boolean): DeviceCommand {
+  return commands.kind === "mouse"
+    ? { type: "dpi", step: "cycle" }
+    : { type: "layer", layer: 2, mode: held ? "hold" : "toggle" };
+}
+
+/** A new `device` action: for the input's own device when it takes commands, else for the first
+ * connected device that does. `null` when none does. */
+export function newDeviceAction(own: string | undefined, devices: DeviceStatus[], held: boolean): Action | null {
+  const statusOf = (id: string) => devices.find((d) => deviceId(d) === id);
+  for (const id of [...(own ? [own] : []), ...devices.map(deviceId)]) {
+    const commands = commandsOf(id, statusOf(id));
+    if (commands) return { type: "device", device: id, command: firstCommand(commands, held) };
+  }
+  return null;
+}
+
+/** `action` for a trigger that cannot hold anything (a release, a double tap): a command that lasts
+ * while held becomes one that does not. */
+export function unheld(action: Action): Action {
+  if (action.type !== "device") return action;
+  const { command } = action;
+  if (command.type === "layer" && command.mode === "hold")
+    return { ...action, command: { ...command, mode: "toggle" } };
+  if (command.type === "dpi_hold") return { ...action, command: { type: "dpi", step: "cycle" } };
+  return action;
+}
+
+function numbers(count: number): number[] {
+  return Array.from({ length: count }, (_, i) => i + 1);
+}
+
+/** Picks the device a `device` action commands, and the command. */
+export function DeviceChoice({
+  action,
+  devices,
+  held,
+  deviceName,
+  onChange,
+}: {
+  action: DeviceAction;
+  /** The connected devices. */
+  devices: DeviceStatus[];
+  /** The trigger is held: offer the commands that last while it is (a held layer or DPI). */
+  held: boolean;
+  deviceName: (id: string) => string;
+  /** `typing` saves a little later. */
+  onChange: (action: Action, typing?: boolean) => void;
+}) {
+  const statusOf = (id: string) => devices.find((d) => deviceId(d) === id);
+  const status = statusOf(action.device);
+  // A device that is not connected keeps the commands of its kind.
+  const commands: Commands =
+    commandsOf(action.device, status) ??
+    (action.command.type === "layer" ? { kind: "keyboard", layers: 10 } : { kind: "mouse", profiles: numbers(5) });
+  const offered = [...new Set([...devices.map(deviceId).filter((id) => commandsOf(id, statusOf(id))), action.device])];
+  const { command } = action;
+  const set = (command: DeviceCommand, typing = false) => onChange({ ...action, command }, typing);
+  const pick = (id: string) => {
+    const next = commandsOf(id, statusOf(id));
+    if (id === action.device || !next) return;
+    onChange({ type: "device", device: id, command: fit(command, next, held) });
+  };
+  // Neuron's profile or layer, in the device's last slot.
+  const neuron = status?.onboard?.owned ? status.onboard.slots : null;
+  // The profiles the mouse holds, and the one chosen when the mouse no longer holds it.
+  const profiles =
+    commands.kind === "mouse"
+      ? [...new Set([...commands.profiles, ...(command.type === "profile" ? [command.profile] : [])])].sort(
+          (a, b) => a - b,
+        )
+      : [];
+
+  return (
+    <>
+      <div className="lchips">
+        {offered.map((id) => (
+          <button
+            key={id}
+            className={`lch ${id === action.device ? "on" : ""}`}
+            style={{ "--c": "var(--acc)" } as React.CSSProperties}
+            onClick={() => pick(id)}
+          >
+            {deviceName(id)}
+          </button>
+        ))}
+      </div>
+      {commands.kind === "mouse" ? (
+        <>
+          <div className="flabel">Palier DPI</div>
+          <div className="bgrid">
+            {DPI_STEPS.map(({ step, button, name }) => (
+              <button
+                key={step}
+                title={name}
+                className={command.type === "dpi" && command.step === step ? "on" : ""}
+                onClick={() => set({ type: "dpi", step })}
+              >
+                {button}
+              </button>
+            ))}
+          </div>
+          {(held || command.type === "dpi_hold") && (
+            <>
+              <div className="flabel scroll">DPI maintenue</div>
+              <div className="bgrid dpihold">
+                <button
+                  className={command.type === "dpi_hold" ? "on" : ""}
+                  onClick={() => command.type !== "dpi_hold" && set({ type: "dpi_hold", dpi: 400 })}
+                >
+                  Précision
+                </button>
+                {command.type === "dpi_hold" && (
+                  <DpiField dpi={command.dpi} onChange={(dpi) => set({ type: "dpi_hold", dpi }, true)} />
+                )}
+              </div>
+            </>
+          )}
+          <div className="flabel scroll">Profil</div>
+          <div className="bgrid five">
+            {profiles.map((n) => (
+              <button
+                key={n}
+                title={
+                  n === neuron ? "Profil Neuron" : commands.profiles.includes(n) ? undefined : "Absent de la souris"
+                }
+                className={command.type === "profile" && command.profile === n ? "on" : ""}
+                onClick={() => set({ type: "profile", profile: n })}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            {command.type === "dpi"
+              ? `${dpiShown(command.step).hint} Les paliers sont ceux du profil que la souris utilise.`
+              : command.type === "dpi_hold"
+                ? "Tant que l’entrée est maintenue, la souris passe à cette DPI, puis revient à celle d’avant au relâchement."
+                : neuron && command.type === "profile" && command.profile !== neuron
+                  ? `Met ce profil de la souris en service. Hors du profil Neuron (${neuron}), les boutons qu’il règle font ce que ce profil leur fait faire.`
+                  : "Met ce profil de la souris en service, comme son bouton de profil."}
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="flabel">Layer du clavier</div>
+          <div className="bgrid five">
+            {numbers(commands.layers).map((n) => (
+              <button
+                key={n}
+                title={n === neuron ? "Layer Neuron" : undefined}
+                className={command.type === "layer" && command.layer === n ? "on" : ""}
+                onClick={() =>
+                  set(
+                    command.type === "layer"
+                      ? { ...command, layer: n }
+                      : { type: "layer", layer: n, mode: held ? "hold" : "toggle" },
+                  )
+                }
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          {command.type === "layer" && (
+            <>
+              <div className="seg modes">
+                {KEYBOARD_MODES.filter(([m]) => held || m !== "hold" || command.mode === "hold").map(([m, name]) => (
+                  <button
+                    key={m}
+                    className={command.mode === m ? "on" : ""}
+                    onClick={() => set({ ...command, mode: m })}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <p className="hint">{KEYBOARD_MODES.find(([m]) => m === command.mode)?.[2]}</p>
+            </>
+          )}
+        </>
+      )}
+      {!status && <p className="hint">Non connecté : la commande ne fait rien tant que l’appareil n’est pas là.</p>}
+    </>
+  );
+}
+
+/** The DPI of a `dpi_hold` command. What is typed is kept while it is not a DPI the field takes yet
+ * ("4" on the way to "400"). */
+function DpiField({ dpi, onChange }: { dpi: number; onChange: (dpi: number) => void }) {
+  const [text, setText] = useState(String(dpi));
+  // Another action shown in the same place, such as another shortcut's: its DPI.
+  useEffect(() => setText((typed) => (Number(typed) === dpi ? typed : String(dpi))), [dpi]);
+  const [min, max] = DPI_RANGE;
+  return (
+    <label className="dpival">
+      <input
+        className="field"
+        type="number"
+        min={min}
+        max={max}
+        step={50}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          // Within the bounds, by steps of 50.
+          if (e.target.value && e.target.validity.valid) onChange(Number(e.target.value));
+        }}
+        onBlur={() => setText(String(dpi))}
+      />
+      DPI
+    </label>
+  );
+}

@@ -1177,6 +1177,13 @@ kbd svg.mi {
 .bgrid.four {
   grid-template-columns: repeat(4, 1fr);
 }
+.bgrid.five,
+.tiles.five {
+  grid-template-columns: repeat(5, 1fr);
+}
+.seg.modes {
+  margin-top: 10px;
+}
 .flabel.scroll {
   margin-top: 12px;
 }

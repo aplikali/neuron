@@ -7,12 +7,15 @@
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.
 
+use std::collections::HashSet;
 use std::sync::mpsc;
 use std::thread;
 
 use hidapi::HidApi;
+use neuron_core::DeviceCommand;
 
 use crate::config::Config;
+use crate::defy_layer::LayerHolds;
 use crate::dpi::{self, DpiRequest, Holds};
 use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard};
@@ -26,10 +29,12 @@ enum Request {
         action: Onboard,
         reply: mpsc::Sender<Result<(), String>>,
     },
-    /// Changes a mouse's DPI, for a `dpi` or `dpi_hold` action. Nobody waits for it.
-    Dpi {
+    /// Carries out a `device` action, or ends a command that lasts while its input is held. Nobody
+    /// waits for it.
+    Command {
         device: String,
-        request: DpiRequest,
+        command: DeviceCommand,
+        release: bool,
     },
     /// Answered once everything asked before is done.
     Flush(mpsc::Sender<()>),
@@ -56,6 +61,9 @@ impl DeviceService {
             .spawn(move || {
                 let mut api: Option<HidApi> = None;
                 let mut holds = Holds::default();
+                let mut layers = LayerHolds::default();
+                // The Dygma keyboards Neuron moved to its own layer.
+                let mut on_neuron_layer = HashSet::new();
                 for request in inbox {
                     match request {
                         Request::Scan(config, reply) => {
@@ -69,13 +77,21 @@ impl DeviceService {
                         }
                         // A Dygma keyboard's layer, over its serial port.
                         Request::Onboard { device, config, action, reply } if defy_layer::handles(&device) => {
+                            // Whether the keyboard is on Neuron's layer after it.
                             let result = match action {
-                                Onboard::Prepare { replace } => defy_layer::prepare(&device, &config, replace),
+                                Onboard::Prepare { replace } => {
+                                    defy_layer::prepare(&device, &config, replace).map(|_| true)
+                                }
                                 Onboard::Enter => defy_layer::enter(&device, &config),
-                                Onboard::Leave => defy_layer::leave(&device, &config),
-                                Onboard::Remove => defy_layer::remove(&device, &config),
+                                Onboard::Leave => defy_layer::leave(&device, &config).map(|_| false),
+                                Onboard::Remove => defy_layer::remove(&device, &config).map(|_| false),
                             };
-                            let _ = reply.send(result);
+                            match result {
+                                Ok(true) => on_neuron_layer.insert(device),
+                                Ok(false) => on_neuron_layer.remove(&device),
+                                Err(_) => false,
+                            };
+                            let _ = reply.send(result.map(drop));
                         }
                         Request::Onboard { device, config, action, reply } => {
                             let models = neuron_devices::models::builtin();
@@ -89,9 +105,29 @@ impl DeviceService {
                             });
                             let _ = reply.send(result);
                         }
-                        Request::Dpi { device, request } => {
-                            if let Err(e) = dpi::apply(ensure_api(&mut api), &mut holds, &device, request) {
-                                eprintln!("[dpi] {device}: {e}");
+                        Request::Command { device, command, release } => {
+                            let result = match command {
+                                DeviceCommand::Layer { layer, mode } if defy_layer::handles(&device) => {
+                                    let neuron = on_neuron_layer.contains(&device);
+                                    defy_layer::command(&device, &mut layers, neuron, layer, mode, release)
+                                }
+                                DeviceCommand::Layer { .. } => {
+                                    Err("Neuron engages the layers of Dygma keyboards".into())
+                                }
+                                DeviceCommand::Dpi { step } => {
+                                    dpi::apply(ensure_api(&mut api), &mut holds, &device, DpiRequest::Step(step))
+                                }
+                                DeviceCommand::DpiHold { dpi } => {
+                                    let request =
+                                        if release { DpiRequest::Release(dpi) } else { DpiRequest::Hold(dpi) };
+                                    dpi::apply(ensure_api(&mut api), &mut holds, &device, request)
+                                }
+                                DeviceCommand::Profile { profile } => {
+                                    ensure_api(&mut api).and_then(|api| onboard::use_profile(api, &device, profile))
+                                }
+                            };
+                            if let Err(e) = result {
+                                eprintln!("[device] {device}: {e}");
                             }
                         }
                         Request::Flush(reply) => {
@@ -138,14 +174,15 @@ impl DeviceService {
         self.onboard(device, config, Onboard::Remove)
     }
 
-    /// Changes the DPI of the mouse `device`, without waiting: the device thread does it after what
-    /// it is busy with, in order.
-    pub fn dpi(&self, device: &str, request: DpiRequest) {
-        let _ = self.requests.send(Request::Dpi { device: device.to_string(), request });
+    /// Sends `command` to `device` (`1532:00e8`), for a `device` action, without waiting: the device
+    /// thread does it after what it is busy with, in order. With `release`, ends a command that lasts
+    /// while its input is held (`DeviceCommand::held`).
+    pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
+        let _ = self.requests.send(Request::Command { device: device.to_string(), command, release });
     }
 
-    /// Waits until the device thread has done everything asked before, such as the DPI changes
-    /// asked without waiting.
+    /// Waits until the device thread has done everything asked before, such as the commands asked
+    /// without waiting.
     pub fn flush(&self) {
         let (reply, answer) = mpsc::channel();
         if self.requests.send(Request::Flush(reply)).is_ok() {

@@ -68,7 +68,7 @@ carry out, `text` and `script` included, for the app to run.
 
 ## Actions
 
-Shortcuts take the actions of layers (`keys`, `media`, `button`, `scroll`, `layer`, `profile`, `dpi`, `dpi_hold`,
+Shortcuts take the actions of layers (`keys`, `media`, `button`, `scroll`, `layer`, `profile`, `device`,
 `disabled`) and two new ones, which inputs on layers can use too:
 
 - `text`: types a string, accented characters and emoji included, whatever the keyboard layout.

@@ -78,15 +78,35 @@ pub enum Action {
     Profile {
         profile: String,
     },
-    /// Moves the mouse the input belongs to through its DPI stages, as its own DPI buttons do.
-    Dpi {
-        step: DpiStep,
+    /// Sends a command to a device: any of them, not only the one the input belongs to.
+    Device {
+        device: DeviceId,
+        command: DeviceCommand,
     },
-    /// Holds the mouse the input belongs to at `dpi` while the input is held (a sniper button),
-    /// then puts back the DPI it had.
-    DpiHold {
-        dpi: u16,
-    },
+}
+
+/// What an action can ask of a device, which carries it out itself: the DPI and the profiles of a
+/// Razer mouse, the layers of a Dygma keyboard. A device that cannot does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DeviceCommand {
+    /// Moves a mouse through its DPI stages, as its own DPI buttons do.
+    Dpi { step: DpiStep },
+    /// Holds a mouse at `dpi` while the input is held (a sniper button), then puts back the DPI it
+    /// had.
+    DpiHold { dpi: u16 },
+    /// Puts one of the profiles in the device's memory in use, numbered from 1.
+    Profile { profile: u8 },
+    /// Engages one of the keyboard's own layers, numbered from 1 as its software does. A keyboard
+    /// layer is held, toggled or moved to, not engaged for one press.
+    Layer { layer: u8, mode: LayerMode },
+}
+
+impl DeviceCommand {
+    /// Whether the command lasts while its input is held, until its release.
+    pub fn held(self) -> bool {
+        matches!(self, DeviceCommand::DpiHold { .. } | DeviceCommand::Layer { mode: LayerMode::Hold, .. })
+    }
 }
 
 /// A move through the DPI stages of a mouse.
@@ -367,8 +387,12 @@ mod tests {
                             "r2c6": { "type": "scroll", "direction": "left" }
                         },
                         "1532:00e8": {
-                            "back": { "type": "dpi", "step": "cycle" },
-                            "forward": { "type": "dpi_hold", "dpi": 400 }
+                            "back": { "type": "device", "device": "1532:00e8", "command": { "type": "dpi", "step": "cycle" } },
+                            "forward": {
+                                "type": "device",
+                                "device": "35ef:0012",
+                                "command": { "type": "layer", "layer": 3, "mode": "hold" }
+                            }
                         }
                     }
                 },
@@ -389,8 +413,15 @@ mod tests {
             profile.lookup(1, &DEFY.into(), &input("r2c6")),
             Some((1, &Action::Scroll { direction: Cardinal::Left }))
         );
-        assert_eq!(profile.lookup(1, &NAGA.into(), &input("back")), Some((1, &Action::Dpi { step: DpiStep::Cycle })));
-        assert_eq!(profile.lookup(1, &NAGA.into(), &input("forward")), Some((1, &Action::DpiHold { dpi: 400 })));
+        let device = |device: &str, command| Action::Device { device: device.into(), command };
+        assert_eq!(
+            profile.lookup(1, &NAGA.into(), &input("back")),
+            Some((1, &device(NAGA, DeviceCommand::Dpi { step: DpiStep::Cycle })))
+        );
+        assert_eq!(
+            profile.lookup(1, &NAGA.into(), &input("forward")),
+            Some((1, &device(DEFY, DeviceCommand::Layer { layer: 3, mode: LayerMode::Hold })))
+        );
         // A device without a model: inputs are named after their signal.
         assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));
         let again: Profile = serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();
