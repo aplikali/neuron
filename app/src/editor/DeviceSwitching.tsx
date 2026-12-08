@@ -1,0 +1,101 @@
+/** What Neuron does with a device's profiles, or a keyboard's layers, when routing starts (at launch
+ * or after a pause) and when it stops (at a pause or when Neuron quits). */
+
+import type { DeviceStatus, Switching } from "../api";
+import { Icon } from "../icons";
+import { Switcher } from "./Switcher";
+
+type Choice = Switching["start"] | Switching["stop"];
+
+const DEFAULT: Switching = { start: "neuron", stop: "previous" };
+
+function same(a: Choice, b: Choice): boolean {
+  return typeof a === "string" || typeof b === "string" ? a === b : a.profile === b.profile;
+}
+
+/** A compact dropdown of `options`, on `value`. */
+function Pick<T extends Choice>({
+  value,
+  options,
+  onPick,
+}: {
+  value: T;
+  options: [T, string][];
+  onPick: (value: T) => void;
+}) {
+  const title = options.find(([option]) => same(option, value))?.[1] ?? "";
+  return (
+    <Switcher className="compact" lead={null} title={title}>
+      {(close) =>
+        options.map(([option, label]) => (
+          <button
+            key={label}
+            className={`opt ${same(option, value) ? "on" : ""}`}
+            onClick={() => {
+              if (!same(option, value)) onPick(option);
+              close();
+            }}
+          >
+            <span className="nm">{label}</span>
+            {same(option, value) && (
+              <span className="ck">
+                <Icon name="check" />
+              </span>
+            )}
+          </button>
+        ))
+      }
+    </Switcher>
+  );
+}
+
+export function DeviceSwitching({
+  device,
+  switching,
+  onChange,
+}: {
+  device: DeviceStatus;
+  switching: Switching | undefined;
+  onChange: (switching: Switching) => void;
+}) {
+  const onboard = device.onboard;
+  if (!onboard) return null;
+  const word = device.kind === "keyboard" ? "Layer" : "Profil";
+  const neuron = onboard.owned && onboard.profiles.includes(onboard.slots) ? onboard.slots : null;
+  const current = switching ?? DEFAULT;
+  // Without Neuron's profile, "neuron" changes nothing.
+  const start = current.start === "neuron" && neuron === null ? "keep" : current.start;
+  /** The device's other profiles, and the one picked when the device no longer holds it. */
+  const profiles = (picked: Choice): [{ profile: number }, string][] => {
+    const held = onboard.profiles.filter((n) => n !== neuron);
+    const numbers = typeof picked === "object" && !held.includes(picked.profile) ? [...held, picked.profile] : held;
+    return numbers.sort((a, b) => a - b).map((n) => [{ profile: n }, `${word} ${n}`]);
+  };
+  const starts: [Switching["start"], string][] = [
+    ...(neuron !== null ? ([["neuron", `${word} Neuron`]] as [Switching["start"], string][]) : []),
+    ["keep", "Ne rien changer"],
+    ...profiles(start),
+  ];
+  const stops: [Switching["stop"], string][] = [
+    ["previous", "Revenir à celui d’avant"],
+    ["keep", "Ne rien changer"],
+    ...profiles(current.stop),
+  ];
+
+  return (
+    <div className="card setup switching">
+      <div className="ctitle">Avec Neuron</div>
+      <div className="rows">
+        <div className="r">
+          <span>Au démarrage</span>
+          <Pick value={start} options={starts} onPick={(start) => onChange({ ...current, start })} />
+        </div>
+        <div className="r">
+          <span>À l’arrêt</span>
+          <Pick value={current.stop} options={stops} onPick={(stop) => onChange({ ...current, stop })} />
+        </div>
+      </div>
+      <p className="hint">Neuron démarre à son lancement ou après une pause, et s’arrête en pause ou en quittant.</p>
+    </div>
+  );
+}

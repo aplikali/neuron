@@ -36,6 +36,13 @@ enum Request {
         command: DeviceCommand,
         release: bool,
     },
+    /// Puts a device on one of its profiles (a layer, on a keyboard), when routing starts or stops.
+    Use {
+        device: String,
+        profile: u8,
+        from: Option<u8>,
+        reply: mpsc::Sender<Result<Option<u8>, String>>,
+    },
     /// Answered once everything asked before is done.
     Flush(mpsc::Sender<()>),
 }
@@ -122,13 +129,25 @@ impl DeviceService {
                                         if release { DpiRequest::Release(dpi) } else { DpiRequest::Hold(dpi) };
                                     dpi::apply(ensure_api(&mut api), &mut holds, &device, request)
                                 }
-                                DeviceCommand::Profile { profile } => {
-                                    ensure_api(&mut api).and_then(|api| onboard::use_profile(api, &device, profile))
-                                }
+                                DeviceCommand::Profile { profile } => ensure_api(&mut api)
+                                    .and_then(|api| onboard::use_profile(api, &device, profile, None))
+                                    .map(drop),
                             };
                             if let Err(e) = result {
                                 eprintln!("[device] {device}: {e}");
                             }
+                        }
+                        Request::Use { device, profile, from, reply } if defy_layer::handles(&device) => {
+                            let result = defy_layer::use_layer(&device, profile, from);
+                            if matches!(result, Ok(Some(_))) {
+                                on_neuron_layer.remove(&device);
+                            }
+                            let _ = reply.send(result);
+                        }
+                        Request::Use { device, profile, from, reply } => {
+                            let result =
+                                ensure_api(&mut api).and_then(|api| onboard::use_profile(api, &device, profile, from));
+                            let _ = reply.send(result);
                         }
                         Request::Flush(reply) => {
                             let _ = reply.send(());
@@ -179,6 +198,16 @@ impl DeviceService {
     /// while its input is held (`DeviceCommand::held`).
     pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
         let _ = self.requests.send(Request::Command { device: device.to_string(), command, release });
+    }
+
+    /// Puts `device` on its profile `profile` (a layer, on a keyboard), only while it uses the
+    /// profile `from`, if given. Returns the profile it used, or `None` when it used another one than
+    /// `from`. Nothing is written to the device's memory.
+    pub fn use_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Use { device: device.to_string(), profile, from, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
 
     /// Waits until the device thread has done everything asked before, such as the commands asked

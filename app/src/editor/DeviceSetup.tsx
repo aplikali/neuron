@@ -121,9 +121,9 @@ export function DeviceSetup({
     hint = keyboard
       ? `Neuron écrit son propre layer dans ${slot} du clavier : chaque touche y envoie un code à elle, et Neuron ` +
         "les distingue toutes. Chacune garde son rôle tant que tu ne lui donnes pas d’action. Tes autres layers ne " +
-        "changent pas, et Neuron remet celui que tu utilisais quand il quitte."
+        "changent pas."
       : `Neuron crée son propre profil dans ${slot} de l’appareil : chaque bouton ci-dessus y envoie une touche que ` +
-        "Neuron voit. Tes autres profils ne changent pas, et Neuron remet celui que tu utilisais quand il quitte.";
+        "Neuron voit. Tes autres profils ne changent pas.";
     action = held
       ? {
           label: asking === "replace" ? "Cliquer encore pour remplacer" : `Créer le ${what} Neuron`,
@@ -131,7 +131,7 @@ export function DeviceSetup({
         }
       : { label: `Créer le ${what} Neuron`, onClick: () => run(() => api.prepareDevice(id, false)) };
   } else if (!inUse) {
-    hint = `L’appareil utilise le ${what} ${onboard.active}. Neuron repasse sur le sien à son prochain lancement.`;
+    hint = `L’appareil utilise le ${what} ${onboard.active}.`;
     action = { label: `Utiliser le ${what} Neuron`, onClick: () => run(() => api.useDeviceProfile(id)) };
   } else if (pending) {
     hint = keyboard
@@ -139,7 +139,7 @@ export function DeviceSetup({
       : "Des boutons du profil Neuron n’envoient pas encore leur touche.";
     action = { label: `Mettre à jour le ${what} Neuron`, onClick: () => run(() => api.prepareDevice(id, false)) };
   } else {
-    hint = `L’appareil utilise le ${what} Neuron (${slot}) tant que Neuron tourne.`;
+    hint = `L’appareil utilise le ${what} Neuron (${slot}).`;
   }
 
   return (

@@ -5,10 +5,13 @@ import { Icon } from "../icons";
 export function Switcher({
   lead,
   title,
+  className = "",
   children,
 }: {
   /** Shown before the title: a profile tile, a layer's color, a device icon. */
   lead: ReactNode;
+  /** `compact`: a small one, in a row of a card. */
+  className?: string;
   title: string;
   /** The menu; `close` closes it. */
   children: (close: () => void) => ReactNode;
@@ -36,7 +39,7 @@ export function Switcher({
   }, [open]);
 
   return (
-    <div className="switcher" ref={root}>
+    <div className={`switcher ${className}`} ref={root}>
       <button className={`trigger ${open ? "open" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
         {lead}
         <span className="tname">{title}</span>

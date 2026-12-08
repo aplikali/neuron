@@ -1,7 +1,10 @@
 //! What the editor window reads and changes: the profiles, and the device models it draws inputs
 //! from.
 
+use std::collections::BTreeMap;
+
 use neuron_core::{DeviceModel, Profile, Shortcuts};
+use neuron_io::config::Switching;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
@@ -20,6 +23,8 @@ pub struct EditorState {
     shortcuts_error: Option<String>,
     /// The script modules, by name.
     scripts: Vec<ScriptEntry>,
+    /// What Neuron does with each device's profiles when routing starts and stops, by device id.
+    switching: BTreeMap<String, Switching>,
 }
 
 #[derive(Serialize)]
@@ -51,6 +56,7 @@ pub fn editor_state(app: AppHandle) -> EditorState {
         shortcuts: shortcuts.as_ref().ok().cloned(),
         shortcuts_error: shortcuts.err(),
         scripts: routing.scripts().into_iter().map(|(name, code)| ScriptEntry { name, code }).collect(),
+        switching: routing.device_switching(),
     }
 }
 

@@ -157,7 +157,8 @@ Neuron keeps one file per profile in the `profiles` folder of its configuration 
 (`~/Library/Application Support/com.aplikali.neuron` on macOS). A profile's id is its file name without `.json`:
 shortcuts and scripts refer to profiles by id, while the app shows their `name`, so renaming a profile keeps its id
 and copying a file makes a new profile. A file that cannot be read is reported and left out. `settings.json`, in the
-configuration folder, holds the active profile and whether Neuron is paused. On first launch the folder gets one
+configuration folder, holds the active profile, whether Neuron is paused, and the profile each device goes to when
+Neuron starts and stops ([Device models](#device-models)). On first launch the folder gets one
 empty profile, so every device keeps working as usual.
 
 Profiles are stored as JSON:
@@ -254,11 +255,25 @@ other keys, even one changed with the keyboard's software, it is no longer Neuro
 uses nor empties it without asking again. Moving the keyboard to it writes nothing; the keyboard goes back to its
 default layer when it restarts.
 
-Neuron switches the device to its profile while routing runs: when routing starts, or as soon as a sleeping mouse
-answers, unless the user acted on the device in the app meanwhile. When routing stops (Neuron paused, or the
-Accessibility permission taken away) and when Neuron quits, it switches back to the profile used before, unless the
-user picked another one meanwhile; on quitting, it waits a few seconds at most for devices that do not answer.
-A button that does not send its signal in the profile in use is grayed out in the editor.
+Routing starts when Neuron launches and when a pause ends, and stops at a pause, when the Accessibility permission
+is taken away, and when Neuron quits. The device page sets, for each device whose profiles Neuron reads, the profile
+(the layer, on a keyboard) Neuron puts the device on at each of these times. It is kept in `settings.json`, under
+`devices`, by device id:
+
+```json
+{ "devices": { "1532:00a8": { "start": { "profile": 2 }, "stop": "keep" } } }
+```
+
+- `start`: `neuron`, Neuron's profile, the default, which changes nothing on a device that does not hold one; a
+  profile, `{ "profile": 2 }`; or `keep`, nothing changes. A sleeping mouse is switched as soon as it answers,
+  unless the user acted on the device in the app meanwhile.
+- `stop`: `previous`, the default, back to the profile the device used before routing started, unless it is no
+  longer on the profile Neuron put it on: the user picked another one, with the device or a `profile` command; a
+  profile, `{ "profile": 1 }`; or `keep`. On quitting, Neuron waits a few seconds at most for devices that do not
+  answer.
+
+These switches write nothing to the device's memory, and a change of the setting applies from the next start or
+stop. A button that does not send its signal in the profile in use is grayed out in the editor.
 
 ## Planned
 

@@ -386,6 +386,26 @@ pub(crate) fn command(
     Ok(())
 }
 
+/// Moves the keyboard `device` to its layer `layer` alone, when routing starts or stops
+/// (`config::Switching`), only while the layer in use is `from`, if given. Returns the layer it
+/// used, or `None` when it used another one than `from`. Nothing is written to its memory.
+pub(crate) fn use_layer(device: &str, layer: u8, from: Option<u8>) -> Result<Option<u8>, String> {
+    if !(1..=SLOT).contains(&layer) {
+        return Err(format!("the keyboard has no layer {layer}"));
+    }
+    let mut port = open(device)?;
+    let (default, active) = state(&mut port)?;
+    let current = in_effect(&active, default, false) as u8 + 1;
+    if from.is_some_and(|from| from != current) {
+        return Ok(None);
+    }
+    let n = usize::from(layer) - 1;
+    if active != [n] {
+        move_to(&mut port, n)?;
+    }
+    Ok(Some(current))
+}
+
 /// Sends a layer command for layer `n`, which writes nothing to the keyboard's memory.
 fn switch(port: &mut FocusPort, command: &str, n: usize) -> Result<(), String> {
     port.request(command, &[&n.to_string()]).map(drop).map_err(|e| format!("{command}: {e}"))
