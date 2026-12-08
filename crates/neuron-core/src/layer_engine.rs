@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use crate::input::{Cardinal, DeviceId, InputId};
-use crate::profile::{Action, LayerId, LayerMode, Profile};
+use crate::profile::{Action, DpiStep, LayerId, LayerMode, Profile};
 use crate::script::{ScriptCall, combo_name};
 use crate::shortcut::{Modifiers, ProfileId, Shortcuts, Trigger, same_key};
 use crate::{Key, MediaKey};
@@ -34,6 +34,11 @@ pub enum Output {
     /// Put this profile in use. The app does it once the event is handled: switching releases
     /// what the engine holds, which cannot happen in the middle of a press.
     Profile(ProfileId),
+    /// Move this mouse through its DPI stages. The app does it, away from the event.
+    Dpi {
+        device: DeviceId,
+        step: DpiStep,
+    },
 }
 
 /// What the platform layer must do with one input event.
@@ -407,6 +412,11 @@ impl LayerEngine {
             },
             Some(Action::Profile { profile }) => {
                 reaction.outputs.push(Output::Profile(profile.clone()));
+                Pressed::Nothing
+            }
+            // Not repeated: holding the input moves one stage, as the mouse's own buttons do.
+            Some(Action::Dpi { step }) => {
+                reaction.outputs.push(Output::Dpi { device: source.0.clone(), step: *step });
                 Pressed::Nothing
             }
         }
@@ -984,6 +994,19 @@ mod tests {
         // Held, it asks nothing more, and its release does nothing.
         assert_eq!(e.press(&naga(), &i("side_1")), Reaction::default());
         assert_eq!(e.release(&naga(), &i("side_1")), Reaction::default());
+    }
+
+    #[test]
+    fn a_dpi_action_moves_the_mouse_it_belongs_to_once_per_press() {
+        let mut e = LayerEngine::new(Profile {
+            name: "Desk".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", Action::Dpi { step: DpiStep::Up })],
+        });
+        let asked =
+            Reaction { outputs: vec![Output::Dpi { device: naga(), step: DpiStep::Up }], ..Reaction::default() };
+        assert_eq!(e.press(&naga(), &i("forward")), asked);
+        assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
     }
 
     #[test]

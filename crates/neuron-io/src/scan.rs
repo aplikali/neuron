@@ -108,9 +108,15 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     if let Some(r) = ok(commands::dpi()) {
         s.dpi = Some(decode::dpi(&r).0);
         s.kind = Some(DeviceKind::Mouse);
-        // The stages of the profile in use; the first profile's when the device does not say.
-        let profile = ok(commands::active_profile()).map_or(commands::VARSTORE, |r| decode::active_profile(&r));
-        if let Some(r) = ok(commands::dpi_stages(profile)) {
+        // The stages in use, from the volatile copy of the profile in use, whose stage `dpi`
+        // actions may have moved; else from the profile in use, the first one when the device
+        // does not say.
+        let live = ok(commands::dpi_stages(commands::LIVE)).filter(|r| r.args[0] == commands::LIVE && r.args[2] > 0);
+        let stages = live.or_else(|| {
+            let profile = ok(commands::active_profile()).map_or(commands::VARSTORE, |r| decode::active_profile(&r));
+            ok(commands::dpi_stages(profile))
+        });
+        if let Some(r) = stages {
             let (active, stages) = decode::dpi_stages(&r);
             s.dpi_stage = Some(active);
             s.dpi_stages = stages;

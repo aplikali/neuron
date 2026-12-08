@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import type { DeviceStatus } from "../api";
-import type { DeviceModel, Direction } from "./profile";
+import type { DeviceModel, Direction, DpiStep } from "./profile";
 import { keyLabel } from "./keys";
 
 export type Cap = {
@@ -372,6 +372,41 @@ export function scrollLabel(direction: Direction): string {
 
 export function scrollName(direction: Direction): string {
   return SCROLLS.find(([d]) => d === direction)?.[2] ?? "";
+}
+
+/** A DPI step as the editor shows it: on a cap, on a narrow cap, as a button, by name, and a hint. */
+type DpiShown = { step: DpiStep; label: string; narrow: string; button: string; name: string; hint: string };
+
+/** In the inspector's order. */
+export const DPI_STEPS: DpiShown[] = [
+  {
+    step: "down",
+    label: "DPI−",
+    narrow: "−",
+    button: "Baisser",
+    name: "Palier DPI précédent",
+    hint: "Revient au palier DPI précédent, sans descendre sous le premier.",
+  },
+  {
+    step: "up",
+    label: "DPI+",
+    narrow: "+",
+    button: "Monter",
+    name: "Palier DPI suivant",
+    hint: "Passe au palier DPI suivant, sans dépasser le dernier.",
+  },
+  {
+    step: "cycle",
+    label: "DPI↻",
+    narrow: "↻",
+    button: "En boucle",
+    name: "Paliers DPI en boucle",
+    hint: "Passe au palier DPI suivant, et revient au premier après le dernier.",
+  },
+];
+
+export function dpiShown(step: DpiStep): DpiShown {
+  return DPI_STEPS.find((shown) => shown.step === step) ?? DPI_STEPS[0];
 }
 
 /** What an input sends without Neuron, as a cap shows it. */

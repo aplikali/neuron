@@ -67,6 +67,7 @@ fn main() {
         Output::Text(text) => format!("“{text}”"),
         Output::Script(call) => format!("script {}", call.code),
         Output::Profile(id) => format!("profile {id}"),
+        Output::Dpi { device, step } => format!("DPI {step:?} on {device}"),
     };
     let observer: Observer = Box::new(move |trace| {
         let device = trace.device.as_ref().map_or("(no known device)".to_string(), |id| id.to_string());

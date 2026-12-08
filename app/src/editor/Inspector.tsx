@@ -3,8 +3,10 @@ import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { actionLabel, capState, type Selection } from "./Board";
 import {
+  DPI_STEPS,
   SCROLLS,
   buttonName,
+  dpiShown,
   inputLabel,
   signalLabel,
   signalOf,
@@ -23,9 +25,9 @@ export const MODES: Record<LayerMode, [string, string]> = {
   one_shot: ["Une fois", "Actif pour le prochain appui seulement."],
 };
 
-/** The tile an action belongs to; media keys are picked with the other keys, and scrolling with
- * the mouse buttons. */
-type Tile = Exclude<ActionType, "media" | "scroll"> | "inherit";
+/** The tile an action belongs to; media keys are picked with the other keys, and scrolling and DPI
+ * steps with the mouse buttons. */
+type Tile = Exclude<ActionType, "media" | "scroll" | "dpi"> | "inherit";
 
 const TILES: [Tile, IconName, string][] = [
   ["keys", "keys", "Touches"],
@@ -90,6 +92,7 @@ export function InputInspector({
   setupNote,
   drawing,
   deviceName,
+  mouse,
   profiles,
   recording,
   onChange,
@@ -106,6 +109,8 @@ export function InputInspector({
   setupNote?: string;
   drawing: Drawing | undefined;
   deviceName: string;
+  /** The device is a mouse whose DPI stages Neuron can move. */
+  mouse: boolean;
   recording: boolean;
   /** A new action, or `null` to inherit; `typing` saves a little later. */
   onChange: (action: Action | null, typing?: boolean) => void;
@@ -143,7 +148,7 @@ export function InputInspector({
     ? "inherit"
     : action.type === "media"
       ? "keys"
-      : action.type === "scroll"
+      : action.type === "scroll" || action.type === "dpi"
         ? "button"
         : action.type;
 
@@ -167,9 +172,16 @@ export function InputInspector({
   };
 
   let detail;
-  if (action && ["keys", "media", "button", "scroll", "text", "script"].includes(action.type)) {
+  if (action && ["keys", "media", "button", "scroll", "dpi", "text", "script"].includes(action.type)) {
     detail = (
-      <ActionDetail action={action} recording={recording} onChange={onChange} onPick={onPick} onRecord={onRecord} />
+      <ActionDetail
+        action={action}
+        recording={recording}
+        dpi={mouse}
+        onChange={onChange}
+        onPick={onPick}
+        onRecord={onRecord}
+      />
     );
   } else if (action?.type === "layer") {
     // "Maintenir" only shows on a notch that has it already, from a profile written by hand.
@@ -320,12 +332,15 @@ export function ActionDetail({
   onPick,
   onRecord,
   modifiers = true,
+  dpi = false,
   hint,
 }: {
   action: Action;
   recording: boolean;
   /** Offer modifier toggles with the key. */
   modifiers?: boolean;
+  /** Offer the DPI steps with the mouse buttons: the input belongs to a mouse. */
+  dpi?: boolean;
   /** In place of the hint under a key. */
   hint?: string;
   /** `typing` saves a little later. */
@@ -382,7 +397,7 @@ export function ActionDetail({
       </>
     );
   }
-  if (action.type === "button" || action.type === "scroll") {
+  if (action.type === "button" || action.type === "scroll" || action.type === "dpi") {
     return (
       <>
         <div className="bgrid">
@@ -409,10 +424,30 @@ export function ActionDetail({
             </button>
           ))}
         </div>
+        {(dpi || action.type === "dpi") && (
+          <>
+            <div className="flabel scroll">Palier DPI</div>
+            <div className="bgrid">
+              {DPI_STEPS.map(({ step, button, name }) => (
+                <button
+                  key={step}
+                  title={name}
+                  className={action.type === "dpi" && action.step === step ? "on" : ""}
+                  onClick={() => onChange({ type: "dpi", step })}
+                >
+                  {button}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {action.type === "scroll" && (
           <p className="hint">
             Un cran de molette dans ce sens à chaque déclenchement, et à chaque répétition d’une touche maintenue.
           </p>
+        )}
+        {action.type === "dpi" && (
+          <p className="hint">{dpiShown(action.step).hint} Les paliers sont ceux du profil que la souris utilise.</p>
         )}
       </>
     );

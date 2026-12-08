@@ -11,10 +11,11 @@ use std::sync::mpsc;
 use std::thread;
 
 use hidapi::HidApi;
+use neuron_core::DpiStep;
 
 use crate::config::Config;
-use crate::onboard;
 use crate::scan::{DeviceStatus, scan_with};
+use crate::{dpi, onboard};
 
 enum Request {
     Scan(mpsc::Sender<Vec<DeviceStatus>>),
@@ -24,6 +25,11 @@ enum Request {
         config: Config,
         action: Onboard,
         reply: mpsc::Sender<Result<(), String>>,
+    },
+    /// Moves a mouse through its DPI stages, for a `dpi` action. Nobody waits for it.
+    Dpi {
+        device: String,
+        step: DpiStep,
     },
 }
 
@@ -70,6 +76,11 @@ impl DeviceService {
                             });
                             let _ = reply.send(result);
                         }
+                        Request::Dpi { device, step } => {
+                            if let Err(e) = ensure_api(&mut api).and_then(|api| dpi::step(api, &device, step)) {
+                                eprintln!("[dpi] {device}: {e}");
+                            }
+                        }
                     }
                 }
             })
@@ -108,6 +119,12 @@ impl DeviceService {
     /// Deletes Neuron's profile from `device`, after switching back to the profile used before.
     pub fn remove(&self, device: &str, config: Config) -> Result<(), String> {
         self.onboard(device, config, Onboard::Remove)
+    }
+
+    /// Moves the mouse `device` through its DPI stages, without waiting: the device thread does it
+    /// after what it is busy with.
+    pub fn step_dpi(&self, device: &str, step: DpiStep) {
+        let _ = self.requests.send(Request::Dpi { device: device.to_string(), step });
     }
 
     fn onboard(&self, device: &str, config: Config, action: Onboard) -> Result<(), String> {

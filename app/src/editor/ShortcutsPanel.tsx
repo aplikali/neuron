@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { useCapture } from "./capture";
-import { buttonName, scrollName } from "./drawings";
+import { buttonName, dpiShown, scrollName } from "./drawings";
 import { ActionDetail, MODES, ProfileChoice, pickKey, toggleModifier } from "./Inspector";
 import { KeyPicker } from "./KeyPicker";
 import { MEDIA, MediaIcon, keyLabel } from "./keys";
@@ -28,6 +28,7 @@ const ICONS: Record<Action["type"], IconName> = {
   media: "keys",
   button: "mouse",
   scroll: "mouse",
+  dpi: "mouse",
   text: "text",
   script: "script",
   layer: "layers",
@@ -86,6 +87,8 @@ function ActionSummary({ action, layers }: { action: Action; layers: [string, st
       return <span>{buttonName(action.button)}</span>;
     case "scroll":
       return <span>{scrollName(action.direction)}</span>;
+    case "dpi":
+      return <span>{dpiShown(action.step).name}</span>;
     case "text":
       return <span className="txt">{action.text ? `« ${action.text} »` : "Texte vide"}</span>;
     case "script":
@@ -296,7 +299,13 @@ export function ShortcutsPanel({
   // Release and double-tap shortcuts take no modifiers.
   const bare = on !== "press";
   const type = selected?.action.type;
-  const tile: Tile | null = !type ? null : type === "media" ? "keys" : type === "scroll" ? "button" : type;
+  const tile: Tile | null = !type
+    ? null
+    : type === "media"
+      ? "keys"
+      : type === "scroll" || type === "dpi"
+        ? "button"
+        : type;
   const setTile = (t: Tile) => {
     if (t === tile) return;
     setRecording(null);

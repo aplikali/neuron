@@ -78,6 +78,22 @@ pub enum Action {
     Profile {
         profile: String,
     },
+    /// Moves the mouse the input belongs to through its DPI stages, as its own DPI buttons do.
+    Dpi {
+        step: DpiStep,
+    },
+}
+
+/// A move through the DPI stages of a mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DpiStep {
+    /// The next stage; nothing at the last one.
+    Up,
+    /// The previous stage; nothing at the first one.
+    Down,
+    /// The next stage, and the first one after the last.
+    Cycle,
 }
 
 impl Action {
@@ -344,6 +360,9 @@ mod tests {
                             "r2c4": { "type": "layer", "mode": "move_to", "layer": "base" },
                             "r2c5": { "type": "media", "media": "volume_up" },
                             "r2c6": { "type": "scroll", "direction": "left" }
+                        },
+                        "1532:00e8": {
+                            "back": { "type": "dpi", "step": "cycle" }
                         }
                     }
                 },
@@ -364,6 +383,7 @@ mod tests {
             profile.lookup(1, &DEFY.into(), &input("r2c6")),
             Some((1, &Action::Scroll { direction: Cardinal::Left }))
         );
+        assert_eq!(profile.lookup(1, &NAGA.into(), &input("back")), Some((1, &Action::Dpi { step: DpiStep::Cycle })));
         // A device without a model: inputs are named after their signal.
         assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));
         let again: Profile = serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();

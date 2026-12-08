@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
+use neuron_core::{
+    Action, DeviceId, DeviceModel, DpiStep, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts,
+};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
 use neuron_io::input::{InputError, InputService, Observer, accessibility_granted};
 use neuron_script::Scripts;
@@ -45,6 +47,8 @@ pub enum InputEvent {
     LayerChanged,
     /// A `profile` action asks for this profile.
     Profile(ProfileId),
+    /// A `dpi` action asks to move this mouse through its DPI stages.
+    Dpi(DeviceId, DpiStep),
 }
 
 /// A layer as the popover shows it: its name, and the inputs that engage it.
@@ -121,7 +125,7 @@ struct State {
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
-    /// Told when an input changes the layer in effect or asks for another profile.
+    /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
@@ -159,8 +163,7 @@ impl State {
 impl Routing {
     /// Reads the configuration folder. On first launch it gets one empty profile, so every device
     /// keeps working as usual until a profile says otherwise.
-    /// `events` is told when an input changes the layer in effect, so that the app can follow, or
-    /// asks for another profile, which the app puts in use.
+    /// `events` is told what inputs ask of the app (`InputEvent`).
     pub fn new(dir: PathBuf, scripts: Arc<Scripts>, events: mpsc::Sender<InputEvent>) -> Routing {
         let config = Config::new(dir);
         let loaded = config.load_profiles();
@@ -235,8 +238,14 @@ impl Routing {
                 let _ = events.send(InputEvent::LayerChanged);
             }
             for output in trace.outputs.iter().flatten() {
-                if let Output::Profile(id) = output {
-                    let _ = events.send(InputEvent::Profile(id.clone()));
+                match output {
+                    Output::Profile(id) => {
+                        let _ = events.send(InputEvent::Profile(id.clone()));
+                    }
+                    Output::Dpi { device, step } => {
+                        let _ = events.send(InputEvent::Dpi(device.clone(), *step));
+                    }
+                    _ => {}
                 }
             }
         });

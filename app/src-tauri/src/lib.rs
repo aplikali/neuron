@@ -401,16 +401,21 @@ pub fn run() {
             routing.start(true);
             app.manage(routing);
 
-            // An input changed the layer in effect, which the popover shows, or asked for another
-            // profile.
+            // An input changed the layer in effect, which the popover shows, asked for another
+            // profile, or for another DPI stage.
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-inputs".into()).spawn(move || {
                 for event in inputs {
                     let main = handle.clone();
-                    let _ = handle.run_on_main_thread(move || match event {
-                        InputEvent::LayerChanged => changed(&main),
-                        InputEvent::Profile(id) => act(&main, Request::Select(id)),
-                    });
+                    match event {
+                        InputEvent::LayerChanged => {
+                            let _ = handle.run_on_main_thread(move || changed(&main));
+                        }
+                        InputEvent::Profile(id) => {
+                            let _ = handle.run_on_main_thread(move || act(&main, Request::Select(id)));
+                        }
+                        InputEvent::Dpi(device, step) => handle.state::<DeviceService>().step_dpi(&device.0, step),
+                    }
                 }
             })?;
 
