@@ -119,7 +119,7 @@ fn write_record(control: &RazerControl, record: &Record) -> Result<(), String> {
 
 /// The DPI stages of `profile`, as `dpi_stages` reads them: `[profile, active stage, count,
 /// 7 bytes per stage…]`.
-fn read_dpi_stages(control: &RazerControl, profile: u8) -> Result<Vec<u8>, String> {
+pub(crate) fn read_dpi_stages(control: &RazerControl, profile: u8) -> Result<Vec<u8>, String> {
     // A late reply about another profile answers the same command: ask again.
     for _ in 0..3 {
         let reply = control.call(&commands::dpi_stages(profile), 1).map_err(|e| format!("DPI stages: {e}"))?;
@@ -135,11 +135,11 @@ fn read_dpi_stages(control: &RazerControl, profile: u8) -> Result<Vec<u8>, Strin
     Err(format!("profile {profile}: no DPI stages"))
 }
 
-/// Gives the profile in `slot` the DPI stages `table` (read from another profile).
-fn write_dpi_stages(control: &RazerControl, slot: u8, mut table: Vec<u8>) -> Result<(), String> {
-    table[0] = slot;
+/// Gives `profile` the DPI stages `table`, read from it or from another profile.
+pub(crate) fn write_dpi_stages(control: &RazerControl, profile: u8, mut table: Vec<u8>) -> Result<(), String> {
+    table[0] = profile;
     control.call(&commands::set_dpi_stages(&table), 1).map_err(|e| format!("DPI stages: {e}"))?;
-    if read_dpi_stages(control, slot)? != table {
+    if read_dpi_stages(control, profile)? != table {
         return Err("the device did not keep the DPI stages".into());
     }
     Ok(())
@@ -187,7 +187,7 @@ pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<Onbo
 }
 
 /// Opens the control channel of the Razer device `device` (`1532:00e8`).
-fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
+pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     let ids = device.split_once(':').and_then(|(vendor, product)| {
         Some((u16::from_str_radix(vendor, 16).ok()?, u16::from_str_radix(product, 16).ok()?))
     });

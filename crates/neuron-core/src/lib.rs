@@ -22,7 +22,7 @@ pub use input::{Cardinal, DeviceId, InputId, Signal};
 pub use key::Key;
 pub use layer_engine::{LayerEngine, Output, Reaction};
 pub use media::MediaKey;
-pub use profile::{Action, Layer, LayerId, LayerMode, Profile};
+pub use profile::{Action, DpiStep, Layer, LayerId, LayerMode, Profile};
 pub use script::{ScriptCall, ScriptRunner, combo_name};
 pub use shortcut::{Modifiers, ProfileId, Shortcut, ShortcutProblem, Shortcuts, Trigger};
 pub use stick::{Direction, StickMapper, StickMapperConfig};

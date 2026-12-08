@@ -12,12 +12,16 @@ export type Action =
   | { type: "script"; code: string }
   | { type: "layer"; mode: LayerMode; layer: string }
   | { type: "profile"; profile: string }
+  | { type: "dpi"; step: DpiStep }
   | { type: "disabled" };
 
 export type ActionType = Action["type"];
 
 /** A way to turn the mouse wheel: `left` and `right` for a horizontal wheel or a tilt. */
 export type Direction = "up" | "down" | "left" | "right";
+
+/** A move through the DPI stages of a mouse: `up` and `down` stop at the ends, `cycle` wraps. */
+export type DpiStep = "up" | "down" | "cycle";
 
 /** Bindings of one layer: device id → input id → action. */
 export type Devices = Record<string, Record<string, Action>>;

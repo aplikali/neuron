@@ -116,6 +116,9 @@ pub mod commands {
     use super::Command;
 
     pub const VARSTORE: u8 = 0x01;
+    /// Profile 0, the volatile copy of the profile in use: what is written there takes effect at
+    /// once and lasts until the device switches profile (rz3's PROTOCOL.md).
+    pub const LIVE: u8 = 0x00;
 
     pub fn firmware() -> Command {
         Command::new(0x00, 0x81, 0x02, &[])
@@ -134,7 +137,7 @@ pub mod commands {
         Command::new(0x00, 0x85, 0x01, &[])
     }
     pub fn dpi() -> Command {
-        Command::new(0x04, 0x85, 0x07, &[0x00])
+        Command::new(0x04, 0x85, 0x07, &[LIVE])
     }
     /// The DPI stages of `profile`: `[profile, active stage, count, 7 bytes per stage…]`.
     pub fn dpi_stages(profile: u8) -> Command {

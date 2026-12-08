@@ -612,9 +612,9 @@ fn post(outputs: &[(Output, u64)], via: Via) {
                 post_media(media, false, false);
                 continue;
             }
-            // Scripts are run before posting; one left here has nowhere to go. A profile switch is
-            // the app's to make: the observer sees it in the trace.
-            Output::Script(_) | Output::Profile(_) => continue,
+            // Scripts are run before posting; one left here has nowhere to go. A profile switch and
+            // a DPI change are the app's to make: the observer sees them in the trace.
+            Output::Script(_) | Output::Profile(_) | Output::Dpi { .. } => continue,
             Output::Text(ref text) => {
                 post_text(&source, text, via);
                 continue;

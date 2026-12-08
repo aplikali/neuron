@@ -863,6 +863,7 @@ export default function Editor() {
               setupNote={setupNote(selection.input, connected(selection.device))}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
+              mouse={connected(selection.device)?.kind === "mouse"}
               profiles={data.profiles.map(({ id, profile: p }) => [id, p.name || id])}
               recording={recording}
               onChange={setAction}
