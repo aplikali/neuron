@@ -66,9 +66,17 @@ pub struct Engager {
     pub input: String,
 }
 
+/// The device models: those shipped with Neuron, and those its profiles give devices without one
+/// (the Defy, once it holds Neuron's layer).
+fn all_models(config: &Config) -> Vec<(DeviceId, DeviceModel)> {
+    let mut models = neuron_devices::models::builtin();
+    models.extend(config.onboard_models());
+    models
+}
+
 /// Each layer of `profile`, with the inputs whose layer actions engage it.
-fn layers_of(profile: &Profile) -> Vec<LayerInfo> {
-    let models: BTreeMap<DeviceId, DeviceModel> = neuron_devices::models::builtin().into_iter().collect();
+fn layers_of(profile: &Profile, models: &[(DeviceId, DeviceModel)]) -> Vec<LayerInfo> {
+    let models: BTreeMap<&DeviceId, &DeviceModel> = models.iter().map(|(id, model)| (id, model)).collect();
     let bindings: Vec<_> = (profile.layers.iter())
         .flat_map(|layer| layer.devices.iter())
         .flat_map(|(device, inputs)| inputs.iter().map(move |(input, action)| (device, input, action)))
@@ -78,7 +86,7 @@ fn layers_of(profile: &Profile) -> Vec<LayerInfo> {
             let engaged_by = (bindings.iter())
                 .filter_map(|(device, input, action)| match action {
                     Action::Layer { mode, layer: target } if target == &layer.id => {
-                        let model = models.get(*device);
+                        let model = models.get(device).copied();
                         Some(Engager {
                             mode: *mode,
                             device: model.map_or_else(|| device.to_string(), |m| m.name.clone()),
@@ -96,8 +104,8 @@ fn layers_of(profile: &Profile) -> Vec<LayerInfo> {
 
 /// Bindings written before a device had a model go to its model's inputs
 /// (`Profile::adopt_models`), for the engine and the editor alike. The files follow on the next save.
-fn adopt_models(profiles: &mut Profiles) {
-    let models: BTreeMap<DeviceId, DeviceModel> = neuron_devices::models::builtin().into_iter().collect();
+fn adopt_models(profiles: &mut Profiles, models: &[(DeviceId, DeviceModel)]) {
+    let models: BTreeMap<DeviceId, DeviceModel> = models.iter().cloned().collect();
     for profile in profiles.valid.values_mut() {
         profile.adopt_models(&models);
     }
@@ -126,6 +134,8 @@ struct State {
     events: mpsc::Sender<InputEvent>,
     /// Where `dpi` and `dpi_hold` actions go.
     devices: DeviceService,
+    /// The device models (`all_models`).
+    models: Vec<(DeviceId, DeviceModel)>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
 }
@@ -174,7 +184,8 @@ impl Routing {
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
         // A folder that cannot be read gives no profile, which the menu reports.
         let mut profiles = loaded.unwrap_or_default();
-        adopt_models(&mut profiles);
+        let models = all_models(&config);
+        adopt_models(&mut profiles, &models);
         if first_launch {
             let default = Profile { name: "Par défaut".into(), layers: vec![Layer::new("base", "Base")] };
             let _ = config.save_profile("default", &default);
@@ -191,6 +202,7 @@ impl Routing {
             status: Status::Paused,
             events,
             devices,
+            models,
             shortcuts_suspended: false,
         };
         if state.fix_active() {
@@ -234,7 +246,7 @@ impl Routing {
             return;
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
-        let models = neuron_devices::models::builtin();
+        let models = state.models.clone();
         // The observer runs on the input thread, in the middle of an event, and so do the requests,
         // unless a profile switch or routing stopping releases something: what they ask for is
         // done elsewhere. DPI changes go straight to the device thread, so that those of routing
@@ -328,7 +340,7 @@ impl Routing {
             state.scripts.reload();
         }
         if let Ok(mut profiles) = self.config.load_profiles() {
-            adopt_models(&mut profiles);
+            adopt_models(&mut profiles, &state.models);
             state.profiles = profiles;
         }
         state.shortcuts = self.config.load_shortcuts();
@@ -512,6 +524,25 @@ impl Routing {
         }
     }
 
+    /// The device models.
+    pub fn models(&self) -> Vec<(DeviceId, DeviceModel)> {
+        self.state().models.clone()
+    }
+
+    /// Reads the models Neuron's profiles give devices again, after one was made or dropped.
+    pub fn refresh_models(&self) {
+        let mut state = self.state();
+        let models = all_models(&self.config);
+        if models == state.models {
+            return;
+        }
+        adopt_models(&mut state.profiles, &models);
+        if let Some(service) = &state.service {
+            service.set_models(models.clone());
+        }
+        state.models = models;
+    }
+
     /// Stops routing for good, when Neuron quits.
     pub fn stop(&self) {
         self.state().service = None;
@@ -532,7 +563,7 @@ impl Routing {
                 .collect(),
             broken: profiles.errors.iter().map(|e| e.id.clone()).collect(),
             shortcuts_broken: state.shortcuts.is_err(),
-            layers: state.active_profile().map(|(_, profile)| layers_of(&profile)).unwrap_or_default(),
+            layers: state.active_profile().map(|(_, profile)| layers_of(&profile, &state.models)).unwrap_or_default(),
             manual_layer: layer.as_ref().is_some_and(|(_, picked)| *picked),
             current_layer: layer.map(|(id, _)| id),
         }

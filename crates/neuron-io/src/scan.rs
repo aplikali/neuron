@@ -7,6 +7,7 @@ use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
 use crate::defy::{FocusPort, find_port};
+use crate::defy_layer::Layers;
 use crate::input::keycode::code_for_key;
 use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
@@ -161,6 +162,16 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
     }
     s.battery_left = ask("wireless.battery.left.level").and_then(|v| v.trim().parse().ok());
     s.battery_right = ask("wireless.battery.right.level").and_then(|v| v.trim().parse().ok());
+    let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
+    // With the keyboard's own layers only, the ones Neuron's layer needs: the keys of Neuron's
+    // layer once it is on the keyboard, else those of the default layer.
+    if let Ok(layers) = Layers::read(&mut port) {
+        s.active_layer = Some(layers.in_effect());
+        s.keys = layers.keys().iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        s.onboard = layers.status();
+        return s;
+    }
+    let mut ask = |cmd: &str| port.request(cmd, &[]).ok();
     // layer.state lists 1/0 per layer; the highest active layer is the one in effect.
     s.active_layer = ask("layer.state").and_then(|v| defy::numbers(&v).iter().rposition(|&active| active == 1));
     // The keys as the keyboard sends them with no layer key held: its default layer, or layer 0
@@ -175,7 +186,6 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
         let layers: Option<Vec<Vec<Vec<u16>>>> =
             keymaps.iter().map(|cmd| ask(cmd).as_deref().and_then(Keymap::parse).map(|k| k.layers)).collect();
         if let Some(codes) = layers.and_then(|layers| layers.into_iter().flatten().nth(layer)) {
-            let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
             s.keys = codes.iter().map(|&code| defy::signal(code).filter(seen)).collect();
         }
     }

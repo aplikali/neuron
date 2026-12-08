@@ -47,9 +47,7 @@ pub fn editor_state(app: AppHandle) -> EditorState {
     let shortcuts = routing.shortcuts();
     EditorState {
         profiles: profiles.into_iter().map(|(id, profile)| ProfileEntry { id, profile }).collect(),
-        models: (neuron_devices::models::builtin().into_iter())
-            .map(|(id, model)| ModelEntry { id: id.to_string(), model })
-            .collect(),
+        models: (routing.models().into_iter()).map(|(id, model)| ModelEntry { id: id.to_string(), model }).collect(),
         shortcuts: shortcuts.as_ref().ok().cloned(),
         shortcuts_error: shortcuts.err(),
         scripts: routing.scripts().into_iter().map(|(name, code)| ScriptEntry { name, code }).collect(),

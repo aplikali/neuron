@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub use neuron_core::ProfileId;
-use neuron_core::{Profile, Shortcuts};
+use neuron_core::{DeviceId, DeviceModel, Profile, Shortcuts};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,13 +233,18 @@ impl Config {
     }
 }
 
-/// The profile Neuron keeps in a device's memory: the slot it created it in, and the profile the
-/// device used before Neuron switched to its own, to put back when Neuron quits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The profile Neuron keeps in a device's memory (a layer, on a keyboard): the slot it created it
+/// in, and the profile the device used before Neuron switched to its own, to put back when Neuron
+/// quits. Numbered from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnboardProfile {
     pub slot: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<u8>,
+    /// The inputs Neuron's profile gives a device that has no model of its own: the Defy's keys
+    /// that send a spare key in Neuron's layer, with the key each one stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModel>,
 }
 
 impl Config {
@@ -276,6 +281,15 @@ impl Config {
                 _ => Ok(()),
             },
         }
+    }
+
+    /// The models Neuron's profiles give devices, by device id.
+    pub fn onboard_models(&self) -> Vec<(DeviceId, DeviceModel)> {
+        (self.onboard_profile_devices().into_iter())
+            .filter_map(|device| {
+                Some((DeviceId::new(device.clone()), self.load_onboard_profile(&device).ok()??.model?))
+            })
+            .collect()
     }
 
     /// The devices Neuron keeps a profile on, by id.
@@ -429,9 +443,9 @@ mod tests {
         let config = Config::new(dir.0.clone());
         assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
         assert_eq!(config.onboard_profile_devices(), Vec::<String>::new());
-        let profile = OnboardProfile { slot: 5, previous: Some(1) };
-        config.save_onboard_profile("1532:00ab", Some(profile)).unwrap();
-        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile));
+        let profile = OnboardProfile { slot: 5, previous: Some(1), model: None };
+        config.save_onboard_profile("1532:00ab", Some(profile.clone())).unwrap();
+        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile.clone()));
         let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();
         assert!(file.contains("\"slot\": 5"), "{file}");
         assert_eq!(config.onboard_profile_devices(), vec!["1532:00ab".to_string()]);

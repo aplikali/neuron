@@ -128,14 +128,24 @@ fn count(counts: &mut BTreeMap<Key, u32>, key: Key, pressed: bool) {
 
 impl Router {
     pub(crate) fn new(profile: Profile, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) -> Router {
-        Router {
+        let mut router = Router {
             engine: LayerEngine::new(profile),
-            models: models.into_iter().collect(),
+            models: BTreeMap::new(),
             passed: BTreeMap::new(),
             consumed: BTreeMap::new(),
             posted: BTreeSet::new(),
             physical: BTreeSet::new(),
-        }
+        };
+        router.set_models(models);
+        router
+    }
+
+    /// The device models, which tell what sent each signal, and what inputs with a role press.
+    pub(crate) fn set_models(&mut self, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) {
+        self.models = models.into_iter().collect();
+        self.engine.set_roles(self.models.iter().flat_map(|(device, model)| {
+            (model.inputs.iter()).filter_map(move |input| Some((device.clone(), input.id.clone(), input.role?)))
+        }));
     }
 
     /// Switches profile. Returns the releases of everything Neuron held down.

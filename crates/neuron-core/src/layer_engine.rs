@@ -163,6 +163,8 @@ pub struct LayerEngine {
     now: Duration,
     /// The key tapped alone last, for double taps.
     tap: Option<Tap>,
+    /// What inputs do where no layer binds them, when that is not their own signal (`InputDef::role`).
+    defaults: BTreeMap<Source, Action>,
 }
 
 impl LayerEngine {
@@ -179,7 +181,15 @@ impl LayerEngine {
             down: BTreeMap::new(),
             now: Duration::ZERO,
             tap: None,
+            defaults: BTreeMap::new(),
         }
+    }
+
+    /// The key each input stands for where no layer binds it, from the device models: such an
+    /// input then presses that key instead of letting its own signal through.
+    pub fn set_roles(&mut self, roles: impl IntoIterator<Item = (DeviceId, InputId, Key)>) {
+        self.defaults =
+            roles.into_iter().map(|(device, input, key)| ((device, input), Action::Keys { keys: vec![key] })).collect();
     }
 
     /// The time of the next event, for double taps.
@@ -258,7 +268,9 @@ impl LayerEngine {
             return Reaction { lift: held.lift, ..Self::repeat(&held.pressed) };
         }
         let before = self.current_layer();
-        let layer_action = self.profile.lookup(before, device, input).map(|(_, action)| action.clone());
+        let layer_action = (self.profile.lookup(before, device, input).map(|(_, action)| action))
+            .or_else(|| self.defaults.get(&source))
+            .cloned();
         // What the press amounts to: the key itself when the layers pass it through, or the last
         // key of a `keys` action along with the action's own modifiers.
         let (key, modifiers) = match &layer_action {
@@ -1028,6 +1040,24 @@ mod tests {
         assert_eq!(e.press(&naga(), &i("forward")), asked);
         assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
         assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
+    }
+
+    #[test]
+    fn an_input_with_a_role_presses_it_where_no_layer_binds_it() {
+        let mut e = LayerEngine::new(Profile {
+            name: "Desk".into(),
+            layers: vec![
+                Layer::new("base", "Base"),
+                Layer::new("fn", "Fn").bind(DEFY, "key:f13", Action::keys(&[key("f1")])),
+            ],
+        });
+        e.set_roles([(defy(), i("key:f13"), Key::LEFT_SHIFT)]);
+        assert_eq!(e.press(&defy(), &i("key:f13")), outputs(&[Output::KeyDown(Key::LEFT_SHIFT)]));
+        assert_eq!(e.release(&defy(), &i("key:f13")), outputs(&[Output::KeyUp(Key::LEFT_SHIFT)]));
+        // A layer that binds it wins, and inputs without a role still let their signal through.
+        e.move_to(&"fn".into());
+        assert_eq!(e.press(&defy(), &i("key:f13")), outputs(&[Output::KeyDown(key("f1"))]));
+        assert_eq!(e.press(&defy(), &i("key:f14")), pass());
     }
 
     #[test]

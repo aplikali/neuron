@@ -52,11 +52,17 @@ impl FocusPort {
 
     /// Sends one Focus command and returns the reply body.
     pub fn request(&mut self, command: &str, args: &[&str]) -> Result<String, Error> {
+        self.request_within(command, args, Duration::from_secs(3))
+    }
+
+    /// Sends one Focus command and waits up to `wait` for the reply body: longer for a command that
+    /// writes to the keyboard's memory.
+    pub fn request_within(&mut self, command: &str, args: &[&str], wait: Duration) -> Result<String, Error> {
         let line = defy::request(command, args).map_err(|e| Error::Forbidden(e.0))?;
         let _ = self.port.clear(serialport::ClearBuffer::Input);
         self.port.write_all(line.as_bytes()).map_err(Error::Io)?;
 
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + wait;
         let mut buffer = String::new();
         let mut chunk = [0u8; 4096];
         while Instant::now() < deadline {

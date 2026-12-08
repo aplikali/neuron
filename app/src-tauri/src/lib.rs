@@ -72,9 +72,10 @@ async fn prepare_device(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace))
-        .await
-        .map_err(|e| e.to_string())?
+    let done = tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace)).await;
+    // A keyboard's layer comes with inputs of its own.
+    routing.refresh_models();
+    done.map_err(|e| e.to_string())?
 }
 
 /// Switches the device to Neuron's profile.
@@ -87,7 +88,9 @@ async fn use_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
+    let done = tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await;
+    routing.refresh_models();
+    done.map_err(|e| e.to_string())?
 }
 
 /// Deletes Neuron's profile from the device's memory, after switching back to the profile it used.
@@ -100,7 +103,9 @@ async fn remove_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
+    let done = tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await;
+    routing.refresh_models();
+    done.map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -481,6 +486,8 @@ pub fn run() {
                             .collect();
                         if !switched.is_empty() {
                             devices.retain(|device| !switched.contains(device));
+                            // A layer that is no longer Neuron's was forgotten, with its inputs.
+                            handle.state::<Routing>().refresh_models();
                             let _ = handle.emit("devices-changed", ());
                         }
                     }

@@ -5,6 +5,7 @@
 //! - `defy`: Dygma Focus protocol over the keyboard's serial port.
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
 //! - `onboard`: Neuron's own profile in the memory of a device whose model sets buttons there.
+//! - `defy_layer`: Neuron's own layer on the Dygma Defy.
 //! - `dpi`: a mouse's DPI, for `dpi` and `dpi_hold` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
@@ -12,6 +13,7 @@
 
 pub mod config;
 pub mod defy;
+mod defy_layer;
 mod dpi;
 pub mod input;
 pub mod onboard;

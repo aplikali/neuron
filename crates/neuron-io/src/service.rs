@@ -14,12 +14,12 @@ use hidapi::HidApi;
 
 use crate::config::Config;
 use crate::dpi::{self, DpiRequest, Holds};
-use crate::onboard;
 use crate::scan::{DeviceStatus, scan_with};
+use crate::{defy_layer, onboard};
 
 enum Request {
     Scan(mpsc::Sender<Vec<DeviceStatus>>),
-    /// Acts on Neuron's profile in a device's memory.
+    /// Acts on Neuron's profile in a device's memory, or on its layer on a Dygma keyboard.
     Onboard {
         device: String,
         config: Config,
@@ -64,6 +64,16 @@ impl DeviceService {
                                 Err(e) => {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
+                            };
+                            let _ = reply.send(result);
+                        }
+                        // A Dygma keyboard's layer, over its serial port.
+                        Request::Onboard { device, config, action, reply } if defy_layer::handles(&device) => {
+                            let result = match action {
+                                Onboard::Prepare { replace } => defy_layer::prepare(&device, &config, replace),
+                                Onboard::Enter => defy_layer::enter(&device, &config),
+                                Onboard::Leave => defy_layer::leave(&device, &config),
+                                Onboard::Remove => defy_layer::remove(&device, &config),
                             };
                             let _ = reply.send(result);
                         }
