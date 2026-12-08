@@ -43,9 +43,7 @@ impl Layers {
     /// Reads the keyboard's layers. Neuron's layer needs the keyboard's own ten layers only
     /// (`keymap.onlyCustom`), whose numbers are those of its software.
     pub(crate) fn read(port: &mut FocusPort, device: &str) -> Result<Layers, String> {
-        if ask(port, "keymap.onlyCustom")?.trim() != "1" {
-            return Err("the keyboard also uses its built-in layers (keymap.onlyCustom)".into());
-        }
+        custom_layers(port)?;
         let keymap = Keymap::parse(&ask(port, "keymap.custom")?).ok_or("unreadable keymap")?.layers;
         if keymap.len() != LAYERS {
             return Err(format!("the keyboard has {} layers, not {LAYERS}", keymap.len()));
@@ -334,9 +332,9 @@ impl LayerHolds {
 }
 
 /// Carries out a `layer` command (`DeviceCommand::Layer`) on the keyboard `device`, for a press or
-/// the release of an input holding the layer. While the keyboard is on Neuron's layer (`neuron`,
-/// Neuron moved it there), that layer stays under the layer moved to: the keys the latter leaves
-/// transparent keep telling themselves apart. Nothing is written to the keyboard's memory.
+/// the release of an input holding the layer. While the keyboard is on Neuron's layer (`neuron`:
+/// the last layer is Neuron's), that layer stays under the layer moved to: the keys the latter
+/// leaves transparent keep telling themselves apart. Nothing is written to the keyboard's memory.
 pub(crate) fn command(
     device: &str,
     holds: &mut LayerHolds,
@@ -384,6 +382,47 @@ pub(crate) fn command(
         _ => {}
     }
     Ok(())
+}
+
+/// The layer the keyboard `device` uses, numbered from 1, for a keyboard switched when routing
+/// starts (`config::Switching`). `neuron`: its last layer is Neuron's, so not the one in effect
+/// under another one.
+pub(crate) fn active_layer(device: &str, neuron: bool) -> Result<u8, String> {
+    let mut port = open(device)?;
+    custom_layers(&mut port)?;
+    let (default, active) = state(&mut port)?;
+    Ok(in_effect(&active, default, neuron) as u8 + 1)
+}
+
+/// Checks that the keyboard uses its own ten layers only, whose numbers are those the user picked
+/// from: with its built-in layers, the numbers would name others.
+fn custom_layers(port: &mut FocusPort) -> Result<(), String> {
+    if ask(port, "keymap.onlyCustom")?.trim() != "1" {
+        return Err("the keyboard also uses its built-in layers (keymap.onlyCustom)".into());
+    }
+    Ok(())
+}
+
+/// Moves the keyboard `device` to its layer `layer` alone, when routing starts or stops
+/// (`config::Switching`), only while the layer in use is `from`, if given. Returns the layer it
+/// used, or `None` when it used another one than `from`. `neuron` as for `active_layer`. Nothing
+/// is written to its memory.
+pub(crate) fn use_layer(device: &str, neuron: bool, layer: u8, from: Option<u8>) -> Result<Option<u8>, String> {
+    if !(1..=SLOT).contains(&layer) {
+        return Err(format!("the keyboard has no layer {layer}"));
+    }
+    let mut port = open(device)?;
+    custom_layers(&mut port)?;
+    let (default, active) = state(&mut port)?;
+    let current = in_effect(&active, default, neuron) as u8 + 1;
+    if from.is_some_and(|from| from != current) {
+        return Ok(None);
+    }
+    let n = usize::from(layer) - 1;
+    if active != [n] {
+        move_to(&mut port, n)?;
+    }
+    Ok(Some(current))
 }
 
 /// Sends a layer command for layer `n`, which writes nothing to the keyboard's memory.

@@ -74,6 +74,13 @@ export type PanelState = {
 };
 
 /** Mirrors `editor::EditorState`. */
+/** What Neuron does with a device's profiles (a keyboard's layers) when routing starts, at launch
+ * or after a pause, and when it stops, at a pause or when Neuron quits. Numbered from 1. */
+export type Switching = {
+  start: "neuron" | "keep" | { profile: number };
+  stop: "previous" | "keep" | { profile: number };
+};
+
 export type EditorState = {
   profiles: { id: string; profile: Profile }[];
   models: { id: string; model: DeviceModel }[];
@@ -81,6 +88,8 @@ export type EditorState = {
   shortcuts: { shortcuts: Shortcut[] } | null;
   shortcutsError: string | null;
   scripts: { name: string; code: string }[];
+  /** By device id; a device left out gets `{ start: "neuron", stop: "previous" }`. */
+  switching: Record<string, Switching>;
 };
 
 export const api = {
@@ -89,6 +98,7 @@ export const api = {
   prepareDevice: (id: string, replace: boolean) => invoke<void>("prepare_device", { id, replace }),
   useDeviceProfile: (id: string) => invoke<void>("use_device_profile", { id }),
   removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
+  setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
   panelState: () => invoke<PanelState>("panel_state"),
   selectProfile: (id: string) => invoke<void>("select_profile", { id }),
   pickLayer: (id: string) => invoke<void>("pick_layer", { id }),

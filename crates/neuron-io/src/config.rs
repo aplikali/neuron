@@ -24,6 +24,44 @@ pub struct Settings {
     pub active_profile: Option<ProfileId>,
     /// Routing paused: every device behaves according to its neutral configuration.
     pub paused: bool,
+    /// What Neuron does with each device's profiles when routing starts and stops, by device id
+    /// (`1532:00e8`). A device left out gets the default.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub devices: BTreeMap<String, Switching>,
+}
+
+/// The profile Neuron puts a device on (a layer, on a keyboard) when routing starts, at launch or
+/// when a pause ends, and when it stops, at a pause or when Neuron quits. Numbered from 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Switching {
+    pub start: OnStart,
+    pub stop: OnStop,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnStart {
+    /// Neuron's profile, when the device holds it (`OnboardProfile`); else nothing changes.
+    #[default]
+    Neuron,
+    /// The profile in this slot.
+    Profile(u8),
+    /// Nothing changes.
+    Keep,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnStop {
+    /// Back to the profile the device used before Neuron switched it when routing started, unless
+    /// it is no longer on the profile Neuron put it on.
+    #[default]
+    Previous,
+    /// The profile in this slot.
+    Profile(u8),
+    /// Nothing changes.
+    Keep,
 }
 
 /// A profile file that could not be read, so it is left out.
@@ -535,9 +573,17 @@ mod tests {
     fn settings_round_trip_and_survive_a_broken_file() {
         let dir = TempDir::new("settings");
         let config = Config::new(&dir.0);
-        let settings = Settings { active_profile: Some("desk".into()), paused: true };
+        let switching = Switching { start: OnStart::Profile(2), stop: OnStop::Keep };
+        let devices = [("1532:00e8".to_string(), switching)].into();
+        let settings = Settings { active_profile: Some("desk".into()), paused: true, devices };
         config.save_settings(&settings).unwrap();
         assert_eq!(config.load_settings(), settings);
+        let file = fs::read_to_string(dir.0.join("settings.json")).unwrap();
+        assert!(file.contains(r#""start": {"#) && file.contains(r#""profile": 2"#), "{file}");
+        assert!(file.contains(r#""stop": "keep""#), "{file}");
+        // Written before devices had settings.
+        fs::write(dir.0.join("settings.json"), r#"{ "paused": false }"#).unwrap();
+        assert_eq!(config.load_settings().devices, BTreeMap::new());
         fs::write(dir.0.join("settings.json"), "nope").unwrap();
         assert_eq!(config.load_settings(), Settings::default());
     }

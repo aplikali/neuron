@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
 use neuron_io::DeviceService;
-use neuron_io::config::{Config, ProfileId, Profiles, Settings};
+use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
 use neuron_script::Scripts;
 use serde::Serialize;
@@ -521,6 +521,27 @@ impl Routing {
         if let Some(service) = &self.state().service {
             service.move_to_layer(&LayerId::from(layer));
         }
+    }
+
+    /// What Neuron does with each device's profiles when routing starts and stops, by device id.
+    pub fn device_switching(&self) -> BTreeMap<String, Switching> {
+        self.state().settings.devices.clone()
+    }
+
+    /// Sets what Neuron does with `device`'s profiles when routing starts and stops, from the next
+    /// start or stop on.
+    /// Kept only once saved.
+    pub fn set_device_switching(&self, device: &str, switching: Switching) -> Result<(), String> {
+        let mut state = self.state();
+        let mut settings = state.settings.clone();
+        if switching == Switching::default() {
+            settings.devices.remove(device);
+        } else {
+            settings.devices.insert(device.to_string(), switching);
+        }
+        self.config.save_settings(&settings).map_err(|e| e.to_string())?;
+        state.settings = settings;
+        Ok(())
     }
 
     /// The device models.

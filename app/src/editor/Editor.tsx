@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type DeviceStatus, type EditorState, type PanelState } from "../api";
+import { api, type DeviceStatus, type EditorState, type PanelState, type Switching } from "../api";
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
+import { DeviceSwitching } from "./DeviceSwitching";
 import { drawingOf, inputLabel, roleAction, roleOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
@@ -130,6 +131,8 @@ function DevicePanel({
   model,
   onSelect,
   onChanged,
+  switching,
+  onSwitching,
 }: {
   device: DeviceStatus | undefined;
   devices: DeviceStatus[];
@@ -137,6 +140,9 @@ function DevicePanel({
   onSelect: (id: string) => void;
   /** Neuron wrote to the device: read it again. */
   onChanged: () => void;
+  /** What Neuron does with the device's profiles when it starts and stops. */
+  switching: Switching | undefined;
+  onSwitching: (switching: Switching) => void;
 }) {
   if (!device) {
     return (
@@ -248,6 +254,7 @@ function DevicePanel({
             )}
           </div>
           <DeviceSetup device={device} model={model} drawing={drawing} onDone={onChanged} />
+          <DeviceSwitching device={device} switching={switching} onChange={onSwitching} />
           <p className="hint">Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version.</p>
         </div>
       </div>
@@ -566,6 +573,10 @@ export default function Editor() {
         model={device && modelOf(deviceId(device))}
         onSelect={setDeviceKey}
         onChanged={loadDevicesAndModels}
+        switching={device && data?.switching[deviceId(device)]}
+        onSwitching={(switching) =>
+          device && api.setDeviceSwitching(deviceId(device), switching).then(loadData, (e) => setError(String(e)))
+        }
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {
