@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use hidapi::HidApi;
-use neuron_core::{DeviceId, DeviceModel, InputId};
+use neuron_core::{DeviceId, DeviceModel, InputId, Signal};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN, naga_v3_pro};
 use neuron_devices::razer::report::{commands, decode};
 use serde::Serialize;
@@ -34,6 +34,10 @@ pub struct SetupItem {
     /// apart from another one: what it does on the keyboard's default layer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// The key it sends in Neuron's layer, for such a key: the app has no model for the keyboard
+    /// until the layer is written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sends: Option<Signal>,
 }
 
 /// The profiles of a device whose model sets buttons on the device itself.
@@ -46,8 +50,7 @@ pub struct OnboardStatus {
     pub profiles: Vec<u8>,
     /// The slot of the profile in use.
     pub active: u8,
-    /// Neuron created the profile in the last slot. The scan leaves it to the app, which owns the
-    /// configuration folder.
+    /// The profile in the last slot is Neuron's, as the configuration folder records it.
     pub owned: bool,
     /// The buttons Neuron's profile sets, as they are in the profile in use.
     pub items: Vec<SetupItem>,
@@ -187,9 +190,12 @@ pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<Onbo
                     ready: current == target.action,
                     current: current.describe(),
                     role: None,
+                    sends: None,
                 }
             }
-            Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into(), role: None },
+            Err(_) => {
+                SetupItem { input: target.input, ready: false, current: "unreadable".into(), role: None, sends: None }
+            }
         })
         .collect();
     Some(OnboardStatus { slots, profiles, active, owned: false, items })
@@ -262,7 +268,7 @@ pub(crate) fn prepare(
     write_buttons(&control, slot, model)?;
     // Recorded once complete: after a failure, the next attempt starts over.
     config
-        .save_onboard_profile(device, Some(OnboardProfile { slot, previous: Some(back), model: None }))
+        .save_onboard_profile(device, Some(OnboardProfile { slot, previous: Some(back), model: None, layer: None }))
         .map_err(text)?;
     switch_to(&control, device, model, config)
 }

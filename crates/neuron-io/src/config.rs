@@ -245,6 +245,10 @@ pub struct OnboardProfile {
     /// that send a spare key in Neuron's layer, with the key each one stands for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<DeviceModel>,
+    /// The keys Neuron wrote in its layer, on a keyboard: a layer that holds other keys since is no
+    /// longer Neuron's to change, use or delete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Vec<u16>>,
 }
 
 impl Config {
@@ -443,7 +447,7 @@ mod tests {
         let config = Config::new(dir.0.clone());
         assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
         assert_eq!(config.onboard_profile_devices(), Vec::<String>::new());
-        let profile = OnboardProfile { slot: 5, previous: Some(1), model: None };
+        let profile = OnboardProfile { slot: 5, previous: Some(1), model: None, layer: None };
         config.save_onboard_profile("1532:00ab", Some(profile.clone())).unwrap();
         assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile.clone()));
         let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();

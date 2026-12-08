@@ -257,8 +257,8 @@ const DEFY_W = (DEFY_MID - DEFY_X0) * 2 * DEFY_SCALE;
 
 /** The Defy's keys are set on the keyboard: a cap is what its position sends, on Neuron's layer once
  * the keyboard holds it, else on the keyboard's default layer, where positions that send the same key
- * are one input. A key that sends a spare key in Neuron's layer is named after the key it stands
- * for (`roleOf`). */
+ * are one input. A key that sends a spare key in Neuron's layer is an input of the model, named after
+ * its position, and drawn as the key it stands for (`roleOf`). */
 function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing {
   const caps: Cap[] = [];
   /** A key of the left half at (`x`, `y`) in units, and its mirror on the right half. */
@@ -269,9 +269,10 @@ function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing 
       [mirror, 2 * DEFY_MID - x - w],
     ]) {
       const signal = keys[p];
+      const input = model?.inputs.find((i) => i.signal === signal)?.id ?? signal;
       caps.push({
-        id: signal ?? `pos_${p}`,
-        label: signal ? signalName(roleOf(signal, model) ?? signal) : "Touche gérée par la Defy",
+        id: input ?? `pos_${p}`,
+        label: input && signal ? signalName(roleOf(input, model) ?? signal) : "Touche gérée par la Defy",
         x: (left - DEFY_X0) * DEFY_SCALE,
         y: (y - DEFY_Y0) * DEFY_SCALE,
         w: w * DEFY_SCALE,

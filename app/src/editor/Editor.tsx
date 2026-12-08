@@ -343,6 +343,14 @@ export default function Editor() {
     [flush],
   );
 
+  /** Neuron wrote to a device or switched it: the device's model may have changed with it (the
+   * Defy's layer comes with inputs of its own), and routing moved bindings to the new inputs. The
+   * edits still waiting are saved first. */
+  const loadDevicesAndModels = useCallback(() => {
+    loadDevices();
+    flushAll().then(loadData, () => {});
+  }, [loadDevices, flushAll, loadData]);
+
   useEffect(() => {
     loadData();
     loadPanel();
@@ -350,7 +358,7 @@ export default function Editor() {
     const unlisten = [
       listen("routing-changed", loadPanel),
       // Neuron switched a device to its profile by itself.
-      listen("devices-changed", loadDevices),
+      listen("devices-changed", loadDevicesAndModels),
       // The files win over edits still waiting to be saved: "Recharger" means reading them.
       listen("profiles-reloaded", () => {
         timers.current.forEach((timer) => window.clearTimeout(timer));
@@ -379,7 +387,7 @@ export default function Editor() {
       unlisten.forEach((p) => p.then((stop) => stop()));
       window.removeEventListener("keydown", quit);
     };
-  }, [loadData, loadPanel, loadDevices, flushAll]);
+  }, [loadData, loadPanel, loadDevices, loadDevicesAndModels, flushAll]);
 
   /** Shows `next` at once and saves it, a little later while typing. */
   const commit = useCallback(
@@ -555,7 +563,7 @@ export default function Editor() {
         devices={devices}
         model={device && modelOf(deviceId(device))}
         onSelect={setDeviceKey}
-        onChanged={loadDevices}
+        onChanged={loadDevicesAndModels}
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {

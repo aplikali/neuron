@@ -6,6 +6,7 @@ use neuron_devices::defy::{self, Keymap};
 use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
+use crate::config::{Config, OnboardProfile};
 use crate::defy::{FocusPort, find_port};
 use crate::defy_layer::Layers;
 use crate::input::keycode::code_for_key;
@@ -52,7 +53,7 @@ pub struct DeviceStatus {
 
 /// Queries every connected Razer and Dygma device. Only call it from the device thread
 /// (`DeviceService`): see the note there about hidapi and run loops.
-pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
+pub(crate) fn scan_with(api: &HidApi, config: Option<&Config>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface).
     let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
@@ -66,12 +67,17 @@ pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
     products
         .into_iter()
         .map(|((vid, pid), name)| {
-            if vid != razer::VENDOR_ID {
-                return defy_status(pid, name);
-            }
             let id = format!("{vid:04x}:{pid:04x}");
+            let kept = config.and_then(|config| config.load_onboard_profile(&id).ok().flatten());
+            if vid != razer::VENDOR_ID {
+                return defy_status(pid, name, kept.as_ref());
+            }
             let model = models.iter().find(|(model, _)| model.0 == id).map(|(_, model)| model);
-            razer_status(api, pid, name, model)
+            let mut s = razer_status(api, pid, name, model);
+            if let Some(onboard) = &mut s.onboard {
+                onboard.owned = kept.is_some_and(|kept| kept.slot == onboard.slots);
+            }
+            s
         })
         .collect()
 }
@@ -133,7 +139,7 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     s
 }
 
-fn defy_status(pid: u16, name: String) -> DeviceStatus {
+fn defy_status(pid: u16, name: String, kept: Option<&OnboardProfile>) -> DeviceStatus {
     let mut s = DeviceStatus {
         id: format!("{:04x}:{pid:04x}", defy::VENDOR_ID),
         name,
@@ -167,8 +173,8 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
     // layer once it is on the keyboard, else those of the default layer.
     if let Ok(layers) = Layers::read(&mut port) {
         s.active_layer = Some(layers.in_effect());
-        s.keys = layers.keys().iter().map(|&code| defy::signal(code).filter(seen)).collect();
-        s.onboard = layers.status();
+        s.keys = layers.keys(kept).iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        s.onboard = layers.status(kept);
         return s;
     }
     let mut ask = |cmd: &str| port.request(cmd, &[]).ok();

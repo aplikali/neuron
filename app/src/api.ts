@@ -11,12 +11,13 @@ export type OnboardStatus = {
   profiles: number[];
   /** The slot of the profile in use. */
   active: number;
-  /** Neuron created the profile in the last slot. */
+  /** The profile in the last slot is Neuron's, as the configuration folder records it. */
   owned: boolean;
   /** The buttons Neuron's profile sets, as they are in the profile in use: `current` is what the
    * button sends (`key:f18`) or what the device does itself (`scroll_left`). On a keyboard, the keys
-   * Neuron's layer tells apart, with `role`, what each one does on the default layer. */
-  items: { input: string; ready: boolean; current: string; role?: string }[];
+   * Neuron's layer tells apart, with `role`, what each one does on the default layer, and `sends`,
+   * the key it sends in Neuron's layer. */
+  items: { input: string; ready: boolean; current: string; role?: string; sends?: string }[];
 };
 
 export type DeviceStatus = {

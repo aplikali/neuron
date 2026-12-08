@@ -218,18 +218,24 @@ made there since, is no longer Neuron's: Neuron neither changes, uses nor delete
 On the Dygma Defy, Neuron keeps a layer instead, the last of the keyboard's ten. In it, every key sends a key no
 other one sends: a key that sends a key of its own on the default layer keeps it, and the others get a spare one,
 the right Shift, Control, Option or Command for a second left one, else F13 to F20 or a keypad key no other key
-sends. That covers the keys that sent the same key as another one, such as the Defy's four Shift keys, and those
-the keyboard handled itself, such as layer keys and superkeys, which Neuron's layer leaves out: nothing on it is
-transparent, so the keyboard's own layers no longer apply while it is in use. The keys that changed are inputs of
-a model Neuron makes for the keyboard and keeps in `devices/35ef-0012.json`, named after the key they send, and
-each one has a `role`: the key it sent on the default layer, which it presses where no layer binds it, so that the
-four Shift keys still shift until the user gives them other actions. The app writes the layer when the user clicks,
-replacing what the last layer held only after a second click, and reads it back. Moving the keyboard to it writes
-nothing; the keyboard goes back to its default layer when it restarts.
+sends. A key transparent on the default layer counts as the key layer 0 has there, as the keyboard plays it. That
+covers the keys that sent the same key as another one, such as the Defy's four Shift keys, and those the keyboard
+handled itself, such as layer keys and superkeys, which Neuron's layer leaves out: nothing on it is transparent, so
+the keyboard's own layers no longer apply while it is in use. The keys that changed are inputs of a model Neuron
+makes for the keyboard and keeps in `devices/35ef-0012.json`, named after their position (`pos_64`) so that a
+binding stays on its key when the default layer changes and the spare keys move. Each one has a `role`: the key it
+sent on the default layer, which it presses where no layer binds it, so that the four Shift keys still shift until
+the user gives them other actions. Keys the keyboard handled itself have no role yet: until the profile gives them
+an action, they send their spare key. The app writes the layer when the user clicks, replacing what the last layer
+held only after a second click, and reads it back. Neuron records the layer it wrote: once the last layer holds
+other keys, even one changed with the keyboard's software, it is no longer Neuron's, and Neuron neither updates,
+uses nor empties it without asking again. Moving the keyboard to it writes nothing; the keyboard goes back to its
+default layer when it restarts.
 
-Neuron switches the device to its profile when it starts, or as soon as a sleeping mouse answers, unless the
-user acted on the device in the app meanwhile. When it quits, it switches back to the profile used before,
-unless the user picked another one meanwhile; it waits a few seconds at most for devices that do not answer.
+Neuron switches the device to its profile while routing runs: when routing starts, or as soon as a sleeping mouse
+answers, unless the user acted on the device in the app meanwhile. When routing stops (Neuron paused, or the
+Accessibility permission taken away) and when Neuron quits, it switches back to the profile used before, unless the
+user picked another one meanwhile; on quitting, it waits a few seconds at most for devices that do not answer.
 A button that does not send its signal in the profile in use is grayed out in the editor.
 
 ## Planned

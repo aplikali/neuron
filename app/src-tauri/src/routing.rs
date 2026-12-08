@@ -543,6 +543,11 @@ impl Routing {
         state.models = models;
     }
 
+    /// Whether routing runs: not paused, and allowed to see input.
+    pub fn running(&self) -> bool {
+        self.state().service.is_some()
+    }
+
     /// Stops routing for good, when Neuron quits.
     pub fn stop(&self) {
         self.state().service = None;

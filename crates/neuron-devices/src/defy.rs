@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use neuron_core::{InputDef, Key, Signal};
+use neuron_core::{InputDef, InputId, Key, Signal};
 
 pub const VENDOR_ID: u16 = 0x35EF;
 pub const PRODUCT_ID_DEFY_WIRED: u16 = 0x0012;
@@ -48,7 +48,8 @@ const SPARE_KEYS: [u16; 25] = [
 /// Option or Command for a second left one, else one from `SPARE_KEYS`.
 ///
 /// Returns the layer, and for each key that changed, an input of the keyboard's model, named after
-/// what it sends: with the key it stands for as its role, if it sent one on `base`.
+/// its position (`pos_64`), so that it stays the same key when the default layer changes and the
+/// spare keys move: with the key it stands for as its role, if it sent one on `base`.
 pub fn neuron_layer(base: &[u16]) -> Result<(Vec<u16>, Vec<InputDef>), String> {
     if base.len() != KEYS_PER_LAYER {
         return Err(format!("a layer has {KEYS_PER_LAYER} positions, not {}", base.len()));
@@ -79,7 +80,8 @@ pub fn neuron_layer(base: &[u16]) -> Result<(Vec<u16>, Vec<InputDef>), String> {
             None => format!("Position {position}"),
         };
         let signal = Signal::Key(Key(spare));
-        inputs.push(InputDef { id: signal.into(), label, signal: Some(signal), onboard: None, role });
+        let id = InputId(format!("pos_{position}"));
+        inputs.push(InputDef { id, label, signal: Some(signal), onboard: None, role });
     }
     Ok((layer, inputs))
 }
@@ -205,7 +207,7 @@ mod tests {
             ]
         );
         assert_eq!(inputs.len(), changed.len());
-        assert_eq!(inputs[0].id, "key:right_shift".into());
+        assert_eq!(inputs[0].id, "pos_48".into());
     }
 
     #[test]

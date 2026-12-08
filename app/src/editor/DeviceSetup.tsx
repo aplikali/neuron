@@ -145,19 +145,19 @@ export function DeviceSetup({
       <div className="ctitle">Mémoire de l’appareil</div>
       <div className="rows">
         {onboard.items.map((item) =>
-          item.role ? (
+          item.role && item.sends ? (
             // A keyboard key Neuron's layer tells apart: what it stands for, and the key it sends there.
             <div key={item.input} className="r">
               <span>{keyboardLabel(item.role)}</span>
               {item.ready ? (
                 <b className="ok">
-                  {keyboardLabel(item.input)}
+                  {keyboardLabel(item.sends)}
                   <Icon name="check" />
                 </b>
               ) : (
                 <b className="todo">
                   {item.current !== item.role && <span>{keyboardLabel(item.current)}</span>} →{" "}
-                  {keyboardLabel(item.input)}
+                  {keyboardLabel(item.sends)}
                 </b>
               )}
             </div>
