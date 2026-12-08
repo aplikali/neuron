@@ -26,10 +26,10 @@ Windows support, sharing the same configuration, is planned.
 - Profile editor in the app window: a rail of sections (profiles, devices, shortcuts, scripts), a dropdown each
   for the profile, the layer being edited and the device shown, every supported device drawn with each input's
   action on that layer (the Defy from the keys set on the keyboard), and an inspector to set it (keys, with a
-  searchable list or captured from the keyboard; media keys, mouse buttons, scrolling, DPI stages, text, script,
-  layer changes, nothing, or inherit). Profiles and layers can be added, renamed and deleted, and a profile put in
-  use; every change is saved at once and applies to the active profile. Devices without a drawing yet list the
-  inputs the profile binds.
+  searchable list or captured from the keyboard; media keys, mouse buttons, scrolling, DPI stages, a held DPI,
+  text, script, layer changes, nothing, or inherit). Profiles and layers can be added, renamed and deleted, and a
+  profile put in use; every change is saved at once and applies to the active profile. Devices without a drawing
+  yet list the inputs the profile binds.
 - Razer control protocol (90-byte feature reports), onboard profiles and button mappings. On request, the
   device page creates Neuron's own profile in the mouse's last slot, where the wheel tilts and the buttons the
   mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) send keys of

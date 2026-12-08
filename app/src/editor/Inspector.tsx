@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { actionLabel, capState, type Selection } from "./Board";
 import {
+  DPI_RANGE,
   DPI_STEPS,
   SCROLLS,
   buttonName,
@@ -27,7 +29,7 @@ export const MODES: Record<LayerMode, [string, string]> = {
 
 /** The tile an action belongs to; media keys are picked with the other keys, and scrolling and DPI
  * steps with the mouse buttons. */
-type Tile = Exclude<ActionType, "media" | "scroll" | "dpi"> | "inherit";
+type Tile = Exclude<ActionType, "media" | "scroll" | "dpi" | "dpi_hold"> | "inherit";
 
 const TILES: [Tile, IconName, string][] = [
   ["keys", "keys", "Touches"],
@@ -148,7 +150,7 @@ export function InputInspector({
     ? "inherit"
     : action.type === "media"
       ? "keys"
-      : action.type === "scroll" || action.type === "dpi"
+      : action.type === "scroll" || action.type === "dpi" || action.type === "dpi_hold"
         ? "button"
         : action.type;
 
@@ -172,7 +174,7 @@ export function InputInspector({
   };
 
   let detail;
-  if (action && ["keys", "media", "button", "scroll", "dpi", "text", "script"].includes(action.type)) {
+  if (action && ["keys", "media", "button", "scroll", "dpi", "dpi_hold", "text", "script"].includes(action.type)) {
     detail = (
       <ActionDetail
         action={action}
@@ -397,7 +399,7 @@ export function ActionDetail({
       </>
     );
   }
-  if (action.type === "button" || action.type === "scroll" || action.type === "dpi") {
+  if (action.type === "button" || action.type === "scroll" || action.type === "dpi" || action.type === "dpi_hold") {
     return (
       <>
         <div className="bgrid">
@@ -424,7 +426,7 @@ export function ActionDetail({
             </button>
           ))}
         </div>
-        {(dpi || action.type === "dpi") && (
+        {(dpi || action.type === "dpi" || action.type === "dpi_hold") && (
           <>
             <div className="flabel scroll">Palier DPI</div>
             <div className="bgrid">
@@ -439,6 +441,18 @@ export function ActionDetail({
                 </button>
               ))}
             </div>
+            <div className="flabel scroll">DPI maintenue</div>
+            <div className="bgrid dpihold">
+              <button
+                className={action.type === "dpi_hold" ? "on" : ""}
+                onClick={() => action.type !== "dpi_hold" && onChange({ type: "dpi_hold", dpi: 400 })}
+              >
+                Précision
+              </button>
+              {action.type === "dpi_hold" && (
+                <DpiField dpi={action.dpi} onChange={(dpi) => onChange({ type: "dpi_hold", dpi }, true)} />
+              )}
+            </div>
           </>
         )}
         {action.type === "scroll" && (
@@ -448,6 +462,11 @@ export function ActionDetail({
         )}
         {action.type === "dpi" && (
           <p className="hint">{dpiShown(action.step).hint} Les paliers sont ceux du profil que la souris utilise.</p>
+        )}
+        {action.type === "dpi_hold" && (
+          <p className="hint">
+            Tant que l’entrée est maintenue, la souris passe à cette DPI, puis revient à celle d’avant au relâchement.
+          </p>
         )}
       </>
     );
@@ -487,4 +506,30 @@ export function ActionDetail({
     );
   }
   return null;
+}
+
+/** The DPI of a `dpi_hold` action. What is typed is kept while it is not a DPI the mouse takes yet
+ * ("4" on the way to "400"). */
+function DpiField({ dpi, onChange }: { dpi: number; onChange: (dpi: number) => void }) {
+  const [text, setText] = useState(String(dpi));
+  const [min, max] = DPI_RANGE;
+  return (
+    <label className="dpival">
+      <input
+        className="field"
+        type="number"
+        min={min}
+        max={max}
+        step={50}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const value = Number(e.target.value);
+          if (Number.isInteger(value) && value >= min && value <= max) onChange(value);
+        }}
+        onBlur={() => setText(String(dpi))}
+      />
+      DPI
+    </label>
+  );
 }

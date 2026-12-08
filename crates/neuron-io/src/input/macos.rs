@@ -36,6 +36,11 @@ use super::router::{Router, Trace, Verdict};
 /// Called with every key and button event, from the tap thread: keep it quick.
 pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
 
+/// Called with each output that asks something of the app rather than of macOS (`Output::Profile`,
+/// the DPI outputs), whatever produced it: an event, or the releases of a profile switch or of
+/// routing stopping. From the thread that posts it, the tap's among others: keep it quick.
+pub type Requests = Box<dyn Fn(&Output) + Send + Sync>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputError {
     /// The process may not watch and change input events.
@@ -90,6 +95,7 @@ pub struct InputService {
 struct Shared {
     state: Mutex<State>,
     observer: Option<Observer>,
+    requests: Option<Requests>,
     scripts: Option<Arc<dyn ScriptRunner>>,
     /// The tap's mach port, to switch the tap back on when macOS turns it off.
     tap: AtomicPtr<c_void>,
@@ -113,6 +119,19 @@ impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Posts outputs, and hands the app what it is asked.
+    fn post(&self, outputs: &[(Output, u64)], via: Via) {
+        if let Some(requests) = &self.requests {
+            outputs.iter().filter(|(output, _)| for_app(output)).for_each(|(output, _)| requests(output));
+        }
+        post(outputs, via);
+    }
+}
+
+/// Whether `output` asks something of the app rather than of macOS.
+fn for_app(output: &Output) -> bool {
+    matches!(output, Output::Profile(_) | Output::Dpi { .. } | Output::DpiHold { .. } | Output::DpiRelease { .. })
 }
 
 impl InputService {
@@ -126,6 +145,7 @@ impl InputService {
         models: impl IntoIterator<Item = (DeviceId, DeviceModel)>,
         scripts: Option<Arc<dyn ScriptRunner>>,
         observer: Option<Observer>,
+        requests: Option<Requests>,
     ) -> Result<InputService, InputError> {
         if !accessibility_granted(true) {
             return Err(InputError::AccessibilityDenied);
@@ -136,6 +156,7 @@ impl InputService {
         let shared = Arc::new(Shared {
             state: Mutex::new(State { router, devices: HashMap::new(), held_buttons: HashMap::new() }),
             observer,
+            requests,
             scripts,
             tap: AtomicPtr::new(ptr::null_mut()),
             running: AtomicBool::new(true),
@@ -159,7 +180,7 @@ impl InputService {
         // Posted under the lock, so no event of the new profile can slip in before these releases.
         let mut state = self.shared.state();
         let outputs = state.router.set_profile(Some(profile_id), profile);
-        post(&outputs, Via::Hid);
+        self.shared.post(&outputs, Via::Hid);
     }
 
     /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
@@ -181,7 +202,7 @@ impl InputService {
     pub fn post_outputs(&self, outputs: Vec<Output>) {
         let mut state = self.shared.state();
         let outputs = state.router.script_outputs(outputs);
-        post(&outputs, Via::Hid);
+        self.shared.post(&outputs, Via::Hid);
     }
 }
 
@@ -194,7 +215,7 @@ impl Drop for InputService {
             let _ = thread.join();
         }
         let outputs = self.shared.state().router.reset();
-        post(&outputs, Via::Hid);
+        self.shared.post(&outputs, Via::Hid);
     }
 }
 
@@ -394,7 +415,7 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
         }
         Verdict::Replace(outputs) => {
             let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
-            post(&outputs, Via::Tap(proxy));
+            shared.post(&outputs, Via::Tap(proxy));
             CallbackResult::Drop
         }
         Verdict::PassAndPost { flags: new, outputs } => {
@@ -402,7 +423,7 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
                 event.set_flags(CGEventFlags::from_bits_retain(new));
             }
             let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
-            post(&outputs, Via::Tap(proxy));
+            shared.post(&outputs, Via::Tap(proxy));
             CallbackResult::Keep
         }
     }
@@ -612,9 +633,13 @@ fn post(outputs: &[(Output, u64)], via: Via) {
                 post_media(media, false, false);
                 continue;
             }
-            // Scripts are run before posting; one left here has nowhere to go. A profile switch and
-            // a DPI change are the app's to make: the observer sees them in the trace.
-            Output::Script(_) | Output::Profile(_) | Output::Dpi { .. } => continue,
+            // Scripts are run before posting; one left here has nowhere to go. The app's requests
+            // went to it (`Shared::post`).
+            Output::Script(_)
+            | Output::Profile(_)
+            | Output::Dpi { .. }
+            | Output::DpiHold { .. }
+            | Output::DpiRelease { .. } => continue,
             Output::Text(ref text) => {
                 post_text(&source, text, via);
                 continue;

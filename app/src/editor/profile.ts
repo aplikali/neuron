@@ -13,6 +13,7 @@ export type Action =
   | { type: "layer"; mode: LayerMode; layer: string }
   | { type: "profile"; profile: string }
   | { type: "dpi"; step: DpiStep }
+  | { type: "dpi_hold"; dpi: number }
   | { type: "disabled" };
 
 export type ActionType = Action["type"];

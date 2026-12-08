@@ -5,7 +5,7 @@
 //! - `defy`: Dygma Focus protocol over the keyboard's serial port.
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
 //! - `onboard`: Neuron's own profile in the memory of a device whose model sets buttons there.
-//! - `dpi`: a mouse's DPI stage, moved by `dpi` actions.
+//! - `dpi`: a mouse's DPI, for `dpi` and `dpi_hold` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
 //! - `config`: the configuration folder (profiles, settings, Neuron's profile on each device).
@@ -19,6 +19,7 @@ pub mod razer;
 pub mod scan;
 pub mod service;
 
+pub use dpi::DpiRequest;
 pub use onboard::{OnboardStatus, SetupItem};
 pub use scan::{DeviceKind, DeviceStatus};
 pub use service::DeviceService;

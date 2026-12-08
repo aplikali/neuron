@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use neuron_core::{
-    Action, DeviceId, DeviceModel, DpiStep, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts,
-};
+use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
+use neuron_io::DpiRequest;
 use neuron_io::config::{Config, ProfileId, Profiles, Settings};
-use neuron_io::input::{InputError, InputService, Observer, accessibility_granted};
+use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
 use neuron_script::Scripts;
 use serde::Serialize;
 
@@ -47,8 +46,8 @@ pub enum InputEvent {
     LayerChanged,
     /// A `profile` action asks for this profile.
     Profile(ProfileId),
-    /// A `dpi` action asks to move this mouse through its DPI stages.
-    Dpi(DeviceId, DpiStep),
+    /// A `dpi` or `dpi_hold` action, or the release of the latter, asks this of a mouse.
+    Dpi(DeviceId, DpiRequest),
 }
 
 /// A layer as the popover shows it: its name, and the inputs that engage it.
@@ -230,26 +229,28 @@ impl Routing {
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
         let models = neuron_devices::models::builtin();
+        // Both run on the input thread, in the middle of an event: what they ask for is done
+        // elsewhere.
         let events = state.events.clone();
-        // The observer runs on the input thread, in the middle of an event: what it asks for is
-        // done elsewhere.
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
                 let _ = events.send(InputEvent::LayerChanged);
             }
-            for output in trace.outputs.iter().flatten() {
-                match output {
-                    Output::Profile(id) => {
-                        let _ = events.send(InputEvent::Profile(id.clone()));
-                    }
-                    Output::Dpi { device, step } => {
-                        let _ = events.send(InputEvent::Dpi(device.clone(), *step));
-                    }
-                    _ => {}
-                }
-            }
         });
-        match InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer)) {
+        let events = state.events.clone();
+        let requests: Requests = Box::new(move |output| {
+            let event = match output {
+                Output::Profile(id) => InputEvent::Profile(id.clone()),
+                Output::Dpi { device, step } => InputEvent::Dpi(device.clone(), DpiRequest::Step(*step)),
+                Output::DpiHold { device, dpi } => InputEvent::Dpi(device.clone(), DpiRequest::Hold(*dpi)),
+                Output::DpiRelease { device } => InputEvent::Dpi(device.clone(), DpiRequest::Release),
+                _ => return,
+            };
+            let _ = events.send(event);
+        });
+        let service =
+            InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer), Some(requests));
+        match service {
             Ok(service) => {
                 state.service = Some(service);
                 state.status = Status::Active;
