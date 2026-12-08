@@ -198,6 +198,11 @@ impl InputService {
         self.shared.state().router.set_shortcuts(shortcuts);
     }
 
+    /// The device models, when Neuron made one for a device (`OnboardProfile::model`) or dropped it.
+    pub fn set_models(&self, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) {
+        self.shared.state().router.set_models(models);
+    }
+
     /// Posts what a script produced outside of a call, such as from a timer.
     pub fn post_outputs(&self, outputs: Vec<Output>) {
         let mut state = self.shared.state();

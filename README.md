@@ -33,9 +33,13 @@ Windows support, sharing the same configuration, is planned.
 - Razer control protocol (90-byte feature reports), onboard profiles and button mappings. On request, the
   device page creates Neuron's own profile in the mouse's last slot, where the wheel tilts and the buttons the
   mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) send keys of
-  their own. Neuron uses that profile while it runs and puts back the previous one when it quits; the other
-  profiles are left as they are.
-- Dygma Focus protocol over the keyboard's serial port.
+  their own. Neuron uses that profile while it routes input and puts back the previous one when it is paused or
+  quits; the other profiles are left as they are.
+- Dygma Focus protocol over the keyboard's serial port. On request, the device page writes Neuron's own layer in
+  the Defy's last layer, where every key sends a key of its own, so that Neuron tells apart keys that sent the
+  same one (the four Shift keys) and those the keyboard handled itself (layer keys); each keeps its role until the
+  profile gives it another. Neuron uses that layer while it routes input and puts back the previous one when it is
+  paused or quits.
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another
   device does. The menu bar app routes input through the active profile, read from JSON files in its

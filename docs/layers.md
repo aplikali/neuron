@@ -176,9 +176,9 @@ Profiles are stored as JSON:
 
 `046d:c52b` stands for a device without a model: its inputs are named after their signal. The Dygma Defy has
 none either, since its keys are set on the keyboard itself: the app reads which key each position sends on the
-keyboard's default layer to draw it, and positions that send the same key are one input. When a device gets a
-model, its bindings named after a signal move to the model's input for that signal, unless the layer already binds
-that input.
+keyboard's default layer to draw it, and positions that send the same key are one input, until the keyboard holds
+Neuron's layer (below). When a device gets a model, its bindings named after a signal move to the model's input for
+that signal, unless the layer already binds that input.
 
 A device model:
 
@@ -196,6 +196,9 @@ A device model:
 An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
 keypad handles itself.
 
+`role`, on an input whose signal only tells it apart from another one, is the key it presses where no layer binds
+it (Neuron's layer on the Defy, below).
+
 `onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
 Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
 themselves (scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their
@@ -212,9 +215,27 @@ device used before in `devices/<vendor>-<product>.json` of the configuration fol
 attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
 made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
 
-Neuron switches the device to its profile when it starts, or as soon as a sleeping mouse answers, unless the
-user acted on the device in the app meanwhile. When it quits, it switches back to the profile used before,
-unless the user picked another one meanwhile; it waits a few seconds at most for devices that do not answer.
+On the Dygma Defy, Neuron keeps a layer instead, the last of the keyboard's ten. In it, every key sends a key no
+other one sends: a key that sends a key of its own on the default layer keeps it, and the others get a spare one,
+the right Shift, Control, Option or Command for a second left one, else F13 to F20 or a keypad key no other key
+sends. A key transparent on the default layer counts as the key layer 0 has there, as the keyboard plays it. That
+covers the keys that sent the same key as another one, such as the Defy's four Shift keys, and those the keyboard
+handled itself, such as layer keys and superkeys, which Neuron's layer leaves out: nothing on it is transparent, so
+the keyboard's own layers no longer apply while it is in use. The keys that changed are inputs of a model Neuron
+makes for the keyboard and keeps in `devices/35ef-0012.json`, named after their position (`pos_64`) so that a
+binding stays on its key when the default layer changes and the spare keys move. Each one has a `role`: the key it
+sent on the default layer, which it presses where no layer binds it, so that the four Shift keys still shift until
+the user gives them other actions. Keys the keyboard handled itself have no role yet: until the profile gives them
+an action, they send their spare key. The app writes the layer when the user clicks, replacing what the last layer
+held only after a second click, and reads it back. Neuron records the layer it wrote: once the last layer holds
+other keys, even one changed with the keyboard's software, it is no longer Neuron's, and Neuron neither updates,
+uses nor empties it without asking again. Moving the keyboard to it writes nothing; the keyboard goes back to its
+default layer when it restarts.
+
+Neuron switches the device to its profile while routing runs: when routing starts, or as soon as a sleeping mouse
+answers, unless the user acted on the device in the app meanwhile. When routing stops (Neuron paused, or the
+Accessibility permission taken away) and when Neuron quits, it switches back to the profile used before, unless the
+user picked another one meanwhile; on quitting, it waits a few seconds at most for devices that do not answer.
 A button that does not send its signal in the profile in use is grayed out in the editor.
 
 ## Planned

@@ -3,18 +3,21 @@ import type { DeviceModel, Profile } from "./editor/profile";
 import type { Shortcut } from "./editor/shortcuts";
 
 /** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
-/** The profiles in a device's memory. Neuron's goes in the last slot, `slots`. */
+/** The profiles in a device's memory, or a keyboard's layers. Neuron's goes in the last slot,
+ * `slots`. Numbered from 1. */
 export type OnboardStatus = {
   slots: number;
   /** The slot of each profile the device holds. */
   profiles: number[];
   /** The slot of the profile in use. */
   active: number;
-  /** Neuron created the profile in the last slot. */
+  /** The profile in the last slot is Neuron's, as the configuration folder records it. */
   owned: boolean;
   /** The buttons Neuron's profile sets, as they are in the profile in use: `current` is what the
-   * button sends (`key:f18`) or what the device does itself (`scroll_left`). */
-  items: { input: string; ready: boolean; current: string }[];
+   * button sends (`key:f18`) or what the device does itself (`scroll_left`). On a keyboard, the keys
+   * Neuron's layer tells apart, with `role`, what each one does on the default layer, and `sends`,
+   * the key it sends in Neuron's layer. */
+  items: { input: string; ready: boolean; current: string; role?: string; sends?: string }[];
 };
 
 export type DeviceStatus = {

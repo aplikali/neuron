@@ -34,8 +34,9 @@ export type Profile = { name: string; layers: Layer[] };
 /** Mirrors `neuron_core::DeviceModel`. */
 export type DeviceModel = {
   name: string;
-  /** `onboard`: the device's own number for the input, when Neuron sets it on the device. */
-  inputs: { id: string; label: string; signal?: string; onboard?: number }[];
+  /** `onboard`: the device's own number for the input, when Neuron sets it on the device. `role`:
+   * the key the input stands for, when its signal only tells it apart from another one. */
+  inputs: { id: string; label: string; signal?: string; onboard?: number; role?: string }[];
 };
 
 /** Profile names by id, for actions that name a profile. The editor keeps it up to date. */

@@ -4,12 +4,87 @@
 //! The reply is the value (possibly multi-line) followed by a line holding a single `.`.
 //! Never send `upgrade.*` commands: they flash firmware.
 
-use neuron_core::{Key, Signal};
+use std::collections::BTreeSet;
+
+use neuron_core::{InputDef, InputId, Key, Signal};
 
 pub const VENDOR_ID: u16 = 0x35EF;
 pub const PRODUCT_ID_DEFY_WIRED: u16 = 0x0012;
 /// Positions per layer on the Defy (keymap.custom holds `LAYERS × KEYS_PER_LAYER` values).
 pub const KEYS_PER_LAYER: usize = 80;
+/// Layers of the Defy's keymap when `keymap.onlyCustom` is on.
+pub const LAYERS: usize = 10;
+/// Kaleidoscope's transparent key: the layers below decide.
+pub const TRANSPARENT: u16 = 0xFFFF;
+/// Kaleidoscope's empty key.
+pub const NO_KEY: u16 = 0;
+
+/// Whether a position of the 5 × 16 matrix (row × 16 + column) is one of the Defy's 70 keys: four
+/// rows of seven keys per half, the inner key of the bottom row left out, and eight thumb keys per
+/// half on the fifth row.
+pub fn is_key(position: usize) -> bool {
+    let (row, column) = (position / 16, position % 16);
+    match row {
+        0..=2 => !(7..=8).contains(&column),
+        3 => !(6..=9).contains(&column),
+        4 => true,
+        _ => false,
+    }
+}
+
+/// Keys that can stand in for another one in Neuron's layer: macOS sees them, and keyboards
+/// rarely send them. F13 to F20, then the keypad's.
+const SPARE_KEYS: [u16; 25] = [
+    0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, // F13-F20
+    0x54, 0x55, 0x56, 0x57, 0x58, // keypad / * - + enter
+    0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x62, 0x63, // keypad 1-9 0 .
+    0x67, // keypad =
+];
+
+/// Neuron's layer for a keyboard whose default layer is `base`: every key sends a key no other one
+/// sends, so that Neuron tells them all apart. A key that sends a key of its own on `base` keeps
+/// it. The others, keys that send the same key as an earlier one and keys the keyboard handles
+/// itself (layer keys, superkeys, macros, nothing), get a spare key: the right Shift, Control,
+/// Option or Command for a second left one, else one from `SPARE_KEYS`.
+///
+/// Returns the layer, and for each key that changed, an input of the keyboard's model, named after
+/// its position (`pos_64`), so that it stays the same key when the default layer changes and the
+/// spare keys move: with the key it stands for as its role, if it sent one on `base`.
+pub fn neuron_layer(base: &[u16]) -> Result<(Vec<u16>, Vec<InputDef>), String> {
+    if base.len() != KEYS_PER_LAYER {
+        return Err(format!("a layer has {KEYS_PER_LAYER} positions, not {}", base.len()));
+    }
+    let mut layer = vec![NO_KEY; KEYS_PER_LAYER];
+    let mut sent = BTreeSet::new();
+    let keys = (0..KEYS_PER_LAYER).filter(|&position| is_key(position));
+    for position in keys.clone() {
+        if signal(base[position]).is_some() && sent.insert(base[position]) {
+            layer[position] = base[position];
+        }
+    }
+    let mut spares = SPARE_KEYS.iter().copied();
+    let mut inputs = Vec::new();
+    let rest: Vec<usize> = keys.filter(|&position| layer[position] == NO_KEY).collect();
+    for position in rest {
+        let role = signal(base[position]).map(|_| Key(base[position]));
+        // The right one of a modifier sent twice from the left: still that modifier without Neuron.
+        let right = role.filter(|key| (0xE0..=0xE3).contains(&key.0)).map(|key| key.0 + 4);
+        let spare = match right.filter(|right| !sent.contains(right)) {
+            Some(right) => right,
+            None => spares.find(|spare| !sent.contains(spare)).ok_or("not enough spare keys")?,
+        };
+        sent.insert(spare);
+        layer[position] = spare;
+        let label = match role.and_then(Key::name) {
+            Some(name) => format!("{name} (position {position})"),
+            None => format!("Position {position}"),
+        };
+        let signal = Signal::Key(Key(spare));
+        let id = InputId(format!("pos_{position}"));
+        inputs.push(InputDef { id, label, signal: Some(signal), onboard: None, role });
+    }
+    Ok((layer, inputs))
+}
 
 /// Encodes one request line. Refuses firmware-flashing commands.
 pub fn request(command: &str, args: &[&str]) -> Result<String, ForbiddenCommand> {
@@ -85,6 +160,54 @@ mod tests {
         for code in [0, 65535, 2078, 17452, 17454, 53983] {
             assert_eq!(signal(code), None, "{code}");
         }
+    }
+
+    /// The default layer of the user's Defy (2026-12-08): four left Shift keys, two Enter, two
+    /// left Option, two left Command, two layer keys and a thumb key that sends nothing.
+    const BASE: &str = "41 30 31 32 33 34 45 0 0 46 35 36 37 38 39 42 43 20 26 8 21 23 51 0 0 52 28 24 12 18 \
+        19 76 225 4 22 7 9 10 108 0 0 109 11 13 14 15 82 40 225 29 27 6 25 5 0 0 0 0 17 16 56 80 81 79 225 224 226 \
+        227 225 226 0 227 17454 17452 53 40 44 54 55 49";
+
+    #[test]
+    fn the_defy_has_seventy_keys() {
+        assert_eq!((0..KEYS_PER_LAYER).filter(|&position| is_key(position)).count(), 70);
+        let base = numbers(BASE);
+        // Every position that is no key sends nothing, and the keys all hold something but one.
+        assert!((0..KEYS_PER_LAYER).filter(|&p| !is_key(p)).all(|p| base[p] == NO_KEY));
+        assert_eq!((0..KEYS_PER_LAYER).filter(|&p| is_key(p) && base[p] == NO_KEY).collect::<Vec<_>>(), vec![70]);
+    }
+
+    #[test]
+    fn neuron_s_layer_gives_every_key_a_key_of_its_own() {
+        let base = numbers(BASE);
+        let (layer, inputs) = neuron_layer(&base).unwrap();
+        let keys: Vec<u16> = (0..KEYS_PER_LAYER).filter(|&p| is_key(p)).map(|p| layer[p]).collect();
+        assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), 70, "{keys:?}");
+        assert!(keys.iter().all(|&code| signal(code).is_some()));
+        assert!((0..KEYS_PER_LAYER).filter(|&p| !is_key(p)).all(|p| layer[p] == NO_KEY));
+        // Keys that sent a key of their own keep it: the first left Shift, H, F17.
+        assert_eq!((layer[32], layer[42], layer[38]), (225, 11, 108));
+        let changed: Vec<(usize, u16, Option<Key>)> = (0..KEYS_PER_LAYER)
+            .filter(|&p| is_key(p) && layer[p] != base[p])
+            .map(|p| (p, layer[p], inputs.iter().find(|i| i.signal == signal(layer[p])).unwrap().role))
+            .collect();
+        let (shift, enter, option, command) = (Some(Key(225)), Some(Key(40)), Some(Key(226)), Some(Key(227)));
+        assert_eq!(
+            changed,
+            vec![
+                (48, 229, shift),   // right Shift
+                (64, 0x68, shift),  // F13
+                (68, 0x69, shift),  // F14
+                (69, 230, option),  // right Option
+                (70, 0x6A, None),   // F15: sent nothing
+                (71, 231, command), // right Command
+                (72, 0x6B, None),   // F16: a layer key
+                (73, 0x6E, None),   // F19, F17 and F18 being taken
+                (75, 0x6F, enter),  // F20
+            ]
+        );
+        assert_eq!(inputs.len(), changed.len());
+        assert_eq!(inputs[0].id, "pos_48".into());
     }
 
     #[test]

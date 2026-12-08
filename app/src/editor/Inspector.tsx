@@ -11,7 +11,7 @@ import {
   dpiShown,
   inputLabel,
   signalLabel,
-  signalOf,
+  roleOf,
   signalRole,
   unsupported,
   type Drawing,
@@ -121,7 +121,8 @@ export function InputInspector({
 }) {
   const { device, input } = selection;
   const L = profile.layers[layer];
-  const signal = signalOf(input, model);
+  // A key that only tells itself apart from another one shows as the key it stands for.
+  const signal = roleOf(input, model);
   const label = inputLabel(input, model, drawing);
   // Keys that send the same thing are one input, on a keyboard set up that way (the Defy).
   const shared = drawing?.caps.filter((c) => c.id === input).length ?? 0;

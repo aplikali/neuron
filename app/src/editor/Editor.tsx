@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
-import { drawingOf, inputLabel, signalOf } from "./drawings";
+import { drawingOf, inputLabel, roleOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
 import { KeyPicker } from "./KeyPicker";
@@ -69,7 +69,7 @@ function InputList({
             <div key={input} className="pin">
               <CapButton
                 cap={{ w: 48, h: 44, label }}
-                state={capState(profile, device, input, signalOf(input, model), layer)}
+                state={capState(profile, device, input, roleOf(input, model), layer)}
                 selected={selection?.device === device && selection.input === input}
                 onSelect={() => onSelect({ device, input })}
               />
@@ -146,8 +146,8 @@ function DevicePanel({
       </section>
     );
   }
-  const name = (d: DeviceStatus) => drawingOf(deviceId(d), d)?.short ?? shortName(d.name);
-  const drawing = drawingOf(deviceId(device), device);
+  const name = (d: DeviceStatus) => drawingOf(deviceId(d), d, undefined)?.short ?? shortName(d.name);
+  const drawing = drawingOf(deviceId(device), device, model);
   const rows: [string, string][] = [
     ["Identifiant", deviceId(device)],
     ...(device.firmware ? ([["Firmware", device.firmware]] as [string, string][]) : []),
@@ -157,7 +157,8 @@ function DevicePanel({
       : []),
     ...(device.pollingHz !== null ? ([["Fréquence", `${device.pollingHz} Hz`]] as [string, string][]) : []),
     ...(device.activeLayer !== null
-      ? ([["Layer de l’appareil", String(device.activeLayer)]] as [string, string][])
+      ? // Numbered from 1, as the keyboard's software and Neuron's layer card do.
+        ([["Layer de l’appareil", String(device.activeLayer + 1)]] as [string, string][])
       : []),
   ];
   return (
@@ -222,7 +223,7 @@ function DevicePanel({
               drawing={drawing}
               profile={NEUTRAL}
               layer={0}
-              signals={(input) => (awaitsSetup(input, device) ? undefined : signalOf(input, model))}
+              signals={(input) => (awaitsSetup(input, device) ? undefined : roleOf(input, model))}
               selection={null}
               onSelect={() => {}}
             />
@@ -342,6 +343,14 @@ export default function Editor() {
     [flush],
   );
 
+  /** Neuron wrote to a device or switched it: the device's model may have changed with it (the
+   * Defy's layer comes with inputs of its own), and routing moved bindings to the new inputs. The
+   * edits still waiting are saved first. */
+  const loadDevicesAndModels = useCallback(() => {
+    loadDevices();
+    flushAll().then(loadData, () => {});
+  }, [loadDevices, flushAll, loadData]);
+
   useEffect(() => {
     loadData();
     loadPanel();
@@ -349,7 +358,7 @@ export default function Editor() {
     const unlisten = [
       listen("routing-changed", loadPanel),
       // Neuron switched a device to its profile by itself.
-      listen("devices-changed", loadDevices),
+      listen("devices-changed", loadDevicesAndModels),
       // The files win over edits still waiting to be saved: "Recharger" means reading them.
       listen("profiles-reloaded", () => {
         timers.current.forEach((timer) => window.clearTimeout(timer));
@@ -378,7 +387,7 @@ export default function Editor() {
       unlisten.forEach((p) => p.then((stop) => stop()));
       window.removeEventListener("keydown", quit);
     };
-  }, [loadData, loadPanel, loadDevices, flushAll]);
+  }, [loadData, loadPanel, loadDevices, loadDevicesAndModels, flushAll]);
 
   /** Shows `next` at once and saves it, a little later while typing. */
   const commit = useCallback(
@@ -436,7 +445,8 @@ export default function Editor() {
   }, [picker, recording]);
 
   const connected = (device: string) => devices.find((d) => deviceId(d) === device);
-  const drawingFor = (device: string) => drawingOf(device, connected(device));
+  const modelOf = (device: string) => data?.models.find((m) => m.id === device)?.model;
+  const drawingFor = (device: string) => drawingOf(device, connected(device), modelOf(device));
   // The devices the profile can be edited on, one at a time: those it binds an input of, the
   // connected ones first, then the other connected devices Neuron can draw.
   const bound = profile ? boundDevices(profile) : [];
@@ -458,7 +468,6 @@ export default function Editor() {
     return <div className="win">{error && <p className="fatal">{error}</p>}</div>;
   }
 
-  const modelOf = (device: string) => data.models.find((m) => m.id === device)?.model;
   profileNames.clear();
   data.profiles.forEach(({ id, profile: p }) => profileNames.set(id, p.name || id));
   const deviceName = (device: string) =>
@@ -554,7 +563,7 @@ export default function Editor() {
         devices={devices}
         model={device && modelOf(deviceId(device))}
         onSelect={setDeviceKey}
-        onChanged={loadDevices}
+        onChanged={loadDevicesAndModels}
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {
@@ -796,7 +805,7 @@ export default function Editor() {
                     profile={profile}
                     layer={current}
                     signals={(input) =>
-                      awaitsSetup(input, connected(shown)) ? undefined : signalOf(input, modelOf(shown))
+                      awaitsSetup(input, connected(shown)) ? undefined : roleOf(input, modelOf(shown))
                     }
                     selection={selection}
                     onSelect={(s) => {

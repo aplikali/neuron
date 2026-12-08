@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Key;
 use crate::input::{InputId, Signal};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +26,11 @@ pub struct InputDef {
     /// user's request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboard: Option<u8>,
+    /// The key the input stands for, when its signal is only there to tell it apart: one of the
+    /// Defy's four Shift keys sends F13 in Neuron's layer. Where no layer binds the input, it is
+    /// this key rather than its signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Key>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,12 +122,19 @@ mod tests {
     fn reports_inputs_that_cannot_be_told_apart() {
         // Two inputs sending the same signal, like two Defy keys both set to A in Bazecor.
         let mut model = naga();
-        model.inputs.push(InputDef { id: "side_1".into(), label: "Copy".into(), signal: None, onboard: None });
+        model.inputs.push(InputDef {
+            id: "side_1".into(),
+            label: "Copy".into(),
+            signal: None,
+            onboard: None,
+            role: None,
+        });
         model.inputs.push(InputDef {
             id: "side_2".into(),
             label: "Side 2".into(),
             signal: Some(Signal::Key(Key::F19)),
             onboard: None,
+            role: None,
         });
         assert_eq!(
             model.problems(),

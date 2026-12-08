@@ -6,6 +6,7 @@ mod script_host;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -24,18 +25,91 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 
 const TRAY: &str = "neuron";
 
-/// The devices Neuron still has to switch to its profile since launch: a wireless mouse asleep at
-/// launch is switched once it answers. A device the user acts on is left to the user, and quitting
-/// stops it all (`None`). The lock is held while switching, so that nothing switches after quitting
-/// put the profiles back.
+/// The devices use Neuron's profile in their memory while routing runs, and only then: paused, or
+/// without the Accessibility permission, they are as they are without Neuron. On the Defy, the keys
+/// Neuron's layer tells apart only do what they stand for through routing.
 #[derive(Default)]
-struct PendingProfiles(Mutex<Option<BTreeSet<String>>>);
+struct PendingProfiles {
+    /// Routing runs: what the devices should follow. Set on the main thread (`follow_routing`).
+    wanted: AtomicBool,
+    /// What the devices were last switched to. `None` once Neuron quits: nothing switches after
+    /// quitting put the profiles back. The lock is held while switching.
+    switched: Mutex<Option<Switched>>,
+}
+
+#[derive(Default)]
+struct Switched {
+    /// Whether the devices were switched to Neuron's profiles; `None` before the first switch.
+    on: Option<bool>,
+    /// Counts the switches, so that a thread still waiting on a device stops after the next one.
+    round: u64,
+    /// The devices still to switch to Neuron's profile: a wireless mouse asleep is switched once it
+    /// answers. A device the user acts on in the app is left to the user.
+    waiting: BTreeSet<String>,
+}
 
 impl PendingProfiles {
     fn forget(&self, device: &str) {
-        if let Some(pending) = self.0.lock().expect("pending profiles").as_mut() {
-            pending.remove(device);
+        if let Some(switched) = self.switched.lock().expect("pending profiles").as_mut() {
+            switched.waiting.remove(device);
         }
+    }
+}
+
+/// Switches the devices to Neuron's profiles when routing starts, and back when it stops. Main
+/// thread only: called whenever routing may have changed (`changed`).
+fn follow_routing(app: &AppHandle) {
+    let running = app.state::<Routing>().running();
+    if app.state::<PendingProfiles>().wanted.swap(running, Ordering::SeqCst) != running {
+        let handle = app.clone();
+        let _ = thread::Builder::new().name("neuron-onboard".into()).spawn(move || switch_devices(&handle));
+    }
+}
+
+/// Brings the devices to what routing wants, then tries again every 30 seconds the ones that did
+/// not answer, until they all did or the next switch.
+fn switch_devices(app: &AppHandle) {
+    let (pending, service) = (app.state::<PendingProfiles>(), app.state::<DeviceService>());
+    let config = Config::new(app.state::<Routing>().config_dir());
+    let mut round = None;
+    loop {
+        {
+            let mut switched = pending.switched.lock().expect("pending profiles");
+            let Some(switched) = switched.as_mut() else { return };
+            let wanted = pending.wanted.load(Ordering::SeqCst);
+            if switched.on != Some(wanted) {
+                switched.on = Some(wanted);
+                switched.round += 1;
+                switched.waiting = BTreeSet::new();
+                for device in config.onboard_profile_devices() {
+                    if wanted {
+                        switched.waiting.insert(device);
+                    } else {
+                        let _ = service.leave(&device, config.clone());
+                    }
+                }
+                if !wanted {
+                    let _ = app.emit("devices-changed", ());
+                }
+            }
+            if *round.get_or_insert(switched.round) != switched.round {
+                return;
+            }
+            let entered: Vec<String> = (switched.waiting.iter())
+                .filter(|device| service.enter(device, config.clone()).is_ok())
+                .cloned()
+                .collect();
+            if !entered.is_empty() {
+                switched.waiting.retain(|device| !entered.contains(device));
+                // A layer that is no longer Neuron's was forgotten, with its inputs.
+                app.state::<Routing>().refresh_models();
+                let _ = app.emit("devices-changed", ());
+            }
+            if switched.waiting.is_empty() {
+                return;
+            }
+        }
+        thread::sleep(Duration::from_secs(30));
     }
 }
 
@@ -45,18 +119,7 @@ impl PendingProfiles {
 async fn devices(service: State<'_, DeviceService>, routing: State<'_, Routing>) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
     let config = Config::new(routing.config_dir());
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut devices = service.scan();
-        for device in &mut devices {
-            if let Some(onboard) = &mut device.onboard {
-                let kept = config.load_onboard_profile(&device.id).ok().flatten();
-                onboard.owned = kept.is_some_and(|kept| kept.slot == onboard.slots);
-            }
-        }
-        devices
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || service.scan(Some(config))).await.map_err(|e| e.to_string())
 }
 
 /// Creates Neuron's profile in the device's memory, or brings it up to date, and switches the device
@@ -72,9 +135,10 @@ async fn prepare_device(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace))
-        .await
-        .map_err(|e| e.to_string())?
+    let done = tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace)).await;
+    // A keyboard's layer comes with inputs of its own.
+    routing.refresh_models();
+    done.map_err(|e| e.to_string())?
 }
 
 /// Switches the device to Neuron's profile.
@@ -87,7 +151,9 @@ async fn use_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
+    let done = tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await;
+    routing.refresh_models();
+    done.map_err(|e| e.to_string())?
 }
 
 /// Deletes Neuron's profile from the device's memory, after switching back to the profile it used.
@@ -100,7 +166,9 @@ async fn remove_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
+    let done = tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await;
+    routing.refresh_models();
+    done.map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -230,6 +298,7 @@ fn act(app: &AppHandle, command: Request) {
 /// Routing changed: the menu and the popover show it again. Main thread only.
 pub(crate) fn changed(app: &AppHandle) {
     refresh_tray(app);
+    follow_routing(app);
     let _ = app.emit("routing-changed", ());
 }
 
@@ -463,30 +532,13 @@ pub fn run() {
                 }
             })?;
 
-            // Neuron uses its profile on each device while it runs (`PendingProfiles`).
-            let config = Config::new(app.state::<Routing>().config_dir());
-            *app.state::<PendingProfiles>().0.lock().expect("pending profiles") =
-                Some(config.onboard_profile_devices().into_iter().collect());
+            // The devices use Neuron's profile while routing runs (`PendingProfiles`): a first switch
+            // either way, then one at each change.
+            let pending = app.state::<PendingProfiles>();
+            *pending.switched.lock().expect("pending profiles") = Some(Switched::default());
+            pending.wanted.store(app.state::<Routing>().running(), Ordering::SeqCst);
             let handle = app.handle().clone();
-            thread::Builder::new().name("neuron-onboard".into()).spawn(move || {
-                loop {
-                    {
-                        let pending = handle.state::<PendingProfiles>();
-                        let mut pending = pending.0.lock().expect("pending profiles");
-                        let Some(devices) = pending.as_mut().filter(|devices| !devices.is_empty()) else { break };
-                        let switched: Vec<String> = devices
-                            .iter()
-                            .filter(|device| handle.state::<DeviceService>().enter(device, config.clone()).is_ok())
-                            .cloned()
-                            .collect();
-                        if !switched.is_empty() {
-                            devices.retain(|device| !switched.contains(device));
-                            let _ = handle.emit("devices-changed", ());
-                        }
-                    }
-                    thread::sleep(Duration::from_secs(30));
-                }
-            })?;
+            thread::Builder::new().name("neuron-onboard".into()).spawn(move || switch_devices(&handle))?;
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -509,7 +561,7 @@ pub fn run() {
             && let Some(routing) = app.try_state::<Routing>()
         {
             routing.stop();
-            *app.state::<PendingProfiles>().0.lock().expect("pending profiles") = None;
+            *app.state::<PendingProfiles>().switched.lock().expect("pending profiles") = None;
             // A device that does not answer must not hold Neuron up: a few seconds for them all.
             let (service, config) = (app.state::<DeviceService>().inner().clone(), Config::new(routing.config_dir()));
             let (done, finished) = mpsc::channel();
