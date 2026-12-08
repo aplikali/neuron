@@ -311,7 +311,7 @@ impl Config {
 }
 
 /// Reads a profile file, written by this version or an earlier one. The file follows on the next save.
-fn parse_profile(text: &str) -> Result<Profile, String> {
+pub fn parse_profile(text: &str) -> Result<Profile, String> {
     serde_json::from_str(text).or_else(|error| {
         let mut value: Value = serde_json::from_str(text).map_err(|_| error.to_string())?;
         if !upgrade(&mut value) {

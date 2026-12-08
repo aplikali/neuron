@@ -318,8 +318,9 @@ pub(crate) fn leave(api: &HidApi, device: &str, config: &Config) -> Result<(), S
 
 /// Puts the profile `profile` of `device` in use, for a `profile` command
 /// (`DeviceCommand::Profile`). Neuron's profile too: then it is Neuron's to leave when it quits.
+/// A mouse the press just woke up gets the same tries as for a DPI command.
 pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8) -> Result<(), String> {
-    let control = open(api, device)?;
+    let control = crate::dpi::open(api, device)?;
     let (_, profiles, active) = read_profiles(&control).map_err(text)?;
     if !profiles.contains(&profile) {
         return Err(format!("the device holds no profile {profile}"));

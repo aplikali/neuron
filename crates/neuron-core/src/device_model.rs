@@ -34,7 +34,7 @@ pub struct InputDef {
     pub role: Option<Action>,
 }
 
-/// A role: an action, or the key it was before roles were actions.
+/// A role: an action, or the key it was before roles were actions. `null` is no role.
 fn role<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Action>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -42,7 +42,7 @@ fn role<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Action>, D:
         Action(Action),
         Key(Key),
     }
-    Ok(Some(match Role::deserialize(deserializer)? {
+    Ok(Option::<Role>::deserialize(deserializer)?.map(|role| match role {
         Role::Action(action) => action,
         Role::Key(key) => Action::keys(&[key]),
     }))
@@ -171,7 +171,8 @@ mod tests {
                 { "id": "pos_72", "label": "Layer 5", "signal": "key:f16", "role": {
                     "type": "device", "device": "35ef:0012", "command": { "type": "layer", "layer": 5, "mode": "hold" }
                 } },
-                { "id": "pos_70", "label": "Position 70", "signal": "key:f15" }
+                { "id": "pos_70", "label": "Position 70", "signal": "key:f15" },
+                { "id": "pos_71", "label": "Position 71", "signal": "key:f14", "role": null }
             ] }"#,
         )
         .unwrap();
@@ -182,6 +183,7 @@ mod tests {
             [
                 Some(Action::keys(&[Key::LEFT_SHIFT])),
                 Some(Action::Device { device: "35ef:0012".into(), command: layer }),
+                None,
                 None
             ]
         );

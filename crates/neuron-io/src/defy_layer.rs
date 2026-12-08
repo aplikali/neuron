@@ -55,9 +55,10 @@ impl Layers {
     }
 
     /// The layer in effect: the only active one. With several, the firmware does not say which one
-    /// was activated last, which is the one in effect: the highest is a guess.
-    pub(crate) fn in_effect(&self) -> usize {
-        in_effect(&self.active, self.default)
+    /// was activated last, which is the one in effect. Neuron's layer is never it then: Neuron
+    /// engages the others on top of it. Else the highest is a guess.
+    pub(crate) fn in_effect(&self, kept: Option<&OnboardProfile>) -> usize {
+        in_effect(&self.active, self.default, self.holds_neuron_layer(kept))
     }
 
     /// The default layer as the keyboard plays it: a key transparent there is layer 0's.
@@ -93,7 +94,7 @@ impl Layers {
     pub(crate) fn status(&self, kept: Option<&OnboardProfile>) -> Option<OnboardStatus> {
         let (layer, model) = self.neuron().ok()?;
         let kept = kept.filter(|kept| kept.slot == SLOT);
-        let in_effect = self.in_effect();
+        let in_effect = self.in_effect(kept);
         let base = self.base();
         let ready = in_effect == LAST
             && self.keymap[LAST] == layer
@@ -129,8 +130,11 @@ fn state(port: &mut FocusPort) -> Result<(usize, Vec<usize>), String> {
     Ok((default, active))
 }
 
-fn in_effect(active: &[usize], default: usize) -> usize {
-    active.iter().copied().max().unwrap_or(default)
+/// The layer in effect among the `active` ones: the highest, or the highest above Neuron's layer
+/// when the last layer is Neuron's (`neuron`).
+fn in_effect(active: &[usize], default: usize, neuron: bool) -> usize {
+    let above = active.iter().copied().filter(|&n| !neuron || n != LAST).max();
+    above.or(active.iter().copied().max()).unwrap_or(default)
 }
 
 /// Whether a layer holds nothing: every key transparent.
@@ -212,9 +216,10 @@ pub(crate) fn prepare(device: &str, config: &Config, replace: bool) -> Result<()
     }
     // Recorded once complete: after a failure, the next attempt starts over. On Neuron's layer
     // already, the layer to go back to stays the one recorded.
-    let previous = match layers.in_effect() {
-        LAST => kept.and_then(|kept| kept.previous).unwrap_or(layers.default as u8 + 1),
-        current => current as u8 + 1,
+    let previous = if layers.active.contains(&LAST) {
+        kept.as_ref().and_then(|kept| kept.previous).unwrap_or(layers.default as u8 + 1)
+    } else {
+        layers.in_effect(None) as u8 + 1
     };
     let kept = OnboardProfile { slot: SLOT, previous: Some(previous), model: Some(model), layer: Some(layer) };
     config.save_onboard_profile(device, Some(kept)).map_err(text)?;
@@ -222,21 +227,21 @@ pub(crate) fn prepare(device: &str, config: &Config, replace: bool) -> Result<()
 }
 
 /// Moves the keyboard to Neuron's layer, remembering the layer it used. A layer that is no longer
-/// Neuron's is forgotten instead.
-pub(crate) fn enter(device: &str, config: &Config) -> Result<(), String> {
-    let Some(mut kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(()) };
+/// Neuron's is forgotten instead. Returns whether the keyboard is on Neuron's layer.
+pub(crate) fn enter(device: &str, config: &Config) -> Result<bool, String> {
+    let Some(mut kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(false) };
     let mut port = open(device)?;
     let layers = Layers::read(&mut port, device)?;
     if !layers.holds_neuron_layer(Some(&kept)) {
-        return config.save_onboard_profile(device, None).map_err(text);
+        return config.save_onboard_profile(device, None).map(|_| false).map_err(text);
     }
-    if layers.active == [LAST] {
-        return Ok(());
+    if layers.active.contains(&LAST) {
+        return Ok(true);
     }
-    kept.previous = Some(layers.in_effect() as u8 + 1);
+    kept.previous = Some(layers.in_effect(None) as u8 + 1);
     kept.layer = Some(layers.keymap[LAST].clone());
     config.save_onboard_profile(device, Some(kept)).map_err(text)?;
-    move_to(&mut port, LAST)
+    move_to(&mut port, LAST).map(|_| true)
 }
 
 /// Moves the keyboard back to the layer it used before Neuron's, unless the user picked another one
@@ -247,8 +252,9 @@ pub(crate) fn leave(device: &str, config: &Config) -> Result<(), String> {
 }
 
 fn leave_on(port: &mut FocusPort, kept: &OnboardProfile) -> Result<(), String> {
+    // Also with layers engaged on top of Neuron's.
     let (default, active) = state(port)?;
-    if in_effect(&active, default) != LAST {
+    if !active.contains(&LAST) {
         return Ok(());
     }
     let previous = kept.previous.map(|n| usize::from(n).saturating_sub(1));
@@ -274,49 +280,67 @@ pub(crate) fn remove(device: &str, config: &Config) -> Result<(), String> {
     config.save_onboard_profile(device, None).map_err(text)
 }
 
-/// The layers inputs hold on the keyboards, while they are held: how many inputs hold each one, and
-/// whether Neuron engaged it, so that their release lets go of it only then. One that was on before
+/// The layers inputs hold on the keyboards: how many inputs hold each one, and whether Neuron
+/// engaged it for them, so that the last release lets go of it only then. One that was on before
 /// stays on.
 #[derive(Default)]
-pub(crate) struct LayerHolds(HashMap<(String, usize), (u32, bool)>);
+pub(crate) struct LayerHolds(HashMap<(String, usize), Held>);
+
+#[derive(Default)]
+struct Held {
+    count: u32,
+    ours: bool,
+}
 
 impl LayerHolds {
-    /// An input holds `layer`, `on` already or not. Returns whether to engage it.
-    fn press(&mut self, device: &str, layer: usize, on: bool) -> bool {
-        let (count, ours) = self.0.entry((device.to_string(), layer)).or_insert((0, false));
-        *count += 1;
-        let engage = *count == 1 && !on;
-        *ours |= engage;
-        engage
+    /// An input holds `layer`. Counted before Neuron talks to the keyboard, so that a press and its
+    /// release stay paired when the keyboard cannot be reached.
+    fn press(&mut self, device: &str, layer: usize) {
+        self.0.entry((device.to_string(), layer)).or_default().count += 1;
+    }
+
+    /// Neuron engaged `layer` for the inputs holding it.
+    fn engaged(&mut self, device: &str, layer: usize) {
+        if let Some(held) = self.0.get_mut(&(device.to_string(), layer)) {
+            held.ours = true;
+        }
     }
 
     /// An input lets go of `layer`. Returns whether to disengage it: Neuron engaged it, and no
-    /// other input holds it.
+    /// other input holds it. It stays Neuron's to disengage until `disown`, so that a release the
+    /// keyboard missed is done again with the next one.
     fn release(&mut self, device: &str, layer: usize) -> bool {
         let key = (device.to_string(), layer);
-        let Some((count, ours)) = self.0.get_mut(&key) else { return false };
-        *count -= 1;
-        if *count > 0 {
-            return false;
+        let Some(held) = self.0.get_mut(&key) else { return false };
+        held.count = held.count.saturating_sub(1);
+        let disengage = held.count == 0 && held.ours;
+        if held.count == 0 && !held.ours {
+            self.0.remove(&key);
         }
-        let ours = *ours;
-        self.0.remove(&key);
-        ours
+        disengage
     }
 
-    /// The keyboard moved to another layer: what inputs hold is no longer theirs to disengage.
-    fn moved(&mut self, device: &str) {
-        self.0.iter_mut().filter(|((held, _), _)| held == device).for_each(|(_, (_, ours))| *ours = false);
+    /// `layer` (every layer, with `None`) is no longer Neuron's to disengage: Neuron did, or a
+    /// toggle or a move changed it since. The inputs still holding it engage it again only if it
+    /// is off when another one presses.
+    fn disown(&mut self, device: &str, layer: Option<usize>) {
+        self.0.retain(|(held_on, n), held| {
+            if held_on == device && layer.is_none_or(|layer| layer == *n) {
+                held.ours = false;
+            }
+            held.count > 0 || held.ours
+        });
     }
 }
 
 /// Carries out a `layer` command (`DeviceCommand::Layer`) on the keyboard `device`, for a press or
-/// the release of an input holding the layer. Neuron's layer stays under the layer moved to, while
-/// the keyboard is on it: the keys that layer leaves transparent keep telling themselves apart.
-/// Nothing is written to the keyboard's memory.
+/// the release of an input holding the layer. While the keyboard is on Neuron's layer (`neuron`,
+/// Neuron moved it there), that layer stays under the layer moved to: the keys the latter leaves
+/// transparent keep telling themselves apart. Nothing is written to the keyboard's memory.
 pub(crate) fn command(
     device: &str,
     holds: &mut LayerHolds,
+    neuron: bool,
     layer: u8,
     mode: LayerMode,
     release: bool,
@@ -325,32 +349,36 @@ pub(crate) fn command(
         return Err(format!("the keyboard has no layer {layer}"));
     }
     let n = usize::from(layer) - 1;
-    let mut port = open(device)?;
-    let on = |port: &mut FocusPort| state(port).map(|(_, active)| active.contains(&n));
     match (mode, release) {
         (LayerMode::Hold, false) => {
-            let active = on(&mut port)?;
-            if holds.press(device, n, active) {
-                return switch(&mut port, "layer.activate", n);
+            holds.press(device, n);
+            let mut port = open(device)?;
+            // Off, even while other inputs hold it: a toggle or a move turned it off since.
+            if !state(&mut port)?.1.contains(&n) {
+                switch(&mut port, "layer.activate", n)?;
+                holds.engaged(device, n);
             }
         }
         (LayerMode::Hold, true) => {
             if holds.release(device, n) {
-                return switch(&mut port, "layer.deactivate", n);
+                switch(&mut open(device)?, "layer.deactivate", n)?;
+                holds.disown(device, Some(n));
             }
         }
         (LayerMode::Toggle, false) => {
-            let command = if on(&mut port)? { "layer.deactivate" } else { "layer.activate" };
-            return switch(&mut port, command, n);
+            let mut port = open(device)?;
+            let command = if state(&mut port)?.1.contains(&n) { "layer.deactivate" } else { "layer.activate" };
+            switch(&mut port, command, n)?;
+            holds.disown(device, Some(n));
         }
         (LayerMode::MoveTo, false) => {
-            let (_, active) = state(&mut port)?;
-            holds.moved(device);
-            if n != LAST && active.contains(&LAST) {
-                switch(&mut port, "layer.moveTo", LAST)?;
-                return switch(&mut port, "layer.activate", n);
+            let mut port = open(device)?;
+            let under = neuron && n != LAST && state(&mut port)?.1.contains(&LAST);
+            switch(&mut port, "layer.moveTo", if under { LAST } else { n })?;
+            holds.disown(device, None);
+            if under {
+                switch(&mut port, "layer.activate", n)?;
             }
-            return switch(&mut port, "layer.moveTo", n);
         }
         (LayerMode::OneShot, _) => return Err("a keyboard layer is held, toggled or moved to".into()),
         _ => {}
@@ -373,9 +401,12 @@ mod tests {
 
     #[test]
     fn the_layer_in_effect_is_the_only_active_one() {
-        assert_eq!(in_effect(&[9], 0), 9);
-        assert_eq!(in_effect(&[], 0), 0);
-        assert_eq!(in_effect(&[0, 2], 0), 2);
+        assert_eq!(in_effect(&[9], 0, true), 9);
+        assert_eq!(in_effect(&[], 0, false), 0);
+        assert_eq!(in_effect(&[0, 2], 0, false), 2);
+        // Layer 3 engaged on top of Neuron's layer, or of a layer 10 that is not Neuron's.
+        assert_eq!(in_effect(&[2, 9], 0, true), 2);
+        assert_eq!(in_effect(&[2, 9], 0, false), 9);
     }
 
     /// A keyboard whose layer 0 sends a key of its own on each key but its third, which sends the
@@ -435,17 +466,40 @@ mod tests {
     #[test]
     fn a_held_layer_goes_off_with_the_last_input_holding_it_if_neuron_put_it_on() {
         let mut holds = LayerHolds::default();
-        assert!(holds.press("defy", 2, false));
-        assert!(!holds.press("defy", 2, true), "a second input holds it too");
-        assert!(!holds.release("defy", 2));
+        holds.press("defy", 2);
+        holds.engaged("defy", 2);
+        holds.press("defy", 2);
+        assert!(!holds.release("defy", 2), "another input holds it");
         assert!(holds.release("defy", 2));
+        // The keyboard missed it: still Neuron's, done again with the next release.
+        holds.press("defy", 2);
+        assert!(holds.release("defy", 2));
+        holds.disown("defy", Some(2));
         assert!(!holds.release("defy", 2), "a release without a press");
         // On before the press: it stays on.
-        assert!(!holds.press("defy", 4, true));
+        holds.press("defy", 4);
         assert!(!holds.release("defy", 4));
-        // Moved to another layer while held: the release leaves the new layer alone.
-        assert!(holds.press("defy", 2, false));
-        holds.moved("defy");
+        // Moved or toggled while held: the release leaves it alone.
+        holds.press("defy", 2);
+        holds.engaged("defy", 2);
+        holds.disown("defy", None);
         assert!(!holds.release("defy", 2));
+        // A release the keyboard could not get, with the press counted: the next press starts over.
+        holds.press("defy", 2);
+        assert!(!holds.release("defy", 2));
+        holds.press("defy", 2);
+        holds.engaged("defy", 2);
+        assert!(holds.release("defy", 2));
+        // Moved while one input held it, then engaged again by another: the last release lets go.
+        holds.disown("defy", Some(2));
+        holds.press("defy", 2);
+        holds.engaged("defy", 2);
+        holds.disown("defy", None);
+        holds.press("defy", 2);
+        holds.engaged("defy", 2);
+        assert!(!holds.release("defy", 2));
+        assert!(holds.release("defy", 2));
+        holds.disown("defy", Some(2));
+        assert!(holds.0.is_empty());
     }
 }

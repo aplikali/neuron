@@ -9,8 +9,8 @@ import type { Action, DeviceCommand } from "./profile";
 
 type DeviceAction = Extract<Action, { type: "device" }>;
 
-/** What Neuron can ask of a device: how many profiles a mouse holds, or layers a keyboard has. */
-type Commands = { kind: "mouse"; profiles: number } | { kind: "keyboard"; layers: number };
+/** What Neuron can ask of a device: the profiles a mouse holds, or how many layers a keyboard has. */
+type Commands = { kind: "mouse"; profiles: number[] } | { kind: "keyboard"; layers: number };
 
 const RAZER = 0x1532;
 const DYGMA = 0x35ef;
@@ -19,8 +19,19 @@ const DYGMA = 0x35ef;
 export function commandsOf(device: string, status: DeviceStatus | undefined): Commands | null {
   const vendor = parseInt(device.split(":")[0], 16);
   if (vendor === DYGMA) return { kind: "keyboard", layers: status?.onboard?.slots ?? 10 };
-  if (vendor === RAZER && status?.kind === "mouse") return { kind: "mouse", profiles: status.onboard?.slots ?? 5 };
+  if (vendor === RAZER && status?.kind === "mouse")
+    return { kind: "mouse", profiles: status.onboard?.profiles ?? numbers(5) };
   return null;
+}
+
+/** `command` for a device that takes `commands`: as it is when the device can carry it out, else the
+ * closest one it can (another profile it holds), else a first command. */
+function fit(command: DeviceCommand, commands: Commands, held: boolean): DeviceCommand {
+  if (commands.kind === "keyboard")
+    return command.type === "layer" && command.layer <= commands.layers ? command : firstCommand(commands, held);
+  if (command.type === "layer") return firstCommand(commands, held);
+  if (command.type !== "profile" || commands.profiles.includes(command.profile)) return command;
+  return commands.profiles.length ? { type: "profile", profile: commands.profiles[0] } : firstCommand(commands, held);
 }
 
 /** A first command for a device: a DPI cycle, like a mouse's own DPI button, or the keyboard's second
@@ -79,17 +90,24 @@ export function DeviceChoice({
   // A device that is not connected keeps the commands of its kind.
   const commands: Commands =
     commandsOf(action.device, status) ??
-    (action.command.type === "layer" ? { kind: "keyboard", layers: 10 } : { kind: "mouse", profiles: 5 });
+    (action.command.type === "layer" ? { kind: "keyboard", layers: 10 } : { kind: "mouse", profiles: numbers(5) });
   const offered = [...new Set([...devices.map(deviceId).filter((id) => commandsOf(id, statusOf(id))), action.device])];
   const { command } = action;
   const set = (command: DeviceCommand, typing = false) => onChange({ ...action, command }, typing);
   const pick = (id: string) => {
     const next = commandsOf(id, statusOf(id));
     if (id === action.device || !next) return;
-    onChange({ type: "device", device: id, command: next.kind === commands.kind ? command : firstCommand(next, held) });
+    onChange({ type: "device", device: id, command: fit(command, next, held) });
   };
   // Neuron's profile or layer, in the device's last slot.
   const neuron = status?.onboard?.owned ? status.onboard.slots : null;
+  // The profiles the mouse holds, and the one chosen when the mouse no longer holds it.
+  const profiles =
+    commands.kind === "mouse"
+      ? [...new Set([...commands.profiles, ...(command.type === "profile" ? [command.profile] : [])])].sort(
+          (a, b) => a - b,
+        )
+      : [];
 
   return (
     <>
@@ -138,10 +156,12 @@ export function DeviceChoice({
           )}
           <div className="flabel scroll">Profil</div>
           <div className="bgrid five">
-            {numbers(commands.profiles).map((n) => (
+            {profiles.map((n) => (
               <button
                 key={n}
-                title={n === neuron ? "Profil Neuron" : undefined}
+                title={
+                  n === neuron ? "Profil Neuron" : commands.profiles.includes(n) ? undefined : "Absent de la souris"
+                }
                 className={command.type === "profile" && command.profile === n ? "on" : ""}
                 onClick={() => set({ type: "profile", profile: n })}
               >

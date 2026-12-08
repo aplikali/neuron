@@ -7,6 +7,7 @@
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.
 
+use std::collections::HashSet;
 use std::sync::mpsc;
 use std::thread;
 
@@ -61,6 +62,8 @@ impl DeviceService {
                 let mut api: Option<HidApi> = None;
                 let mut holds = Holds::default();
                 let mut layers = LayerHolds::default();
+                // The Dygma keyboards Neuron moved to its own layer.
+                let mut on_neuron_layer = HashSet::new();
                 for request in inbox {
                     match request {
                         Request::Scan(config, reply) => {
@@ -74,13 +77,21 @@ impl DeviceService {
                         }
                         // A Dygma keyboard's layer, over its serial port.
                         Request::Onboard { device, config, action, reply } if defy_layer::handles(&device) => {
+                            // Whether the keyboard is on Neuron's layer after it.
                             let result = match action {
-                                Onboard::Prepare { replace } => defy_layer::prepare(&device, &config, replace),
+                                Onboard::Prepare { replace } => {
+                                    defy_layer::prepare(&device, &config, replace).map(|_| true)
+                                }
                                 Onboard::Enter => defy_layer::enter(&device, &config),
-                                Onboard::Leave => defy_layer::leave(&device, &config),
-                                Onboard::Remove => defy_layer::remove(&device, &config),
+                                Onboard::Leave => defy_layer::leave(&device, &config).map(|_| false),
+                                Onboard::Remove => defy_layer::remove(&device, &config).map(|_| false),
                             };
-                            let _ = reply.send(result);
+                            match result {
+                                Ok(true) => on_neuron_layer.insert(device),
+                                Ok(false) => on_neuron_layer.remove(&device),
+                                Err(_) => false,
+                            };
+                            let _ = reply.send(result.map(drop));
                         }
                         Request::Onboard { device, config, action, reply } => {
                             let models = neuron_devices::models::builtin();
@@ -97,7 +108,8 @@ impl DeviceService {
                         Request::Command { device, command, release } => {
                             let result = match command {
                                 DeviceCommand::Layer { layer, mode } if defy_layer::handles(&device) => {
-                                    defy_layer::command(&device, &mut layers, layer, mode, release)
+                                    let neuron = on_neuron_layer.contains(&device);
+                                    defy_layer::command(&device, &mut layers, neuron, layer, mode, release)
                                 }
                                 DeviceCommand::Layer { .. } => {
                                     Err("Neuron engages the layers of Dygma keyboards".into())

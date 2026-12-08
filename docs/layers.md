@@ -61,9 +61,11 @@ the app can let the user name those inputs.
       The stage stays while the mouse sleeps, and the profile's own stage comes back when the mouse switches
       profile;
     - `dpi_hold`: hold a Razer mouse at a DPI while the input is held, a sniper button
-      (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press,
-      unless it switched profile meanwhile. Like `dpi`, it only changes the mouse's volatile copy of its profile.
-      While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing;
+      (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press.
+      Like `dpi`, it only changes the mouse's volatile copy of its profile.
+      While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing. A mouse that switches
+      profile meanwhile, with a `profile` command or otherwise, gets that profile's stages: the holds from before
+      end, and their releases leave it alone;
     - `profile`: put one of the profiles in a Razer mouse's memory in use, numbered from 1
       (`{ "type": "profile", "profile": 2 }`), as its profile button does. Away from Neuron's profile (see
       [Device models](#device-models)), the buttons Neuron's profile sets do what the other profile makes them do;
@@ -71,7 +73,9 @@ the app can let the user name those inputs.
       (`{ "type": "layer", "layer": 3, "mode": "hold" }`): `hold` while the input is held, `toggle` at each press,
       or `move_to`, that layer alone. While the keyboard is on Neuron's layer, `move_to` puts the layer on top of
       it, so that the keys the layer leaves transparent still tell themselves apart. A layer that was on before
-      an input holds it stays on after. Nothing is written to the keyboard's memory.
+      an input holds it stays on after, and so does one a `toggle` or a `move_to` changed while it was held: the
+      last release turns off only a layer Neuron turned on for the inputs holding it. Nothing is written to the
+      keyboard's memory.
 
     Profiles written before `device` actions had `dpi` and `dpi_hold` actions, on the mouse the input belongs
     to: Neuron reads them as `device` actions naming that mouse, and the file follows on the next save;

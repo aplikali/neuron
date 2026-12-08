@@ -52,8 +52,9 @@ impl Held {
 pub(crate) struct Holds(HashMap<String, Held>);
 
 /// Carries out `request` on the mouse `device` (`1532:00e8`). Holds and releases are counted before
-/// talking to the mouse, so that one it cannot reach leaves no hold behind. Only call it from the
-/// device thread.
+/// talking to the mouse, so that one it cannot reach leaves no hold behind. A mouse that switched
+/// onboard profile since the first hold got that profile's own stages: the holds from before no
+/// longer apply, and their releases leave it alone. Only call it from the device thread.
 pub(crate) fn apply(
     api: Result<&HidApi, String>,
     holds: &mut Holds,
@@ -73,18 +74,30 @@ pub(crate) fn apply(
             let held = holds.0.entry(device.to_string()).or_default();
             held.dpis.push(dpi);
             let control = open(api?, device)?;
-            if held.before.is_none() {
-                held.before = Some((active_profile(&control)?, read_dpi_stages(&control, LIVE)?));
+            let active = active_profile(&control)?;
+            if held.before.as_ref().is_none_or(|(profile, _)| *profile != active) {
+                // Held on another profile before: those holds no longer apply.
+                if held.before.is_some() {
+                    held.dpis = vec![dpi];
+                }
+                held.before = Some((active, read_dpi_stages(&control, LIVE)?));
             }
             set_dpi(&control, dpi)
         }
         DpiRequest::Release(dpi) => {
             let Some(held) = holds.0.get_mut(device) else { return Ok(()) };
             let still = held.release(dpi);
+            let before = held.before.as_ref().map(|(profile, _)| *profile);
             let control = open(api?, device)?;
             match still {
-                Some(dpi) => set_dpi(&control, dpi),
                 None => put_back(&control, holds, device),
+                Some(dpi) => {
+                    if before.is_some() && before != Some(active_profile(&control)?) {
+                        holds.0.remove(device);
+                        return Ok(());
+                    }
+                    set_dpi(&control, dpi)
+                }
             }
         }
     }
@@ -108,12 +121,12 @@ fn active_profile(control: &RazerControl) -> Result<u8, String> {
     Ok(decode::active_profile(&reply))
 }
 
-/// Opens the control channel of the Razer mouse `device`.
-fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
+/// Opens the control channel of the Razer mouse `device`, for a command: never another device's.
+pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     let (vendor, product) = ids(device)?;
     // Other devices do not speak the Razer protocol: nothing to send them.
     if vendor != razer::VENDOR_ID {
-        return Err("Neuron cannot change the DPI of this device".into());
+        return Err("Neuron sends this command to Razer mice only".into());
     }
     // A mouse the press just woke up may still answer "asleep" for a moment: the calls that follow
     // ask again.
