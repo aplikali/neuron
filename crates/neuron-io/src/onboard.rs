@@ -157,9 +157,10 @@ fn write_buttons(control: &RazerControl, slot: u8, model: &DeviceModel) -> Resul
 }
 
 /// Whether the profile in `slot` still looks like Neuron's: one of its buttons sends Neuron's key.
-/// A profile made in that slot by other software since is not Neuron's to change or delete.
+/// A profile made in that slot by other software since is not Neuron's to change or delete. Mouse
+/// buttons do not count: back and forward are common settings, Neuron's keys are not.
 fn holds_neuron_buttons(control: &RazerControl, slot: u8, model: &DeviceModel) -> bool {
-    targets(model).iter().any(|target| {
+    targets(model).iter().filter(|target| matches!(target.action, Action::Key { .. })).any(|target| {
         read_record(control, slot, target.button)
             .is_ok_and(|record| ButtonRecord::from_bytes(&record).action == target.action)
     })

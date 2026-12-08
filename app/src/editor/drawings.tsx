@@ -87,7 +87,7 @@ const naga: Drawing = {
     { id: "tilt_left", label: "Molette inclinée à gauche", x: 216, y: 54, w: 8, h: 30, cls: "r-mid" },
     { id: "tilt_right", label: "Molette inclinée à droite", x: 246, y: 54, w: 8, h: 30, cls: "r-mid" },
     { id: "below_wheel", label: "Bouton sous la molette", x: 216, y: 128, w: 38, h: 24, cls: "r-pill" },
-    { id: "dpi", label: "Bouton DPI", x: 224, y: 160, w: 22, h: 12, cls: "r-pill" },
+    { id: "dpi", label: "Second bouton sous la molette", x: 224, y: 160, w: 22, h: 12, cls: "r-pill" },
     { id: "forward", label: "Suivant (bouton 5)", x: 180, y: 26, w: 14, h: 30, cls: "r-pill" },
     { id: "back", label: "Précédent (bouton 4)", x: 180, y: 60, w: 14, h: 30, cls: "r-pill" },
     { id: "ring_click", label: "Clic annulaire", x: 292, y: 158, w: 20, h: 80, cls: "r-pill" },
