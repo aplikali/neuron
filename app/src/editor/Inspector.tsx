@@ -8,9 +8,7 @@ import {
   buttonName,
   inputLabel,
   signalLabel,
-  roleAction,
-  roleName,
-  roleOf,
+  signalOf,
   signalRole,
   unsupported,
   type Drawing,
@@ -124,10 +122,7 @@ export function InputInspector({
 }) {
   const { device, input } = selection;
   const L = profile.layers[layer];
-  // A key that only tells itself apart from another one shows as the key it stands for, or as what
-  // it does, when that is more than a key.
-  const signal = roleOf(input, model);
-  const role = roleAction(input, model);
+  const signal = signalOf(input, model);
   const label = inputLabel(input, model, drawing);
   // Keys that send the same thing are one input, on a keyboard set up that way (the Defy).
   const shared = drawing?.caps.filter((c) => c.id === input).length ?? 0;
@@ -150,7 +145,7 @@ export function InputInspector({
   }
 
   const action = own(profile, layer, device, input);
-  const state = capState(profile, device, input, signal, layer, false, role);
+  const state = capState(profile, device, input, signal, layer, false);
   const below = layer > 0 ? resolve(profile, device, input, layer - 1) : null;
   const tile: Tile = !action
     ? "inherit"
@@ -167,8 +162,6 @@ export function InputInspector({
     onRecord(false);
     if (t === "inherit") return onChange(null);
     if (t === "keys") {
-      // A key with modifiers stays itself.
-      if (role?.type === "keys") return onChange(role);
       const native = signal?.startsWith("key:") ? signal.slice(4) : null;
       onChange({ type: "keys", keys: [native ?? "f13"] });
       if (!native) onPick();
@@ -231,7 +224,7 @@ export function InputInspector({
     detail = (
       <p className="hint flush">
         {layer === 0 ? (
-          `Pas d’action : l’entrée garde son rôle d’origine (${role ? roleName(role) : signalRole(signal) || "son signal"}), comme sans Neuron.`
+          `Pas d’action : l’entrée garde son rôle d’origine (${signalRole(signal) || "son signal"}), comme sans Neuron.`
         ) : below ? (
           <>
             Reprend l’action de {profile.layers[below.from].name} : <b>{actionLabel(below.action, profile)}</b>.
@@ -318,7 +311,7 @@ export function InputInspector({
         <div className={`row nat ${effective ? "" : "use"}`}>
           <i />
           <span className="nm">Rôle d’origine</span>
-          <span className="v dim">{role ? roleName(role) : signalRole(signal, true) || "—"}</span>
+          <span className="v dim">{signalRole(signal, true) || "—"}</span>
         </div>
       </div>
     </div>

@@ -4,9 +4,8 @@
 //! The reply is the value (possibly multi-line) followed by a line holding a single `.`.
 //! Never send `upgrade.*` commands: they flash firmware.
 
-use std::collections::BTreeSet;
-
-use neuron_core::{Action, DeviceCommand, DeviceId, InputDef, InputId, Key, LayerMode, Signal};
+use neuron_core::{Key, LayerMode, MediaKey, Signal};
+use serde::{Deserialize, Serialize};
 
 pub const VENDOR_ID: u16 = 0x35EF;
 pub const PRODUCT_ID_DEFY_WIRED: u16 = 0x0012;
@@ -32,60 +31,6 @@ pub fn is_key(position: usize) -> bool {
     }
 }
 
-/// Keys that can stand in for another one in Neuron's layer: macOS sees them, and keyboards
-/// rarely send them. F13 to F20, then the keypad's.
-const SPARE_KEYS: [u16; 25] = [
-    0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, // F13-F20
-    0x54, 0x55, 0x56, 0x57, 0x58, // keypad / * - + enter
-    0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x62, 0x63, // keypad 1-9 0 .
-    0x67, // keypad =
-];
-
-/// Neuron's layer for the keyboard `device` whose default layer is `base`: every key sends a key no
-/// other one sends, so that Neuron tells them all apart. A key that sends a key of its own on `base`
-/// keeps it. The others, keys that send the same key as an earlier one and keys the keyboard
-/// handles itself (layer keys, superkeys, macros, nothing), get a spare key: the right Shift,
-/// Control, Option or Command for a second left one, else one from `SPARE_KEYS`.
-///
-/// Returns the layer, and for each key that changed, an input of the keyboard's model, named after
-/// its position (`pos_64`), so that it stays the same key when the default layer changes and the
-/// spare keys move: with what it did on `base` as its role, when Neuron can do it (`role`).
-pub fn neuron_layer(base: &[u16], device: &DeviceId) -> Result<(Vec<u16>, Vec<InputDef>), String> {
-    if base.len() != KEYS_PER_LAYER {
-        return Err(format!("a layer has {KEYS_PER_LAYER} positions, not {}", base.len()));
-    }
-    let mut layer = vec![NO_KEY; KEYS_PER_LAYER];
-    let mut sent = BTreeSet::new();
-    let keys = (0..KEYS_PER_LAYER).filter(|&position| is_key(position));
-    for position in keys.clone() {
-        if signal(base[position]).is_some() && sent.insert(base[position]) {
-            layer[position] = base[position];
-        }
-    }
-    let mut spares = SPARE_KEYS.iter().copied();
-    let mut inputs = Vec::new();
-    let rest: Vec<usize> = keys.filter(|&position| layer[position] == NO_KEY).collect();
-    for position in rest {
-        let code = base[position];
-        // The right one of a modifier sent twice from the left: still that modifier without Neuron.
-        let right = Some(code).filter(|code| (0xE0..=0xE3).contains(code)).map(|code| code + 4);
-        let spare = match right.filter(|right| !sent.contains(right)) {
-            Some(right) => right,
-            None => spares.find(|spare| !sent.contains(spare)).ok_or("not enough spare keys")?,
-        };
-        sent.insert(spare);
-        layer[position] = spare;
-        let label = match name(code) {
-            Some(name) => format!("{name} (position {position})"),
-            None => format!("Position {position}"),
-        };
-        let signal = Signal::Key(Key(spare));
-        let id = InputId(format!("pos_{position}"));
-        inputs.push(InputDef { id, label, signal: Some(signal), onboard: None, role: role(code, device) });
-    }
-    Ok((layer, inputs))
-}
-
 /// Kaleidoscope's layer keys, by what they do to layer `n` (from 0): `LockLayer(n)` toggles it,
 /// `ShiftToLayer(n)` engages it while held, `MoveToLayer(n)` leaves it alone on.
 const LAYER_KEYS: [(u16, LayerMode); 3] =
@@ -107,16 +52,21 @@ pub fn layer_key(code: u16) -> Option<(u8, LayerMode)> {
     Some(((code - start) as u8 + 1, *mode))
 }
 
-/// What the key `code` of the keyboard `device` does, as an action Neuron can carry out: a key, a
-/// key with the modifiers it holds, or a layer key, which Neuron asks the keyboard to carry out.
-/// `None` for the codes Neuron cannot stand in for: superkeys, macros, media and mouse keys, keys
-/// that do something else when tapped, nothing.
-pub fn role(code: u16, device: &DeviceId) -> Option<Action> {
-    if let Some((layer, mode)) = layer_key(code) {
-        let command = DeviceCommand::Layer { layer, mode };
-        return Some(Action::Device { device: device.clone(), command });
-    }
-    keys(code).map(|keys| Action::Keys { keys })
+/// Bazecor's codes for the media keys Neuron knows (`mediacontrols.tsx`): Kaleidoscope's consumer
+/// keys, their usage in the low byte.
+const MEDIA_KEYS: [(MediaKey, u16); 8] = [
+    (MediaKey::PlayPause, 22733),
+    (MediaKey::PreviousTrack, 22710),
+    (MediaKey::NextTrack, 22709),
+    (MediaKey::Mute, 19682),
+    (MediaKey::VolumeDown, 23786),
+    (MediaKey::VolumeUp, 23785),
+    (MediaKey::BrightnessDown, 23664),
+    (MediaKey::BrightnessUp, 23663),
+];
+
+fn media_key(code: u16) -> Option<MediaKey> {
+    MEDIA_KEYS.iter().find(|(_, media)| *media == code).map(|(media, _)| *media)
 }
 
 /// The keys `code` presses: a plain key, or a key with the modifiers it holds, modifiers first.
@@ -129,18 +79,213 @@ fn keys(code: u16) -> Option<Vec<Key>> {
     Some(held.map(|(_, modifier)| *modifier).chain([Key(key)]).collect())
 }
 
-/// The key `code`, in the words of a model's labels, when it is a key or a layer key.
-fn name(code: u16) -> Option<String> {
-    if let Some((layer, mode)) = layer_key(code) {
-        let how = match mode {
-            LayerMode::Toggle => "lock",
-            LayerMode::MoveTo => "move",
-            _ => "shift",
-        };
-        return Some(format!("layer {layer} {how}"));
+/// What a key of the keymap does, as the keymap editor shows and changes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum KeymapKey {
+    /// A key, with the modifiers it holds along with it first (Shift + 1).
+    Keys { keys: Vec<Key> },
+    /// One of the keyboard's layers, numbered from 1: held, toggled or moved to.
+    Layer { layer: u8, mode: LayerMode },
+    /// A media key.
+    Media { media: MediaKey },
+    /// The layers below decide.
+    Transparent,
+    /// Nothing.
+    Disabled,
+    /// One of the superkeys the keyboard holds (`superkeys`), numbered from 1 as Bazecor does.
+    Superkey { number: u8 },
+    /// One of the macros the keyboard holds (`macros`), numbered from 1 as Bazecor does.
+    Macro { number: u8 },
+    /// Something else the keyboard does, kept as it is.
+    Special { code: u16, kind: SpecialKind },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpecialKind {
+    /// A key that does one thing tapped and another held (Bazecor's dual-function keys).
+    DualUse,
+    /// A modifier or a layer for the next key only.
+    OneShot,
+    /// An effect of the keyboard's lights.
+    Led,
+    /// Mouse keys, media keys Neuron does not know, and other keys.
+    Other,
+}
+
+/// Bazecor's codes for the keys the editor keeps as they are, by kind: the first and the last.
+const SPECIAL: [(u16, u16, SpecialKind); 3] =
+    [(49153, 49168, SpecialKind::OneShot), (49169, 53266, SpecialKind::DualUse), (17152, 17159, SpecialKind::Led)];
+
+/// Bazecor's first codes for the keyboard's superkeys and macros, and how many it holds of each:
+/// superkey or macro `n` (from 1) is `first + n - 1`.
+const SUPERKEYS: u16 = 53980;
+const MACROS: u16 = 53852;
+const STORED: u16 = 128;
+
+/// The number, from 1, of the superkey or macro `code` is, among those starting at `first`.
+fn stored(code: u16, first: u16) -> Option<u8> {
+    (first..first + STORED).contains(&code).then(|| (code - first + 1) as u8)
+}
+
+/// The code of superkey or macro `number`, among those starting at `first`.
+fn stored_code(first: u16, number: u8, what: &str) -> Result<u16, String> {
+    match u16::from(number) {
+        n @ 1..=STORED => Ok(first + n - 1),
+        _ => Err(format!("the keyboard has no {what} {number}")),
     }
-    let names: Option<Vec<&str>> = keys(code)?.into_iter().map(Key::name).collect();
-    names.map(|names| names.join("+"))
+}
+
+impl KeymapKey {
+    pub fn from_code(code: u16) -> KeymapKey {
+        if code == TRANSPARENT {
+            return KeymapKey::Transparent;
+        }
+        if code == NO_KEY {
+            return KeymapKey::Disabled;
+        }
+        if let Some((layer, mode)) = layer_key(code) {
+            return KeymapKey::Layer { layer, mode };
+        }
+        if let Some(keys) = keys(code) {
+            return KeymapKey::Keys { keys };
+        }
+        if let Some(media) = media_key(code) {
+            return KeymapKey::Media { media };
+        }
+        if let Some(number) = stored(code, SUPERKEYS) {
+            return KeymapKey::Superkey { number };
+        }
+        if let Some(number) = stored(code, MACROS) {
+            return KeymapKey::Macro { number };
+        }
+        let special = SPECIAL.iter().find(|(first, last, _)| (*first..=*last).contains(&code));
+        KeymapKey::Special { code, kind: special.map_or(SpecialKind::Other, |(.., kind)| *kind) }
+    }
+
+    /// The keyboard's code for the key. Fails for what the keyboard cannot hold: a key it has no
+    /// code for, a modifier it cannot hold along with a key (the right Control, Shift or
+    /// Command), or a one-shot layer.
+    pub fn code(&self) -> Result<u16, String> {
+        match self {
+            KeymapKey::Keys { keys } => {
+                let (key, held) = keys.split_last().ok_or("no key")?;
+                if signal(key.usage()).is_none() {
+                    return Err(format!("the keyboard has no code for {key}"));
+                }
+                held.iter().try_fold(key.usage(), |code, modifier| {
+                    let (flag, _) = HELD_MODIFIERS
+                        .iter()
+                        .find(|(_, held)| held == modifier)
+                        .ok_or_else(|| format!("the keyboard cannot hold {modifier} along with a key"))?;
+                    Ok(code | flag)
+                })
+            }
+            KeymapKey::Layer { layer, mode } => {
+                let (start, _) = LAYER_KEYS
+                    .iter()
+                    .find(|(_, held)| held == mode)
+                    .ok_or("a keyboard layer is held, toggled or moved to")?;
+                match *layer {
+                    1..=10 => Ok(start + u16::from(*layer) - 1),
+                    _ => Err(format!("the keyboard has no layer {layer}")),
+                }
+            }
+            KeymapKey::Media { media } => MEDIA_KEYS
+                .iter()
+                .find(|(known, _)| known == media)
+                .map(|(_, code)| *code)
+                .ok_or("an unknown media key".into()),
+            KeymapKey::Superkey { number } => stored_code(SUPERKEYS, *number, "superkey"),
+            KeymapKey::Macro { number } => stored_code(MACROS, *number, "macro"),
+            KeymapKey::Transparent => Ok(TRANSPARENT),
+            KeymapKey::Disabled => Ok(NO_KEY),
+            KeymapKey::Special { code, .. } => Ok(*code),
+        }
+    }
+}
+
+/// What a superkey does, by gesture, in Bazecor's order: pressed, held, pressed then held,
+/// pressed twice, pressed twice then held. `None` where it does nothing.
+pub type Superkey = [Option<KeymapKey>; 5];
+
+/// `superkeys.map`: each superkey's gestures, ended by 0, the list ended by a second 0. Bazecor
+/// writes 1 for a gesture that does nothing; memory never written reads 65535.
+pub fn superkeys(body: &str) -> Vec<Superkey> {
+    const NOTHING: u16 = 1;
+    let (mut superkeys, mut gestures) = (Vec::new(), Vec::new());
+    for code in numbers(body) {
+        if code == 0 {
+            if gestures.is_empty() {
+                break;
+            }
+            let gesture =
+                |n: usize| gestures.get(n).filter(|&&code| code != NOTHING).map(|&code| KeymapKey::from_code(code));
+            superkeys.push(std::array::from_fn(gesture));
+            gestures.clear();
+        } else if gestures.len() == 5 {
+            // A superkey has five gestures at most: memory never written.
+            break;
+        } else {
+            gestures.push(code);
+        }
+    }
+    superkeys
+}
+
+/// `macros.map`: what each macro types, in order: the keys it taps or presses, each with the
+/// modifiers it holds down at that point (its pauses left out). A step is a type byte and its
+/// arguments; a macro ends with 0, the list with a second 0 (Bazecor's `parsers/macros.ts`).
+pub fn macros(body: &str) -> Vec<Vec<KeymapKey>> {
+    let bytes = numbers(body);
+    let (mut macros, mut typed, mut held, mut steps) = (Vec::new(), Vec::new(), Vec::<Key>::new(), 0);
+    let mut at = 0;
+    while let Some(&step) = bytes.get(at) {
+        // The bytes after the type: a random pause (two lengths), a pause or a key code (two
+        // bytes), a plain key (one byte).
+        let size = match step {
+            0 => 0,
+            1 => 4,
+            2..=5 => 2,
+            6..=8 => 1,
+            // Steps Bazecor does not write, or memory never written (255).
+            _ => break,
+        };
+        let Some(args) = bytes.get(at + 1..=at + size) else { break };
+        at += 1 + size;
+        let code = match *args {
+            [high, low] => high << 8 | low,
+            [code] => code,
+            _ => 0,
+        };
+        let modifier = (0xE0..=0xE7).contains(&code).then_some(Key(code));
+        match step {
+            0 if steps == 0 => break,
+            0 => {
+                macros.push(std::mem::take(&mut typed));
+                held.clear();
+                steps = 0;
+                continue;
+            }
+            // Pressed.
+            3 | 6 if modifier.is_some() => held.extend(modifier),
+            // Released.
+            4 | 7 => held.retain(|key| Some(*key) != modifier),
+            // Tapped, or pressed.
+            3 | 5 | 6 | 8 => typed.push(match KeymapKey::from_code(code) {
+                KeymapKey::Keys { keys } => {
+                    let mut all: Vec<Key> = held.iter().filter(|key| !keys.contains(key)).copied().collect();
+                    all.extend(keys);
+                    KeymapKey::Keys { keys: all }
+                }
+                other => other,
+            }),
+            _ => {}
+        }
+        steps += 1;
+    }
+    macros
 }
 
 /// Encodes one request line. Refuses firmware-flashing commands.
@@ -235,64 +380,90 @@ mod tests {
     }
 
     #[test]
-    fn neuron_s_layer_gives_every_key_a_key_of_its_own() {
-        let base = numbers(BASE);
-        let defy = DeviceId::from("35ef:0012");
-        let (layer, inputs) = neuron_layer(&base, &defy).unwrap();
-        let keys: Vec<u16> = (0..KEYS_PER_LAYER).filter(|&p| is_key(p)).map(|p| layer[p]).collect();
-        assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), 70, "{keys:?}");
-        assert!(keys.iter().all(|&code| signal(code).is_some()));
-        assert!((0..KEYS_PER_LAYER).filter(|&p| !is_key(p)).all(|p| layer[p] == NO_KEY));
-        // Keys that sent a key of their own keep it: the first left Shift, H, F17.
-        assert_eq!((layer[32], layer[42], layer[38]), (225, 11, 108));
-        let changed: Vec<(usize, u16, Option<Action>)> = (0..KEYS_PER_LAYER)
-            .filter(|&p| is_key(p) && layer[p] != base[p])
-            .map(|p| (p, layer[p], inputs.iter().find(|i| i.signal == signal(layer[p])).unwrap().role.clone()))
-            .collect();
-        let key = |code| Some(Action::keys(&[Key(code)]));
-        let (shift, enter, option, command) = (key(225), key(40), key(226), key(227));
-        let hold = |layer| {
-            let command = DeviceCommand::Layer { layer, mode: LayerMode::Hold };
-            Some(Action::Device { device: defy.clone(), command })
-        };
+    fn keymap_keys_read_and_write_the_keyboard_s_codes() {
+        // The user's default layer, and the special keys of the factory layout (Bazecor's
+        // Defy-wired-backup.json): superkey 1, Ctrl / Backspace, Alt / Enter, one-shot layer 2,
+        // macro 1, next LED effect, and a media key.
+        let codes = numbers(BASE).into_iter().chain([53980, 49211, 49721, 49162, 53852, 17152, 19682]);
+        for code in codes {
+            assert_eq!(KeymapKey::from_code(code).code(), Ok(code), "{code}");
+        }
+        let keys = |keys: &[Key]| KeymapKey::Keys { keys: keys.to_vec() };
+        // Shift + 1 and Control + Option + Delete, modifiers first.
+        assert_eq!(KeymapKey::from_code(2078), keys(&[Key::LEFT_SHIFT, Key(0x1E)]));
+        assert_eq!(KeymapKey::from_code(0x0300 | 0x4C), keys(&[Key(0xE0), Key(0xE2), Key(0x4C)]));
+        assert_eq!(KeymapKey::from_code(17454), KeymapKey::Layer { layer: 5, mode: LayerMode::Hold });
         assert_eq!(
-            changed,
-            vec![
-                (48, 229, shift.clone()),  // right Shift
-                (64, 0x68, shift.clone()), // F13
-                (68, 0x69, shift),         // F14
-                (69, 230, option),         // right Option
-                (70, 0x6A, None),          // F15: sent nothing
-                (71, 231, command),        // right Command
-                (72, 0x6B, hold(5)),       // F16: layer 5 while held
-                (73, 0x6E, hold(3)),       // F19, F17 and F18 being taken
-                (75, 0x6F, enter),         // F20
-            ]
+            (KeymapKey::from_code(0), KeymapKey::from_code(65535)),
+            (KeymapKey::Disabled, KeymapKey::Transparent)
         );
-        assert_eq!(inputs.len(), changed.len());
-        assert_eq!((&inputs[0].id, inputs[0].label.as_str()), (&"pos_48".into(), "left_shift (position 48)"));
-        assert_eq!(inputs[6].label, "layer 5 shift (position 72)");
+        let special = |code, kind| KeymapKey::Special { code, kind };
+        assert_eq!(KeymapKey::from_code(53980), KeymapKey::Superkey { number: 1 });
+        assert_eq!(KeymapKey::from_code(54107), KeymapKey::Superkey { number: 128 });
+        assert_eq!(KeymapKey::from_code(53853), KeymapKey::Macro { number: 2 });
+        assert_eq!(KeymapKey::from_code(49211), special(49211, SpecialKind::DualUse));
+        assert_eq!(KeymapKey::from_code(19682), KeymapKey::Media { media: MediaKey::Mute });
+        // Eject, which Neuron does not know.
+        assert_eq!(KeymapKey::from_code(22712), special(22712, SpecialKind::Other));
+        // Control + Left, as a key holds it.
+        assert_eq!(keys(&[Key(0xE0), Key::LEFT]).code(), Ok(0x0150));
+        // What the keyboard cannot hold.
+        assert!(keys(&[Key(0xE5), Key::LEFT]).code().is_err(), "right Shift along with a key");
+        assert!(keys(&[]).code().is_err());
+        assert!(KeymapKey::Layer { layer: 11, mode: LayerMode::Hold }.code().is_err());
+        assert!(KeymapKey::Layer { layer: 2, mode: LayerMode::OneShot }.code().is_err());
+        assert!(KeymapKey::Superkey { number: 0 }.code().is_err());
+        assert!(KeymapKey::Macro { number: 129 }.code().is_err());
     }
 
+    /// The superkeys of the user's Defy (v2.6.0), with what an earlier, longer map left after the
+    /// end of the list.
     #[test]
-    fn what_the_keyboard_s_keys_do_as_actions() {
-        let defy = DeviceId::from("35ef:0012");
-        let layer =
-            |layer, mode| Some(Action::Device { device: defy.clone(), command: DeviceCommand::Layer { layer, mode } });
-        assert_eq!(role(11, &defy), Some(Action::keys(&[Key(11)])));
-        // Shift + 1 and Control + Option + Delete, modifiers first.
-        assert_eq!(role(2078, &defy), Some(Action::keys(&[Key::LEFT_SHIFT, Key(0x1E)])));
-        assert_eq!(role(0x0300 | 0x4C, &defy), Some(Action::keys(&[Key(0xE0), Key(0xE2), Key(0x4C)])));
-        assert_eq!(role(17408, &defy), layer(1, LayerMode::Toggle));
-        assert_eq!(role(17452, &defy), layer(3, LayerMode::Hold));
-        assert_eq!(role(17501, &defy), layer(10, LayerMode::MoveTo));
-        // Nothing, transparent, a superkey, a media key, the next layer.
-        for code in [0, 65535, 53983, 19682, 17450 + 33] {
-            assert_eq!(role(code, &defy), None, "{code}");
-        }
-        assert_eq!(name(2078).as_deref(), Some("left_shift+1"));
-        assert_eq!(name(17454).as_deref(), Some("layer 5 shift"));
-        assert_eq!(name(53983), None);
+    fn reads_the_superkeys_the_keyboard_holds() {
+        let body = "4102 4121 6169 4123 1 0 47 1 1 2095 1 0 2093 1 1 53853 1 0 0 1 1 53852 53854 0 0 65535 65535";
+        let keys = |keys: &[Key]| Some(KeymapKey::Keys { keys: keys.to_vec() });
+        let (command, shift) = (Key(0xE3), Key::LEFT_SHIFT);
+        assert_eq!(
+            superkeys(body),
+            vec![
+                // Copy, paste, paste without formatting, cut.
+                [
+                    keys(&[command, Key(0x06)]),
+                    keys(&[command, Key(0x19)]),
+                    keys(&[shift, command, Key(0x19)]),
+                    keys(&[command, Key(0x1B)]),
+                    None
+                ],
+                // [ pressed, { pressed twice.
+                [keys(&[Key(0x2F)]), None, None, keys(&[shift, Key(0x2F)]), None],
+                // _ pressed, macro 2 pressed twice.
+                [keys(&[shift, Key(0x2D)]), None, None, Some(KeymapKey::Macro { number: 2 }), None],
+            ]
+        );
+        // Memory never written.
+        assert!(superkeys(&["65535"; 512].join(" ")).is_empty());
+    }
+
+    /// The macros of the user's Defy (v2.6.0), with what an earlier, longer map left after the end
+    /// of the list.
+    #[test]
+    fn reads_what_the_keyboard_s_macros_type() {
+        let body = "8 13 6 225 8 21 7 225 8 30 0 8 45 6 225 8 55 7 225 2 0 200 5 16 6 0 \
+            3 0 225 8 4 4 0 225 8 5 0 0 80 7 227 8 84 255 255";
+        let keys = |keys: &[Key]| KeymapKey::Keys { keys: keys.to_vec() };
+        let shift = Key::LEFT_SHIFT;
+        assert_eq!(
+            macros(body),
+            vec![
+                // j, Shift + r, 1.
+                vec![keys(&[Key(0x0D)]), keys(&[shift, Key(0x15)]), keys(&[Key(0x1E)])],
+                // -, >, a pause, then Command + c as one code.
+                vec![keys(&[Key(0x2D)]), keys(&[shift, Key(0x37)]), keys(&[Key(0xE3), Key(0x06)])],
+                // Shift pressed as a code, held over a, released before b.
+                vec![keys(&[shift, Key(0x04)]), keys(&[Key(0x05)])],
+            ]
+        );
+        assert!(macros(&["255"; 2048].join(" ")).is_empty());
     }
 
     #[test]

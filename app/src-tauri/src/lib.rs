@@ -12,13 +12,15 @@ use std::thread;
 use std::time::Duration;
 
 use hud::Hud;
+use neuron_devices::defy::KeymapKey;
+use neuron_io::KeymapStatus;
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
 use popover::Popover;
 use routing::{InputEvent, LayerInfo, Routing, Snapshot, Status};
 use script_host::{ModuleErrors, ScriptErrors, ScriptHost};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
@@ -229,8 +231,6 @@ fn switch_devices(app: &AppHandle) {
             }
             if !done.is_empty() {
                 switched.waiting.retain(|device, _| !done.contains(device));
-                // A layer that is no longer Neuron's was forgotten, with its inputs.
-                routing.refresh_models();
                 let _ = app.emit("devices-changed", ());
             }
             if switched.waiting.is_empty() {
@@ -284,10 +284,9 @@ async fn prepare_device(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    let done = tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace)).await;
-    // A keyboard's layer comes with inputs of its own.
-    routing.refresh_models();
-    done.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Switches the device to Neuron's profile.
@@ -300,9 +299,37 @@ async fn use_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    let done = tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await;
-    routing.refresh_models();
-    done.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
+}
+
+/// The layers of a Dygma keyboard, for the keymap editor.
+#[tauri::command]
+async fn keymap(id: String, service: State<'_, DeviceService>) -> Result<KeymapStatus, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.keymap(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// A layer the user changed in the keymap editor: its number from 1, and its keys by position.
+#[derive(Deserialize)]
+struct LayerChange {
+    layer: u8,
+    keys: Vec<KeymapKey>,
+}
+
+/// Writes the layers the user changed in the keymap editor to the keyboard's memory, after a backup
+/// of its keymap: the app calls it only when the user saves. Returns the layers as written.
+#[tauri::command]
+async fn save_keymap(
+    id: String,
+    changes: Vec<LayerChange>,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<KeymapStatus, String> {
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    let changes = changes.into_iter().map(|change| (change.layer, change.keys)).collect();
+    tauri::async_runtime::spawn_blocking(move || service.save_keymap(&id, config, changes))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Sets what Neuron does with the device's profiles when routing starts and stops.
@@ -321,9 +348,7 @@ async fn remove_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    let done = tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await;
-    routing.refresh_models();
-    done.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -587,6 +612,8 @@ pub fn run() {
             use_device_profile,
             remove_device_profile,
             set_device_switching,
+            keymap,
+            save_keymap,
             panel_state,
             select_profile,
             pick_layer,

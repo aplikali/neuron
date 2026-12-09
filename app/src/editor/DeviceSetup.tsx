@@ -1,13 +1,11 @@
-/** Neuron's profile in the memory of a device whose model sets buttons on the device itself, or its
- * layer on a keyboard (the Defy): the buttons or keys it sets, and the writes that create it or
- * switch to it, only when the user clicks. */
+/** Neuron's profile in the memory of a device whose model sets buttons on the device itself: the
+ * buttons it sets, and the writes that create it or switch to it, only when the user clicks. */
 
 import { useState } from "react";
 import { api, type DeviceStatus } from "../api";
 import { Icon } from "../icons";
 import { deviceId } from "./device";
 import { buttonName, inputLabel, signalLabel, signalOf, type Drawing } from "./drawings";
-import { keyName } from "./keys";
 import type { DeviceModel } from "./profile";
 
 /** What a button does on the device by itself, as `Action::describe` names it. */
@@ -21,8 +19,6 @@ const ONBOARD: Record<string, string> = {
   profile: "Profil suivant",
   disabled: "Rien",
   firmware: "Fonction de la souris",
-  keyboard: "Fonction du clavier",
-  transparent: "Transparente",
   mute: "Muet",
   play_pause: "Lecture/Pause",
   volume_up: "Volume +",
@@ -35,16 +31,8 @@ const ONBOARD: Record<string, string> = {
   unreadable: "Illisible",
 };
 
-/** A keyboard key's role or code in words: one Shift key looks like another. */
-function keyboardLabel(code: string): string {
-  return code.startsWith("key:") ? keyName(code.slice(4)) : onboardLabel(code);
-}
-
 function onboardLabel(current: string): string {
   const [kind, value] = current.split(":");
-  if (kind === "layer_shift") return `Layer Shift ${value}`;
-  if (kind === "layer_lock") return `Layer Lock ${value}`;
-  if (kind === "layer_move") return `Layer Move ${value}`;
   if (kind === "button") return buttonName(Number(value));
   if (kind === "key") return signalLabel(current);
   return ONBOARD[current] ?? current;
@@ -62,11 +50,6 @@ export function setupNote(input: string, status: DeviceStatus | undefined): stri
   if (!item) return undefined;
   if (item.current === "unreadable")
     return "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils.";
-  if (status?.kind === "keyboard")
-    return (
-      `Dans le layer que le clavier utilise, cette touche fait « ${onboardLabel(item.current)} ». ` +
-      "Neuron la distingue des autres avec le layer Neuron : voir Appareils."
-    );
   return (
     `Dans le profil que l’appareil utilise, ce bouton fait « ${onboardLabel(item.current)} ». ` +
     "Il envoie sa touche à Neuron avec le profil Neuron : voir Appareils."
@@ -89,16 +72,14 @@ export function DeviceSetup({
   const [asking, setAsking] = useState<"replace" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const onboard = device.onboard;
-  if (!onboard) return null;
+  // Nothing to set on the device: a keyboard's layers are the user's own.
+  if (!onboard?.items.length) return null;
   const id = deviceId(device);
   const held = onboard.profiles.includes(onboard.slots);
   const mine = held && onboard.owned;
   const inUse = mine && onboard.active === onboard.slots;
   const pending = onboard.items.some((item) => !item.ready);
-  // A keyboard keeps Neuron's layer among its own layers; a mouse, its profile among its profiles.
-  const keyboard = device.kind === "keyboard";
-  const what = keyboard ? "layer" : "profil";
-  const slot = keyboard ? `le layer ${onboard.slots}` : `l’emplacement ${onboard.slots}`;
+  const slot = `l’emplacement ${onboard.slots}`;
 
   const run = (write: () => Promise<void>) => {
     setBusy(true);
@@ -118,75 +99,48 @@ export function DeviceSetup({
   let hint: string;
   let action: { label: string; onClick: () => void } | null = null;
   if (!mine) {
-    hint = keyboard
-      ? `Neuron écrit son propre layer dans ${slot} du clavier : chaque touche y envoie un code à elle, et Neuron ` +
-        "les distingue toutes. Chacune garde son rôle tant que tu ne lui donnes pas d’action. Tes autres layers ne " +
-        "changent pas."
-      : `Neuron crée son propre profil dans ${slot} de l’appareil : chaque bouton ci-dessus y envoie une touche que ` +
-        "Neuron voit. Tes autres profils ne changent pas.";
+    hint =
+      `Neuron crée son propre profil dans ${slot} de l’appareil : chaque bouton ci-dessus y envoie une touche que ` +
+      "Neuron voit. Tes autres profils ne changent pas.";
     action = held
       ? {
-          label: asking === "replace" ? "Cliquer encore pour remplacer" : `Créer le ${what} Neuron`,
+          label: asking === "replace" ? "Cliquer encore pour remplacer" : "Créer le profil Neuron",
           onClick: () => confirm("replace", () => api.prepareDevice(id, true)),
         }
-      : { label: `Créer le ${what} Neuron`, onClick: () => run(() => api.prepareDevice(id, false)) };
+      : { label: "Créer le profil Neuron", onClick: () => run(() => api.prepareDevice(id, false)) };
   } else if (!inUse) {
-    hint = `L’appareil utilise le ${what} ${onboard.active}.`;
-    action = { label: `Utiliser le ${what} Neuron`, onClick: () => run(() => api.useDeviceProfile(id)) };
+    hint = `L’appareil utilise le profil ${onboard.active}.`;
+    action = { label: "Utiliser le profil Neuron", onClick: () => run(() => api.useDeviceProfile(id)) };
   } else if (pending) {
-    hint = keyboard
-      ? "Le layer Neuron ne suit plus le layer par défaut du clavier, qui a changé depuis."
-      : "Des boutons du profil Neuron n’envoient pas encore leur touche.";
-    action = { label: `Mettre à jour le ${what} Neuron`, onClick: () => run(() => api.prepareDevice(id, false)) };
+    hint = "Des boutons du profil Neuron n’envoient pas encore leur touche.";
+    action = { label: "Mettre à jour le profil Neuron", onClick: () => run(() => api.prepareDevice(id, false)) };
   } else {
-    hint = `L’appareil utilise le ${what} Neuron (${slot}).`;
+    hint = `L’appareil utilise le profil Neuron (${slot}).`;
   }
 
   return (
     <div className="card setup">
       <div className="ctitle">Mémoire de l’appareil</div>
       <div className="rows">
-        {onboard.items.map((item) =>
-          item.role && item.sends ? (
-            // A keyboard key Neuron's layer tells apart: what it stands for, and the key it sends there.
-            <div key={item.input} className="r">
-              <span>{keyboardLabel(item.role)}</span>
-              {item.ready ? (
-                <b className="ok">
-                  {keyboardLabel(item.sends)}
-                  <Icon name="check" />
-                </b>
-              ) : (
-                <b className="todo">
-                  {item.current !== item.role && <span>{keyboardLabel(item.current)}</span>} →{" "}
-                  {keyboardLabel(item.sends)}
-                </b>
-              )}
-            </div>
-          ) : (
-            <div key={item.input} className="r">
-              <span>{inputLabel(item.input, model, drawing)}</span>
-              {item.ready ? (
-                <b className="ok">
-                  {signalLabel(signalOf(item.input, model))}
-                  <Icon name="check" />
-                </b>
-              ) : (
-                <b className="todo">
-                  <span>{onboardLabel(item.current)}</span> → {signalLabel(signalOf(item.input, model))}
-                </b>
-              )}
-            </div>
-          ),
-        )}
+        {onboard.items.map((item) => (
+          <div key={item.input} className="r">
+            <span>{inputLabel(item.input, model, drawing)}</span>
+            {item.ready ? (
+              <b className="ok">
+                {signalLabel(signalOf(item.input, model))}
+                <Icon name="check" />
+              </b>
+            ) : (
+              <b className="todo">
+                <span>{onboardLabel(item.current)}</span> → {signalLabel(signalOf(item.input, model))}
+              </b>
+            )}
+          </div>
+        ))}
       </div>
       <p className="hint">{hint}</p>
       {held && !mine && (
-        <p className="hint warn">
-          {keyboard
-            ? `Le layer ${onboard.slots} contient déjà des touches : elles seront remplacées.`
-            : `L’emplacement ${onboard.slots} contient déjà un profil : il sera remplacé.`}
-        </p>
+        <p className="hint warn">L’emplacement {onboard.slots} contient déjà un profil : il sera remplacé.</p>
       )}
       {action && (
         <button className="act-btn" disabled={busy} onBlur={() => setAsking(null)} onClick={action.onClick}>
@@ -200,7 +154,7 @@ export function DeviceSetup({
           onBlur={() => setAsking(null)}
           onClick={() => confirm("remove", () => api.removeDeviceProfile(id))}
         >
-          {asking === "remove" ? "Cliquer encore pour supprimer" : `Supprimer le ${what} Neuron`}
+          {asking === "remove" ? "Cliquer encore pour supprimer" : "Supprimer le profil Neuron"}
         </button>
       )}
       {error && <p className="hint warn">Impossible d’écrire dans l’appareil : {error}</p>}

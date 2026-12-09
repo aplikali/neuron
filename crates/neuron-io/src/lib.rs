@@ -21,6 +21,7 @@ pub mod razer;
 pub mod scan;
 pub mod service;
 
+pub use defy_layer::KeymapStatus;
 pub use onboard::{OnboardStatus, SetupItem};
 pub use scan::{DeviceKind, DeviceStatus};
 pub use service::DeviceService;

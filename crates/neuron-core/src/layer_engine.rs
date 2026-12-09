@@ -159,8 +159,6 @@ pub struct LayerEngine {
     now: Duration,
     /// The key tapped alone last, for double taps.
     tap: Option<Tap>,
-    /// What inputs do where no layer binds them, when that is not their own signal (`InputDef::role`).
-    roles: BTreeMap<Source, Action>,
 }
 
 impl LayerEngine {
@@ -177,14 +175,7 @@ impl LayerEngine {
             down: BTreeMap::new(),
             now: Duration::ZERO,
             tap: None,
-            roles: BTreeMap::new(),
         }
-    }
-
-    /// What each input stands for where no layer binds it, from the device models: such an input
-    /// does that instead of letting its own signal through.
-    pub fn set_roles(&mut self, roles: impl IntoIterator<Item = (DeviceId, InputId, Action)>) {
-        self.roles = roles.into_iter().map(|(device, input, action)| ((device, input), action)).collect();
     }
 
     /// The time of the next event, for double taps.
@@ -263,9 +254,7 @@ impl LayerEngine {
             return Reaction { lift: held.lift, ..Self::repeat(&held.pressed) };
         }
         let before = self.current_layer();
-        let layer_action = (self.profile.lookup(before, device, input).map(|(_, action)| action))
-            .or_else(|| self.roles.get(&source))
-            .cloned();
+        let layer_action = self.profile.lookup(before, device, input).map(|(_, action)| action.clone());
         // What the press amounts to: the key itself when the layers pass it through, or the last
         // key of a `keys` action along with the action's own modifiers.
         let (key, modifiers) = match &layer_action {
@@ -1039,29 +1028,15 @@ mod tests {
     }
 
     #[test]
-    fn an_input_with_a_role_presses_it_where_no_layer_binds_it() {
+    fn a_held_device_command_lasts_until_its_release_or_a_reset() {
+        // A Naga button holds the Defy on its layer 3, another one toggles it.
+        let hold = DeviceCommand::Layer { layer: 3, mode: LayerMode::Hold };
+        let toggle = DeviceCommand::Layer { layer: 3, mode: LayerMode::Toggle };
+        let base = Layer::new("base", "Base").bind(NAGA, "forward", device(DEFY, hold));
         let mut e = LayerEngine::new(Profile {
             name: "Desk".into(),
-            layers: vec![
-                Layer::new("base", "Base"),
-                Layer::new("fn", "Fn").bind(DEFY, "key:f13", Action::keys(&[key("f1")])),
-            ],
+            layers: vec![base.bind(NAGA, "back", device(DEFY, toggle))],
         });
-        e.set_roles([(defy(), i("key:f13"), Action::keys(&[Key::LEFT_SHIFT]))]);
-        assert_eq!(e.press(&defy(), &i("key:f13")), outputs(&[Output::KeyDown(Key::LEFT_SHIFT)]));
-        assert_eq!(e.release(&defy(), &i("key:f13")), outputs(&[Output::KeyUp(Key::LEFT_SHIFT)]));
-        // A layer that binds it wins, and inputs without a role still let their signal through.
-        e.move_to(&"fn".into());
-        assert_eq!(e.press(&defy(), &i("key:f13")), outputs(&[Output::KeyDown(key("f1"))]));
-        assert_eq!(e.press(&defy(), &i("key:f14")), pass());
-    }
-
-    #[test]
-    fn a_held_device_command_lasts_until_its_release_or_a_reset() {
-        // A Naga button holds the Defy on its layer 3: the Defy's own layer key, as a role.
-        let hold = DeviceCommand::Layer { layer: 3, mode: LayerMode::Hold };
-        let mut e = LayerEngine::new(Profile { name: "Desk".into(), layers: vec![Layer::new("base", "Base")] });
-        e.set_roles([(naga(), i("forward"), device(DEFY, hold))]);
         let held = outputs(&[Output::Device { device: defy(), command: hold }]);
         let released = outputs(&[Output::DeviceRelease { device: defy(), command: hold }]);
         assert_eq!(e.press(&naga(), &i("forward")), held);
@@ -1072,8 +1047,6 @@ mod tests {
         assert_eq!(e.reset(), vec![Output::DeviceRelease { device: defy(), command: hold }]);
         assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
         // Toggling lasts no longer than the press.
-        let toggle = DeviceCommand::Layer { layer: 3, mode: LayerMode::Toggle };
-        e.set_roles([(naga(), i("back"), device(DEFY, toggle))]);
         assert_eq!(e.press(&naga(), &i("back")), outputs(&[Output::Device { device: defy(), command: toggle }]));
         assert_eq!(e.release(&naga(), &i("back")), Reaction::default());
     }

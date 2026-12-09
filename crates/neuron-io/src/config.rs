@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub use neuron_core::ProfileId;
-use neuron_core::{DeviceId, DeviceModel, Profile, Shortcuts};
+use neuron_core::{Profile, Shortcuts};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -270,22 +270,13 @@ impl Config {
     }
 }
 
-/// The profile Neuron keeps in a device's memory (a layer, on a keyboard): the slot it created it
-/// in, and the profile the device used before Neuron switched to its own, to put back when Neuron
-/// quits. Numbered from 1.
+/// The profile Neuron keeps in a device's memory: the slot it created it in, and the profile the
+/// device used before Neuron switched to its own, to put back when Neuron quits. Numbered from 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnboardProfile {
     pub slot: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<u8>,
-    /// The inputs Neuron's profile gives a device that has no model of its own: the Defy's keys
-    /// that send a spare key in Neuron's layer, with the key each one stands for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<DeviceModel>,
-    /// The keys Neuron wrote in its layer, on a keyboard: a layer that holds other keys since is no
-    /// longer Neuron's to change, use or delete.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layer: Option<Vec<u16>>,
 }
 
 impl Config {
@@ -322,15 +313,6 @@ impl Config {
                 _ => Ok(()),
             },
         }
-    }
-
-    /// The models Neuron's profiles give devices, by device id.
-    pub fn onboard_models(&self) -> Vec<(DeviceId, DeviceModel)> {
-        (self.onboard_profile_devices().into_iter())
-            .filter_map(|device| {
-                Some((DeviceId::new(device.clone()), self.load_onboard_profile(&device).ok()??.model?))
-            })
-            .collect()
     }
 
     /// The devices Neuron keeps a profile on, by id.
@@ -384,6 +366,34 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     write_atomically(path, &format!("{text}\n"))
 }
 
+impl Config {
+    /// Keeps `text`, what a device held before Neuron changed it, in `backups/` of the
+    /// configuration folder, as `<name>-<UTC date and time>.txt`. Returns the file.
+    pub fn save_backup(&self, name: &str, text: &str) -> io::Result<PathBuf> {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?;
+        let path = self.dir.join("backups").join(format!("{name}-{}.txt", utc(since.as_secs())));
+        write_atomically(&path, text)?;
+        Ok(path)
+    }
+}
+
+/// `2026-12-08-183005` for a time in seconds since 1970, in UTC (days to a civil date after Howard
+/// Hinnant's `civil_from_days`).
+fn utc(seconds: u64) -> String {
+    let (days, time) = ((seconds / 86_400) as i64, seconds % 86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (hour, minute, second) = (time / 3_600, time % 3_600 / 60, time % 60);
+    format!("{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}")
+}
+
 /// Writes next to the target, then renames, so a crash never leaves half a file.
 fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -398,7 +408,7 @@ fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use neuron_core::Layer;
+    use neuron_core::{DeviceId, Layer};
 
     /// A fresh folder under the system temp dir, removed when dropped.
     struct TempDir(PathBuf);
@@ -538,7 +548,7 @@ mod tests {
         let config = Config::new(dir.0.clone());
         assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
         assert_eq!(config.onboard_profile_devices(), Vec::<String>::new());
-        let profile = OnboardProfile { slot: 5, previous: Some(1), model: None, layer: None };
+        let profile = OnboardProfile { slot: 5, previous: Some(1) };
         config.save_onboard_profile("1532:00ab", Some(profile.clone())).unwrap();
         assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile.clone()));
         let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();
@@ -567,6 +577,17 @@ mod tests {
         let shortcuts: Shortcuts = serde_json::from_str(include_str!("../examples/shortcuts.json")).unwrap();
         assert!(shortcuts.shortcuts.len() > 20);
         assert_eq!(shortcuts.problems(), vec![]);
+    }
+
+    #[test]
+    fn backups_are_named_after_their_utc_time() {
+        assert_eq!(utc(0), "1970-01-01-000000");
+        assert_eq!(utc(1_765_218_605), "2025-12-08-183005");
+        assert_eq!(utc(951_782_400), "2000-02-29-000000");
+        let dir = TempDir::new("backup");
+        let path = Config::new(&dir.0).save_backup("defy-keymap", "1 2 3").unwrap();
+        assert!(path.starts_with(dir.0.join("backups")), "{path:?}");
+        assert_eq!(fs::read_to_string(path).unwrap(), "1 2 3");
     }
 
     #[test]

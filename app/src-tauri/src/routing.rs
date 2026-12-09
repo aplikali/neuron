@@ -66,14 +66,6 @@ pub struct Engager {
     pub input: String,
 }
 
-/// The device models: those shipped with Neuron, and those its profiles give devices without one
-/// (the Defy, once it holds Neuron's layer).
-fn all_models(config: &Config) -> Vec<(DeviceId, DeviceModel)> {
-    let mut models = neuron_devices::models::builtin();
-    models.extend(config.onboard_models());
-    models
-}
-
 /// Each layer of `profile`, with the inputs whose layer actions engage it.
 fn layers_of(profile: &Profile, models: &[(DeviceId, DeviceModel)]) -> Vec<LayerInfo> {
     let models: BTreeMap<&DeviceId, &DeviceModel> = models.iter().map(|(id, model)| (id, model)).collect();
@@ -134,7 +126,7 @@ struct State {
     events: mpsc::Sender<InputEvent>,
     /// Where `device` actions go.
     devices: DeviceService,
-    /// The device models (`all_models`).
+    /// The device models shipped with Neuron.
     models: Vec<(DeviceId, DeviceModel)>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
@@ -184,7 +176,7 @@ impl Routing {
         let first_launch = matches!(&loaded, Ok(profiles) if profiles.valid.is_empty() && profiles.errors.is_empty());
         // A folder that cannot be read gives no profile, which the menu reports.
         let mut profiles = loaded.unwrap_or_default();
-        let models = all_models(&config);
+        let models = neuron_devices::models::builtin();
         adopt_models(&mut profiles, &models);
         if first_launch {
             let default = Profile { name: "Par défaut".into(), layers: vec![Layer::new("base", "Base")] };
@@ -547,20 +539,6 @@ impl Routing {
     /// The device models.
     pub fn models(&self) -> Vec<(DeviceId, DeviceModel)> {
         self.state().models.clone()
-    }
-
-    /// Reads the models Neuron's profiles give devices again, after one was made or dropped.
-    pub fn refresh_models(&self) {
-        let mut state = self.state();
-        let models = all_models(&self.config);
-        if models == state.models {
-            return;
-        }
-        adopt_models(&mut state.profiles, &models);
-        if let Some(service) = &state.service {
-            service.set_models(models.clone());
-        }
-        state.models = models;
     }
 
     /// Whether routing runs: not paused, and allowed to see input.
