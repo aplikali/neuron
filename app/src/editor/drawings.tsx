@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import type { DeviceStatus, LayerMode } from "../api";
-import type { Action, DeviceCommand, DeviceModel, Direction, DpiStep } from "./profile";
+import type { DeviceCommand, DeviceModel, Direction, DpiStep } from "./profile";
 import { keyLabel } from "./keys";
 
 export type Cap = {
@@ -255,12 +255,9 @@ const DEFY_SCALE = 0.6;
 const [DEFY_X0, DEFY_Y0, DEFY_MID] = [80, 46, 635];
 const DEFY_W = (DEFY_MID - DEFY_X0) * 2 * DEFY_SCALE;
 
-/** The Defy's keys are set on the keyboard: a cap is what its position sends, on Neuron's layer once
- * the keyboard holds it, else on the keyboard's default layer, where positions that send the same key
- * are one input. A key that sends a spare key in Neuron's layer is an input of the model, named after
- * its position, and drawn as the key it stands for (`roleOf`). */
-function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing {
-  const caps: Cap[] = [];
+/** Where the Defy's keys are drawn: each one's position in the key matrix, and its place. */
+const DEFY_PLACES: (Omit<Cap, "id" | "label"> & { pos: number })[] = (() => {
+  const places: (Omit<Cap, "id" | "label"> & { pos: number })[] = [];
   /** A key of the left half at (`x`, `y`) in units, and its mirror on the right half. */
   const pair = (pos: number, x: number, y: number, w: number, h: number, rot = 0) => {
     const mirror = Math.floor(pos / 16) * 16 + 15 - (pos % 16);
@@ -268,16 +265,8 @@ function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing 
       [pos, x],
       [mirror, 2 * DEFY_MID - x - w],
     ]) {
-      const signal = keys[p];
-      const input = model?.inputs.find((i) => i.signal === signal)?.id ?? signal;
-      const role = input ? roleAction(input, model) : undefined;
-      caps.push({
-        id: input ?? `pos_${p}`,
-        label: role
-          ? roleName(role)
-          : input && signal
-            ? signalName(roleOf(input, model) ?? signal)
-            : "Touche gérée par la Defy",
+      places.push({
+        pos: p,
         x: (left - DEFY_X0) * DEFY_SCALE,
         y: (y - DEFY_Y0) * DEFY_SCALE,
         w: w * DEFY_SCALE,
@@ -301,7 +290,11 @@ function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing 
       pair(pos, DEFY_FAN.cx + r * Math.sin(a) - 28.5, DEFY_FAN.cy - r * Math.cos(a) - h / 2, 57, h, turn);
     });
   }
-  const half = (flip: boolean) => (
+  return places;
+})();
+
+function defyHalf(flip: boolean) {
+  return (
     <g
       transform={`${flip ? `translate(${DEFY_W} 0) scale(-1 1) ` : ""}scale(${DEFY_SCALE}) translate(${-DEFY_X0} ${-DEFY_Y0})`}
     >
@@ -315,33 +308,41 @@ function defy(keys: (string | null)[], model: DeviceModel | undefined): Drawing 
       />
     </g>
   );
+}
+
+/** The Defy, with `cap` giving the input and the name of the key at each position. */
+export function defyDrawing(cap: (position: number) => Pick<Cap, "id" | "label">): Drawing {
   return {
     w: DEFY_W,
     h: 330,
     short: "Defy",
-    caps,
+    caps: DEFY_PLACES.map(({ pos, ...place }) => ({ ...place, ...cap(pos) })),
     body: (
       <svg className="deco" width={DEFY_W} height="330">
-        {half(false)}
-        {half(true)}
+        {defyHalf(false)}
+        {defyHalf(true)}
       </svg>
     ),
   };
 }
 
-let defyCache: { keys: string; model: DeviceModel | undefined; drawing: Drawing } | null = null;
+/** The Defy's keys are set on the keyboard: a cap is what its position sends on the keyboard's
+ * default layer, where positions that send the same key are one input. */
+function defy(keys: (string | null)[]): Drawing {
+  return defyDrawing((p) => {
+    const signal = keys[p];
+    return { id: signal ?? `pos_${p}`, label: signal ? signalName(signal) : "Touche gérée par la Defy" };
+  });
+}
 
-/** How to draw `device`: from its model, or from what a Defy reports. */
-export function drawingOf(
-  device: string,
-  status: DeviceStatus | undefined,
-  model: DeviceModel | undefined,
-): Drawing | undefined {
+let defyCache: { keys: string; drawing: Drawing } | null = null;
+
+/** How to draw `device`: its own drawing, or from what a Defy reports. */
+export function drawingOf(device: string, status: DeviceStatus | undefined): Drawing | undefined {
   if (DRAWINGS[device]) return DRAWINGS[device];
   if (!device.startsWith("35ef:") || status?.keys.length !== 80) return undefined;
   const keys = status.keys.join(",");
-  if (defyCache?.keys !== keys || defyCache.model !== model)
-    defyCache = { keys, model, drawing: defy(status.keys, model) };
+  if (defyCache?.keys !== keys) defyCache = { keys, drawing: defy(status.keys) };
   return defyCache.drawing;
 }
 
@@ -434,11 +435,7 @@ export const DPI_RANGE: [number, number] = [100, 30000];
 export const KEYBOARD_MODES: [LayerMode, string, string][] = [
   ["hold", "Maintenir", "Le layer du clavier est actif tant que l’entrée est maintenue."],
   ["toggle", "Basculer", "Chaque appui active ou désactive le layer du clavier."],
-  [
-    "move_to",
-    "Aller à",
-    "Le clavier ne garde que ce layer, au-dessus du layer Neuron quand il l’utilise : ses touches transparentes restent celles de Neuron.",
-  ],
+  ["move_to", "Aller à", "Le clavier ne garde que ce layer actif."],
 ];
 
 /** What a `device` command does, in words. */
@@ -504,27 +501,6 @@ export function inputLabel(input: string, model: DeviceModel | undefined, drawin
   const modeled = model?.inputs.find((i) => i.id === input);
   if (modeled) return modeled.label;
   return signalName(input);
-}
-
-/** What an input stands for, as the editor shows it: the key it replaces when its own signal only
- * tells it apart from another one (`role`, the Defy's keys in Neuron's layer), else its signal. */
-export function roleOf(input: string, model: DeviceModel | undefined): string | undefined {
-  const role = model?.inputs.find((i) => i.id === input)?.role;
-  return role?.type === "keys" && role.keys.length === 1 ? `key:${role.keys[0]}` : signalOf(input, model);
-}
-
-/** What an input does where no layer binds it, when that is more than a key (`roleOf`): a key with
- * modifiers, or one of the keyboard's layers. */
-export function roleAction(input: string, model: DeviceModel | undefined): Action | undefined {
-  const role = model?.inputs.find((i) => i.id === input)?.role;
-  return role && !(role.type === "keys" && role.keys.length === 1) ? role : undefined;
-}
-
-/** A role (`roleAction`) in words. */
-export function roleName(role: Action): string {
-  if (role.type === "keys") return `Touche ${role.keys.map(keyLabel).join("")}`;
-  if (role.type === "device") return commandName(role.command);
-  return role.type;
 }
 
 /** The signal behind an input: from the model, or the input itself on a device without one. */

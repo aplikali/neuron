@@ -35,13 +35,12 @@ Windows support, sharing the same configuration, is planned.
   device page creates Neuron's own profile in the mouse's last slot, where the wheel tilts and the buttons the
   mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) send keys of
   their own. The other profiles are left as they are.
-- Dygma Focus protocol over the keyboard's serial port. On request, the device page writes Neuron's own layer in
-  the Defy's last layer, where every key sends a key of its own, so that Neuron tells apart keys that sent the
-  same one (the four Shift keys) and those the keyboard handled itself (layer keys); each keeps its role until the
-  profile gives it another, layer keys included: Neuron asks the keyboard to engage their layers.
+- Dygma Focus protocol over the keyboard's serial port. The device page edits the Defy's own layers key by key
+  (keys with modifiers, media keys, layer keys, the superkeys and macros it holds, transparent or nothing), and
+  writes them when the user saves, after a backup of the keymap.
 - For each of these devices, the device page sets the profile (the layer, on the Defy) Neuron puts it on when it
-  starts, at launch or after a pause, and when it stops: Neuron's own by default, then back to the previous one,
-  or any other, or no change.
+  starts, at launch or after a pause, and when it stops: Neuron's own profile on a mouse that holds one, then
+  back to the previous one, or any other, or no change.
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another
   device does. The menu bar app routes input through the active profile, read from JSON files in its

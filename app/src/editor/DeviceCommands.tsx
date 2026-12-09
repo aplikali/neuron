@@ -99,7 +99,7 @@ export function DeviceChoice({
     if (id === action.device || !next) return;
     onChange({ type: "device", device: id, command: fit(command, next, held) });
   };
-  // Neuron's profile or layer, in the device's last slot.
+  // Neuron's profile, in the mouse's last slot.
   const neuron = status?.onboard?.owned ? status.onboard.slots : null;
   // The profiles the mouse holds, and the one chosen when the mouse no longer holds it.
   const profiles =
@@ -186,7 +186,6 @@ export function DeviceChoice({
             {numbers(commands.layers).map((n) => (
               <button
                 key={n}
-                title={n === neuron ? "Layer Neuron" : undefined}
                 className={command.type === "layer" && command.layer === n ? "on" : ""}
                 onClick={() =>
                   set(

@@ -2054,3 +2054,99 @@ kbd svg.mi {
 .switching .switcher {
   margin-left: auto;
 }
+
+/* ---------- The layers a Dygma keyboard holds, edited key by key ---------- */
+.keymap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.keymap .lchips {
+  justify-content: center;
+  margin-bottom: 0;
+}
+.lch .tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--fa);
+}
+.lch.on .tag {
+  color: var(--mu);
+}
+.keymap .kmkey {
+  width: 100%;
+  max-width: 560px;
+}
+.kmkey .ctitle {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.kmkey .seg.modes,
+.kmkey .hint {
+  margin-top: 10px;
+}
+.kmkey .bgrid.scroll {
+  margin-top: 12px;
+}
+.kmkey fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kmstored {
+  margin-top: 12px;
+}
+.kmstored .r > span:first-child {
+  flex: none;
+}
+.kmcaps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.kmcaps kbd {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.seg button:disabled {
+  opacity: 0.4;
+  color: var(--mu);
+  cursor: default;
+}
+.linkbtn {
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--acc);
+  font-size: 12px;
+}
+.kmbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 560px;
+}
+.kmbar > span {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--mu);
+}
+.kmbar .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.act-btn.quiet {
+  border-color: var(--line);
+  background: none;
+  color: var(--mu);
+}

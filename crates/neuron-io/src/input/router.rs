@@ -140,12 +140,9 @@ impl Router {
         router
     }
 
-    /// The device models, which tell what sent each signal, and what inputs with a role press.
+    /// The device models, which tell what sent each signal.
     pub(crate) fn set_models(&mut self, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) {
         self.models = models.into_iter().collect();
-        self.engine.set_roles(self.models.iter().flat_map(|(device, model)| {
-            (model.inputs.iter()).filter_map(move |input| Some((device.clone(), input.id.clone(), input.role.clone()?)))
-        }));
     }
 
     /// Switches profile. Returns the releases of everything Neuron held down.

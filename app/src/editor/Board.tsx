@@ -50,8 +50,7 @@ export type CapState = {
   from?: number;
 };
 
-/** What an input looks like on `layer`. `role` is what it does where no layer binds it, when that is
- * more than its signal (`roleAction`). */
+/** What an input looks like on `layer`. */
 export function capState(
   profile: Profile,
   device: string,
@@ -59,12 +58,9 @@ export function capState(
   signal: string | undefined,
   layer: number,
   narrow = false,
-  role?: Action,
 ): CapState {
   if (unsupported(signal)) return { st: "inv", label: signalLabel(signal, narrow), c: layerColor(layer) };
   const resolved = resolve(profile, device, input, layer);
-  if (!resolved && role)
-    return { st: "nat", label: actionLabel(role, profile, narrow), c: layerColor(layer), action: role };
   if (!resolved) return { st: "nat", label: signalLabel(signal, narrow), c: layerColor(layer) };
   const { action, from } = resolved;
   let st = action.type === "layer" ? "lyr" : action.type === "disabled" ? "off" : "def";
@@ -131,7 +127,6 @@ export function Board({
   profile,
   layer,
   signals,
-  roles,
   selection,
   onSelect,
 }: {
@@ -140,8 +135,6 @@ export function Board({
   profile: Profile;
   layer: number;
   signals: (input: string) => string | undefined;
-  /** What an input does where no layer binds it, when that is more than its signal. */
-  roles: (input: string) => Action | undefined;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
 }) {
@@ -153,7 +146,7 @@ export function Board({
           // Two caps can stand for one input, on a keyboard where two keys send the same thing.
           key={i}
           cap={cap}
-          state={capState(profile, device, cap.id, signals(cap.id), layer, cap.w < 30, roles(cap.id))}
+          state={capState(profile, device, cap.id, signals(cap.id), layer, cap.w < 30)}
           selected={selection?.device === device && selection.input === cap.id}
           onSelect={() => onSelect({ device, input: cap.id })}
           style={{

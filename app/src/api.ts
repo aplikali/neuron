@@ -3,8 +3,8 @@ import type { DeviceModel, Profile } from "./editor/profile";
 import type { Shortcut } from "./editor/shortcuts";
 
 /** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
-/** The profiles in a device's memory, or a keyboard's layers. Neuron's goes in the last slot,
- * `slots`. Numbered from 1. */
+/** The profiles in a device's memory, or a keyboard's layers. Neuron's profile goes in the last slot,
+ * `slots`; a keyboard holds none. Numbered from 1. */
 export type OnboardStatus = {
   slots: number;
   /** The slot of each profile the device holds. */
@@ -14,10 +14,8 @@ export type OnboardStatus = {
   /** The profile in the last slot is Neuron's, as the configuration folder records it. */
   owned: boolean;
   /** The buttons Neuron's profile sets, as they are in the profile in use: `current` is what the
-   * button sends (`key:f18`) or what the device does itself (`scroll_left`). On a keyboard, the keys
-   * Neuron's layer tells apart, with `role`, what each one does on the default layer, and `sends`,
-   * the key it sends in Neuron's layer. */
-  items: { input: string; ready: boolean; current: string; role?: string; sends?: string }[];
+   * button sends (`key:f18`) or what the device does itself (`scroll_left`). None on a keyboard. */
+  items: { input: string; ready: boolean; current: string }[];
 };
 
 export type DeviceStatus = {
@@ -46,6 +44,31 @@ export type DeviceStatus = {
 };
 
 export type LayerMode = "hold" | "toggle" | "move_to" | "one_shot";
+
+/** What a key of a Dygma keyboard's keymap does: mirrors `neuron_devices::defy::KeymapKey`. */
+export type KeymapKey =
+  | { type: "keys"; keys: string[] }
+  | { type: "layer"; layer: number; mode: LayerMode }
+  | { type: "media"; media: string }
+  /** One of the superkeys or macros the keyboard holds, numbered from 1. */
+  | { type: "superkey"; number: number }
+  | { type: "macro"; number: number }
+  | { type: "transparent" }
+  | { type: "disabled" }
+  | { type: "special"; code: number; kind: "dual_use" | "one_shot" | "led" | "other" };
+
+/** Mirrors `neuron_io::KeymapStatus`. */
+export type KeymapStatus = {
+  /** Each layer's keys, by position (`row × 16 + column`). */
+  layers: KeymapKey[][];
+  /** The layer the keyboard starts on, numbered from 1. */
+  default: number;
+  /** Each superkey's gestures: pressed, held, pressed then held, pressed twice, pressed twice then
+   * held; `null` where it does nothing. */
+  superkeys: (KeymapKey | null)[][];
+  /** What each macro types, in order. */
+  macros: KeymapKey[][];
+};
 
 /** Mirrors `routing::LayerInfo`. */
 export type LayerInfo = {
@@ -99,6 +122,12 @@ export const api = {
   useDeviceProfile: (id: string) => invoke<void>("use_device_profile", { id }),
   removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
   setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
+  keymap: (id: string) => invoke<KeymapStatus>("keymap", { id }),
+  /** Writes to the keyboard's memory: only when the user saves. */
+  /** Writes the keys the user changed, each with the key read there: a key that changed on the
+   * keyboard since is not overwritten. */
+  saveKeymap: (id: string, changes: { layer: number; position: number; was: KeymapKey; key: KeymapKey }[]) =>
+    invoke<KeymapStatus>("save_keymap", { id, changes }),
   panelState: () => invoke<PanelState>("panel_state"),
   selectProfile: (id: string) => invoke<void>("select_profile", { id }),
   pickLayer: (id: string) => invoke<void>("pick_layer", { id }),

@@ -71,8 +71,7 @@ the app can let the user name those inputs.
       [Device models](#device-models)), the buttons Neuron's profile sets do what the other profile makes them do;
     - `layer`: engage one of a Dygma keyboard's own layers, numbered from 1 as its software does
       (`{ "type": "layer", "layer": 3, "mode": "hold" }`): `hold` while the input is held, `toggle` at each press,
-      or `move_to`, that layer alone. While the keyboard is on Neuron's layer, `move_to` puts the layer on top of
-      it, so that the keys the layer leaves transparent still tell themselves apart. A layer that was on before
+      or `move_to`, that layer alone. A layer that was on before
       an input holds it stays on after, and so does one a `toggle` or a `move_to` changed while it was held: the
       last release turns off only a layer Neuron turned on for the inputs holding it. Nothing is written to the
       keyboard's memory.
@@ -195,8 +194,8 @@ Profiles are stored as JSON:
 
 `046d:c52b` stands for a device without a model: its inputs are named after their signal. The Dygma Defy has
 none either, since its keys are set on the keyboard itself: the app reads which key each position sends on the
-keyboard's default layer to draw it, and positions that send the same key are one input, until the keyboard holds
-Neuron's layer (below). When a device gets a model, its bindings named after a signal move to the model's input for
+keyboard's default layer to draw it, and positions that send the same key are one input: to tell them apart, the
+device page gives them different keys on the keyboard (below). When a device gets a model, its bindings named after a signal move to the model's input for
 that signal, unless the layer already binds that input.
 
 A device model:
@@ -215,10 +214,6 @@ A device model:
 An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
 keypad handles itself.
 
-`role`, on an input whose signal only tells it apart from another one, is the action it does where no layer
-binds it (Neuron's layer on the Defy, below): a `keys` action, or any other. A role written as a key name, as
-before roles were actions, reads as that key.
-
 `onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
 Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
 themselves (scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their
@@ -235,25 +230,22 @@ device used before in `devices/<vendor>-<product>.json` of the configuration fol
 attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
 made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
 
-On the Dygma Defy, Neuron keeps a layer instead, the last of the keyboard's ten. In it, every key sends a key no
-other one sends: a key that sends a key of its own on the default layer keeps it, and the others get a spare one,
-the right Shift, Control, Option or Command for a second left one, else F13 to F20 or a keypad key no other key
-sends. A key transparent on the default layer counts as the key layer 0 has there, as the keyboard plays it. That
-covers the keys that sent the same key as another one, such as the Defy's four Shift keys, and those the keyboard
-handled itself, such as layer keys and superkeys, which Neuron's layer leaves out: nothing on it is transparent, so
-the keyboard's own layers no longer apply while it is in use. The keys that changed are inputs of a model Neuron
-makes for the keyboard and keeps in `devices/35ef-0012.json`, named after their position (`pos_64`) so that a
-binding stays on its key when the default layer changes and the spare keys move. Each one has a `role`: what it
-did on the default layer, which it does where no layer binds it, so that the four Shift keys still shift until
-the user gives them other actions. A key with modifiers (Shift + 1) presses them along with its key, and a layer
-key (Layer Shift, Layer Lock, Layer Move) engages its layer with a `device` action, as a `layer` command held,
-toggled or moved to. The keyboard's other keys (superkeys, macros, media keys, keys that do something else when
-tapped) have no role: until the profile gives them an action, they send their spare key. While a layer key holds
-another layer, the keys that layer defines send what it gives them, the others still Neuron's. The app writes the layer when the user clicks, replacing what the last layer
-held only after a second click, and reads it back. Neuron records the layer it wrote: once the last layer holds
-other keys, even one changed with the keyboard's software, it is no longer Neuron's, and Neuron neither updates,
-uses nor empties it without asking again. Moving the keyboard to it writes nothing; the keyboard goes back to its
-default layer when it restarts.
+The Defy's device page (wired or wireless; other Dygma keyboards lay out their positions otherwise) edits the
+keyboard's own layers, numbered from 1 as its software does, starting on the
+one the keyboard starts on. A key can be set to a key with the modifiers Kaleidoscope holds along with it (left
+Control, Option, Shift and Command), a media key Neuron knows, one of the layers (held, toggled or moved to), one
+of the superkeys or macros the keyboard holds, transparent (the layers below decide; the page shows the default
+layer's key through it), or nothing. Superkeys and macros are made with the keyboard's software (Bazecor) and
+numbered from 1 as it does; the page reads them from the keyboard (`superkeys.map`, `macros.map`) to show what
+each superkey does by gesture and what each macro types. The other keys the keyboard's software sets (keys that do
+one thing tapped and another held, one-shot keys, light effects, mouse keys) are shown and kept as they are until
+replaced. Changes stay in the page until the user saves. Neuron then reads the keymap again and applies only the
+keys the user changed to it: if one of them changed on the keyboard since the page read it (in Bazecor, for
+instance), nothing is written, and "Annuler" reads the keyboard again. Otherwise Neuron copies the keymap as the
+keyboard holds it to `backups/defy-keymap-<UTC date>.txt` in the configuration folder (never over an earlier
+backup), writes every layer at once (`keymap.custom`), and reads it back to check. Profiles see the
+keys the keyboard sends: a key the keyboard handles itself (a layer key, a superkey) or one that sends the same key
+as another one gets a key of its own there, such as F13, for a profile to give it an action.
 
 Routing starts when Neuron launches and when a pause ends, and stops at a pause, when the Accessibility permission
 is taken away, and when Neuron quits. The device page sets, for each device whose profiles Neuron reads, the profile

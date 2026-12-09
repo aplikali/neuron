@@ -6,7 +6,7 @@ use neuron_devices::defy::{self, Keymap};
 use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
-use crate::config::{Config, OnboardProfile};
+use crate::config::Config;
 use crate::defy::{FocusPort, find_port};
 use crate::defy_layer::Layers;
 use crate::input::keycode::code_for_key;
@@ -68,10 +68,10 @@ pub(crate) fn scan_with(api: &HidApi, config: Option<&Config>) -> Vec<DeviceStat
         .into_iter()
         .map(|((vid, pid), name)| {
             let id = format!("{vid:04x}:{pid:04x}");
-            let kept = config.and_then(|config| config.load_onboard_profile(&id).ok().flatten());
             if vid != razer::VENDOR_ID {
-                return defy_status(pid, name, kept.as_ref());
+                return defy_status(pid, name);
             }
+            let kept = config.and_then(|config| config.load_onboard_profile(&id).ok().flatten());
             let model = models.iter().find(|(model, _)| model.0 == id).map(|(_, model)| model);
             let mut s = razer_status(api, pid, name, model);
             if let Some(onboard) = &mut s.onboard {
@@ -139,7 +139,7 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     s
 }
 
-fn defy_status(pid: u16, name: String, kept: Option<&OnboardProfile>) -> DeviceStatus {
+fn defy_status(pid: u16, name: String) -> DeviceStatus {
     let mut s = DeviceStatus {
         id: format!("{:04x}:{pid:04x}", defy::VENDOR_ID),
         name,
@@ -169,12 +169,11 @@ fn defy_status(pid: u16, name: String, kept: Option<&OnboardProfile>) -> DeviceS
     s.battery_left = ask("wireless.battery.left.level").and_then(|v| v.trim().parse().ok());
     s.battery_right = ask("wireless.battery.right.level").and_then(|v| v.trim().parse().ok());
     let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
-    // With the keyboard's own layers only, the ones Neuron's layer needs: the keys of Neuron's
-    // layer once it is on the keyboard, else those of the default layer.
-    if let Ok(layers) = Layers::read(&mut port, &s.id) {
-        s.active_layer = Some(layers.in_effect(kept));
-        s.keys = layers.keys(kept).iter().map(|&code| defy::signal(code).filter(seen)).collect();
-        s.onboard = layers.status(kept);
+    // With the keyboard's own layers only, those the device page edits and switches.
+    if let Ok(layers) = Layers::read(&mut port) {
+        s.active_layer = Some(layers.in_effect());
+        s.keys = layers.base().iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        s.onboard = Some(layers.status());
         return s;
     }
     let mut ask = |cmd: &str| port.request(cmd, &[]).ok();
