@@ -94,9 +94,16 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
-                        // Never a Razer request to a keyboard that is no Razer device.
-                        Request::Onboard { device, reply, .. } if defy_layer::handles(&device) => {
-                            let _ = reply.send(Err("Neuron keeps no profile on Dygma keyboards".into()));
+                        // Never a Razer request to a keyboard that is no Razer device. Neuron keeps
+                        // no layer on Dygma keyboards: switching to it, from the record an earlier
+                        // version left, does nothing rather than fail at each start and stop.
+                        Request::Onboard { device, action, reply, .. } if defy_layer::handles(&device) => {
+                            let _ = reply.send(match action {
+                                Onboard::Enter | Onboard::Leave => Ok(()),
+                                Onboard::Prepare { .. } | Onboard::Remove => {
+                                    Err("Neuron keeps no profile on Dygma keyboards".into())
+                                }
+                            });
                         }
                         Request::Onboard { device, config, action, reply } => {
                             let models = neuron_devices::models::builtin();
