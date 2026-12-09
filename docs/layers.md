@@ -230,7 +230,8 @@ device used before in `devices/<vendor>-<product>.json` of the configuration fol
 attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
 made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
 
-The Defy's device page edits the keyboard's own layers, numbered from 1 as its software does, starting on the
+The Defy's device page (wired or wireless; other Dygma keyboards lay out their positions otherwise) edits the
+keyboard's own layers, numbered from 1 as its software does, starting on the
 one the keyboard starts on. A key can be set to a key with the modifiers Kaleidoscope holds along with it (left
 Control, Option, Shift and Command), a media key Neuron knows, one of the layers (held, toggled or moved to), one
 of the superkeys or macros the keyboard holds, transparent (the layers below decide; the page shows the default
@@ -238,9 +239,11 @@ layer's key through it), or nothing. Superkeys and macros are made with the keyb
 numbered from 1 as it does; the page reads them from the keyboard (`superkeys.map`, `macros.map`) to show what
 each superkey does by gesture and what each macro types. The other keys the keyboard's software sets (keys that do
 one thing tapped and another held, one-shot keys, light effects, mouse keys) are shown and kept as they are until
-replaced. Changes stay in the page until the user
-saves: Neuron then copies the keymap as the keyboard holds it to `backups/defy-keymap-<UTC date>.txt` in the
-configuration folder, writes every layer at once (`keymap.custom`), and reads it back to check. Profiles see the
+replaced. Changes stay in the page until the user saves. Neuron then reads the keymap again and applies only the
+keys the user changed to it: if one of them changed on the keyboard since the page read it (in Bazecor, for
+instance), nothing is written, and "Annuler" reads the keyboard again. Otherwise Neuron copies the keymap as the
+keyboard holds it to `backups/defy-keymap-<UTC date>.txt` in the configuration folder (never over an earlier
+backup), writes every layer at once (`keymap.custom`), and reads it back to check. Profiles see the
 keys the keyboard sends: a key the keyboard handles itself (a layer key, a superkey) or one that sends the same key
 as another one gets a key of its own there, such as F13, for a profile to give it an action.
 

@@ -2090,6 +2090,12 @@ kbd svg.mi {
 .kmkey .bgrid.scroll {
   margin-top: 12px;
 }
+.kmkey fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .kmstored {
   margin-top: 12px;
 }

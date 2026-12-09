@@ -12,16 +12,12 @@ use std::thread;
 
 use hidapi::HidApi;
 use neuron_core::DeviceCommand;
-use neuron_devices::defy::KeymapKey;
 
 use crate::config::Config;
-use crate::defy_layer::{KeymapStatus, LayerHolds};
+use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiRequest, Holds};
 use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard};
-
-/// The layers the user changed in the keymap editor: `(layer from 1, its keys by position)`.
-type LayerChanges = Vec<(u8, Vec<KeymapKey>)>;
 
 enum Request {
     Scan(Option<Config>, mpsc::Sender<Vec<DeviceStatus>>),
@@ -49,7 +45,7 @@ enum Request {
     /// Reads a Dygma keyboard's layers, or writes those the user changed, for the keymap editor.
     Keymap {
         device: String,
-        save: Option<(Config, LayerChanges)>,
+        save: Option<(Config, Vec<KeyChange>)>,
         reply: mpsc::Sender<Result<KeymapStatus, String>>,
     },
     /// Reads the profile a device uses (the layer, on a keyboard).
@@ -94,16 +90,9 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
-                        // Never a Razer request to a keyboard that is no Razer device. Neuron keeps
-                        // no layer on Dygma keyboards: switching to it, from the record an earlier
-                        // version left, does nothing rather than fail at each start and stop.
-                        Request::Onboard { device, action, reply, .. } if defy_layer::handles(&device) => {
-                            let _ = reply.send(match action {
-                                Onboard::Enter | Onboard::Leave => Ok(()),
-                                Onboard::Prepare { .. } | Onboard::Remove => {
-                                    Err("Neuron keeps no profile on Dygma keyboards".into())
-                                }
-                            });
+                        // Never a Razer request to a keyboard that is no Razer device.
+                        Request::Onboard { device, reply, .. } if defy_layer::is_dygma(&device) => {
+                            let _ = reply.send(Err("Neuron keeps no profile on Dygma keyboards".into()));
                         }
                         Request::Onboard { device, config, action, reply } => {
                             let models = neuron_devices::models::builtin();
@@ -119,7 +108,7 @@ impl DeviceService {
                         }
                         Request::Command { device, command, release } => {
                             let result = match command {
-                                DeviceCommand::Layer { layer, mode } if defy_layer::handles(&device) => {
+                                DeviceCommand::Layer { layer, mode } if defy_layer::is_dygma(&device) => {
                                     defy_layer::command(&device, &mut layers, layer, mode, release)
                                 }
                                 DeviceCommand::Layer { .. } => {
@@ -141,7 +130,7 @@ impl DeviceService {
                                 eprintln!("[device] {device}: {e}");
                             }
                         }
-                        Request::Use { device, profile, from, reply } if defy_layer::handles(&device) => {
+                        Request::Use { device, profile, from, reply } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(defy_layer::use_layer(&device, profile, from));
                         }
                         Request::Use { device, profile, from, reply } => {
@@ -150,19 +139,16 @@ impl DeviceService {
                             let _ = reply.send(result);
                         }
                         Request::Keymap { device, save, reply } => {
-                            let result = if !defy_layer::handles(&device) {
-                                Err("Neuron edits the layers of Dygma keyboards".into())
-                            } else {
-                                // Read back once written: the editor shows what the keyboard holds.
-                                (save.as_ref())
-                                    .map_or(Ok(()), |(config, changes)| {
-                                        defy_layer::save_layers(&device, config, changes)
-                                    })
-                                    .and_then(|_| defy_layer::keymap(&device))
+                            let result = match save {
+                                _ if !defy_layer::is_defy(&device) => {
+                                    Err("Neuron edits the layers of the Dygma Defy".into())
+                                }
+                                Some((config, changes)) => defy_layer::save_keys(&device, &config, &changes),
+                                None => defy_layer::keymap(&device),
                             };
                             let _ = reply.send(result);
                         }
-                        Request::Active { device, reply } if defy_layer::handles(&device) => {
+                        Request::Active { device, reply } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(defy_layer::active_layer(&device));
                         }
                         Request::Active { device, reply } => {
@@ -235,14 +221,14 @@ impl DeviceService {
         self.ask_keymap(device, None)
     }
 
-    /// Writes the layers the user changed in the keymap editor, `(layer from 1, its keys by
-    /// position)`, after a backup of the keymap in the configuration folder; returns the layers as
-    /// the keyboard holds them then. It writes to the keyboard's memory: only on the user's request.
-    pub fn save_keymap(&self, device: &str, config: Config, changes: LayerChanges) -> Result<KeymapStatus, String> {
+    /// Writes the keys the user changed in the keymap editor, after a backup of the keymap in the
+    /// configuration folder; returns the layers as the keyboard holds them then. It writes to the
+    /// keyboard's memory: only on the user's request.
+    pub fn save_keymap(&self, device: &str, config: Config, changes: Vec<KeyChange>) -> Result<KeymapStatus, String> {
         self.ask_keymap(device, Some((config, changes)))
     }
 
-    fn ask_keymap(&self, device: &str, save: Option<(Config, LayerChanges)>) -> Result<KeymapStatus, String> {
+    fn ask_keymap(&self, device: &str, save: Option<(Config, Vec<KeyChange>)>) -> Result<KeymapStatus, String> {
         let (reply, answer) = mpsc::channel();
         let request = Request::Keymap { device: device.to_string(), save, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;

@@ -25,7 +25,7 @@ import {
   type DeviceModel,
   type Profile,
 } from "./profile";
-import { deviceIcon, deviceId, lowestBattery, shortName } from "./device";
+import { deviceIcon, deviceId, isDefy, lowestBattery, shortName } from "./device";
 import { Rail, LOW, type Section } from "./Rail";
 import { ScriptsPanel } from "./ScriptsPanel";
 import { ShortcutsPanel } from "./ShortcutsPanel";
@@ -223,9 +223,9 @@ function DevicePanel({
         </span>
       </header>
       <div className="dbody">
-        {deviceId(device).startsWith("35ef:") && device.onboard ? (
-          // A Dygma keyboard: its layers, to edit.
-          <KeymapEditor device={device} onSaved={onChanged} />
+        {isDefy(device) ? (
+          // The Defy: its layers, to edit. Its own editor for each keyboard, drafts included.
+          <KeymapEditor key={deviceId(device)} device={device} onSaved={onChanged} />
         ) : (
           drawing && (
             <div className="hero">

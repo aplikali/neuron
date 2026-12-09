@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use neuron_core::LayerMode;
 use neuron_devices::defy::{self, KEYS_PER_LAYER, Keymap, KeymapKey, LAYERS, Superkey, TRANSPARENT, is_key};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::defy::{FocusPort, find_port};
@@ -89,8 +89,13 @@ fn empty(layer: &[u16]) -> bool {
 }
 
 /// Whether `device` is a Dygma keyboard.
-pub(crate) fn handles(device: &str) -> bool {
+pub fn is_dygma(device: &str) -> bool {
     ids(device).is_ok_and(|(vendor, _)| vendor == defy::VENDOR_ID)
+}
+
+/// Whether `device` is a Dygma Defy, whose positions the keymap editor draws and writes.
+pub(crate) fn is_defy(device: &str) -> bool {
+    ids(device).is_ok_and(|(vendor, product)| vendor == defy::VENDOR_ID && defy::DEFY_PRODUCT_IDS.contains(&product))
 }
 
 fn open(device: &str) -> Result<FocusPort, String> {
@@ -139,47 +144,72 @@ pub struct KeymapStatus {
     pub macros: Vec<Vec<KeymapKey>>,
 }
 
+/// A key the user changed in the keymap editor: its layer (from 1) and position, the key read
+/// there, and the key to write.
+#[derive(Clone, Debug, Deserialize)]
+pub struct KeyChange {
+    pub layer: u8,
+    pub position: usize,
+    pub was: KeymapKey,
+    pub key: KeymapKey,
+}
+
 /// Reads the keyboard's layers for the keymap editor, and the superkeys and macros its keys can
 /// play.
 pub(crate) fn keymap(device: &str) -> Result<KeymapStatus, String> {
-    let mut port = open(device)?;
-    let layers = Layers::read(&mut port)?;
+    read_status(&mut open(device)?)
+}
+
+fn read_status(port: &mut FocusPort) -> Result<KeymapStatus, String> {
+    let layers = Layers::read(port)?;
     Ok(KeymapStatus {
         layers: (layers.keymap.iter())
             .map(|layer| layer.iter().map(|&code| KeymapKey::from_code(code)).collect())
             .collect(),
         default: layers.default as u8 + 1,
-        superkeys: defy::superkeys(&ask(&mut port, "superkeys.map")?),
-        macros: defy::macros(&ask(&mut port, "macros.map")?),
+        superkeys: defy::superkeys(&ask(port, "superkeys.map")?),
+        macros: defy::macros(&ask(port, "macros.map")?),
     })
 }
 
-/// Writes the layers the user changed in the keymap editor, `(layer from 1, its keys by
-/// position)`, the other layers as they are, and checks the keyboard kept them. The keymap as it
-/// was goes to the configuration folder's backups first.
-pub(crate) fn save_layers(device: &str, config: &Config, changes: &[(u8, Vec<KeymapKey>)]) -> Result<(), String> {
+/// Writes the keys the user changed in the keymap editor, the others as the keyboard holds them,
+/// and checks the keyboard kept them; returns the layers as it holds them then. The keymap as it
+/// was goes to the configuration folder's backups first. A key that changed on the keyboard since
+/// the editor read it, in Bazecor for instance, is not overwritten: nothing is written.
+pub(crate) fn save_keys(device: &str, config: &Config, changes: &[KeyChange]) -> Result<KeymapStatus, String> {
     let mut port = open(device)?;
     let layers = Layers::read(&mut port)?;
-    let mut keymap = layers.keymap.clone();
-    for (layer, keys) in changes {
-        if !(1..=LAYERS as u8).contains(layer) {
-            return Err(format!("the keyboard has no layer {layer}"));
-        }
-        if keys.len() != KEYS_PER_LAYER {
-            return Err(format!("a layer has {KEYS_PER_LAYER} positions, not {}", keys.len()));
-        }
-        // The positions that are no key stay as they are.
-        let n = usize::from(*layer) - 1;
-        for position in (0..KEYS_PER_LAYER).filter(|&position| is_key(position)) {
-            keymap[n][position] = keys[position].code()?;
-        }
+    let keymap = changed(&layers.keymap, changes)?;
+    if keymap != layers.keymap {
+        let before: Vec<String> = layers.keymap.concat().iter().map(u16::to_string).collect();
+        config.save_backup("defy-keymap", &format!("{}\n", before.join(" "))).map_err(|e| format!("backup: {e}"))?;
+        write_keymap(&mut port, &keymap)?;
     }
-    if keymap == layers.keymap {
-        return Ok(());
+    read_status(&mut port)
+}
+
+/// `keymap`, as the keyboard holds it now, with the user's `changes`.
+fn changed(keymap: &[Vec<u16>], changes: &[KeyChange]) -> Result<Vec<Vec<u16>>, String> {
+    let mut keymap = keymap.to_vec();
+    for change in changes {
+        let n = usize::from(change.layer)
+            .checked_sub(1)
+            .filter(|&n| n < keymap.len())
+            .ok_or_else(|| format!("the keyboard has no layer {}", change.layer))?;
+        if !is_key(change.position) {
+            return Err(format!("position {} is no key of the keyboard", change.position));
+        }
+        let (now, code) = (keymap[n][change.position], change.key.code()?);
+        // Holding the new key already is a save tried again.
+        if now != code && KeymapKey::from_code(now) != change.was {
+            return Err(format!(
+                "a key of layer {} changed on the keyboard since it was read: cancel to read it again",
+                change.layer
+            ));
+        }
+        keymap[n][change.position] = code;
     }
-    let before: Vec<String> = layers.keymap.concat().iter().map(u16::to_string).collect();
-    config.save_backup("defy-keymap", &format!("{}\n", before.join(" "))).map_err(|e| format!("backup: {e}"))?;
-    write_keymap(&mut port, &keymap)
+    Ok(keymap)
 }
 
 /// The layers inputs hold on the keyboards: how many inputs hold each one, and whether Neuron
@@ -327,6 +357,24 @@ fn switch(port: &mut FocusPort, command: &str, n: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_changes_only_the_keys_the_user_changed() {
+        let a = |code| KeymapKey::from_code(code);
+        let change = |position, was, key| KeyChange { layer: 2, position, was: a(was), key: a(key) };
+        // Layer 2 holds A at 0 and B at 1; the editor read B as C before Bazecor changed it.
+        let mut keymap = vec![vec![TRANSPARENT; KEYS_PER_LAYER]; LAYERS];
+        keymap[1][..2].copy_from_slice(&[0x04, 0x05]);
+        let saved = changed(&keymap, &[change(0, 0x04, 0x1D)]).unwrap();
+        assert_eq!(saved[1][..2], [0x1D, 0x05], "B stays as Bazecor left it");
+        assert!(changed(&keymap, &[change(1, 0x06, 0x1D)]).is_err(), "B changed since it was read");
+        // A save tried again finds its key there already.
+        assert_eq!(changed(&saved, &[change(0, 0x04, 0x1D)]).unwrap(), saved);
+        // Layers and positions the keyboard does not have.
+        assert!(changed(&keymap, &[KeyChange { layer: 11, ..change(0, 0x04, 0x1D) }]).is_err());
+        assert!(changed(&keymap, &[change(7, 0, 0x1D)]).is_err(), "position 7 is no key");
+        assert!(changed(&keymap, &[change(80, 0, 0x1D)]).is_err());
+    }
 
     #[test]
     fn the_layer_in_effect_is_the_only_active_one() {

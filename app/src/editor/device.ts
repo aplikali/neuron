@@ -9,6 +9,12 @@ export function deviceId(device: DeviceStatus): string {
   return `${hex(device.vendorId)}:${hex(device.productId)}`;
 }
 
+/** Whether `device` is a Dygma Defy, wired or wireless, whose layers the device page edits. Other
+ * Dygma keyboards lay out their positions otherwise. */
+export function isDefy(device: DeviceStatus): boolean {
+  return device.vendorId === 0x35ef && [0x10, 0x12].includes(device.productId);
+}
+
 export function deviceIcon(device: DeviceStatus | undefined): IconName {
   return device?.kind === "mouse" ? "mouse" : device?.kind === "keypad" ? "keypad" : "split";
 }

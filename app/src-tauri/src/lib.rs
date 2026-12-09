@@ -12,15 +12,14 @@ use std::thread;
 use std::time::Duration;
 
 use hud::Hud;
-use neuron_devices::defy::KeymapKey;
-use neuron_io::KeymapStatus;
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
 use neuron_io::{DeviceService, DeviceStatus};
+use neuron_io::{KeyChange, KeymapStatus};
 use neuron_script::Scripts;
 use popover::Popover;
 use routing::{InputEvent, LayerInfo, Routing, Snapshot, Status};
 use script_host::{ModuleErrors, ScriptErrors, ScriptHost};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
@@ -124,9 +123,12 @@ fn to_stop(
 }
 
 /// Whether `device` goes to Neuron's profile when routing starts: it holds one, and the user did
-/// not pick another profile or none.
+/// not pick another profile or none. Dygma keyboards hold none: an earlier version's record of
+/// Neuron's layer there leaves a layer the user picks to `use_profile`.
 fn starts_on_neuron(config: &Config, device: &str, switching: Switching) -> bool {
-    let neuron = config.load_onboard_profile(device).ok().flatten().map(|kept| kept.slot);
+    let neuron = (!neuron_io::is_dygma(device))
+        .then(|| config.load_onboard_profile(device).ok().flatten().map(|kept| kept.slot))
+        .flatten();
     match switching.start {
         OnStart::Neuron => neuron.is_some(),
         OnStart::Profile(profile) => neuron == Some(profile),
@@ -309,24 +311,16 @@ async fn keymap(id: String, service: State<'_, DeviceService>) -> Result<KeymapS
     tauri::async_runtime::spawn_blocking(move || service.keymap(&id)).await.map_err(|e| e.to_string())?
 }
 
-/// A layer the user changed in the keymap editor: its number from 1, and its keys by position.
-#[derive(Deserialize)]
-struct LayerChange {
-    layer: u8,
-    keys: Vec<KeymapKey>,
-}
-
-/// Writes the layers the user changed in the keymap editor to the keyboard's memory, after a backup
+/// Writes the keys the user changed in the keymap editor to the keyboard's memory, after a backup
 /// of its keymap: the app calls it only when the user saves. Returns the layers as written.
 #[tauri::command]
 async fn save_keymap(
     id: String,
-    changes: Vec<LayerChange>,
+    changes: Vec<KeyChange>,
     service: State<'_, DeviceService>,
     routing: State<'_, Routing>,
 ) -> Result<KeymapStatus, String> {
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    let changes = changes.into_iter().map(|change| (change.layer, change.keys)).collect();
     tauri::async_runtime::spawn_blocking(move || service.save_keymap(&id, config, changes))
         .await
         .map_err(|e| e.to_string())?

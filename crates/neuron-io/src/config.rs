@@ -368,10 +368,18 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 
 impl Config {
     /// Keeps `text`, what a device held before Neuron changed it, in `backups/` of the
-    /// configuration folder, as `<name>-<UTC date and time>.txt`. Returns the file.
+    /// configuration folder, as `<name>-<UTC date and time>.txt`, never over an earlier backup
+    /// (`-2`, `-3`… within the same second). Returns the file.
     pub fn save_backup(&self, name: &str, text: &str) -> io::Result<PathBuf> {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?;
-        let path = self.dir.join("backups").join(format!("{name}-{}.txt", utc(since.as_secs())));
+        let stem = format!("{name}-{}", utc(since.as_secs()));
+        let path = (1..)
+            .map(|n| match n {
+                1 => self.dir.join("backups").join(format!("{stem}.txt")),
+                n => self.dir.join("backups").join(format!("{stem}-{n}.txt")),
+            })
+            .find(|path| !path.exists())
+            .expect("a free name");
         write_atomically(&path, text)?;
         Ok(path)
     }
@@ -587,7 +595,11 @@ mod tests {
         let dir = TempDir::new("backup");
         let path = Config::new(&dir.0).save_backup("defy-keymap", "1 2 3").unwrap();
         assert!(path.starts_with(dir.0.join("backups")), "{path:?}");
-        assert_eq!(fs::read_to_string(path).unwrap(), "1 2 3");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "1 2 3");
+        // A second one within the same second keeps the first.
+        let second = Config::new(&dir.0).save_backup("defy-keymap", "4 5 6").unwrap();
+        assert_ne!(second, path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "1 2 3");
     }
 
     #[test]

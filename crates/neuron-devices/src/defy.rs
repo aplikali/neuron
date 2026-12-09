@@ -8,7 +8,9 @@ use neuron_core::{Key, LayerMode, MediaKey, Signal};
 use serde::{Deserialize, Serialize};
 
 pub const VENDOR_ID: u16 = 0x35EF;
-pub const PRODUCT_ID_DEFY_WIRED: u16 = 0x0012;
+/// The Defy's product ids while it runs its firmware: wired, and wireless (over its cable too).
+/// Other Dygma keyboards, such as the Raise 2 (0x0021), hold as many positions laid out otherwise.
+pub const DEFY_PRODUCT_IDS: [u16; 2] = [0x0010, 0x0012];
 /// Positions per layer on the Defy (keymap.custom holds `LAYERS × KEYS_PER_LAYER` values).
 pub const KEYS_PER_LAYER: usize = 80;
 /// Layers of the Defy's keymap when `keymap.onlyCustom` is on.
@@ -236,7 +238,8 @@ pub fn superkeys(body: &str) -> Vec<Superkey> {
 
 /// `macros.map`: what each macro types, in order: the keys it taps or presses, each with the
 /// modifiers it holds down at that point (its pauses left out). A step is a type byte and its
-/// arguments; a macro ends with 0, the list with a second 0 (Bazecor's `parsers/macros.ts`).
+/// arguments; a macro ends with 0, the list with a second 0 (Bazecor's `parsers/macros.ts`). A
+/// 0 first is the end of a first macro left empty, which keeps the others' numbers.
 pub fn macros(body: &str) -> Vec<Vec<KeymapKey>> {
     let bytes = numbers(body);
     let (mut macros, mut typed, mut held, mut steps) = (Vec::new(), Vec::new(), Vec::<Key>::new(), 0);
@@ -261,7 +264,7 @@ pub fn macros(body: &str) -> Vec<Vec<KeymapKey>> {
         };
         let modifier = (0xE0..=0xE7).contains(&code).then_some(Key(code));
         match step {
-            0 if steps == 0 => break,
+            0 if steps == 0 && !macros.is_empty() => break,
             0 => {
                 macros.push(std::mem::take(&mut typed));
                 held.clear();
@@ -464,6 +467,8 @@ mod tests {
             ]
         );
         assert!(macros(&["255"; 2048].join(" ")).is_empty());
+        // A first macro left empty in Bazecor.
+        assert_eq!(macros("0 8 4 0 0"), vec![vec![], vec![keys(&[Key(0x04)])]]);
     }
 
     #[test]

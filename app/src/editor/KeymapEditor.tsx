@@ -9,9 +9,9 @@ import { layerColor } from "../shared";
 import { CapButton, type CapState } from "./Board";
 import { deviceId } from "./device";
 import { KEYBOARD_MODES, defyDrawing } from "./drawings";
-import { pickKey, toggleModifier } from "./Inspector";
+import { toggleModifier } from "./Inspector";
 import { KeyPicker, Modifiers } from "./KeyPicker";
-import { MEDIA, MediaIcon, keyLabel, keyName, mainKey } from "./keys";
+import { MEDIA, MediaIcon, keyLabel, keyName, sortKeys } from "./keys";
 import { Icon } from "../icons";
 import type { Action } from "./profile";
 
@@ -54,6 +54,14 @@ function fromAction(action: Action | null): KeymapKey | null {
   if (action?.type === "keys") return { type: "keys", keys: action.keys };
   if (action?.type === "media") return { type: "media", media: action.media };
   return null;
+}
+
+/** `picked` in the key picker, for `key`: it replaces the key, and the modifiers held along with
+ * it stay. The last of `keys` is the key, as the keyboard holds it (a Shift key alone too). */
+function pickFor(key: KeymapKey | null, picked: string): KeymapKey {
+  if (MEDIA[picked]) return { type: "media", media: picked };
+  const held = key?.type === "keys" ? key.keys.slice(0, -1).filter((k) => k !== picked) : [];
+  return { type: "keys", keys: [...sortKeys(held), picked] };
 }
 
 function same(a: KeymapKey, b: KeymapKey): boolean {
@@ -115,12 +123,13 @@ function Caps({ keys }: { keys: KeymapKey[] }) {
   );
 }
 
-/** The superkeys or macros a key can play: those the keyboard holds, numbered from 1, and the one
- * the key plays even when the keyboard holds no such superkey or macro. */
+/** The superkeys or macros a key can play: those the keyboard holds, numbered from 1, and apart the
+ * one the key plays when the keyboard holds no such superkey or macro. */
 function Stored({ count, number, onPick }: { count: number; number: number; onPick: (number: number) => void }) {
+  const numbers = Array.from({ length: count }, (_, i) => i + 1);
   return (
     <div className="bgrid five scroll">
-      {Array.from({ length: Math.max(count, number) }, (_, i) => i + 1).map((n) => (
+      {[...numbers, ...(number > count ? [number] : [])].map((n) => (
         <button key={n} className={n === number ? "on" : ""} onClick={() => onPick(n)}>
           {n}
         </button>
@@ -140,24 +149,33 @@ export function KeymapEditor({ device, onSaved }: { device: DeviceStatus; onSave
   const [error, setError] = useState<string | null>(null);
 
   const show = useCallback((status: KeymapStatus) => {
+    setError(null);
     setKeymap(status);
     setDraft(status.layers);
     // Starts on the layer the keyboard starts on.
     setLayer((shown) => shown ?? status.default - 1);
   }, []);
+  // Reads the keyboard once it answers, and again after a scan could not reach it (Bazecor holding
+  // its serial port, for instance) if it could not be read then. A draft stays meanwhile.
+  const reachable = !!device.onboard;
   useEffect(() => {
+    if (!reachable || keymap) return;
     api.keymap(id).then(show, (e) => setError(String(e)));
-  }, [id, show]);
+  }, [id, show, reachable, keymap]);
 
   if (!keymap || !draft || layer === null) {
-    return <div className="keymap">{error && <p className="hint warn">{error}</p>}</div>;
+    const why = error ?? (reachable ? null : "Le clavier ne répond pas : Bazecor l’utilise peut-être.");
+    return <div className="keymap">{why && <p className="hint warn">{why}</p>}</div>;
   }
-  const changed = (n: number) => draft[n].some((key, p) => !same(key, keymap.layers[n][p]));
-  const changes = draft.map((_, n) => n).filter(changed);
-  const count = changes.reduce(
-    (sum, n) => sum + draft[n].filter((key, p) => !same(key, keymap.layers[n][p])).length,
-    0,
+  /** The keys changed, each with the key read there. */
+  const changes = draft.flatMap((keys, n) =>
+    keys.flatMap((key, position) => {
+      const was = keymap.layers[n][position];
+      return same(key, was) ? [] : [{ layer: n + 1, position, was, key }];
+    }),
   );
+  const changed = (n: number) => changes.some((change) => change.layer === n + 1);
+  const count = changes.length;
   const { superkeys, macros } = keymap;
   const color = layerColor(layer);
   const base = keymap.default - 1;
@@ -189,10 +207,7 @@ export function KeymapEditor({ device, onSaved }: { device: DeviceStatus; onSave
     setBusy(true);
     setError(null);
     api
-      .saveKeymap(
-        id,
-        changes.map((n) => ({ layer: n + 1, keys: draft[n] })),
-      )
+      .saveKeymap(id, changes)
       .then(
         (status) => {
           show(status);
@@ -202,13 +217,24 @@ export function KeymapEditor({ device, onSaved }: { device: DeviceStatus; onSave
       )
       .finally(() => setBusy(false));
   };
+  /** Drops the changes and reads the keyboard again: after a key changed there since it was read,
+   * the save refuses to overwrite it. */
+  const cancel = () => {
+    setDraft(keymap.layers);
+    setError(null);
+    setBusy(true);
+    api
+      .keymap(id)
+      .then(show, () => {})
+      .finally(() => setBusy(false));
+  };
   const key = selected !== null ? draft[layer][selected] : null;
   const action = asAction(key);
   const pick = (next: Action | null) => {
     const picked = fromAction(next);
     if (picked) set(picked);
   };
-  const main = key?.type === "media" ? key.media : key?.type === "keys" ? (mainKey(key.keys) ?? key.keys[0]) : null;
+  const main = key?.type === "media" ? key.media : key?.type === "keys" ? key.keys[key.keys.length - 1] : null;
 
   return (
     <div className="keymap">
@@ -253,113 +279,117 @@ export function KeymapEditor({ device, onSaved }: { device: DeviceStatus; onSave
       </div>
       {key && selected !== null && (
         <div className="card kmkey" style={{ "--c": color } as React.CSSProperties}>
-          <div className="ctitle">Layer {layer + 1}</div>
-          <div className="seg">
-            {TYPES.map(([type, name]) => {
-              const none = (type === "superkey" && !superkeys.length) || (type === "macro" && !macros.length);
-              return (
-                <button
-                  key={type}
-                  className={key.type === type || (type === "keys" && key.type === "media") ? "on" : ""}
-                  disabled={none && key.type !== type}
-                  title={none ? `Le clavier n’a aucune ${name.toLowerCase()} : crée-les avec Bazecor.` : undefined}
-                  onClick={() => {
-                    if (key.type === type || (type === "keys" && key.type === "media")) return;
-                    if (type === "keys") setPicker(true);
-                    else if (type === "layer") set({ type: "layer", layer: 2, mode: "hold" });
-                    else if (type === "superkey" || type === "macro") set({ type, number: 1 });
-                    else set({ type });
-                  }}
-                >
-                  {name}
-                </button>
-              );
-            })}
-          </div>
-          {main && (
-            <>
-              <div className="flabel scroll">Modificateurs</div>
-              <Modifiers action={action} onToggle={(k) => pick(toggleModifier(action, k))} />
-              <div className="flabel scroll">Touche</div>
-              <div className="keyrow">
-                <button className="keysel" title="Choisir dans la liste" onClick={() => setPicker(true)}>
-                  <kbd>{MEDIA[main] ? <MediaIcon media={main} /> : keyLabel(main)}</kbd>
-                  <span className="kn">{keyName(main)}</span>
-                  <Icon name="chevronDown" />
-                </button>
-              </div>
-            </>
-          )}
-          {key.type === "layer" && (
-            <>
-              <div className="bgrid five scroll">
-                {draft.map((_, n) => (
+          <fieldset disabled={busy}>
+            <div className="ctitle">Layer {layer + 1}</div>
+            <div className="seg">
+              {TYPES.map(([type, name]) => {
+                const none = (type === "superkey" && !superkeys.length) || (type === "macro" && !macros.length);
+                return (
                   <button
-                    key={n}
-                    className={key.layer === n + 1 ? "on" : ""}
-                    onClick={() => set({ ...key, layer: n + 1 })}
+                    key={type}
+                    className={key.type === type || (type === "keys" && key.type === "media") ? "on" : ""}
+                    disabled={none && key.type !== type}
+                    title={none ? `Le clavier n’a aucune ${name.toLowerCase()} : crée-les avec Bazecor.` : undefined}
+                    onClick={() => {
+                      if (key.type === type || (type === "keys" && key.type === "media")) return;
+                      if (type === "keys") setPicker(true);
+                      else if (type === "layer") set({ type: "layer", layer: 2, mode: "hold" });
+                      else if (type === "superkey" || type === "macro") set({ type, number: 1 });
+                      else set({ type });
+                    }}
                   >
-                    {n + 1}
-                  </button>
-                ))}
-              </div>
-              <div className="seg modes">
-                {KEYBOARD_MODES.map(([mode, name]) => (
-                  <button key={mode} className={key.mode === mode ? "on" : ""} onClick={() => set({ ...key, mode })}>
                     {name}
                   </button>
-                ))}
-              </div>
-              <p className="hint">{LAYER_HINTS[key.mode]}</p>
-            </>
-          )}
-          {key.type === "superkey" && (
-            <>
-              <Stored count={superkeys.length} number={key.number} onPick={(number) => set({ ...key, number })} />
-              {superkeys[key.number - 1] ? (
-                <div className="rows kmstored">
-                  {superkeys[key.number - 1].map(
-                    (gesture, i) =>
-                      gesture && (
-                        <div key={i} className="r">
-                          <span>{GESTURES[i]}</span>
-                          <Caps keys={[gesture]} />
-                        </div>
-                      ),
-                  )}
+                );
+              })}
+            </div>
+            {main && (
+              <>
+                <div className="flabel scroll">Modificateurs</div>
+                <Modifiers action={action} onToggle={(k) => pick(toggleModifier(action, k))} />
+                <div className="flabel scroll">Touche</div>
+                <div className="keyrow">
+                  <button className="keysel" title="Choisir dans la liste" onClick={() => setPicker(true)}>
+                    <kbd>{MEDIA[main] ? <MediaIcon media={main} /> : keyLabel(main)}</kbd>
+                    <span className="kn">{keyName(main)}</span>
+                    <Icon name="chevronDown" />
+                  </button>
                 </div>
-              ) : (
-                <p className="hint warn">Le clavier n’a pas de superkey {key.number} : crée-la avec Bazecor.</p>
-              )}
-            </>
-          )}
-          {key.type === "macro" && (
-            <>
-              <Stored count={macros.length} number={key.number} onPick={(number) => set({ ...key, number })} />
-              {macros[key.number - 1] ? (
-                <div className="rows kmstored">
-                  <div className="r">
-                    <span>Tape</span>
-                    <Caps keys={macros[key.number - 1]} />
+              </>
+            )}
+            {key.type === "layer" && (
+              <>
+                <div className="bgrid five scroll">
+                  {draft.map((_, n) => (
+                    <button
+                      key={n}
+                      className={key.layer === n + 1 ? "on" : ""}
+                      onClick={() => set({ ...key, layer: n + 1 })}
+                    >
+                      {n + 1}
+                    </button>
+                  ))}
+                </div>
+                <div className="seg modes">
+                  {KEYBOARD_MODES.map(([mode, name]) => (
+                    <button key={mode} className={key.mode === mode ? "on" : ""} onClick={() => set({ ...key, mode })}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <p className="hint">{LAYER_HINTS[key.mode]}</p>
+              </>
+            )}
+            {key.type === "superkey" && (
+              <>
+                <Stored count={superkeys.length} number={key.number} onPick={(number) => set({ ...key, number })} />
+                {superkeys[key.number - 1] ? (
+                  <div className="rows kmstored">
+                    {superkeys[key.number - 1].map(
+                      (gesture, i) =>
+                        gesture && (
+                          <div key={i} className="r">
+                            <span>{GESTURES[i]}</span>
+                            <Caps keys={[gesture]} />
+                          </div>
+                        ),
+                    )}
                   </div>
-                </div>
-              ) : (
-                <p className="hint warn">Le clavier n’a pas de macro {key.number} : crée-la avec Bazecor.</p>
-              )}
-            </>
-          )}
-          {key.type === "transparent" && <p className="hint">Le layer du dessous décide.</p>}
-          {key.type === "special" && (
-            <p className="hint">
-              {keyWords(key)} : réglée avec le logiciel du clavier, Neuron la garde telle quelle. Choisis autre chose
-              pour la remplacer.
-            </p>
-          )}
-          {!same(key, keymap.layers[layer][selected]) && (
-            <button className="linkbtn" onClick={() => set(keymap.layers[layer][selected])}>
-              Rétablir « {keyWords(keymap.layers[layer][selected])} »
-            </button>
-          )}
+                ) : (
+                  <p className="hint warn">Le clavier n’a pas de superkey {key.number} : crée-la avec Bazecor.</p>
+                )}
+              </>
+            )}
+            {key.type === "macro" && (
+              <>
+                <Stored count={macros.length} number={key.number} onPick={(number) => set({ ...key, number })} />
+                {macros[key.number - 1]?.length === 0 ? (
+                  <p className="hint">La macro {key.number} ne tape rien.</p>
+                ) : macros[key.number - 1] ? (
+                  <div className="rows kmstored">
+                    <div className="r">
+                      <span>Tape</span>
+                      <Caps keys={macros[key.number - 1]} />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="hint warn">Le clavier n’a pas de macro {key.number} : crée-la avec Bazecor.</p>
+                )}
+              </>
+            )}
+            {key.type === "transparent" && <p className="hint">Le layer du dessous décide.</p>}
+            {key.type === "special" && (
+              <p className="hint">
+                {keyWords(key)} : réglée avec le logiciel du clavier, Neuron la garde telle quelle. Choisis autre chose
+                pour la remplacer.
+              </p>
+            )}
+            {!same(key, keymap.layers[layer][selected]) && (
+              <button className="linkbtn" onClick={() => set(keymap.layers[layer][selected])}>
+                Rétablir « {keyWords(keymap.layers[layer][selected])} »
+              </button>
+            )}
+          </fieldset>
         </div>
       )}
       {(count > 0 || error) && (
@@ -369,7 +399,7 @@ export function KeymapEditor({ device, onSaved }: { device: DeviceStatus; onSave
               <span>
                 {count} {count > 1 ? "touches modifiées" : "touche modifiée"}
               </span>
-              <button className="act-btn quiet" disabled={busy} onClick={() => setDraft(keymap.layers)}>
+              <button className="act-btn quiet" disabled={busy} onClick={cancel}>
                 Annuler
               </button>
               <button className="act-btn" disabled={busy} onClick={save}>
@@ -386,7 +416,7 @@ export function KeymapEditor({ device, onSaved }: { device: DeviceStatus; onSave
           color={color}
           subtitle={`${device.name} · layer ${layer + 1}`}
           onPick={(k) => {
-            pick(pickKey(action, k));
+            set(pickFor(key, k));
             setPicker(false);
           }}
           onToggleModifier={(k) => pick(toggleModifier(action, k))}
