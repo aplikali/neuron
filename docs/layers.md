@@ -271,16 +271,15 @@ at least. Names given to profiles are kept in `settings.json`
 with the Defy's layer names, since profiles Neuron creates have no name area on the mouse.
 
 The Tartarus V2 Pro's page edits its four profiles the same way, key by key on both layers, but neither creates nor
-deletes one: a key with modifiers,
-a media key, the next or previous profile, Hypershift, or nothing. The keypad lists none of its keys (`02/84`
-answers "unsupported"): its model gives each key's number, the position of its factory key on a full keyboard (1
-for the key left of 1, 0x3D for the space bar), and the round buttons by the stick theirs (0x3B Hypershift, 0xDA
-keymap, 0xD9 profile; the stick's click has none).
-A key is read with `02/8D`, `[profile, key, layer, type, size, data…]` as a mouse's button, and written with
-`02/12` with the analog key's actuation and release points (read with `02/92`) kept as they are, or with `02/0D`
-for a button without them. The keypad holds Hypershift as type 0x11 where the mice hold 0x0C, and a Shift or
-Control key as its modifier with no key. The Tartarus Pro answers none of these commands, nor any profile one: it
-keeps no settings for its keys, which Neuron's profiles remap, and its page shows what each key sends.
+deletes one: a key with modifiers, a media key, the next or previous profile, Hypershift, or nothing. The keypad
+lists none of its keys (`02/84` answers "unsupported"): its model gives each key's number, the position of its
+factory key on a full keyboard (1 for the key left of 1, 0x3D for the space bar), and the round buttons by the
+stick theirs (0x3B Hypershift, 0xDA keymap, 0xD9 profile; the stick's click has none). A key is read with `02/8D`,
+`[profile, key, layer, type, size, data…]` as a mouse's button, and written with `02/12` with the analog key's
+actuation and release points (read with `02/92`) kept as they are, or with `02/0D` for a button without them. The
+keypad holds Hypershift as type 0x11 where the mice hold 0x0C, and a Shift or Control key as its modifier with no
+key. The Tartarus Pro answers none of these commands, nor any profile one: it keeps no settings for its keys, which
+Neuron's profiles remap, and its page shows what each key sends.
 
 The Defy's device page (wired or wireless; other Dygma keyboards lay out their positions otherwise) edits the
 keyboard's own layers, numbered from 1 as its software does, starting on the
