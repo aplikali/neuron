@@ -28,7 +28,7 @@ Windows support, sharing the same configuration, is planned.
   action on that layer (the Defy from the keys set on the keyboard), and an inspector to set it (keys, with a
   searchable list or captured from the keyboard; media keys, mouse buttons, scrolling, text, script, layer
   changes, a command for any device, nothing, or inherit). Device commands step or hold a Razer mouse's DPI, put
-  one of its profiles in use, or engage one of a Dygma keyboard's layers, from any input or shortcut. Profiles and layers can be added, renamed and deleted, and a
+  one of its profiles in use, engage one of a Dygma keyboard's layers or play one of its macros, from any input or shortcut. Profiles and layers can be added, renamed and deleted, and a
   profile put in use; every change is saved at once and applies to the active profile. Devices without a drawing
   yet list the inputs the profile binds.
 - Razer control protocol (90-byte feature reports), onboard profiles and button mappings. On request, the

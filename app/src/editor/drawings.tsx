@@ -449,6 +449,8 @@ export function commandName(command: DeviceCommand): string {
       return `Profil ${command.profile}`;
     case "layer":
       return `Layer ${command.layer} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
+    case "macro":
+      return `Macro ${command.number}`;
   }
 }
 
@@ -463,6 +465,8 @@ export function commandLabel(command: DeviceCommand, narrow = false): string {
       return `P${command.profile}`;
     case "layer":
       return `L${command.layer}`;
+    case "macro":
+      return `M${command.number}`;
   }
 }
 

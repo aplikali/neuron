@@ -123,9 +123,10 @@ export const api = {
   removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
   setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
   keymap: (id: string) => invoke<KeymapStatus>("keymap", { id }),
-  /** Writes to the keyboard's memory: only when the user saves. */
-  /** Writes the keys the user changed, each with the key read there: a key that changed on the
-   * keyboard since is not overwritten. */
+  /** What each macro of a Dygma keyboard types, numbered from 1 in this order. */
+  keyboardMacros: (id: string) => invoke<KeymapKey[][]>("keyboard_macros", { id }),
+  /** Writes to the keyboard's memory: only when the user saves. Writes the keys the user changed,
+   * each with the key read there: a key that changed on the keyboard since is not overwritten. */
   saveKeymap: (id: string, changes: { layer: number; position: number; was: KeymapKey; key: KeymapKey }[]) =>
     invoke<KeymapStatus>("save_keymap", { id, changes }),
   panelState: () => invoke<PanelState>("panel_state"),

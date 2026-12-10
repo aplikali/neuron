@@ -1,10 +1,12 @@
 /** The `device` action: a command for a device, any of them, not only the one the input belongs to.
- * A Razer mouse takes DPI steps, a held DPI and its profiles; a Dygma keyboard takes its layers. */
+ * A Razer mouse takes DPI steps, a held DPI and its profiles; a Dygma keyboard takes its layers and
+ * its macros. */
 
 import { useEffect, useState } from "react";
-import type { DeviceStatus } from "../api";
+import { api, type DeviceStatus, type KeymapKey } from "../api";
 import { deviceId } from "./device";
 import { DPI_RANGE, DPI_STEPS, KEYBOARD_MODES, dpiShown } from "./drawings";
+import { Caps } from "./keymapKeys";
 import type { Action, DeviceCommand } from "./profile";
 
 type DeviceAction = Extract<Action, { type: "device" }>;
@@ -28,8 +30,10 @@ export function commandsOf(device: string, status: DeviceStatus | undefined): Co
  * closest one it can (another profile it holds), else a first command. */
 function fit(command: DeviceCommand, commands: Commands, held: boolean): DeviceCommand {
   if (commands.kind === "keyboard")
-    return command.type === "layer" && command.layer <= commands.layers ? command : firstCommand(commands, held);
-  if (command.type === "layer") return firstCommand(commands, held);
+    return (command.type === "layer" && command.layer <= commands.layers) || command.type === "macro"
+      ? command
+      : firstCommand(commands, held);
+  if (command.type === "layer" || command.type === "macro") return firstCommand(commands, held);
   if (command.type !== "profile" || commands.profiles.includes(command.profile)) return command;
   return commands.profiles.length ? { type: "profile", profile: commands.profiles[0] } : firstCommand(commands, held);
 }
@@ -90,7 +94,27 @@ export function DeviceChoice({
   // A device that is not connected keeps the commands of its kind.
   const commands: Commands =
     commandsOf(action.device, status) ??
-    (action.command.type === "layer" ? { kind: "keyboard", layers: 10 } : { kind: "mouse", profiles: numbers(5) });
+    (action.command.type === "layer" || action.command.type === "macro"
+      ? { kind: "keyboard", layers: 10 }
+      : { kind: "mouse", profiles: numbers(5) });
+  // What the keyboard's macros type, read from it while it is connected, and again after each scan:
+  // they may have changed in Bazecor while the window was in the background.
+  const [read, setRead] = useState<{ device: string; macros?: KeymapKey[][]; error?: string } | null>(null);
+  const keyboard = commands.kind === "keyboard" ? status : undefined;
+  useEffect(() => {
+    if (!keyboard) return;
+    const device = action.device;
+    let live = true;
+    api.keyboardMacros(device).then(
+      (macros) => live && setRead({ device, macros }),
+      (e) => live && setRead({ device, error: String(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [action.device, keyboard]);
+  const shown = keyboard && read?.device === action.device ? read : null;
+  const macros = shown?.macros ?? null;
   const offered = [...new Set([...devices.map(deviceId).filter((id) => commandsOf(id, statusOf(id))), action.device])];
   const { command } = action;
   const set = (command: DeviceCommand, typing = false) => onChange({ ...action, command }, typing);
@@ -101,6 +125,12 @@ export function DeviceChoice({
   };
   // Neuron's profile, in the mouse's last slot.
   const neuron = status?.onboard?.owned ? status.onboard.slots : null;
+  // The macros the keyboard holds, and the one chosen when it no longer holds it.
+  const count = macros?.length ?? 0;
+  const macroNumbers = [
+    ...numbers(count),
+    ...(command.type === "macro" && command.number > count ? [command.number] : []),
+  ];
   // The profiles the mouse holds, and the one chosen when the mouse no longer holds it.
   const profiles =
     commands.kind === "mouse"
@@ -215,6 +245,40 @@ export function DeviceChoice({
               <p className="hint">{KEYBOARD_MODES.find(([m]) => m === command.mode)?.[2]}</p>
             </>
           )}
+          {macroNumbers.length > 0 && (
+            <>
+              <div className="flabel scroll">Macro du clavier</div>
+              <div className="bgrid five">
+                {macroNumbers.map((n) => (
+                  <button
+                    key={n}
+                    title={macros && n > count ? "Absente du clavier" : undefined}
+                    className={command.type === "macro" && command.number === n ? "on" : ""}
+                    onClick={() => set({ type: "macro", number: n })}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {shown?.error && <p className="hint warn">Impossible de lire les macros du clavier : {shown.error}</p>}
+          {command.type === "macro" &&
+            (macros && !macros[command.number - 1] ? (
+              <p className="hint warn">Le clavier n’a pas de macro {command.number} : la commande ne fait rien.</p>
+            ) : (
+              <>
+                {macros?.[command.number - 1]?.length ? (
+                  <div className="rows kmstored">
+                    <div className="r">
+                      <span>Tape</span>
+                      <Caps keys={macros[command.number - 1]} />
+                    </div>
+                  </div>
+                ) : null}
+                <p className="hint">Le clavier joue cette macro à chaque appui, comme une touche qui la porte.</p>
+              </>
+            ))}
         </>
       )}
       {!status && <p className="hint">Non connecté : la commande ne fait rien tant que l’appareil n’est pas là.</p>}

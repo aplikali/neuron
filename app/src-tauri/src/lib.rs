@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use hud::Hud;
+use neuron_devices::defy::KeymapKey;
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_io::{KeyChange, KeymapStatus};
@@ -311,6 +312,13 @@ async fn keymap(id: String, service: State<'_, DeviceService>) -> Result<KeymapS
     tauri::async_runtime::spawn_blocking(move || service.keymap(&id)).await.map_err(|e| e.to_string())?
 }
 
+/// What each macro of a Dygma keyboard types, for the `macro` command's picker.
+#[tauri::command]
+async fn keyboard_macros(id: String, service: State<'_, DeviceService>) -> Result<Vec<Vec<KeymapKey>>, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.macros(&id)).await.map_err(|e| e.to_string())?
+}
+
 /// Writes the keys the user changed in the keymap editor to the keyboard's memory, after a backup
 /// of its keymap: the app calls it only when the user saves. Returns the layers as written.
 #[tauri::command]
@@ -607,6 +615,7 @@ pub fn run() {
             remove_device_profile,
             set_device_switching,
             keymap,
+            keyboard_macros,
             save_keymap,
             panel_state,
             select_profile,

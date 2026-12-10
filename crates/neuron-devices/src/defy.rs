@@ -236,58 +236,100 @@ pub fn superkeys(body: &str) -> Vec<Superkey> {
     superkeys
 }
 
+/// The macros the firmware can play: it keeps where the first 63 start (`map_[63]` in
+/// Kaleidoscope-Dygma's `DynamicMacros.h`), and `macros.trigger` and macro keys read that table
+/// without checking the number, so a later macro plays from memory past it.
+pub const PLAYABLE_MACROS: usize = 63;
+
 /// `macros.map`: what each macro types, in order: the keys it taps or presses, each with the
-/// modifiers it holds down at that point (its pauses left out). A step is a type byte and its
-/// arguments; a macro ends with 0, the list with a second 0 (Bazecor's `parsers/macros.ts`). A
-/// 0 first is the end of a first macro left empty, which keeps the others' numbers.
+/// modifiers it holds down at that point (its pauses left out). Read step by step as the firmware
+/// reads it (`DynamicMacros.cpp`), since the firmware plays them: a step is a type byte and its
+/// arguments, a macro ends with 0, the list with a second 0. A 0 first is the end of a first
+/// macro left empty, which keeps the others' numbers. The firmware skips a type byte it does not
+/// know (255 in memory never written) without counting it as a step, and stops playing a macro
+/// there. Only the macros it can play are listed.
 pub fn macros(body: &str) -> Vec<Vec<KeymapKey>> {
-    let bytes = numbers(body);
-    let (mut macros, mut typed, mut held, mut steps) = (Vec::new(), Vec::new(), Vec::<Key>::new(), 0);
-    let mut at = 0;
-    while let Some(&step) = bytes.get(at) {
-        // The bytes after the type: a random pause (two lengths), a pause or a key code (two
-        // bytes), a plain key (one byte).
-        let size = match step {
-            0 => 0,
-            1 => 4,
-            2..=5 => 2,
-            6..=8 => 1,
-            // Steps Bazecor does not write, or memory never written (255).
-            _ => break,
-        };
-        let Some(args) = bytes.get(at + 1..=at + size) else { break };
-        at += 1 + size;
-        let code = match *args {
-            [high, low] => high << 8 | low,
-            [code] => code,
-            _ => 0,
-        };
-        let modifier = (0xE0..=0xE7).contains(&code).then_some(Key(code));
-        match step {
-            0 if steps == 0 && !macros.is_empty() => break,
-            0 => {
-                macros.push(std::mem::take(&mut typed));
-                held.clear();
-                steps = 0;
+    /// The next `N` bytes; none past the end of the memory.
+    fn take<const N: usize>(bytes: &mut impl Iterator<Item = u16>) -> Option<[u16; N]> {
+        let mut args = [0; N];
+        for arg in &mut args {
+            *arg = bytes.next()?;
+        }
+        Some(args)
+    }
+    /// The keys of a sequence, which ends with 0: flags and a key code each, or key codes alone.
+    fn sequence(bytes: &mut impl Iterator<Item = u16>, flags: bool) -> Option<Vec<u16>> {
+        let mut codes = Vec::new();
+        loop {
+            let code = if flags { take(bytes).map(|[flags, code]| flags << 8 | code)? } else { take::<1>(bytes)?[0] };
+            if code == 0 {
+                return Some(codes);
+            }
+            codes.push(code);
+        }
+    }
+    enum Step {
+        Press,
+        Release,
+        Tap,
+    }
+
+    let mut bytes = numbers(body).into_iter();
+    let (mut macros, mut typed, mut held) = (Vec::new(), Vec::new(), Vec::<Key>::new());
+    // Whether the last step the firmware knows ended a macro, and whether playing this macro stops
+    // before its end.
+    let (mut ended, mut stopped) = (false, false);
+    while let Some(step) = bytes.next() {
+        if step == 0 {
+            if ended {
+                break;
+            }
+            macros.push(std::mem::take(&mut typed));
+            held.clear();
+            (ended, stopped) = (true, false);
+            continue;
+        }
+        // The keys the step presses, releases or taps: its arguments are flags and a key code (two
+        // bytes), a key code (one byte), or a sequence. A pause takes two bytes: Bazecor writes
+        // four for a random pause (type 1), which the firmware reads as a pause of two.
+        let codes = match step {
+            1 | 2 => take::<2>(&mut bytes).map(|_| vec![]),
+            3..=5 => take(&mut bytes).map(|[flags, code]| vec![flags << 8 | code]),
+            6..=8 => take::<1>(&mut bytes).map(|[code]| vec![code]),
+            9..=11 => Some(vec![]),
+            12 | 13 => sequence(&mut bytes, step == 12),
+            _ => {
+                stopped = true;
                 continue;
             }
-            // Pressed.
-            3 | 6 if modifier.is_some() => held.extend(modifier),
-            // Released.
-            4 | 7 => held.retain(|key| Some(*key) != modifier),
-            // Tapped, or pressed.
-            3 | 5 | 6 | 8 => typed.push(match KeymapKey::from_code(code) {
-                KeymapKey::Keys { keys } => {
-                    let mut all: Vec<Key> = held.iter().filter(|key| !keys.contains(key)).copied().collect();
-                    all.extend(keys);
-                    KeymapKey::Keys { keys: all }
-                }
-                other => other,
-            }),
-            _ => {}
+        };
+        let Some(codes) = codes else { break };
+        let step = match step {
+            3 | 6 => Step::Press,
+            4 | 7 => Step::Release,
+            _ => Step::Tap,
+        };
+        ended = false;
+        if stopped {
+            continue;
         }
-        steps += 1;
+        for code in codes {
+            let modifier = (0xE0..=0xE7).contains(&code).then_some(Key(code));
+            match step {
+                Step::Press if modifier.is_some() => held.extend(modifier),
+                Step::Release => held.retain(|key| Some(*key) != modifier),
+                Step::Press | Step::Tap => typed.push(match KeymapKey::from_code(code) {
+                    KeymapKey::Keys { keys } => {
+                        let mut all: Vec<Key> = held.iter().filter(|key| !keys.contains(key)).copied().collect();
+                        all.extend(keys);
+                        KeymapKey::Keys { keys: all }
+                    }
+                    other => other,
+                }),
+            }
+        }
     }
+    macros.truncate(PLAYABLE_MACROS);
     macros
 }
 
@@ -469,6 +511,26 @@ mod tests {
         assert!(macros(&["255"; 2048].join(" ")).is_empty());
         // A first macro left empty in Bazecor.
         assert_eq!(macros("0 8 4 0 0"), vec![vec![], vec![keys(&[Key(0x04)])]]);
+    }
+
+    /// Where the firmware sees the macros start and end, since `macros.trigger` plays from there.
+    #[test]
+    fn reads_the_macros_as_the_firmware_does() {
+        let a = KeymapKey::Keys { keys: vec![Key(0x04)] };
+        let b = KeymapKey::Keys { keys: vec![Key(0x05)] };
+        // A random pause from Bazecor: the firmware reads two bytes, so the list ends before b.
+        assert_eq!(macros("8 4 1 0 50 0 0 8 5 0 0"), vec![vec![a.clone()]]);
+        // A type it does not know neither ends the list's last macro nor counts as a step, and
+        // playing stops there.
+        assert_eq!(macros("8 4 0 255 0 8 5 0 0"), vec![vec![a.clone()]]);
+        assert_eq!(macros("8 4 20 8 5 0 0"), vec![vec![a.clone()]]);
+        // Sequences, with and without flags: a, Shift + b, then a, b.
+        let shifted = KeymapKey::Keys { keys: vec![Key::LEFT_SHIFT, Key(0x05)] };
+        assert_eq!(macros("12 0 4 8 5 0 0 0 13 4 5 0 0 0"), vec![vec![a.clone(), shifted], vec![a.clone(), b]]);
+        // A macro the memory ends in does not count.
+        assert_eq!(macros("8 4 0 8 5"), vec![vec![a.clone()]]);
+        // 64 macros: the firmware can play 63.
+        assert_eq!(macros(&format!("{}0", "8 4 0 ".repeat(64))).len(), PLAYABLE_MACROS);
     }
 
     #[test]
