@@ -86,7 +86,7 @@ pub enum Action {
 }
 
 /// What an action can ask of a device, which carries it out itself: the DPI and the profiles of a
-/// Razer mouse, the layers of a Dygma keyboard. A device that cannot does nothing.
+/// Razer mouse, the layers and the macros of a Dygma keyboard. A device that cannot does nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceCommand {
@@ -100,6 +100,9 @@ pub enum DeviceCommand {
     /// Engages one of the keyboard's own layers, numbered from 1 as its software does. A keyboard
     /// layer is held, toggled or moved to, not engaged for one press.
     Layer { layer: u8, mode: LayerMode },
+    /// Plays one of the macros the keyboard holds, numbered from 1 as its software does: the
+    /// keyboard types it.
+    Macro { number: u8 },
 }
 
 impl DeviceCommand {
@@ -392,7 +395,8 @@ mod tests {
                                 "type": "device",
                                 "device": "35ef:0012",
                                 "command": { "type": "layer", "layer": 3, "mode": "hold" }
-                            }
+                            },
+                            "side_1": { "type": "device", "device": "35ef:0012", "command": { "type": "macro", "number": 2 } }
                         }
                     }
                 },
@@ -421,6 +425,10 @@ mod tests {
         assert_eq!(
             profile.lookup(1, &NAGA.into(), &input("forward")),
             Some((1, &device(DEFY, DeviceCommand::Layer { layer: 3, mode: LayerMode::Hold })))
+        );
+        assert_eq!(
+            profile.lookup(1, &NAGA.into(), &input("side_1")),
+            Some((1, &device(DEFY, DeviceCommand::Macro { number: 2 })))
         );
         // A device without a model: inputs are named after their signal.
         assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));

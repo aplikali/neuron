@@ -74,7 +74,12 @@ the app can let the user name those inputs.
       or `move_to`, that layer alone. A layer that was on before
       an input holds it stays on after, and so does one a `toggle` or a `move_to` changed while it was held: the
       last release turns off only a layer Neuron turned on for the inputs holding it. Nothing is written to the
-      keyboard's memory.
+      keyboard's memory;
+    - `macro`: play one of a Dygma keyboard's macros, numbered from 1 as its software does
+      (`{ "type": "macro", "number": 2 }`), at each press: the keyboard types it (`macros.trigger`, which counts
+      from 0). Neuron reads the keyboard's macros first, about 50 ms: for a macro it does not hold, the firmware
+      would play whatever its memory holds there, so Neuron does nothing. Macros are made with the keyboard's
+      software (Bazecor); nothing is written to the keyboard's memory.
 
     Profiles written before `device` actions had `dpi` and `dpi_hold` actions, on the mouse the input belongs
     to: Neuron reads them as `device` actions naming that mouse, and the file follows on the next save;

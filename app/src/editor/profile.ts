@@ -23,7 +23,9 @@ export type DeviceCommand =
   | { type: "dpi"; step: DpiStep }
   | { type: "dpi_hold"; dpi: number }
   | { type: "profile"; profile: number }
-  | { type: "layer"; layer: number; mode: LayerMode };
+  | { type: "layer"; layer: number; mode: LayerMode }
+  /** Plays one of a Dygma keyboard's macros: the keyboard types it. */
+  | { type: "macro"; number: number };
 
 /** A way to turn the mouse wheel: `left` and `right` for a horizontal wheel or a tilt. */
 export type Direction = "up" | "down" | "left" | "right";

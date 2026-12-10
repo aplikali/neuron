@@ -310,6 +310,27 @@ pub(crate) fn command(
     Ok(())
 }
 
+/// What each macro the keyboard `device` holds types, numbered from 1 in this order.
+pub(crate) fn macros(device: &str) -> Result<Vec<Vec<KeymapKey>>, String> {
+    Ok(defy::macros(&ask(&mut open(device)?, "macros.map")?))
+}
+
+/// Plays macro `number` (from 1) of the keyboard `device` (`DeviceCommand::Macro`): the keyboard
+/// types it, and answers once it has. Its macros are read first, in about 50 ms: for a macro it
+/// does not hold, the firmware plays from elsewhere in its memory, what earlier macros left there
+/// included. Nothing is written to the keyboard's memory.
+pub(crate) fn play_macro(device: &str, number: u8) -> Result<(), String> {
+    let mut port = open(device)?;
+    let held = defy::macros(&ask(&mut port, "macros.map")?).len();
+    if !(1..=held).contains(&usize::from(number)) {
+        return Err(format!("the keyboard has no macro {number}"));
+    }
+    // Bazecor's macro 1 is the firmware's macro 0.
+    port.request_within("macros.trigger", &[&(number - 1).to_string()], Duration::from_secs(10))
+        .map_err(|e| format!("macros.trigger: {e}"))?;
+    Ok(())
+}
+
 /// The layer the keyboard `device` uses, numbered from 1, for a keyboard switched when routing
 /// starts (`config::Switching`).
 pub(crate) fn active_layer(device: &str) -> Result<u8, String> {

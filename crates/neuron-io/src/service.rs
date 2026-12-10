@@ -13,6 +13,8 @@ use std::thread;
 use hidapi::HidApi;
 use neuron_core::DeviceCommand;
 
+use neuron_devices::defy::KeymapKey;
+
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiRequest, Holds};
@@ -47,6 +49,11 @@ enum Request {
         device: String,
         save: Option<(Config, Vec<KeyChange>)>,
         reply: mpsc::Sender<Result<KeymapStatus, String>>,
+    },
+    /// Reads what each macro of a Dygma keyboard types, for the `macro` command's picker.
+    Macros {
+        device: String,
+        reply: mpsc::Sender<Result<Vec<Vec<KeymapKey>>, String>>,
     },
     /// Reads the profile a device uses (the layer, on a keyboard).
     Active {
@@ -114,6 +121,12 @@ impl DeviceService {
                                 DeviceCommand::Layer { .. } => {
                                     Err("Neuron engages the layers of Dygma keyboards".into())
                                 }
+                                // Played at the press: a macro does not last while held.
+                                DeviceCommand::Macro { .. } if release => Ok(()),
+                                DeviceCommand::Macro { number } if defy_layer::is_dygma(&device) => {
+                                    defy_layer::play_macro(&device, number)
+                                }
+                                DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
                                 DeviceCommand::Dpi { step } => {
                                     dpi::apply(ensure_api(&mut api), &mut holds, &device, DpiRequest::Step(step))
                                 }
@@ -145,6 +158,14 @@ impl DeviceService {
                                 }
                                 Some((config, changes)) => defy_layer::save_keys(&device, &config, &changes),
                                 None => defy_layer::keymap(&device),
+                            };
+                            let _ = reply.send(result);
+                        }
+                        Request::Macros { device, reply } => {
+                            let result = if defy_layer::is_dygma(&device) {
+                                defy_layer::macros(&device)
+                            } else {
+                                Err("Neuron reads the macros of Dygma keyboards".into())
                             };
                             let _ = reply.send(result);
                         }
@@ -231,6 +252,14 @@ impl DeviceService {
     fn ask_keymap(&self, device: &str, save: Option<(Config, Vec<KeyChange>)>) -> Result<KeymapStatus, String> {
         let (reply, answer) = mpsc::channel();
         let request = Request::Keymap { device: device.to_string(), save, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
+    }
+
+    /// What each macro of the Dygma keyboard `device` types, numbered from 1 in this order.
+    pub fn macros(&self, device: &str) -> Result<Vec<Vec<KeymapKey>>, String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Macros { device: device.to_string(), reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
