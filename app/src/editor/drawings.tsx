@@ -448,16 +448,17 @@ export const KEYBOARD_MODES: [LayerMode, string, string][] = [
 ];
 
 /** What a `device` command does, in words; a keyboard layer by `layerName`, if given. */
-export function commandName(command: DeviceCommand, layerName?: (n: number) => string): string {
+/** A `device` command in words; `given` names the device's layers or profiles the user named. */
+export function commandName(command: DeviceCommand, given?: (n: number) => string | undefined): string {
   switch (command.type) {
     case "dpi":
       return dpiShown(command.step).name;
     case "dpi_hold":
       return `${command.dpi} DPI maintenus`;
     case "profile":
-      return `Profil ${command.profile}`;
+      return given?.(command.profile) ?? `Profil ${command.profile}`;
     case "layer":
-      return `${layerName?.(command.layer) ?? `Layer ${command.layer}`} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
+      return `${given?.(command.layer) ?? `Layer ${command.layer}`} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
     case "macro":
       return `Macro ${command.number}`;
   }

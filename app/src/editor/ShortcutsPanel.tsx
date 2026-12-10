@@ -102,8 +102,7 @@ function ActionSummary({
     case "device":
       return (
         <span>
-          {deviceName(action.device)} ·{" "}
-          {commandName(action.command, (n) => givenName(names, action.device, n) ?? `Layer ${n}`)}
+          {deviceName(action.device)} · {commandName(action.command, (n) => givenName(names, action.device, n))}
         </span>
       );
     case "text":

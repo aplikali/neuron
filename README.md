@@ -31,8 +31,11 @@ Windows support, sharing the same configuration, is planned.
   one of its profiles in use, engage one of a Dygma keyboard's layers or play one of its macros, from any input or shortcut. Profiles and layers can be added, renamed and deleted, and a
   profile put in use; every change is saved at once and applies to the active profile. Devices without a drawing
   yet list the inputs the profile binds.
-- Razer control protocol (90-byte feature reports), onboard profiles and button mappings. On request, the
-  device page creates Neuron's own profile in the mouse's last slot, where the wheel tilts and the buttons the
+- Razer control protocol (90-byte feature reports), onboard profiles and button mappings. The device page edits
+  the profiles in the Naga's and the Basilisk's memory, button by button on the normal and the Hypershift layer
+  (keys with modifiers, media keys, mouse buttons, DPI, profile, Hypershift, scrolling or nothing), creates,
+  names and deletes them, and writes when the user saves, after a backup. On request, it also
+  creates Neuron's own profile in the mouse's last slot, where the wheel tilts and the buttons the
   mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) send keys of
   their own. The other profiles are left as they are.
 - Dygma Focus protocol over the keyboard's serial port. The device page edits the Defy's own layers key by key

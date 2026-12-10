@@ -2,7 +2,8 @@
 //! firmware 1.01 and the Basilisk V3 Pro.
 //!
 //! A record is 10 bytes: `[profile, button, mode, action type, data size, data…]`. Writes take
-//! effect immediately and persist; always read back to verify. Never write the left click.
+//! effect immediately and persist; always read back to verify. The left click is written only when
+//! the user saves that change in the device page, which warns that the mouse would no longer click.
 //!
 //! The mode byte is not the same in a read and in a write. A read asks for a layer in its third
 //! argument (0 normal, 1 Hypershift), but the record it returns holds a property of the button
@@ -10,7 +11,8 @@
 //! buttons (read 2026-12-07). A write takes the layer there (0 normal, 1 Hypershift, as rz3
 //! documents for the Basilisk V3 Pro 35K), so a record read is written back with a mode of 0.
 
-use neuron_core::{Key, Signal};
+use neuron_core::{Key, MediaKey, Signal};
+use serde::{Deserialize, Serialize};
 
 pub const RECORD_LEN: usize = 10;
 
@@ -26,7 +28,7 @@ pub mod naga_v3_pro {
     pub const PROFILE: u8 = 0x0E;
     pub const TILT_LEFT: u8 = 0x34;
     pub const TILT_RIGHT: u8 = 0x35;
-    /// The ring-finger button, right of the right click. Factory: unassigned.
+    /// The ring-finger button, right of the right click. Factory: Hypershift.
     pub const RING_FINGER: u8 = 0x39;
     /// Side buttons 1…12 are `SIDE_1 + n - 1`.
     pub const SIDE_1: u8 = 0x40;
@@ -34,28 +36,50 @@ pub mod naga_v3_pro {
     pub const BELOW_WHEEL: u8 = 0x6A;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a button does, as the device holds it (rz3's PROTOCOL.md, section 7, and records read on
+/// the user's mice).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
     Disabled,
-    MouseButton(u8),
-    /// `modifiers` is the HID modifier bitmask (0x01 ctrl, 0x02 shift, 0x04 alt, 0x08 gui…).
+    /// One of the mouse's buttons, by the device's number: 1 left, 2 right, 3 middle, 4 back,
+    /// 5 forward, 9 and 10 the wheel up and down, 0x68 and 0x69 the wheel left and right.
+    MouseButton {
+        button: u8,
+    },
+    /// A key, with the HID modifiers held along with it: 0x01 left Control, 0x02 left Shift,
+    /// 0x04 left Option, 0x08 left Command, and 0x10 to 0x80 the right ones.
     Key {
         modifiers: u8,
         key: Key,
     },
-    DpiUp,
-    DpiDown,
-    Profile(u8),
-    /// Factory "unassigned" on some buttons.
-    FirmwareDefault(u8),
-    /// Repeating horizontal scroll: direction 0x68 left / 0x69 right, interval.
-    TiltScroll {
+    Media {
+        media: MediaKey,
+    },
+    /// A DPI stage: 1 the next one, 2 the previous one, 6 the next one, back to the first after
+    /// the last (the Basilisk's DPI button).
+    Dpi {
+        step: u8,
+    },
+    /// This DPI while the button is held (the Basilisk's sensitivity clutch).
+    DpiClutch {
+        x: u16,
+        y: u16,
+    },
+    /// Another profile: 3 the previous one, 4 the next one.
+    Profile {
+        step: u8,
+    },
+    /// The device's Hypershift layer while the button is held (Synapse's Hypershift).
+    Hypershift,
+    /// A sideways scroll repeated while held: 0x68 left, 0x69 right (the factory wheel tilts).
+    SideScroll {
         direction: u8,
         interval: u8,
     },
-    ScrollModeToggle,
-    /// A media key: its usage on the HID consumer page (0xE2 mute, 0xCD play/pause…).
-    Media(u16),
+    /// Switches the wheel between notched and free scrolling.
+    ScrollMode,
+    /// What Neuron does not know: kept as it is.
     Unknown {
         kind: u8,
         data: Vec<u8>,
@@ -67,7 +91,7 @@ impl Action {
     pub fn sending(signal: Signal) -> Option<Action> {
         match signal {
             Signal::Key(key) if key.usage() <= 0xFF && !key.is_modifier() => Some(Action::Key { modifiers: 0, key }),
-            Signal::Button(button) => Some(Action::MouseButton(button)),
+            Signal::Button(button) => Some(Action::MouseButton { button }),
             _ => None,
         }
     }
@@ -78,27 +102,54 @@ impl Action {
         match self {
             Action::Key { modifiers: 0, key } => Signal::Key(*key).to_string(),
             Action::Key { .. } => "combination".into(),
-            Action::MouseButton(button) => Signal::Button(*button).to_string(),
+            Action::MouseButton { button } => Signal::Button(*button).to_string(),
             Action::Disabled => "disabled".into(),
-            Action::DpiUp => "dpi_up".into(),
-            Action::DpiDown => "dpi_down".into(),
-            Action::Profile(_) => "profile".into(),
-            Action::FirmwareDefault(_) => "firmware".into(),
-            Action::TiltScroll { direction: 0x68, .. } => "scroll_left".into(),
-            Action::TiltScroll { direction: 0x69, .. } => "scroll_right".into(),
-            Action::TiltScroll { .. } => "scroll".into(),
-            Action::ScrollModeToggle => "scroll_mode".into(),
-            Action::Media(usage) => match usage {
-                0xE2 => "mute",
-                0xCD => "play_pause",
-                0xE9 => "volume_up",
-                0xEA => "volume_down",
-                0xB5 => "next_track",
-                0xB6 => "previous_track",
-                _ => "media",
+            Action::Dpi { step: 1 } => "dpi_up".into(),
+            Action::Dpi { step: 2 } => "dpi_down".into(),
+            Action::Dpi { .. } => "dpi".into(),
+            Action::DpiClutch { .. } => "dpi_clutch".into(),
+            Action::Profile { .. } => "profile".into(),
+            Action::Hypershift => "hypershift".into(),
+            Action::SideScroll { direction: 0x68, .. } => "scroll_left".into(),
+            Action::SideScroll { direction: 0x69, .. } => "scroll_right".into(),
+            Action::SideScroll { .. } => "scroll".into(),
+            Action::ScrollMode => "scroll_mode".into(),
+            Action::Media { media } => {
+                serde_json::to_value(media).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
             }
-            .into(),
             Action::Unknown { .. } => "unknown".into(),
+        }
+    }
+
+    /// The action type and the data the device stores for it.
+    fn encode(&self) -> (u8, Vec<u8>) {
+        match self {
+            Action::Disabled => (0x00, vec![]),
+            Action::MouseButton { button } => (0x01, vec![*button]),
+            Action::Key { modifiers, key } => (0x02, vec![*modifiers, key.usage() as u8]),
+            Action::Dpi { step } => (0x06, vec![*step]),
+            Action::DpiClutch { x, y } => {
+                let ([x1, x2], [y1, y2]) = (x.to_be_bytes(), y.to_be_bytes());
+                (0x06, vec![0x05, x1, x2, y1, y2])
+            }
+            Action::Profile { step } => (0x07, vec![*step]),
+            Action::Media { media } => (0x0A, media.usage().to_be_bytes().to_vec()),
+            Action::Hypershift => (0x0C, vec![0x01]),
+            Action::SideScroll { direction, interval } => (0x0E, vec![*direction, 0x00, *interval]),
+            Action::ScrollMode => (0x12, vec![0x01]),
+            Action::Unknown { kind, data } => (*kind, data.clone()),
+        }
+    }
+
+    /// Whether the device can hold this action: a key it can send, a DPI it can set.
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            Action::Key { key, .. } if key.usage() > 0xFF => Err(format!("a button cannot send {key}")),
+            Action::DpiClutch { x, y } if !(100..=30_000).contains(x) || !(100..=30_000).contains(y) => {
+                Err(format!("a DPI of {x} × {y}"))
+            }
+            Action::Unknown { data, .. } if data.len() > RECORD_LEN - 5 => Err("an action too long".into()),
+            _ => Ok(()),
         }
     }
 }
@@ -107,6 +158,8 @@ impl Action {
 pub struct ButtonRecord {
     pub profile: u8,
     pub button: u8,
+    /// In a write, the layer: 0 normal, 1 Hypershift. In a read, a property of the button, the
+    /// same on both layers (see the module's documentation).
     pub mode: u8,
     pub action: Action,
 }
@@ -116,44 +169,43 @@ impl ButtonRecord {
         Self { profile, button, mode: 0, action }
     }
 
+    /// The record that sets `button` of `profile` on a layer, `hypershift` or the normal one.
+    pub fn on_layer(profile: u8, button: u8, hypershift: bool, action: Action) -> Self {
+        Self { profile, button, mode: u8::from(hypershift), action }
+    }
+
     pub fn from_bytes(b: &[u8; RECORD_LEN]) -> Self {
         let data = &b[5..];
         let action = match b[3] {
             0x00 => Action::Disabled,
-            0x01 => Action::MouseButton(data[0]),
+            0x01 => Action::MouseButton { button: data[0] },
             0x02 => Action::Key { modifiers: data[0], key: Key(u16::from(data[1])) },
-            0x06 if data[0] == 0x01 => Action::DpiUp,
-            0x06 if data[0] == 0x02 => Action::DpiDown,
-            0x07 => Action::Profile(data[0]),
-            0x0A => Action::Media(u16::from_be_bytes([data[0], data[1]])),
-            0x0C => Action::FirmwareDefault(data[0]),
-            0x0E => Action::TiltScroll { direction: data[0], interval: data[2] },
-            0x12 => Action::ScrollModeToggle,
-            kind => Action::Unknown { kind, data: data[..usize::from(b[4]).min(data.len())].to_vec() },
+            0x06 if data[0] == 0x05 => Action::DpiClutch {
+                x: u16::from_be_bytes([data[1], data[2]]),
+                y: u16::from_be_bytes([data[3], data[4]]),
+            },
+            0x06 => Action::Dpi { step: data[0] },
+            0x07 => Action::Profile { step: data[0] },
+            0x0A => match MEDIA.iter().find(|media| media.usage() == u16::from_be_bytes([data[0], data[1]])) {
+                Some(&media) => Action::Media { media },
+                None => Action::Unknown { kind: 0x0A, data: data[..2].to_vec() },
+            },
+            0x0C if data[0] == 0x01 => Action::Hypershift,
+            0x0E => Action::SideScroll { direction: data[0], interval: data[2] },
+            0x12 => Action::ScrollMode,
+            kind => Action::Unknown { kind, data: data[..usize::from(b[4]).clamp(1, data.len())].to_vec() },
         };
         Self { profile: b[0], button: b[1], mode: b[2], action }
     }
 
     pub fn to_bytes(&self) -> [u8; RECORD_LEN] {
-        let (kind, data): (u8, Vec<u8>) = match &self.action {
-            Action::Disabled => (0x00, vec![]),
-            Action::MouseButton(n) => (0x01, vec![*n]),
-            Action::Key { modifiers, key } => (0x02, vec![*modifiers, key.usage() as u8]),
-            Action::DpiUp => (0x06, vec![0x01]),
-            Action::DpiDown => (0x06, vec![0x02]),
-            Action::Profile(p) => (0x07, vec![*p]),
-            Action::FirmwareDefault(x) => (0x0C, vec![*x]),
-            Action::TiltScroll { direction, interval } => (0x0E, vec![*direction, 0x00, *interval]),
-            Action::ScrollModeToggle => (0x12, vec![0x01]),
-            Action::Media(usage) => (0x0A, usage.to_be_bytes().to_vec()),
-            Action::Unknown { kind, data } => (*kind, data.clone()),
-        };
-        // The "size" byte is not always the payload length: the Naga stores 2 for keys and 1 for
-        // every other action seen, including the 3-byte tilt payload and disabled buttons.
+        let (kind, data) = self.action.encode();
+        // The size byte the device returns is not always the payload's: the Naga's tilts and the
+        // Basilisk's clutch read 1 for 3 and 5 bytes. Written, it is the payload's, as rz3 writes
+        // it; the device keeps the action either way.
         let size = match &self.action {
-            Action::Key { .. } | Action::Media(_) => 2,
-            Action::Unknown { data, .. } => data.len().max(1) as u8,
-            _ => 1,
+            Action::Disabled => 1,
+            _ => data.len().max(1) as u8,
         };
         let mut b = [0u8; RECORD_LEN];
         b[0] = self.profile;
@@ -166,6 +218,18 @@ impl ButtonRecord {
     }
 }
 
+/// The media keys a button can send.
+const MEDIA: [MediaKey; 8] = [
+    MediaKey::PlayPause,
+    MediaKey::PreviousTrack,
+    MediaKey::NextTrack,
+    MediaKey::Mute,
+    MediaKey::VolumeDown,
+    MediaKey::VolumeUp,
+    MediaKey::BrightnessDown,
+    MediaKey::BrightnessUp,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,10 +239,17 @@ mod tests {
         v.try_into().unwrap()
     }
 
-    /// Every record read from the user's mice round-trips byte for byte.
+    /// Every record read from the user's mice keeps its action written back.
     #[test]
     fn factory_records_round_trip() {
         for raw in [
+            // The Basilisk's Hypershift layer, set with Synapse (2026-12-10): Ctrl+↑ on the wheel
+            // click, the wheel scrolling sideways, the DPI button cycling stages, a clutch at 400.
+            "01 03 01 02 02 01 52 00 00 00",
+            "01 09 01 01 01 68 00 00 00 00",
+            "01 60 00 06 01 06 00 00 00 00",
+            "05 0f 00 06 01 05 01 90 01 90",
+            "01 0f 01 0c 01 01 00 00 00 00",
             "01 01 00 01 01 01 00 00 00 00",
             "01 0b 01 06 01 01 00 00 00 00",
             "01 0c 01 06 01 02 00 00 00 00",
@@ -191,16 +262,35 @@ mod tests {
             "01 60 00 0a 02 00 e2 00 00 00",
             "01 6a 00 0a 02 00 cd 00 00 00",
         ] {
-            let bytes = rec(raw);
-            assert_eq!(ButtonRecord::from_bytes(&bytes).to_bytes(), bytes, "{raw}");
+            let read = ButtonRecord::from_bytes(&rec(raw));
+            assert_eq!(ButtonRecord::from_bytes(&read.to_bytes()), read, "{raw}");
+            assert!(!matches!(read.action, Action::Unknown { .. }), "{raw}");
         }
     }
 
     #[test]
+    fn decodes_what_synapse_sets() {
+        let action = |raw: &str| ButtonRecord::from_bytes(&rec(raw)).action;
+        assert_eq!(action("01 0f 01 0c 01 01 00 00 00 00"), Action::Hypershift);
+        assert_eq!(action("05 0f 00 06 01 05 01 90 01 90"), Action::DpiClutch { x: 400, y: 400 });
+        assert_eq!(action("01 60 00 06 01 06 00 00 00 00"), Action::Dpi { step: 6 });
+        assert_eq!(action("01 0e 00 07 01 04 00 00 00 00"), Action::Profile { step: 4 });
+        assert_eq!(action("01 09 01 01 01 68 00 00 00 00"), Action::MouseButton { button: 0x68 });
+        let up = Key::from_name("up").unwrap();
+        assert_eq!(action("01 03 01 02 02 01 52 00 00 00"), Action::Key { modifiers: 0x01, key: up });
+        // Written on the Hypershift layer, with the payload's size.
+        let clutch = ButtonRecord::on_layer(5, 0x0F, true, Action::DpiClutch { x: 400, y: 400 });
+        assert_eq!(clutch.to_bytes(), rec("05 0f 01 06 05 05 01 90 01 90"));
+        assert_eq!(serde_json::to_string(&Action::Hypershift).unwrap(), r#"{"type":"hypershift"}"#);
+        let json = serde_json::to_string(&Action::Key { modifiers: 1, key: up }).unwrap();
+        assert_eq!(json, r#"{"type":"key","modifiers":1,"key":"up"}"#);
+    }
+
+    #[test]
     fn decodes_known_actions() {
-        assert_eq!(ButtonRecord::from_bytes(&rec("01 6a 01 12 01 01 00 00 00 00")).action, Action::ScrollModeToggle);
+        assert_eq!(ButtonRecord::from_bytes(&rec("01 6a 01 12 01 01 00 00 00 00")).action, Action::ScrollMode);
         let mute = ButtonRecord::from_bytes(&rec("01 60 00 0a 02 00 e2 00 00 00")).action;
-        assert_eq!((mute.clone(), mute.describe()), (Action::Media(0xE2), "mute".to_string()));
+        assert_eq!((mute.clone(), mute.describe()), (Action::Media { media: MediaKey::Mute }, "mute".to_string()));
         assert_eq!(
             ButtonRecord::from_bytes(&rec("01 40 00 02 02 00 1e 00 00 00")).action,
             Action::Key { modifiers: 0, key: Key::from_name("1").unwrap() }
@@ -222,7 +312,7 @@ mod tests {
         let tilt = ButtonRecord::new(1, naga_v3_pro::TILT_LEFT, Action::sending(f13).unwrap());
         assert_eq!(tilt.to_bytes(), rec("01 34 00 02 02 00 68 00 00 00"));
         assert_eq!(tilt.action.describe(), "key:f13");
-        assert_eq!(Action::sending(Signal::Button(4)), Some(Action::MouseButton(4)));
+        assert_eq!(Action::sending(Signal::Button(4)), Some(Action::MouseButton { button: 4 }));
         assert_eq!(Action::sending(Signal::Key(Key::LEFT_ALT)), None);
         // The Basilisk's factory tilts, whose size byte differs from the Naga's.
         let basilisk = ButtonRecord::from_bytes(&rec("01 34 01 0e 03 68 00 14 00 00"));

@@ -25,6 +25,9 @@ pub struct InputDef {
     /// user's request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboard: Option<u8>,
+    /// The device's own number for the input in its onboard profiles, which the device page edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,12 +119,19 @@ mod tests {
     fn reports_inputs_that_cannot_be_told_apart() {
         // Two inputs sending the same signal, like two Defy keys both set to A in Bazecor.
         let mut model = naga();
-        model.inputs.push(InputDef { id: "side_1".into(), label: "Copy".into(), signal: None, onboard: None });
+        model.inputs.push(InputDef {
+            id: "side_1".into(),
+            label: "Copy".into(),
+            signal: None,
+            onboard: None,
+            button: None,
+        });
         model.inputs.push(InputDef {
             id: "side_2".into(),
             label: "Side 2".into(),
             signal: Some(Signal::Key(Key::F19)),
             onboard: None,
+            button: None,
         });
         assert_eq!(
             model.problems(),

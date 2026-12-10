@@ -10,14 +10,14 @@ use std::time::Duration;
 
 use hidapi::HidApi;
 use neuron_core::{DeviceId, DeviceModel, InputId};
-use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN, naga_v3_pro};
+use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
 use neuron_devices::razer::report::{commands, decode};
 use serde::Serialize;
 
 use crate::config::{Config, OnboardProfile};
 use crate::razer::{Error, RazerControl};
 
-type Record = [u8; RECORD_LEN];
+pub(crate) type Record = [u8; RECORD_LEN];
 
 /// One button Neuron's profile sets, as it is now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -67,7 +67,7 @@ fn targets(model: &DeviceModel) -> Vec<Target> {
 }
 
 /// (slots, the slot of each profile held, the slot in use).
-fn read_profiles(control: &RazerControl) -> Result<(u8, Vec<u8>, u8), Error> {
+pub(crate) fn read_profiles(control: &RazerControl) -> Result<(u8, Vec<u8>, u8), Error> {
     let (slots, profiles) = decode::profiles(&control.call(&commands::profiles(), 1)?);
     let active = decode::active_profile(&control.call(&commands::active_profile(), 1)?);
     Ok((slots, profiles, active))
@@ -75,13 +75,13 @@ fn read_profiles(control: &RazerControl) -> Result<(u8, Vec<u8>, u8), Error> {
 
 /// The profile to go back to when Neuron leaves its own: the one used before, if the device still
 /// holds it, else the first other one.
-fn way_back(previous: Option<u8>, profiles: &[u8], slot: u8) -> Option<u8> {
+pub(crate) fn way_back(previous: Option<u8>, profiles: &[u8], slot: u8) -> Option<u8> {
     previous
         .filter(|profile| *profile != slot && profiles.contains(profile))
         .or_else(|| profiles.iter().copied().find(|&profile| profile != slot))
 }
 
-fn set_active(control: &RazerControl, slot: u8) -> Result<(), String> {
+pub(crate) fn set_active(control: &RazerControl, slot: u8) -> Result<(), String> {
     control.call(&commands::set_active_profile(slot), 1).map_err(|e| format!("profile {slot}: {e}"))?;
     match read_profiles(control) {
         Ok((_, _, active)) if active == slot => Ok(()),
@@ -90,9 +90,19 @@ fn set_active(control: &RazerControl, slot: u8) -> Result<(), String> {
 }
 
 fn read_record(control: &RazerControl, profile: u8, button: u8) -> Result<Record, Error> {
+    read_record_on(control, profile, button, false)
+}
+
+/// The record of `button` in `profile`, on the Hypershift layer or the normal one.
+pub(crate) fn read_record_on(
+    control: &RazerControl,
+    profile: u8,
+    button: u8,
+    hypershift: bool,
+) -> Result<Record, Error> {
     // A late reply about another button answers the same command: ask again.
     for _ in 0..3 {
-        let reply = control.call(&commands::button_mapping(profile, button), 1)?;
+        let reply = control.call(&commands::button_mapping_on(profile, button, hypershift), 1)?;
         let record: Record = reply.args[..RECORD_LEN].try_into().expect("a reply holds 80 bytes");
         if record[0] == profile && record[1] == button {
             return Ok(record);
@@ -101,16 +111,12 @@ fn read_record(control: &RazerControl, profile: u8, button: u8) -> Result<Record
     Err(Error::NoReply)
 }
 
-/// Writes `record` and checks that the device keeps its action.
-fn write_record(control: &RazerControl, record: &Record) -> Result<(), String> {
-    // The primary button is never written: a wrong mapping would leave no way to click.
-    if record[1] == naga_v3_pro::LEFT_CLICK {
-        return Err("Neuron never changes the primary button".into());
-    }
+/// Writes `record`, on the layer its mode byte names, and checks that the device keeps its action.
+pub(crate) fn write_record(control: &RazerControl, record: &Record) -> Result<(), String> {
     let failed = |e: Error| format!("button {:#04x}: {e}", record[1]);
     control.call(&commands::set_button_mapping(record), 1).map_err(failed)?;
     thread::sleep(Duration::from_millis(40));
-    let stored = read_record(control, record[0], record[1]).map_err(failed)?;
+    let stored = read_record_on(control, record[0], record[1], record[2] == 1).map_err(failed)?;
     if ButtonRecord::from_bytes(&stored).action != ButtonRecord::from_bytes(record).action {
         return Err(format!("button {:#04x} did not keep the new setting", record[1]));
     }
@@ -195,7 +201,7 @@ pub(crate) fn ids(device: &str) -> Result<(u16, u16), String> {
 }
 
 /// Opens the control channel of the Razer device `device` (`1532:00e8`).
-fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
+pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     let (vendor, product) = ids(device)?;
     match RazerControl::open(api, vendor, product) {
         Ok((_, None)) => Err(Error::Asleep.to_string()),
@@ -204,7 +210,7 @@ fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     }
 }
 
-fn text(e: impl std::fmt::Display) -> String {
+pub(crate) fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 

@@ -28,8 +28,9 @@ pub struct Settings {
     /// (`1532:00e8`). A device left out gets the default.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub devices: BTreeMap<String, Switching>,
-    /// The names given to a keyboard's own layers, by device id and layer number from 1: the
-    /// keyboard keeps none, and Bazecor keeps its own on its computer.
+    /// The names given to a keyboard's own layers or a mouse's own profiles, by device id and number
+    /// from 1: the keyboard keeps none, and Bazecor keeps its own on its computer; profiles Neuron
+    /// creates on a Razer mouse have no name area.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layer_names: BTreeMap<String, BTreeMap<u8, String>>,
 }

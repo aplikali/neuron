@@ -20,8 +20,9 @@ use neuron_devices::defy::KeymapKey;
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiRequest, Holds};
+use crate::razer_buttons::{ButtonChange, ProfileButtons};
 use crate::scan::{DeviceStatus, scan_with};
-use crate::{defy_layer, onboard};
+use crate::{defy_layer, onboard, razer_buttons};
 
 enum Request {
     Scan(Option<Config>, mpsc::Sender<Vec<DeviceStatus>>),
@@ -53,6 +54,21 @@ enum Request {
         device: String,
         save: Option<(Config, Vec<KeyChange>)>,
         reply: mpsc::Sender<Result<KeymapStatus, String>>,
+    },
+    /// Reads a profile of a Razer device, or writes the buttons the user changed, for the device
+    /// page.
+    Buttons {
+        device: String,
+        profile: u8,
+        save: Option<(Config, Vec<ButtonChange>)>,
+        reply: mpsc::Sender<Result<ProfileButtons, String>>,
+    },
+    /// Creates a profile on a Razer device, or deletes the one in the slot given, at the user's
+    /// request. Answers the new profile's slot.
+    Profiles {
+        device: String,
+        delete: Option<u8>,
+        reply: mpsc::Sender<Result<u8, String>>,
     },
     /// Reads what each macro of a Dygma keyboard types, for the `macro` command's picker.
     Macros {
@@ -185,6 +201,29 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
+                        // Never a Razer request to a keyboard that is no Razer device.
+                        Request::Buttons { device, reply, .. } if defy_layer::is_dygma(&device) => {
+                            let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
+                        }
+                        Request::Buttons { device, profile, save, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| match save {
+                                Some((config, changes)) => {
+                                    razer_buttons::save(api, &device, &config, profile, &changes)
+                                }
+                                None => razer_buttons::read(api, &device, profile),
+                            });
+                            let _ = reply.send(result);
+                        }
+                        Request::Profiles { device, reply, .. } if defy_layer::is_dygma(&device) => {
+                            let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
+                        }
+                        Request::Profiles { device, delete, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| match delete {
+                                Some(slot) => razer_buttons::delete(api, &device, slot).map(|()| slot),
+                                None => razer_buttons::create(api, &device),
+                            });
+                            let _ = reply.send(result);
+                        }
                         Request::Macros { device, reply } => {
                             let result = if defy_layer::is_dygma(&device) {
                                 defy_layer::macros(&device)
@@ -277,6 +316,45 @@ impl DeviceService {
     fn ask_keymap(&self, device: &str, save: Option<(Config, Vec<KeyChange>)>) -> Result<KeymapStatus, String> {
         let (reply, answer) = mpsc::channel();
         let request = Request::Keymap { device: device.to_string(), save, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
+    }
+
+    /// What each button of the Razer device `device` does in `profile`, on both layers.
+    pub fn buttons(&self, device: &str, profile: u8) -> Result<ProfileButtons, String> {
+        self.ask_buttons(device, profile, None)
+    }
+
+    /// Writes the buttons the user changed in `profile`, after a backup of the profile in the
+    /// configuration folder; returns the profile as the device holds it then. It writes to the
+    /// device's memory: only on the user's request.
+    pub fn save_buttons(
+        &self,
+        device: &str,
+        profile: u8,
+        config: Config,
+        changes: Vec<ButtonChange>,
+    ) -> Result<ProfileButtons, String> {
+        self.ask_buttons(device, profile, Some((config, changes)))
+    }
+
+    fn ask_buttons(
+        &self,
+        device: &str,
+        profile: u8,
+        save: Option<(Config, Vec<ButtonChange>)>,
+    ) -> Result<ProfileButtons, String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Buttons { device: device.to_string(), profile, save, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
+    }
+
+    /// Creates a profile on the Razer device `device`, in its first empty slot, or deletes the one
+    /// in `delete`; returns the slot. It writes to the device's memory: only on the user's request.
+    pub fn edit_profiles(&self, device: &str, delete: Option<u8>) -> Result<u8, String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Profiles { device: device.to_string(), delete, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
