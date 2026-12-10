@@ -49,7 +49,7 @@ struct Switched {
     /// The devices still to switch for the last switch, a start or a stop: a wireless mouse asleep
     /// is switched once it answers. A device the user acts on in the app is left to the user.
     waiting: BTreeMap<String, Pending>,
-    /// What a start did to each device, until a stop undid it.
+    /// What a start did to each device, until a stop undid it or the user acted on the device.
     started: BTreeMap<String, Started>,
 }
 
@@ -72,9 +72,13 @@ enum Started {
 }
 
 impl PendingProfiles {
+    /// The user acted on `device` in the app: Neuron leaves it to the user, with no switch waiting,
+    /// and no profile from before a start to go back to at a stop, or at the start after a stop
+    /// that did not reach it.
     fn forget(&self, device: &str) {
         if let Some(switched) = self.switched.lock().expect("pending profiles").as_mut() {
             switched.waiting.remove(device);
+            switched.started.remove(device);
         }
     }
 }
@@ -305,6 +309,23 @@ async fn use_device_profile(
     tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
 }
 
+/// Puts the device on its profile `profile` (a keyboard on its layer `profile`, alone), as the user
+/// picked it in the device page. Nothing is written to the device's memory. A switch Neuron still
+/// had to make on the device gives way to the user's pick.
+#[tauri::command]
+async fn set_device_profile(
+    id: String,
+    profile: u8,
+    service: State<'_, DeviceService>,
+    pending: State<'_, PendingProfiles>,
+) -> Result<(), String> {
+    pending.forget(&id);
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.use_profile(&id, profile, None).map(drop))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The layers of a Dygma keyboard, for the keymap editor.
 #[tauri::command]
 async fn keymap(id: String, service: State<'_, DeviceService>) -> Result<KeymapStatus, String> {
@@ -338,6 +359,12 @@ async fn save_keymap(
 #[tauri::command]
 fn set_device_switching(id: String, switching: Switching, routing: State<'_, Routing>) -> Result<(), String> {
     routing.set_device_switching(&id, switching)
+}
+
+/// Names a layer (from 1) of the keyboard; an empty name removes the name.
+#[tauri::command]
+fn set_layer_name(id: String, layer: u8, name: String, routing: State<'_, Routing>) -> Result<(), String> {
+    routing.set_layer_name(&id, layer, &name)
 }
 
 /// Deletes Neuron's profile from the device's memory, after switching back to the profile it used.
@@ -612,8 +639,10 @@ pub fn run() {
             devices,
             prepare_device,
             use_device_profile,
+            set_device_profile,
             remove_device_profile,
             set_device_switching,
+            set_layer_name,
             keymap,
             keyboard_macros,
             save_keymap,

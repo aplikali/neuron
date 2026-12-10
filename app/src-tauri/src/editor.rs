@@ -25,6 +25,8 @@ pub struct EditorState {
     scripts: Vec<ScriptEntry>,
     /// What Neuron does with each device's profiles when routing starts and stops, by device id.
     switching: BTreeMap<String, Switching>,
+    /// The names given to each keyboard's own layers, by device id and layer number from 1.
+    layer_names: BTreeMap<String, BTreeMap<u8, String>>,
 }
 
 #[derive(Serialize)]
@@ -57,6 +59,7 @@ pub fn editor_state(app: AppHandle) -> EditorState {
         shortcuts_error: shortcuts.err(),
         scripts: routing.scripts().into_iter().map(|(name, code)| ScriptEntry { name, code }).collect(),
         switching: routing.device_switching(),
+        layer_names: routing.layer_names(),
     }
 }
 

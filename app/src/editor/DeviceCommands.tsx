@@ -7,6 +7,7 @@ import { api, type DeviceStatus, type KeymapKey } from "../api";
 import { deviceId } from "./device";
 import { DPI_RANGE, DPI_STEPS, KEYBOARD_MODES, dpiShown } from "./drawings";
 import { Caps } from "./keymapKeys";
+import { LayerChips } from "./layerNames";
 import type { Action, DeviceCommand } from "./profile";
 
 type DeviceAction = Extract<Action, { type: "device" }>;
@@ -212,23 +213,18 @@ export function DeviceChoice({
       ) : (
         <>
           <div className="flabel">Layer du clavier</div>
-          <div className="bgrid five">
-            {numbers(commands.layers).map((n) => (
-              <button
-                key={n}
-                className={command.type === "layer" && command.layer === n ? "on" : ""}
-                onClick={() =>
-                  set(
-                    command.type === "layer"
-                      ? { ...command, layer: n }
-                      : { type: "layer", layer: n, mode: held ? "hold" : "toggle" },
-                  )
-                }
-              >
-                {n}
-              </button>
-            ))}
-          </div>
+          <LayerChips
+            device={action.device}
+            count={commands.layers}
+            value={command.type === "layer" ? command.layer : null}
+            onPick={(n) =>
+              set(
+                command.type === "layer"
+                  ? { ...command, layer: n }
+                  : { type: "layer", layer: n, mode: held ? "hold" : "toggle" },
+              )
+            }
+          />
           {command.type === "layer" && (
             <>
               <div className="seg modes">

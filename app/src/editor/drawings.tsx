@@ -438,8 +438,8 @@ export const KEYBOARD_MODES: [LayerMode, string, string][] = [
   ["move_to", "Aller à", "Le clavier ne garde que ce layer actif."],
 ];
 
-/** What a `device` command does, in words. */
-export function commandName(command: DeviceCommand): string {
+/** What a `device` command does, in words; a keyboard layer by `layerName`, if given. */
+export function commandName(command: DeviceCommand, layerName?: (n: number) => string): string {
   switch (command.type) {
     case "dpi":
       return dpiShown(command.step).name;
@@ -448,7 +448,7 @@ export function commandName(command: DeviceCommand): string {
     case "profile":
       return `Profil ${command.profile}`;
     case "layer":
-      return `Layer ${command.layer} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
+      return `${layerName?.(command.layer) ?? `Layer ${command.layer}`} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
     case "macro":
       return `Macro ${command.number}`;
   }

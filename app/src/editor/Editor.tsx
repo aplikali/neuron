@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type EditorState, type PanelState, type Switching } from "../api";
@@ -6,8 +6,10 @@ import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
-import { DeviceSwitching } from "./DeviceSwitching";
+import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
 import { KeymapEditor } from "./KeymapEditor";
+import { useFit } from "./fit";
+import { LayerNames } from "./layerNames";
 import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
@@ -88,32 +90,6 @@ function InputList({
   );
 }
 
-/** Scales `content` down to fit its box; `key` changes when they mount again. */
-function useFit(
-  box: React.RefObject<HTMLDivElement | null>,
-  content: React.RefObject<HTMLDivElement | null>,
-  key: string,
-) {
-  useLayoutEffect(() => {
-    const outer = box.current;
-    const inner = content.current;
-    if (!outer || !inner) return;
-    const fit = () => {
-      inner.style.zoom = "1";
-      const scale = Math.min(
-        1,
-        (outer.clientWidth - 48) / inner.offsetWidth,
-        (outer.clientHeight - 8) / inner.offsetHeight,
-      );
-      inner.style.zoom = String(Math.max(0.4, scale));
-    };
-    const observer = new ResizeObserver(fit);
-    observer.observe(outer);
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, [box, content, key]);
-}
-
 function Battery({ label, level, charging }: { label?: string; level: number; charging?: boolean | null }) {
   return (
     <span className={`chip ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>
@@ -134,6 +110,8 @@ function DevicePanel({
   onChanged,
   switching,
   onSwitching,
+  onRename,
+  saveError,
 }: {
   device: DeviceStatus | undefined;
   devices: DeviceStatus[];
@@ -144,6 +122,10 @@ function DevicePanel({
   /** What Neuron does with the device's profiles when it starts and stops. */
   switching: Switching | undefined;
   onSwitching: (switching: Switching) => void;
+  /** Names layer `n` (from 1) of a keyboard; an empty name removes the name. */
+  onRename: (n: number, name: string) => void;
+  /** Why the last save failed: a name, a setting. */
+  saveError: string | null;
 }) {
   if (!device) {
     return (
@@ -154,6 +136,7 @@ function DevicePanel({
     );
   }
   const name = (d: DeviceStatus) => drawingOf(deviceId(d), d)?.short ?? shortName(d.name);
+  const notice = saveError && <p className="save-error">Impossible d’enregistrer : {saveError}</p>;
   const drawing = drawingOf(deviceId(device), device);
   const rows: [string, string][] = [
     ["Identifiant", deviceId(device)],
@@ -163,103 +146,128 @@ function DevicePanel({
       ? ([["Paliers DPI", device.dpiStages.map((v) => v.toLocaleString("fr-FR")).join(" · ")]] as [string, string][])
       : []),
     ...(device.pollingHz !== null ? ([["Fréquence", `${device.pollingHz} Hz`]] as [string, string][]) : []),
-    ...(device.activeLayer !== null
-      ? // Numbered from 1, as the keyboard's software does.
-        ([["Layer de l’appareil", String(device.activeLayer + 1)]] as [string, string][])
+    // A keyboard whose layers Neuron cannot switch (`ActiveProfile`): only shown, by the firmware's
+    // number, from 1, which counts the keyboard's built-in layers too, and so names none.
+    ...(device.activeLayer !== null && !device.onboard
+      ? ([["Layer actif", String(device.activeLayer + 1)]] as [string, string][])
       : []),
   ];
+  const switcher = (
+    <Switcher
+      lead={
+        <span className="lead dev">
+          <Icon name={deviceIcon(device)} />
+        </span>
+      }
+      title={name(device)}
+    >
+      {(close) =>
+        devices.map((d) => {
+          const level = lowestBattery(d);
+          const on = deviceId(d) === deviceId(device);
+          return (
+            <button
+              key={d.id}
+              className={`opt ${on ? "on" : ""}`}
+              onClick={() => {
+                onSelect(deviceId(d));
+                close();
+              }}
+            >
+              <span className="mini dev">
+                <Icon name={deviceIcon(d)} />
+              </span>
+              <span className="nm">{name(d)}</span>
+              {d.error ? (
+                <span className="lvl warn">erreur</span>
+              ) : (
+                level !== null && (
+                  <span className={`lvl ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>{level} %</span>
+                )
+              )}
+              {on && (
+                <span className="ck">
+                  <Icon name="check" />
+                </span>
+              )}
+            </button>
+          );
+        })
+      }
+    </Switcher>
+  );
+  const chips = (
+    <span className="chips">
+      {device.battery !== null && <Battery level={device.battery} charging={device.charging} />}
+      {device.batteryLeft !== null && <Battery label="G" level={device.batteryLeft} />}
+      {device.batteryRight !== null && <Battery label="D" level={device.batteryRight} />}
+      {device.battery === null && device.batteryLeft === null && (
+        <span className="chip">{device.asleep ? "En veille" : "Filaire"}</span>
+      )}
+    </span>
+  );
+  const cards = (
+    <>
+      <div className="card">
+        <div className="rows">
+          {rows.map(([k, v]) => (
+            <div key={k} className="r">
+              <span>{k}</span>
+              <b>{v}</b>
+            </div>
+          ))}
+          <ActiveProfile key={deviceId(device)} device={device} onChanged={onChanged} />
+        </div>
+        {device.error && (
+          <p className="hint warn">
+            {device.asleep ? "L’appareil est en veille : bouge-le pour le réveiller." : device.error}
+          </p>
+        )}
+      </div>
+      <DeviceSetup device={device} model={model} drawing={drawing} onDone={onChanged} />
+      <DeviceSwitching device={device} switching={switching} onChange={onSwitching} />
+    </>
+  );
+  if (isDefy(device)) {
+    // The Defy: its layers, to edit, as the profiles are. Its own editor for each keyboard, drafts
+    // included.
+    return (
+      <KeymapEditor
+        key={deviceId(device)}
+        device={device}
+        switcher={switcher}
+        chips={chips}
+        info={cards}
+        notice={notice}
+        onRename={onRename}
+        onSaved={onChanged}
+      />
+    );
+  }
   return (
     <section className="dp">
       <header className="shead" data-tauri-drag-region>
-        <Switcher
-          lead={
-            <span className="lead dev">
-              <Icon name={deviceIcon(device)} />
-            </span>
-          }
-          title={name(device)}
-        >
-          {(close) =>
-            devices.map((d) => {
-              const level = lowestBattery(d);
-              const on = deviceId(d) === deviceId(device);
-              return (
-                <button
-                  key={d.id}
-                  className={`opt ${on ? "on" : ""}`}
-                  onClick={() => {
-                    onSelect(deviceId(d));
-                    close();
-                  }}
-                >
-                  <span className="mini dev">
-                    <Icon name={deviceIcon(d)} />
-                  </span>
-                  <span className="nm">{name(d)}</span>
-                  {d.error ? (
-                    <span className="lvl warn">erreur</span>
-                  ) : (
-                    level !== null && (
-                      <span className={`lvl ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>{level} %</span>
-                    )
-                  )}
-                  {on && (
-                    <span className="ck">
-                      <Icon name="check" />
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          }
-        </Switcher>
-        <span className="chips">
-          {device.battery !== null && <Battery level={device.battery} charging={device.charging} />}
-          {device.batteryLeft !== null && <Battery label="G" level={device.batteryLeft} />}
-          {device.batteryRight !== null && <Battery label="D" level={device.batteryRight} />}
-          {device.battery === null && device.batteryLeft === null && (
-            <span className="chip">{device.asleep ? "En veille" : "Filaire"}</span>
-          )}
-        </span>
+        {switcher}
+        {chips}
       </header>
+      {notice}
       <div className="dbody">
-        {isDefy(device) ? (
-          // The Defy: its layers, to edit. Its own editor for each keyboard, drafts included.
-          <KeymapEditor key={deviceId(device)} device={device} onSaved={onChanged} />
-        ) : (
-          drawing && (
-            <div className="hero">
-              <Board
-                device={deviceId(device)}
-                drawing={drawing}
-                profile={NEUTRAL}
-                layer={0}
-                signals={(input) => (awaitsSetup(input, device) ? undefined : signalOf(input, model))}
-                selection={null}
-                onSelect={() => {}}
-              />
-              <p className="hint">Ce que chaque entrée envoie sans Neuron.</p>
-            </div>
-          )
+        {drawing && (
+          <div className="hero">
+            <Board
+              device={deviceId(device)}
+              drawing={drawing}
+              profile={NEUTRAL}
+              layer={0}
+              signals={(input) => (awaitsSetup(input, device) ? undefined : signalOf(input, model))}
+              selection={null}
+              onSelect={() => {}}
+            />
+            <p className="hint">Ce que chaque entrée envoie sans Neuron.</p>
+          </div>
         )}
         <div className="dcol">
-          <div className="card">
-            <div className="rows">
-              {rows.map(([k, v]) => (
-                <div key={k} className="r">
-                  <span>{k}</span>
-                  <b>{v}</b>
-                </div>
-              ))}
-            </div>
-            {device.error && (
-              <p className="hint warn">
-                {device.asleep ? "L’appareil est en veille : bouge-le pour le réveiller." : device.error}
-              </p>
-            )}
-          </div>
-          <DeviceSetup device={device} model={model} drawing={drawing} onDone={onChanged} />
-          <DeviceSwitching device={device} switching={switching} onChange={onSwitching} />
+          {cards}
           <p className="hint">Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version.</p>
         </div>
       </div>
@@ -570,6 +578,11 @@ export default function Editor() {
       />
     );
   } else if (section === "devices") {
+    const saved = () => {
+      setError(null);
+      loadData();
+    };
+    const failed = (e: unknown) => setError(String(e));
     const device = devices.find((d) => deviceId(d) === deviceKey) ?? devices[0];
     main = (
       <DevicePanel
@@ -579,9 +592,9 @@ export default function Editor() {
         onSelect={setDeviceKey}
         onChanged={loadDevicesAndModels}
         switching={device && data?.switching[deviceId(device)]}
-        onSwitching={(switching) =>
-          device && api.setDeviceSwitching(deviceId(device), switching).then(loadData, (e) => setError(String(e)))
-        }
+        onSwitching={(switching) => device && api.setDeviceSwitching(deviceId(device), switching).then(saved, failed)}
+        onRename={(n, name) => device && api.setLayerName(deviceId(device), n, name).then(saved, failed)}
+        saveError={error}
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {
@@ -974,7 +987,7 @@ export default function Editor() {
           setRecording(false);
         }}
       />
-      {main}
+      <LayerNames.Provider value={data.layerNames}>{main}</LayerNames.Provider>
     </div>
   );
 }

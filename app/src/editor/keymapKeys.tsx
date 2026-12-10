@@ -33,13 +33,13 @@ export function keyText(key: KeymapKey): string {
   }
 }
 
-/** A key in words. */
-export function keyWords(key: KeymapKey): string {
+/** A key in words; a layer by `layerName` (from 1), if given. */
+export function keyWords(key: KeymapKey, layerName?: (n: number) => string): string {
   switch (key.type) {
     case "keys":
       return key.keys.map(keyName).join(" + ");
     case "layer":
-      return `Layer ${key.layer} · ${KEYBOARD_MODES.find(([m]) => m === key.mode)?.[1] ?? key.mode}`;
+      return `${layerName?.(key.layer) ?? `Layer ${key.layer}`} · ${KEYBOARD_MODES.find(([m]) => m === key.mode)?.[1] ?? key.mode}`;
     case "media":
       return keyName(key.media);
     case "superkey":

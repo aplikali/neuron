@@ -536,6 +536,29 @@ impl Routing {
         Ok(())
     }
 
+    /// The names given to each keyboard's own layers, by device id and layer number from 1.
+    pub fn layer_names(&self) -> BTreeMap<String, BTreeMap<u8, String>> {
+        self.state().settings.layer_names.clone()
+    }
+
+    /// Names `layer` (from 1) of the keyboard `device`; an empty name removes the name. Kept only
+    /// once saved.
+    pub fn set_layer_name(&self, device: &str, layer: u8, name: &str) -> Result<(), String> {
+        let mut state = self.state();
+        let mut settings = state.settings.clone();
+        let names = settings.layer_names.entry(device.to_string()).or_default();
+        match name.trim() {
+            "" => names.remove(&layer),
+            name => names.insert(layer, name.to_string()),
+        };
+        if names.is_empty() {
+            settings.layer_names.remove(device);
+        }
+        self.config.save_settings(&settings).map_err(|e| e.to_string())?;
+        state.settings = settings;
+        Ok(())
+    }
+
     /// The device models.
     pub fn models(&self) -> Vec<(DeviceId, DeviceModel)> {
         self.state().models.clone()
