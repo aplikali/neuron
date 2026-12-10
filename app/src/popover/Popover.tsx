@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type LayerInfo, type LayerMode, type PanelState } from "../api";
 import { Icon, Logo } from "../icons";
 import { layerColor as color, monogram, tile } from "../shared";
+import { useWaking } from "../waking";
 import "./popover.css";
 
 /** How a mode engages a layer, then what an engaged layer says. */
@@ -125,6 +126,11 @@ export default function Popover() {
   const loadDevices = useCallback(() => {
     api.devices().then(setDevices, () => {});
   }, []);
+  const wake = useCallback(
+    (change: (all: DeviceStatus[]) => DeviceStatus[]) => setDevices((all) => all && change(all)),
+    [],
+  );
+  useWaking(devices, wake);
 
   useEffect(() => {
     loadPanel();

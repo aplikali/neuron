@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type EditorState, type PanelState, type Switching } from "../api";
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
+import { useWaking } from "../waking";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { awaitsSetup, setupNote } from "./onboard";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
@@ -328,6 +329,7 @@ export default function Editor() {
   const loadDevices = useCallback(() => {
     api.devices().then(setDevices, () => {});
   }, []);
+  useWaking(devices, setDevices);
 
   // Start on the active profile; fall back on it when the edited profile goes away.
   useEffect(() => {

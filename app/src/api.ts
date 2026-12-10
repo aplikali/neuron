@@ -149,7 +149,8 @@ export type EditorState = {
 };
 
 export const api = {
-  devices: () => invoke<DeviceStatus[]>("devices"),
+  /** Every connected device, or only the one `id` names: none when it is gone. */
+  devices: (id?: string) => invoke<DeviceStatus[]>("devices", { id: id ?? null }),
   /** Puts the device on its profile `profile` (a keyboard on its layer), numbered from 1. Writes
    * nothing to its memory. */
   setDeviceProfile: (id: string, profile: number) => invoke<void>("set_device_profile", { id, profile }),

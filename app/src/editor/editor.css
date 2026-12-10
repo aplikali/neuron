@@ -2177,3 +2177,12 @@ kbd svg.mi {
   text-transform: uppercase;
   white-space: nowrap;
 }
+.deskwrap .unread {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.deskwrap .unread .hint {
+  margin: 0;
+}

@@ -54,9 +54,9 @@ pub struct DeviceStatus {
     pub error: Option<String>,
 }
 
-/// Queries every connected Razer and Dygma device. Only call it from the device thread
-/// (`DeviceService`): see the note there about hidapi and run loops.
-pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
+/// Queries every connected Razer and Dygma device, or only the one `only` names (`1532:00e8`). Only
+/// call it from the device thread (`DeviceService`): see the note there about hidapi and run loops.
+pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface).
     let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
@@ -69,8 +69,9 @@ pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
     }
     products
         .into_iter()
-        .map(|((vid, pid), name)| {
-            let id = format!("{vid:04x}:{pid:04x}");
+        .map(|((vid, pid), name)| (format!("{vid:04x}:{pid:04x}"), vid, pid, name))
+        .filter(|(id, ..)| only.is_none_or(|only| only == id))
+        .map(|(id, vid, pid, name)| {
             if vid != razer::VENDOR_ID {
                 return defy_status(pid, name);
             }

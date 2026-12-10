@@ -242,6 +242,8 @@ export function RazerEditor({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Why the profile shown could not be read. */
+  const [unread, setUnread] = useState<string | null>(null);
   const { name, given } = useLayerName(id, "Profil");
   const box = useRef<HTMLDivElement>(null);
   const desk = useRef<HTMLDivElement>(null);
@@ -262,16 +264,30 @@ export function RazerEditor({
   const show = useCallback((status: ProfileButtons) => {
     if (!held.current.includes(status.profile)) return;
     setError(null);
+    setUnread(null);
     setRead((all) => ({ ...all, [status.profile]: layersOf(status) }));
     setDrafts((all) => ({ ...all, [status.profile]: layersOf(status) }));
   }, []);
+  const wrote = useRef(onChanged);
+  wrote.current = onChanged;
+  /** Reads profile `n`. A read that fails reads the device's status again: a mouse found asleep is
+   * read again once it wakes. */
+  const readProfile = useCallback(
+    (n: number) => {
+      setUnread(null);
+      api.razerButtons(id, n).then(show, (e) => {
+        setUnread(String(e));
+        wrote.current();
+      });
+    },
+    [id, show],
+  );
   // Reads the profile shown once the device answers, and again after a scan could not reach it.
   const reachable = !!onboard;
   const loaded = profile !== null && !!read[profile];
   useEffect(() => {
-    if (!reachable || profile === null || loaded) return;
-    api.razerButtons(id, profile).then(show, (e) => setError(String(e)));
-  }, [id, profile, reachable, loaded, show]);
+    if (reachable && profile !== null && !loaded) readProfile(profile);
+  }, [profile, reachable, loaded, readProfile]);
 
   const color = layerColor(hypershift ? 1 : 0);
   const frame = (header: ReactNode, body: ReactNode, aside: ReactNode) => (
@@ -486,12 +502,26 @@ export function RazerEditor({
 
   const layers = profile !== null ? drafts[profile] : undefined;
   if (profile === null || !layers) {
-    const why =
-      error ?? (reachable ? null : (device.error && `La souris ne répond pas : bouge-la pour la réveiller.`) || null);
+    const why = !reachable
+      ? device.error && "La souris ne répond pas : bouge-la pour la réveiller."
+      : unread
+        ? `Impossible de lire la souris : ${unread}`
+        : error;
+    // A device asleep is read again by itself once it wakes; this tries at once, or after another failure.
+    const retry = () => (reachable && profile !== null ? readProfile(profile) : onChanged());
     return frame(
       header,
       <div className="deskwrap">
-        {why ? <p className="hint warn">{why}</p> : reachable && <p className="hint">Lecture de la souris…</p>}
+        {why ? (
+          <div className="unread">
+            <p className="hint warn">{why}</p>
+            <button className="act-btn quiet" onClick={retry}>
+              Réessayer
+            </button>
+          </div>
+        ) : (
+          reachable && <p className="hint">Lecture de la souris…</p>
+        )}
       </div>,
       info,
     );
