@@ -57,14 +57,14 @@ function Pick<T extends Choice>({
 /** The profile the device uses, or the layer a keyboard is on, as a row of the device's card: the
  * one picked there is put in use at once, and nothing is written to the device's memory. */
 export function ActiveProfile({ device, onChanged }: { device: DeviceStatus; onChanged: () => void }) {
-  const { label: layerLabel } = useLayerName(deviceId(device));
+  const keyboard = device.kind === "keyboard";
+  const { given, label: named } = useLayerName(deviceId(device), keyboard ? "Layer" : "Profil");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const onboard = device.onboard;
   if (!onboard) return null;
-  const keyboard = device.kind === "keyboard";
   const neuron = (n: number) => onboard.owned && n === onboard.slots;
-  const label = (n: number) => (keyboard ? layerLabel(n) : neuron(n) ? "Profil Neuron" : `Profil ${n}`);
+  const label = (n: number) => (neuron(n) && !given(n) ? "Profil Neuron" : named(n));
   // Even the one shown: the device may have changed since it was read, or hold other layers on
   // under it.
   const pick = (n: number) => {
@@ -109,9 +109,9 @@ export function DeviceSwitching({
   onChange: (switching: Switching) => void;
 }) {
   const onboard = device.onboard;
-  const { label } = useLayerName(deviceId(device));
-  if (!onboard) return null;
   const keyboard = device.kind === "keyboard";
+  const { label } = useLayerName(deviceId(device), keyboard ? "Layer" : "Profil");
+  if (!onboard) return null;
   const word = keyboard ? "Layer" : "Profil";
   const neuron = onboard.owned && onboard.profiles.includes(onboard.slots) ? onboard.slots : null;
   const current = switching ?? DEFAULT;
@@ -121,7 +121,7 @@ export function DeviceSwitching({
   const profiles = (picked: Choice): [{ profile: number }, string][] => {
     const held = onboard.profiles.filter((n) => n !== neuron);
     const numbers = typeof picked === "object" && !held.includes(picked.profile) ? [...held, picked.profile] : held;
-    return numbers.sort((a, b) => a - b).map((n) => [{ profile: n }, keyboard ? label(n) : `${word} ${n}`]);
+    return numbers.sort((a, b) => a - b).map((n) => [{ profile: n }, label(n)]);
   };
   const starts: [Switching["start"], string][] = [
     ...(neuron !== null ? ([["neuron", `${word} Neuron`]] as [Switching["start"], string][]) : []),

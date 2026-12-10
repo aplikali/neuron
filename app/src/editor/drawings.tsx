@@ -100,7 +100,7 @@ const naga: Drawing = {
       <path d="M235 12V118" stroke="rgba(0,0,0,.55)" strokeWidth="2" />
       <rect x="223" y="293" width="24" height="3" rx="1.5" style={{ fill: "var(--lc)" }} opacity=".85" />
       <text className="plate-cap" x="76" y="304">
-        PANNEAU LATÉRAL
+        PANNEAU 12 BOUTONS
       </text>
     </svg>
   ),
@@ -448,16 +448,17 @@ export const KEYBOARD_MODES: [LayerMode, string, string][] = [
 ];
 
 /** What a `device` command does, in words; a keyboard layer by `layerName`, if given. */
-export function commandName(command: DeviceCommand, layerName?: (n: number) => string): string {
+/** A `device` command in words; `given` names the device's layers or profiles the user named. */
+export function commandName(command: DeviceCommand, given?: (n: number) => string | undefined): string {
   switch (command.type) {
     case "dpi":
       return dpiShown(command.step).name;
     case "dpi_hold":
       return `${command.dpi} DPI maintenus`;
     case "profile":
-      return `Profil ${command.profile}`;
+      return given?.(command.profile) ?? `Profil ${command.profile}`;
     case "layer":
-      return `${layerName?.(command.layer) ?? `Layer ${command.layer}`} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
+      return `${given?.(command.layer) ?? `Layer ${command.layer}`} · ${KEYBOARD_MODES.find(([m]) => m === command.mode)?.[1] ?? command.mode}`;
     case "macro":
       return `Macro ${command.number}`;
   }

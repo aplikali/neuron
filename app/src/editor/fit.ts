@@ -1,10 +1,12 @@
 import { useLayoutEffect } from "react";
 
-/** Scales `content` down to fit its box; `key` changes when they mount again. */
+/** Scales `content` down to fit its box, or up to `max` times its size; `key` changes when they
+ * mount again. */
 export function useFit(
   box: React.RefObject<HTMLDivElement | null>,
   content: React.RefObject<HTMLDivElement | null>,
   key: string,
+  max = 1,
 ) {
   useLayoutEffect(() => {
     const outer = box.current;
@@ -13,7 +15,7 @@ export function useFit(
     const fit = () => {
       inner.style.zoom = "1";
       const scale = Math.min(
-        1,
+        max,
         (outer.clientWidth - 48) / inner.offsetWidth,
         (outer.clientHeight - 8) / inner.offsetHeight,
       );
@@ -23,5 +25,5 @@ export function useFit(
     observer.observe(outer);
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [box, content, key]);
+  }, [box, content, key, max]);
 }

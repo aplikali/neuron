@@ -73,6 +73,35 @@ export type KeymapStatus = {
   macros: KeymapKey[][];
 };
 
+/** What a button of a Razer device does, as the device holds it: mirrors
+ * `neuron_devices::razer::mapping::Action`. */
+export type RazerAction =
+  | { type: "disabled" }
+  /** 1 left, 2 right, 3 middle, 4 back, 5 forward, 9 and 10 the wheel up and down, 0x68 and 0x69
+   * left and right. */
+  | { type: "mouse_button"; button: number }
+  /** `modifiers`: 0x01 left Control, 0x02 left Shift, 0x04 left Option, 0x08 left Command, 0x10 to
+   * 0x80 the right ones. */
+  | { type: "key"; modifiers: number; key: string }
+  | { type: "media"; media: string }
+  /** 1 the next stage, 2 the previous one, 6 the next one, back to the first after the last. */
+  | { type: "dpi"; step: number }
+  /** This DPI while the button is held. */
+  | { type: "dpi_clutch"; x: number; y: number }
+  /** 3 the previous profile, 4 the next one. */
+  | { type: "profile"; step: number }
+  | { type: "hypershift" }
+  /** 0x68 left, 0x69 right. */
+  | { type: "side_scroll"; direction: number; interval: number }
+  | { type: "scroll_mode" }
+  | { type: "unknown"; kind: number; data: number[] };
+
+/** Mirrors `neuron_io::ProfileButtons`: one profile of a Razer device, each button on both layers. */
+export type ProfileButtons = {
+  profile: number;
+  buttons: { button: number; normal: RazerAction; hypershift: RazerAction }[];
+};
+
 /** Mirrors `routing::LayerInfo`. */
 export type LayerInfo = {
   id: string;
@@ -130,11 +159,24 @@ export const api = {
   setDeviceProfile: (id: string, profile: number) => invoke<void>("set_device_profile", { id, profile }),
   removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
   setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
-  /** Names layer `layer` (from 1) of a keyboard; an empty name removes the name. */
+  /** Names layer `layer` (from 1) of a keyboard, or profile `layer` of a mouse; an empty name removes it. */
   setLayerName: (id: string, layer: number, name: string) => invoke<void>("set_layer_name", { id, layer, name }),
   keymap: (id: string) => invoke<KeymapStatus>("keymap", { id }),
   /** What each macro of a Dygma keyboard types, numbered from 1 in this order. */
   keyboardMacros: (id: string) => invoke<KeymapKey[][]>("keyboard_macros", { id }),
+  /** What each button of a Razer device does in `profile`, on both layers. */
+  razerButtons: (id: string, profile: number) => invoke<ProfileButtons>("razer_buttons", { id, profile }),
+  /** Writes to the device's memory: only when the user saves. Writes the buttons the user changed,
+   * each with the action read there: a button that changed on the device since is not overwritten. */
+  saveRazerButtons: (
+    id: string,
+    profile: number,
+    changes: { button: number; hypershift: boolean; was: RazerAction; action: RazerAction }[],
+  ) => invoke<ProfileButtons>("save_razer_buttons", { id, profile, changes }),
+  /** Writes to the device's memory: only on the user's click. Returns the new profile's slot. */
+  createDeviceProfile: (id: string) => invoke<number>("create_device_profile", { id }),
+  /** Writes to the device's memory: only on the user's click. */
+  deleteDeviceProfile: (id: string, slot: number) => invoke<void>("delete_device_profile", { id, slot }),
   /** Writes to the keyboard's memory: only when the user saves. Writes the keys the user changed,
    * each with the key read there: a key that changed on the keyboard since is not overwritten. */
   saveKeymap: (id: string, changes: { layer: number; position: number; was: KeymapKey; key: KeymapKey }[]) =>

@@ -180,12 +180,26 @@ pub mod commands {
     pub fn delete_profile(slot: u8) -> Command {
         Command::new(0x05, 0x03, 0x01, &[slot])
     }
-    /// The mapping of `button` in `profile`, on the normal layer (third argument 0; 1 is Hypershift).
+    /// The mapping of `button` in `profile`, on the normal layer.
     pub fn button_mapping(profile: u8, button: u8) -> Command {
-        Command::new(0x02, 0x8C, 0x0A, &[profile, button, 0x00])
+        button_mapping_on(profile, button, false)
     }
+    /// The mapping of `button` in `profile`, on the Hypershift layer or the normal one.
+    pub fn button_mapping_on(profile: u8, button: u8, hypershift: bool) -> Command {
+        Command::new(0x02, 0x8C, 0x0A, &[profile, button, u8::from(hypershift)])
+    }
+    /// Writes a mapping record. A button set to nothing (action type 0) takes the record's first
+    /// three bytes only, as rz3 writes it.
     pub fn set_button_mapping(record: &[u8; 10]) -> Command {
+        if record[3] == 0x00 {
+            return Command::new(0x02, 0x0C, 0x03, &record[..3]);
+        }
         Command::new(0x02, 0x0C, 0x0A, record)
+    }
+    /// The buttons the device can map: how many, then the number of each (rz3's PROTOCOL.md,
+    /// section 6; the Tartarus V2 Pro answers "unsupported").
+    pub fn buttons() -> Command {
+        Command::new(0x02, 0x84, 0x50, &[])
     }
 }
 
@@ -208,6 +222,10 @@ pub mod decode {
     }
     pub fn active_profile(r: &Reply) -> u8 {
         r.args[0]
+    }
+    /// The number of each button the device can map, in its order.
+    pub fn buttons(r: &Reply) -> Vec<u8> {
+        r.args[1..=usize::from(r.args[0]).min(r.args.len() - 1)].to_vec()
     }
     /// (slots, the slot of each profile the device holds).
     pub fn profiles(r: &Reply) -> (u8, Vec<u8>) {
@@ -250,6 +268,15 @@ mod tests {
         r[..bytes.len()].copy_from_slice(&bytes);
         r[88] = checksum(&r);
         r
+    }
+
+    /// The Basilisk's buttons, read on 2026-12-10.
+    #[test]
+    fn decodes_the_buttons_a_device_maps() {
+        let reply = Reply::parse(&padded("02 1f 00 00 00 50 02 84 0d 01 02 03 04 05 34 35 60 0e 0f 6a 09 0a")).unwrap();
+        assert_eq!(decode::buttons(&reply), [1, 2, 3, 4, 5, 0x34, 0x35, 0x60, 0x0E, 0x0F, 0x6A, 9, 10]);
+        let off = commands::set_button_mapping(&[5, 0x60, 1, 0, 1, 0, 0, 0, 0, 0]).to_report(TRANSACTION_ID);
+        assert_eq!(&off[5..12], hex("03 02 0c 05 60 01 00").as_slice(), "three bytes for a button set to nothing");
     }
 
     /// Replies read on 2026-12-07: the Basilisk holds profiles 1 and 3, the Naga profile 1.

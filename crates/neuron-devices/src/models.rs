@@ -14,7 +14,9 @@ use neuron_core::{DeviceId, DeviceModel};
 ///   factory, send mouse buttons 5 and 4. The mouse's own 0x04 and 0x05 belong to the 2-button
 ///   side plate, which sends buttons 4 and 5 as well: the model is for the 12-button plate.
 ///
-/// The 12 side buttons keep their default number-row keys.
+/// The 12 side buttons keep their default number-row keys. The mouse keeps the buttons of its other
+/// side plates in each profile as well, the 2-button one (0x04, 0x05) and the 6-button one (0x50 to
+/// 0x55), which the device page edits apart from the drawing.
 const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-naga-v3-pro.json"));
 
 /// Razer Basilisk V3 Pro. Its neutral configuration sets every button the mouse handles itself

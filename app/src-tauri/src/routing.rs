@@ -536,13 +536,14 @@ impl Routing {
         Ok(())
     }
 
-    /// The names given to each keyboard's own layers, by device id and layer number from 1.
+    /// The names given to each keyboard's own layers and each mouse's own profiles, by device id and
+    /// number from 1.
     pub fn layer_names(&self) -> BTreeMap<String, BTreeMap<u8, String>> {
         self.state().settings.layer_names.clone()
     }
 
-    /// Names `layer` (from 1) of the keyboard `device`; an empty name removes the name. Kept only
-    /// once saved.
+    /// Names `layer` (from 1) of the keyboard `device`, or profile `layer` of a mouse; an empty name
+    /// removes the name. Kept only once saved.
     pub fn set_layer_name(&self, device: &str, layer: u8, name: &str) -> Result<(), String> {
         let mut state = self.state();
         let mut settings = state.settings.clone();

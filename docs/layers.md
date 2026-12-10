@@ -216,15 +216,16 @@ A device model:
 {
   "name": "Razer Naga V3 Pro",
   "inputs": [
-    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19", "onboard": 57 },
-    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18", "onboard": 106 },
-    { "id": "dpi", "label": "Second button below the wheel", "signal": "key:f17", "onboard": 128 }
+    { "id": "ring_click", "label": "Ring finger click", "signal": "key:f19", "onboard": 57, "button": 57 },
+    { "id": "below_wheel", "label": "Button below the wheel", "signal": "key:f18", "onboard": 106, "button": 106 },
+    { "id": "side_1", "label": "Side 1", "signal": "key:1", "button": 64 }
   ]
 }
 ```
 
 An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro's Hypershift button, which the
-keypad handles itself.
+keypad handles itself. `button` is the device's own number for the input in its profiles, which the device page
+edits (below).
 
 `onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
 Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
@@ -242,13 +243,42 @@ device used before in `devices/<vendor>-<product>.json` of the configuration fol
 attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
 made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
 
+The device page of a Razer mouse whose model gives its buttons' numbers (the Naga V3 Pro and the Basilisk V3
+Pro) edits the profiles in the mouse's memory, laid out as the Defy's layers are. The header picks the profile
+and the layer: the normal one, or Hypershift, the layer the mouse uses while a button set to Hypershift is held,
+as Synapse sets it. A button can be set to:
+
+- a key, with modifiers, or a media key;
+- a mouse button, the wheel's four directions included;
+- the next or previous DPI stage, or each stage in turn;
+- a DPI while the button is held, a sensitivity clutch;
+- the next or previous profile;
+- Hypershift, which goes on both layers;
+- the wheel's scroll mode, or a sideways scroll repeated while the button is held;
+- nothing.
+
+What the mouse's software set that Neuron does not know is kept until replaced. The left click can be changed
+too, with a warning on the normal layer: set to something else there, the mouse no longer clicks, even without
+Neuron. The page reads the buttons the mouse lists (`02/84`), each on both layers (`02/8C`), in about half a
+second for the Basilisk. Changes stay in the page until the user saves. Neuron then reads the profile again and
+writes only the buttons the user changed: if one of them changed on the mouse since the page read it (in Synapse,
+for instance), nothing is written, and "Annuler" reads the mouse again. Otherwise the profile as the mouse holds
+it goes to `backups/razer-<vendor>-<product>-profile-<n>-<UTC date>.txt` in the configuration folder, and each
+button is written (`02/0C`, the layer in the record's third byte) and read back.
+
+The profile menu also creates a profile in the first empty slot, with the mouse's own settings and the DPI
+stages in use, and deletes one after a second click: Neuron's own as "Supprimer le profil Neuron" does, with
+Neuron's record of it. The mouse keeps one profile at least. Names given to profiles are kept in `settings.json`
+with the Defy's layer names, since profiles Neuron creates have no name area on the mouse. The Tartarus keypads
+answer none of these commands: their page shows what each key sends, as before.
+
 The Defy's device page (wired or wireless; other Dygma keyboards lay out their positions otherwise) edits the
 keyboard's own layers, numbered from 1 as its software does, starting on the
 one the keyboard starts on. It is laid out as the profiles are: the layer is picked in the header, the key clicked
 is edited on the right, with what it does on every layer, and the keyboard's details show there while no key is
 selected. The keyboard keeps no layer names, so the names given in the header's menu are Neuron's: kept in
-`settings.json`, under `layer_names`, by device id then layer number (`{ "35ef:0012": { "3": "Games" } }`), and
-shown wherever the keyboard's layers are picked. A key can be set to a key with the modifiers Kaleidoscope holds along with it (left
+`settings.json`, under `layer_names`, by device id then layer number (`{ "35ef:0012": { "3": "Games" } }`), as the
+names of a Razer mouse's profiles are, and shown wherever the keyboard's layers are picked. A key can be set to a key with the modifiers Kaleidoscope holds along with it (left
 Control, Option, Shift and Command), a media key Neuron knows, one of the layers (held, toggled or moved to), one
 of the superkeys or macros the keyboard holds, transparent (the layers below decide; the page shows the default
 layer's key through it), or nothing. Superkeys and macros are made with the keyboard's software (Bazecor) and

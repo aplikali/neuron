@@ -8,6 +8,7 @@ import { Board, CapButton, capState, type Selection } from "./Board";
 import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
 import { KeymapEditor } from "./KeymapEditor";
+import { RazerEditor } from "./RazerEditor";
 import { useFit } from "./fit";
 import { LayerNames, givenName } from "./layerNames";
 import { drawingOf, inputLabel, signalOf } from "./drawings";
@@ -122,7 +123,7 @@ function DevicePanel({
   /** What Neuron does with the device's profiles when it starts and stops. */
   switching: Switching | undefined;
   onSwitching: (switching: Switching) => void;
-  /** Names layer `n` (from 1) of a keyboard; an empty name removes the name. */
+  /** Names layer `n` (from 1) of a keyboard, or profile `n` of a mouse; an empty name removes it. */
   onRename: (n: number, name: string) => void;
   /** Why the last save failed: a name, a setting. */
   saveError: string | null;
@@ -241,6 +242,23 @@ function DevicePanel({
         notice={notice}
         onRename={onRename}
         onSaved={onChanged}
+      />
+    );
+  }
+  if (model?.inputs.some((input) => input.button !== undefined)) {
+    // A Razer device whose buttons Neuron knows: its profiles, to edit, as the Defy's layers are.
+    return (
+      <RazerEditor
+        key={deviceId(device)}
+        device={device}
+        model={model}
+        drawing={drawing}
+        switcher={switcher}
+        chips={chips}
+        info={cards}
+        notice={notice}
+        onRename={onRename}
+        onChanged={onChanged}
       />
     );
   }

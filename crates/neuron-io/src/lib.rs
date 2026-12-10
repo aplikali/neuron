@@ -18,10 +18,12 @@ mod dpi;
 pub mod input;
 pub mod onboard;
 pub mod razer;
+mod razer_buttons;
 pub mod scan;
 pub mod service;
 
 pub use defy_layer::{KeyChange, KeymapStatus, is_dygma};
 pub use onboard::{OnboardStatus, SetupItem};
+pub use razer_buttons::{ButtonActions, ButtonChange, ProfileButtons};
 pub use scan::{DeviceKind, DeviceStatus};
 pub use service::DeviceService;

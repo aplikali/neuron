@@ -1,5 +1,5 @@
-/** The names given to a keyboard's own layers. The keyboard keeps none, so Neuron keeps them, by
- * device id and layer number from 1. */
+/** The names given to a device's own layers or profiles: a keyboard's layers, a mouse's profiles.
+ * The devices keep none Neuron can read, so Neuron keeps them, by device id and number from 1. */
 
 import { createContext, useContext } from "react";
 import { layerColor } from "../shared";
@@ -15,15 +15,16 @@ export function givenName(
   return names[device]?.[n] || undefined;
 }
 
-/** `device`'s layers by name: the name given to layer `n` (from 1), else `Layer n`; `label` keeps
- * the number with a given name, for a list where two layers may share one. */
-export function useLayerName(device: string) {
+/** `device`'s layers, or profiles with `word` "Profil", by name: the name given to number `n`
+ * (from 1), else `Layer n`; `label` keeps the number with a given name, for a list where two may
+ * share one. */
+export function useLayerName(device: string, word = "Layer") {
   const names = useContext(LayerNames);
   const given = (n: number) => givenName(names, device, n);
   return {
     given,
-    name: (n: number) => given(n) ?? `Layer ${n}`,
-    label: (n: number) => (given(n) ? `${n} · ${given(n)}` : `Layer ${n}`),
+    name: (n: number) => given(n) ?? `${word} ${n}`,
+    label: (n: number) => (given(n) ? `${n} · ${given(n)}` : `${word} ${n}`),
   };
 }
 

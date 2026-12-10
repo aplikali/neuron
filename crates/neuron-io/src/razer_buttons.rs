@@ -1,0 +1,259 @@
+//! The profiles of a Razer device, as the device page edits them: what each button does on the
+//! normal layer and on the Hypershift one (the layer the device uses while its Hypershift button is
+//! held). Read button by button, and written only when the user saves: the buttons the user
+//! changed, after a backup of the profile, each read back to check. Profiles are created and
+//! deleted at the user's request too.
+
+use hidapi::HidApi;
+use neuron_devices::razer::mapping::{Action, ButtonRecord};
+use neuron_devices::razer::report::{commands, decode};
+use serde::{Deserialize, Serialize};
+
+use crate::config::Config;
+use crate::onboard::{
+    Record, open, read_dpi_stages, read_profiles, read_record_on, set_active, text, way_back, write_dpi_stages,
+    write_record,
+};
+use crate::razer::RazerControl;
+
+/// One profile of the device, as the device page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileButtons {
+    pub profile: u8,
+    /// Every button the device maps, in its order.
+    pub buttons: Vec<ButtonActions>,
+}
+
+/// What a button does in a profile, on each layer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonActions {
+    /// The device's number for the button.
+    pub button: u8,
+    pub normal: Action,
+    pub hypershift: Action,
+}
+
+/// A button the user changed on the device page: on which layer, the action read there, and the
+/// action to write.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ButtonChange {
+    pub button: u8,
+    pub hypershift: bool,
+    pub was: Action,
+    pub action: Action,
+}
+
+/// The buttons the device maps.
+fn buttons(control: &RazerControl) -> Result<Vec<u8>, String> {
+    let reply = control.call(&commands::buttons(), 1).map_err(|e| format!("buttons: {e}"))?;
+    let buttons = decode::buttons(&reply);
+    if buttons.is_empty() {
+        return Err("the device lists no buttons".into());
+    }
+    Ok(buttons)
+}
+
+/// Checks that the device holds `profile`.
+fn held(control: &RazerControl, profile: u8) -> Result<(), String> {
+    if !read_profiles(control).map_err(text)?.1.contains(&profile) {
+        return Err(format!("the device holds no profile {profile}"));
+    }
+    Ok(())
+}
+
+/// Each button's records in `profile`: the normal layer's, then the Hypershift layer's. Every
+/// button of one layer is read before the other layer's: a reply comes late at times, and the two
+/// layers' replies about one button look the same, while two buttons' replies do not.
+fn records(control: &RazerControl, profile: u8, buttons: &[u8]) -> Result<Vec<(u8, [Record; 2])>, String> {
+    if buttons.len() < 2 {
+        return Err("the device lists too few buttons to read both layers apart".into());
+    }
+    let layer = |hypershift| -> Result<Vec<Record>, String> {
+        (buttons.iter())
+            .map(|&button| {
+                read_record_on(control, profile, button, hypershift).map_err(|e| format!("button {button:#04x}: {e}"))
+            })
+            .collect()
+    };
+    let (normal, shifted) = (layer(false)?, layer(true)?);
+    Ok(buttons.iter().zip(normal.into_iter().zip(shifted)).map(|(&b, (n, h))| (b, [n, h])).collect())
+}
+
+fn status(profile: u8, records: &[(u8, [Record; 2])]) -> ProfileButtons {
+    let action = |record: &Record| ButtonRecord::from_bytes(record).action;
+    ProfileButtons {
+        profile,
+        buttons: (records.iter())
+            .map(|(button, [normal, hypershift])| ButtonActions {
+                button: *button,
+                normal: action(normal),
+                hypershift: action(hypershift),
+            })
+            .collect(),
+    }
+}
+
+/// Reads `profile` of `device` for the device page.
+pub(crate) fn read(api: &HidApi, device: &str, profile: u8) -> Result<ProfileButtons, String> {
+    let control = open(api, device)?;
+    held(&control, profile)?;
+    let buttons = buttons(&control)?;
+    Ok(status(profile, &records(&control, profile, &buttons)?))
+}
+
+/// Writes the buttons the user changed in `profile`, the others as the device holds them, and
+/// returns the profile as the device holds it then. The profile as it was goes to the
+/// configuration folder's backups first. A button that changed on the device since the page read
+/// it, in Synapse for instance, is not overwritten: nothing is written.
+pub(crate) fn save(
+    api: &HidApi,
+    device: &str,
+    config: &Config,
+    profile: u8,
+    changes: &[ButtonChange],
+) -> Result<ProfileButtons, String> {
+    let control = open(api, device)?;
+    held(&control, profile)?;
+    let buttons = buttons(&control)?;
+    let before = records(&control, profile, &buttons)?;
+    let writes = writes(profile, &before, changes)?;
+    if !writes.is_empty() {
+        config
+            .save_backup(&format!("razer-{}-profile-{profile}", device.replace(':', "-")), &backup(device, &before))
+            .map_err(|e| format!("backup: {e}"))?;
+        for record in &writes {
+            write_record(&control, record)?;
+        }
+    }
+    Ok(status(profile, &records(&control, profile, &buttons)?))
+}
+
+/// The records to write for `changes`, checked against the profile as the device holds it now.
+fn writes(profile: u8, before: &[(u8, [Record; 2])], changes: &[ButtonChange]) -> Result<Vec<Record>, String> {
+    let mut writes = Vec::new();
+    for change in changes {
+        change.action.check()?;
+        let Some((_, layers)) = before.iter().find(|(button, _)| *button == change.button) else {
+            return Err(format!("the device has no button {:#04x}", change.button));
+        };
+        let now = ButtonRecord::from_bytes(&layers[usize::from(change.hypershift)]).action;
+        // Holding the new action already is a save tried again.
+        if now == change.action {
+            continue;
+        }
+        if now != change.was {
+            return Err(format!(
+                "button {:#04x} changed on the device since it was read: cancel to read it again",
+                change.button
+            ));
+        }
+        writes
+            .push(ButtonRecord::on_layer(profile, change.button, change.hypershift, change.action.clone()).to_bytes());
+    }
+    Ok(writes)
+}
+
+/// The profile's records as the device holds them, by button, a line per layer.
+fn backup(device: &str, records: &[(u8, [Record; 2])]) -> String {
+    let hex = |record: &Record| record.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+    let mut text = format!("# {device}: each button's record on the normal layer, then on the Hypershift one\n");
+    for (button, [normal, hypershift]) in records {
+        text.push_str(&format!(
+            "{button:02x} normal     {}\n{button:02x} hypershift {}\n",
+            hex(normal),
+            hex(hypershift)
+        ));
+    }
+    text
+}
+
+/// Creates a profile in the first empty slot of `device`, with the device's own settings and the
+/// pointer speed in use, and returns its slot. The pointer speed is copied at best: the profile
+/// exists once created, and another try would take another slot.
+pub(crate) fn create(api: &HidApi, device: &str) -> Result<u8, String> {
+    let control = open(api, device)?;
+    let (slots, profiles, _) = read_profiles(&control).map_err(text)?;
+    let slot =
+        (1..=slots).find(|slot| !profiles.contains(slot)).ok_or("the device holds as many profiles as it can")?;
+    // The pointer speed in use, so that switching to the new profile keeps it.
+    let dpi = read_dpi_stages(&control, commands::LIVE)?;
+    control.call(&commands::create_profile(slot), 1).map_err(|e| format!("profile {slot}: {e}"))?;
+    if !read_profiles(&control).map_err(text)?.1.contains(&slot) {
+        return Err(format!("the device did not create profile {slot}"));
+    }
+    if let Err(e) = write_dpi_stages(&control, slot, dpi) {
+        eprintln!("[razer] {device}: profile {slot} keeps the device's own DPI stages: {e}");
+    }
+    Ok(slot)
+}
+
+/// Deletes the profile in `slot` of `device`, after a backup of its buttons in the configuration
+/// folder, and after switching to another profile if the device uses it. The device keeps one
+/// profile at least.
+pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> Result<(), String> {
+    let control = open(api, device)?;
+    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
+    if !profiles.contains(&slot) {
+        return Ok(());
+    }
+    if profiles.len() < 2 {
+        return Err("the device keeps one profile at least".into());
+    }
+    let before = records(&control, slot, &buttons(&control)?)?;
+    config
+        .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
+        .map_err(|e| format!("backup: {e}"))?;
+    if active == slot {
+        let other = way_back(None, &profiles, slot).ok_or("the device keeps one profile at least")?;
+        set_active(&control, other)?;
+    }
+    control.call(&commands::delete_profile(slot), 1).map_err(|e| format!("profile {slot}: {e}"))?;
+    if read_profiles(&control).map_err(text)?.1.contains(&slot) {
+        return Err(format!("the device did not delete profile {slot}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neuron_core::Key;
+
+    fn rec(s: &str) -> Record {
+        let v: Vec<u8> = s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+        v.try_into().unwrap()
+    }
+
+    /// The Basilisk's profile 3 (Synapse): the DPI button mutes, and cycles stages under Hypershift.
+    #[test]
+    fn a_save_writes_only_the_buttons_the_user_changed() {
+        let before = vec![(0x60, [rec("03 60 00 0a 02 00 e2 00 00 00"), rec("03 60 00 06 01 06 00 00 00 00")])];
+        let mute = ButtonRecord::from_bytes(&before[0].1[0]).action;
+        let f17 = Action::Key { modifiers: 0, key: Key::from_name("f17").unwrap() };
+        let change = |hypershift, was: &Action, action: &Action| ButtonChange {
+            button: 0x60,
+            hypershift,
+            was: was.clone(),
+            action: action.clone(),
+        };
+        // F17 on the Hypershift layer: written there, mode 1.
+        let cycle = Action::Dpi { step: 6 };
+        let writes = writes(3, &before, &[change(true, &cycle, &f17)]).unwrap();
+        assert_eq!(writes, [rec("03 60 01 02 02 00 6c 00 00 00")]);
+        // A save tried again finds its action there already.
+        assert!(writes_after(&before, true, &f17).is_empty());
+        // Read as something else than what the device holds now: refused.
+        assert!(super::writes(3, &before, &[change(false, &cycle, &f17)]).is_err());
+        // A button the device does not have.
+        assert!(super::writes(3, &before, &[ButtonChange { button: 0x99, ..change(false, &mute, &f17) }]).is_err());
+    }
+
+    fn writes_after(before: &[(u8, [Record; 2])], hypershift: bool, action: &Action) -> Vec<Record> {
+        let mut after = before.to_vec();
+        after[0].1[usize::from(hypershift)] = ButtonRecord::on_layer(3, 0x60, hypershift, action.clone()).to_bytes();
+        let was = ButtonRecord::from_bytes(&before[0].1[usize::from(hypershift)]).action;
+        writes(3, &after, &[ButtonChange { button: 0x60, hypershift, was, action: action.clone() }]).unwrap()
+    }
+}

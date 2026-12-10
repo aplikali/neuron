@@ -14,8 +14,8 @@ use std::time::Duration;
 use hud::Hud;
 use neuron_devices::defy::KeymapKey;
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
+use neuron_io::{ButtonChange, KeyChange, KeymapStatus, ProfileButtons};
 use neuron_io::{DeviceService, DeviceStatus};
-use neuron_io::{KeyChange, KeymapStatus};
 use neuron_script::Scripts;
 use popover::Popover;
 use routing::{InputEvent, LayerInfo, Routing, Snapshot, Status};
@@ -355,13 +355,72 @@ async fn save_keymap(
         .map_err(|e| e.to_string())?
 }
 
+/// What each button of a Razer device does in one of its profiles, on both layers, for the device
+/// page.
+#[tauri::command]
+async fn razer_buttons(id: String, profile: u8, service: State<'_, DeviceService>) -> Result<ProfileButtons, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.buttons(&id, profile)).await.map_err(|e| e.to_string())?
+}
+
+/// Writes the buttons the user changed in a profile of a Razer device to its memory, after a backup
+/// of the profile: the app calls it only when the user saves. Returns the profile as written.
+#[tauri::command]
+async fn save_razer_buttons(
+    id: String,
+    profile: u8,
+    changes: Vec<ButtonChange>,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<ProfileButtons, String> {
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.save_buttons(&id, profile, config, changes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Creates a profile on a Razer device, in its first empty slot, and returns the slot: only when
+/// the user asks.
+#[tauri::command]
+async fn create_device_profile(id: String, service: State<'_, DeviceService>) -> Result<u8, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.edit_profiles(&id, None)).await.map_err(|e| e.to_string())?
+}
+
+/// Deletes a profile of a Razer device, and the name Neuron kept for it: only when the user asks.
+/// Neuron's own profile goes as "Supprimer le profil Neuron" does, with Neuron's record of it.
+#[tauri::command]
+async fn delete_device_profile(
+    id: String,
+    slot: u8,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+    pending: State<'_, PendingProfiles>,
+) -> Result<(), String> {
+    pending.forget(&id);
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    let device = id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let neuron =
+            config.load_onboard_profile(&device).map_err(|e| e.to_string())?.is_some_and(|kept| kept.slot == slot);
+        if neuron {
+            service.remove(&device, config)
+        } else {
+            service.edit_profiles(&device, Some((config, slot))).map(drop)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    routing.set_layer_name(&id, slot, "")
+}
+
 /// Sets what Neuron does with the device's profiles when routing starts and stops.
 #[tauri::command]
 fn set_device_switching(id: String, switching: Switching, routing: State<'_, Routing>) -> Result<(), String> {
     routing.set_device_switching(&id, switching)
 }
 
-/// Names a layer (from 1) of the keyboard; an empty name removes the name.
+/// Names a layer (from 1) of a keyboard, or a profile of a mouse; an empty name removes the name.
 #[tauri::command]
 fn set_layer_name(id: String, layer: u8, name: String, routing: State<'_, Routing>) -> Result<(), String> {
     routing.set_layer_name(&id, layer, &name)
@@ -377,7 +436,16 @@ async fn remove_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
+    // The slot goes with the name Neuron kept for it, which a profile made there later must not get.
+    let slot = config.load_onboard_profile(&id).map_err(|e| e.to_string())?.map(|kept| kept.slot);
+    let device = id.clone();
+    tauri::async_runtime::spawn_blocking(move || service.remove(&device, config))
+        .await
+        .map_err(|e| e.to_string())??;
+    match slot {
+        Some(slot) => routing.set_layer_name(&id, slot, ""),
+        None => Ok(()),
+    }
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -641,6 +709,10 @@ pub fn run() {
             use_device_profile,
             set_device_profile,
             remove_device_profile,
+            razer_buttons,
+            save_razer_buttons,
+            create_device_profile,
+            delete_device_profile,
             set_device_switching,
             set_layer_name,
             keymap,
