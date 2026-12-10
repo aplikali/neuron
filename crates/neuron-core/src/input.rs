@@ -37,18 +37,9 @@ impl fmt::Display for DeviceId {
 /// Identified by the id its device model gives it (`"ring_click"`, `"r2c4"`), so profiles do not
 /// depend on what the input sends. A device without a model identifies its inputs by the text form
 /// of the signal they send (`"key:a"`, `"button:4"`).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InputId(pub String);
-
-/// An id in the text form of a signal is read in its canonical form, the one routing looks up: a key
-/// saved by its usage before it had a name (`key:0x5f`) is the input that sends it (`key:num_7`).
-impl<'de> Deserialize<'de> for InputId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let id = String::deserialize(deserializer)?;
-        Ok(id.parse::<Signal>().map_or(InputId(id), InputId::from))
-    }
-}
 
 impl From<&str> for InputId {
     fn from(id: &str) -> InputId {
@@ -192,10 +183,6 @@ mod tests {
         assert_eq!(serde_json::from_str::<Signal>("\"stick:up\"").unwrap(), Signal::Stick(Cardinal::Up));
         assert!(serde_json::from_str::<Signal>("\"stick:north\"").is_err());
         assert_eq!(serde_json::to_string(&InputId::from("ring_click")).unwrap(), "\"ring_click\"");
-        let read = |id: &str| serde_json::from_str::<InputId>(&format!("\"{id}\"")).unwrap();
-        assert_eq!(read("ring_click"), InputId::from("ring_click"));
-        // The keypad's 7, saved by its usage before it had a name.
-        assert_eq!(read("key:0x5f"), InputId::from("key:num_7"));
     }
 
     #[test]

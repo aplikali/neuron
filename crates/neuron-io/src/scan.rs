@@ -45,8 +45,9 @@ pub struct DeviceStatus {
     /// sends on the keyboard's default layer, by position, `None` where the keyboard handles the
     /// key itself. Empty when unknown.
     pub keys: Vec<Option<Signal>>,
-    /// The same for each of the keyboard's layers, in order: a key transparent on a layer as its
-    /// default layer plays it. Empty when unknown.
+    /// The same for each of the keyboard's layers, in order, as the keyboard plays it on top of the
+    /// layers on now (`Layers::played`). Empty when unknown, and with the keyboard's built-in layers
+    /// on (`keymap.onlyCustom`).
     pub layer_keys: Vec<Vec<Option<Signal>>>,
     /// The device's profiles, for a device whose model sets buttons on the device itself.
     pub onboard: Option<OnboardStatus>,

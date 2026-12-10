@@ -336,13 +336,15 @@ impl Config {
 
 /// Reads a profile file, written by this version or an earlier one. The file follows on the next save.
 pub fn parse_profile(text: &str) -> Result<Profile, String> {
-    serde_json::from_str(text).or_else(|error| {
+    let mut profile: Profile = serde_json::from_str(text).or_else(|error| {
         let mut value: Value = serde_json::from_str(text).map_err(|_| error.to_string())?;
         if !upgrade(&mut value) {
             return Err(error.to_string());
         }
         serde_json::from_value(value).map_err(|e| e.to_string())
-    })
+    })?;
+    profile.name_legacy_keys();
+    Ok(profile)
 }
 
 /// Turns the `dpi` and `dpi_hold` actions of earlier versions, which acted on the mouse the input

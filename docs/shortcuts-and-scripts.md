@@ -154,7 +154,10 @@ taking the focus; making its position a user setting, as for the layer HUD, is n
 | `event.release`  | The shortcut fires on release, or on a double tap.                     |
 
 `event.combo` is `null` for a script on a layer, and `event.input` is `null` for a shortcut. For a release
-or double-tap shortcut, `event.combo` is the key alone, such as `"alt"`.
+or double-tap shortcut, `event.combo` is the key alone, such as `"alt"`. A key is named as in profiles; one
+without a name goes by its USB usage (`"0x99"`). The numeric keypad's keys are named `num_0` to `num_9`,
+`num_period`, `num_plus`, `num_minus`, `num_asterisk`, `num_slash`, `num_enter` and `num_equal`: earlier versions
+gave their usage (`"0x5f"` for `num_7`), which shortcut and profile files may still use.
 
 ### Runtime rules
 

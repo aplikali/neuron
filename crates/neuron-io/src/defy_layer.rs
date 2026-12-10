@@ -47,16 +47,23 @@ impl Layers {
     /// The default layer as the keyboard plays it, the keys to draw and route by: a key
     /// transparent there is layer 0's.
     pub(crate) fn base(&self) -> Vec<u16> {
-        self.played(self.default)
+        self.through(&[self.default])
     }
 
-    /// Layer `n` as the keyboard plays it on top of its default layer, for the profile editor to
-    /// draw: a key transparent there is the default layer's, then layer 0's. Moved to alone, the
-    /// layer would play layer 0's keys through it instead, the same while the default layer is 0.
+    /// Layer `n` as the keyboard plays it on top of the layers on now, for the profile editor to
+    /// draw: as it plays the layer it is on, and a layer a key engages from there. A key
+    /// transparent there is the key of the layers on below, the highest first (their order is a
+    /// guess, as for `in_effect`).
     pub(crate) fn played(&self, n: usize) -> Vec<u16> {
-        let below = [n, self.default, 0];
-        (0..self.keymap[n].len())
-            .map(|p| below.iter().map(|&layer| self.keymap[layer][p]).find(|&key| key != TRANSPARENT))
+        let below = self.active.iter().rev().copied().filter(|&layer| layer != n);
+        self.through(&std::iter::once(n).chain(below).collect::<Vec<_>>())
+    }
+
+    /// Each key as the `layers` play it, the first on top: a key transparent on all of them is
+    /// layer 0's, where the firmware falls back (`Layer_::updateActiveLayers`).
+    fn through(&self, layers: &[usize]) -> Vec<u16> {
+        (0..self.keymap[0].len())
+            .map(|p| layers.iter().chain([&0]).map(|&layer| self.keymap[layer][p]).find(|&key| key != TRANSPARENT))
             .map(|key| key.unwrap_or(TRANSPARENT))
             .collect()
     }
@@ -423,6 +430,10 @@ mod tests {
         assert_eq!(layers.base()[..3], [0x4A, 0x05, 0x06]);
         // Layer 2 sends F1 on its second key, the default layer's Home and layer 0's C around it.
         assert_eq!(layers.played(2)[..3], [0x4A, 0x3A, 0x06]);
+        // Moved to layer 2 alone, the keyboard plays layer 0's A through it, not the default's Home.
+        let alone = Layers { keymap: layers.keymap.clone(), default: 1, active: vec![2] };
+        assert_eq!(alone.played(2)[..3], [0x04, 0x3A, 0x06]);
+        assert_eq!(alone.base()[..3], [0x4A, 0x05, 0x06], "the default layer as the keyboard starts on it");
         let status = layers.status();
         assert_eq!((status.profiles.len(), status.active), (LAYERS, 2), "empty layers too");
     }

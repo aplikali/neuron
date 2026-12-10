@@ -491,6 +491,14 @@ export default function Editor() {
     setRecording(false);
     setPicker(false);
   }, [shown]);
+  // So do they when another layer of the keyboard is drawn, by the user or as the keyboard moved:
+  // the key selected may not be on it.
+  const shownLayer = shown ? keyboardLayer(shown) : undefined;
+  useEffect(() => {
+    setSelection(null);
+    setRecording(false);
+    setPicker(false);
+  }, [shownLayer]);
 
   useFit(deskBox, desk, `${section}/${profileId}/${shown}/${data ? "ready" : ""}`);
 
@@ -610,7 +618,7 @@ export default function Editor() {
     const L = profile.layers[current];
     const isActive = entry.id === panel?.active;
     const drawing = shown ? drawingFor(shown) : undefined;
-    const drawnLayer = shown ? keyboardLayer(shown) : undefined;
+    const drawnLayer = shownLayer;
     const keyboardLayerName = (n: number) => {
       const given = shown && givenName(data.layerNames, shown, n);
       return given ? `${n} · ${given}` : `Layer ${n}`;
@@ -907,7 +915,7 @@ export default function Editor() {
                       name=""
                       note={
                         drawnLayer
-                          ? "Liées dans ce profil, mais aucun layer du clavier ne les envoie"
+                          ? "Liées dans ce profil, mais sur aucun layer du dessin"
                           : "Liées dans ce profil, mais absentes du dessin"
                       }
                       model={modelOf(shown)}
