@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type EditorState, type PanelState, type Switching } from "../api";
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
+import { readDevice, useWaking } from "../waking";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { awaitsSetup, setupNote } from "./onboard";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
@@ -109,6 +110,7 @@ function DevicePanel({
   model,
   onSelect,
   onChanged,
+  onRefresh,
   switching,
   onSwitching,
   onRename,
@@ -120,6 +122,8 @@ function DevicePanel({
   onSelect: (id: string) => void;
   /** Neuron wrote to the device: read it again. */
   onChanged: () => void;
+  /** Reads the device's status again, alone. */
+  onRefresh: () => void;
   /** What Neuron does with the device's profiles when it starts and stops. */
   switching: Switching | undefined;
   onSwitching: (switching: Switching) => void;
@@ -258,6 +262,7 @@ function DevicePanel({
         notice={notice}
         onRename={onRename}
         onChanged={onChanged}
+        onRefresh={onRefresh}
       />
     );
   }
@@ -328,6 +333,7 @@ export default function Editor() {
   const loadDevices = useCallback(() => {
     api.devices().then(setDevices, () => {});
   }, []);
+  useWaking(devices, setDevices);
 
   // Start on the active profile; fall back on it when the edited profile goes away.
   useEffect(() => {
@@ -624,6 +630,7 @@ export default function Editor() {
         model={device && modelOf(deviceId(device))}
         onSelect={setDeviceKey}
         onChanged={loadDevicesAndModels}
+        onRefresh={() => device && readDevice(device.id, setDevices)}
         switching={device && data?.switching[deviceId(device)]}
         onSwitching={(switching) => device && api.setDeviceSwitching(deviceId(device), switching).then(saved, failed)}
         onRename={(n, name) => device && api.setLayerName(deviceId(device), n, name).then(saved, failed)}

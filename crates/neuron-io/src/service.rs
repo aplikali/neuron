@@ -25,7 +25,7 @@ use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard, razer_buttons};
 
 enum Request {
-    Scan(mpsc::Sender<Vec<DeviceStatus>>),
+    Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
     /// Carries out a `device` action, or ends a command that lasts while its input is held. Nobody
     /// waits for it.
     Command {
@@ -100,9 +100,9 @@ impl DeviceService {
                 let mut playing: HashMap<String, Instant> = HashMap::new();
                 for request in inbox {
                     match request {
-                        Request::Scan(reply) => {
+                        Request::Scan(only, reply) => {
                             let result = match ensure_api(&mut api) {
-                                Ok(api) => scan_with(api),
+                                Ok(api) => scan_with(api, only.as_deref()),
                                 Err(e) => {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
@@ -221,11 +221,11 @@ impl DeviceService {
         DeviceService { requests }
     }
 
-    /// Snapshot of every connected device. Blocks until the device thread answers, like the calls
-    /// below.
-    pub fn scan(&self) -> Vec<DeviceStatus> {
+    /// Snapshot of every connected device, or only of the one `only` names (`1532:00e8`): none when
+    /// it is gone. Blocks until the device thread answers, like the calls below.
+    pub fn scan(&self, only: Option<&str>) -> Vec<DeviceStatus> {
         let (reply, answer) = mpsc::channel();
-        if self.requests.send(Request::Scan(reply)).is_err() {
+        if self.requests.send(Request::Scan(only.map(str::to_string), reply)).is_err() {
             return Vec::new();
         }
         answer.recv().unwrap_or_default()

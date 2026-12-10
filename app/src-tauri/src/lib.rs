@@ -221,12 +221,13 @@ fn stop_devices_on_quit(app: &AppHandle) {
     }
 }
 
-/// Snapshot of every connected device (battery, DPI, firmware…). The device thread does the
-/// work; we only wait for its answer off the async runtime.
+/// Snapshot of every connected device (battery, DPI, firmware…), or only of the one `id` names, as
+/// for a device asleep the app waits for. The device thread does the work; we only wait for its
+/// answer off the async runtime.
 #[tauri::command]
-async fn devices(service: State<'_, DeviceService>) -> Result<Vec<DeviceStatus>, String> {
+async fn devices(id: Option<String>, service: State<'_, DeviceService>) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || service.scan()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || service.scan(id.as_deref())).await.map_err(|e| e.to_string())
 }
 
 /// Puts the device on its profile `profile` (a keyboard on its layer `profile`, alone), as the user
