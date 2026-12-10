@@ -25,6 +25,14 @@
     { "id": "side_10", "label": "Side 10", "signal": "key:0", "button": 73 },
     { "id": "side_11", "label": "Side 11", "signal": "key:minus", "button": 74 },
     { "id": "side_12", "label": "Side 12", "signal": "key:equal", "button": 75 },
-    { "id": "profile_button", "label": "Profile button (underneath)", "button": 14 }
+    { "id": "profile_button", "label": "Profile button (underneath)", "button": 14 },
+    { "id": "plate2_1", "label": "2-button side plate: button 1", "button": 4 },
+    { "id": "plate2_2", "label": "2-button side plate: button 2", "button": 5 },
+    { "id": "plate6_1", "label": "6-button side plate: button 1", "button": 80 },
+    { "id": "plate6_2", "label": "6-button side plate: button 2", "button": 81 },
+    { "id": "plate6_3", "label": "6-button side plate: button 3", "button": 82 },
+    { "id": "plate6_4", "label": "6-button side plate: button 4", "button": 83 },
+    { "id": "plate6_5", "label": "6-button side plate: button 5", "button": 84 },
+    { "id": "plate6_6", "label": "6-button side plate: button 6", "button": 85 }
   ]
 }

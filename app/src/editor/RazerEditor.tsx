@@ -73,8 +73,19 @@ const SCROLLS: [number, string, string][] = [
   [0x69, "⇢", "Défilement à droite"],
 ];
 
-/** Buttons the drawings do not show, as the models name them. */
-const UNDRAWN: Record<string, string> = { profile_button: "Bouton de profil, dessous" };
+/** Buttons the drawings do not show, by the models' ids: a short name under the cap, and the full
+ * one. The Naga keeps the buttons of its other side plates in each profile too. */
+const UNDRAWN: Record<string, [string, string]> = {
+  profile_button: ["Profil", "Bouton de profil, dessous"],
+  ...Object.fromEntries(
+    [2, 6].flatMap((plate) =>
+      Array.from({ length: plate }, (_, i) => [
+        `plate${plate}_${i + 1}`,
+        [`Plaque ${plate} · ${i + 1}`, `Plaque à ${plate} boutons, bouton ${i + 1}`],
+      ]),
+    ),
+  ),
+};
 
 /** The keys of a key action: its modifiers, then the key. */
 function keysOf(action: RazerAction): string[] {
@@ -496,11 +507,21 @@ export function RazerEditor({
   const extras = Object.keys(layers)
     .map(Number)
     .filter((b) => !drawn.has(b));
-  /** The name of a button on the device. */
-  const buttonName = (b: number) => {
+  /** What the buttons listed under the drawing are. */
+  const extraIds = extras.map((b) => model.inputs.find((i) => i.button === b)?.id ?? "");
+  const parts = [
+    extraIds.includes("profile_button") && "le bouton de profil, sous la souris",
+    extraIds.some((i) => i.startsWith("plate")) && "les boutons des autres plaques latérales",
+    extraIds.some((i) => !UNDRAWN[i]) && "des boutons que le dessin ne montre pas",
+  ].filter((part): part is string => !!part);
+  const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} et ${parts[parts.length - 1]}` : (parts[0] ?? "");
+  const undrawnCaption = `${listed.charAt(0).toUpperCase()}${listed.slice(1)}.`;
+  /** The name of a button on the device, shorter under a cap with `short`. */
+  const buttonName = (b: number, short = false) => {
     const input = model.inputs.find((i) => i.button === b);
     const cap = input && drawing?.caps.find((c) => c.id === input.id);
-    return cap?.label ?? (input && UNDRAWN[input.id]) ?? `Bouton ${b.toString(16).padStart(2, "0")}`;
+    const undrawn = input && UNDRAWN[input.id];
+    return cap?.label ?? undrawn?.[short ? 0 : 1] ?? `Bouton ${b.toString(16).padStart(2, "0")}`;
   };
 
   const state = (b: number): CapState => {
@@ -569,9 +590,14 @@ export function RazerEditor({
                       selected={b === selected}
                       onSelect={() => select(b)}
                     />
-                    <span>{buttonName(b)}</span>
+                    <span>{buttonName(b, true)}</span>
                   </div>
                 ))}
+              </div>
+            )}
+            {extras.length > 0 && (
+              <div className="devlab">
+                <span>{undrawnCaption}</span>
               </div>
             )}
           </div>
