@@ -1,8 +1,12 @@
-/** What Neuron does with a device's profiles, or a keyboard's layers, when routing starts (at launch
- * or after a pause) and when it stops (at a pause or when Neuron quits). */
+/** A device's profiles, or a keyboard's layers: the one in use, picked by hand, and what Neuron does
+ * with them when routing starts (at launch or after a pause) and when it stops (at a pause or when
+ * Neuron quits). */
 
-import type { DeviceStatus, Switching } from "../api";
+import { useState } from "react";
+import { api, type DeviceStatus, type Switching } from "../api";
 import { Icon } from "../icons";
+import { deviceId } from "./device";
+import { useLayerName } from "./layerNames";
 import { Switcher } from "./Switcher";
 
 type Choice = Switching["start"] | Switching["stop"];
@@ -50,6 +54,49 @@ function Pick<T extends Choice>({
   );
 }
 
+/** The profile the device uses, or the layer a keyboard is on, as a row of the device's card: the
+ * one picked there is put in use at once, and nothing is written to the device's memory. */
+export function ActiveProfile({ device, onChanged }: { device: DeviceStatus; onChanged: () => void }) {
+  const { name } = useLayerName(deviceId(device));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const onboard = device.onboard;
+  if (!onboard) return null;
+  const keyboard = device.kind === "keyboard";
+  const label = (n: number) =>
+    keyboard ? name(n) : onboard.owned && n === onboard.slots ? "Profil Neuron" : `Profil ${n}`;
+  const pick = (n: number) => {
+    if (busy || n === onboard.active) return;
+    setBusy(true);
+    setError(null);
+    api
+      .setDeviceProfile(deviceId(device), n)
+      .catch((e) => setError(String(e)))
+      .finally(() => {
+        setBusy(false);
+        onChanged();
+      });
+  };
+
+  return (
+    <>
+      <div className="r choose">
+        <span>{keyboard ? "Layer actif" : "Profil actif"}</span>
+        <Pick
+          value={{ profile: onboard.active }}
+          options={onboard.profiles.map((n) => [{ profile: n }, label(n)])}
+          onPick={({ profile }) => pick(profile)}
+        />
+      </div>
+      {error && (
+        <p className="hint warn">
+          Impossible de changer {keyboard ? "de layer" : "de profil"} : {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function DeviceSwitching({
   device,
   switching,
@@ -60,8 +107,10 @@ export function DeviceSwitching({
   onChange: (switching: Switching) => void;
 }) {
   const onboard = device.onboard;
+  const { name } = useLayerName(deviceId(device));
   if (!onboard) return null;
-  const word = device.kind === "keyboard" ? "Layer" : "Profil";
+  const keyboard = device.kind === "keyboard";
+  const word = keyboard ? "Layer" : "Profil";
   const neuron = onboard.owned && onboard.profiles.includes(onboard.slots) ? onboard.slots : null;
   const current = switching ?? DEFAULT;
   // Without Neuron's profile, "neuron" changes nothing.
@@ -70,7 +119,7 @@ export function DeviceSwitching({
   const profiles = (picked: Choice): [{ profile: number }, string][] => {
     const held = onboard.profiles.filter((n) => n !== neuron);
     const numbers = typeof picked === "object" && !held.includes(picked.profile) ? [...held, picked.profile] : held;
-    return numbers.sort((a, b) => a - b).map((n) => [{ profile: n }, `${word} ${n}`]);
+    return numbers.sort((a, b) => a - b).map((n) => [{ profile: n }, keyboard ? name(n) : `${word} ${n}`]);
   };
   const starts: [Switching["start"], string][] = [
     ...(neuron !== null ? ([["neuron", `${word} Neuron`]] as [Switching["start"], string][]) : []),

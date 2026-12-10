@@ -163,8 +163,8 @@ Neuron keeps one file per profile in the `profiles` folder of its configuration 
 (`~/Library/Application Support/com.aplikali.neuron` on macOS). A profile's id is its file name without `.json`:
 shortcuts and scripts refer to profiles by id, while the app shows their `name`, so renaming a profile keeps its id
 and copying a file makes a new profile. A file that cannot be read is reported and left out. `settings.json`, in the
-configuration folder, holds the active profile, whether Neuron is paused, and the profile each device goes to when
-Neuron starts and stops ([Device models](#device-models)). On first launch the folder gets one
+configuration folder, holds the active profile, whether Neuron is paused, the profile each device goes to when
+Neuron starts and stops, and the names given to a keyboard's own layers ([Device models](#device-models)). On first launch the folder gets one
 empty profile, so every device keeps working as usual.
 
 Profiles are stored as JSON:
@@ -239,7 +239,11 @@ made there since, is no longer Neuron's: Neuron neither changes, uses nor delete
 
 The Defy's device page (wired or wireless; other Dygma keyboards lay out their positions otherwise) edits the
 keyboard's own layers, numbered from 1 as its software does, starting on the
-one the keyboard starts on. A key can be set to a key with the modifiers Kaleidoscope holds along with it (left
+one the keyboard starts on. It is laid out as the profiles are: the layer is picked in the header, the key clicked
+is edited on the right, with what it does on every layer, and the keyboard's details show there while no key is
+selected. The keyboard keeps no layer names, so the names given in the header's menu are Neuron's: kept in
+`settings.json`, under `layer_names`, by device id then layer number (`{ "35ef:0012": { "3": "Games" } }`), and
+shown wherever the keyboard's layers are picked. A key can be set to a key with the modifiers Kaleidoscope holds along with it (left
 Control, Option, Shift and Command), a media key Neuron knows, one of the layers (held, toggled or moved to), one
 of the superkeys or macros the keyboard holds, transparent (the layers below decide; the page shows the default
 layer's key through it), or nothing. Superkeys and macros are made with the keyboard's software (Bazecor) and
@@ -256,7 +260,8 @@ as another one gets a key of its own there, such as F13, for a profile to give i
 
 Routing starts when Neuron launches and when a pause ends, and stops at a pause, when the Accessibility permission
 is taken away, and when Neuron quits. The device page sets, for each device whose profiles Neuron reads, the profile
-(the layer, on a keyboard) Neuron puts the device on at each of these times. It is kept in `settings.json`, under
+(the layer, on a keyboard) Neuron puts the device on at each of these times; its card also puts one in use at once,
+by hand (on a keyboard, one of its layers, alone: an empty one plays the first layer's keys). The setting is kept in `settings.json`, under
 `devices`, by device id:
 
 ```json
@@ -266,8 +271,8 @@ is taken away, and when Neuron quits. The device page sets, for each device whos
 - `start`: `neuron`, Neuron's profile, the default, which changes nothing on a device that does not hold one; a
   profile, `{ "profile": 2 }`; or `keep`, nothing changes.
 - `stop`: `previous`, the default, back to the profile the device used before routing started, unless it is no
-  longer on the profile Neuron put it on: the user picked another one, with the device or a `profile` command; a
-  profile, `{ "profile": 1 }`; or `keep`.
+  longer on the profile Neuron put it on: the user picked another one, with the device, the device page or a
+  `profile` command; a profile, `{ "profile": 1 }`; or `keep`.
 
 A device that does not answer, such as a sleeping mouse, is switched as soon as it does, unless the user acted on
 it in the app meanwhile; on quitting, Neuron waits a few seconds at most for them all. Launched while paused,

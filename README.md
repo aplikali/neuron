@@ -38,9 +38,9 @@ Windows support, sharing the same configuration, is planned.
 - Dygma Focus protocol over the keyboard's serial port. The device page edits the Defy's own layers key by key
   (keys with modifiers, media keys, layer keys, the superkeys and macros it holds, transparent or nothing), and
   writes them when the user saves, after a backup of the keymap.
-- For each of these devices, the device page sets the profile (the layer, on the Defy) Neuron puts it on when it
-  starts, at launch or after a pause, and when it stops: Neuron's own profile on a mouse that holds one, then
-  back to the previous one, or any other, or no change.
+- For each of these devices, the device page puts a profile (a layer, on the Defy) in use by hand, and sets the one
+  Neuron puts it on when it starts, at launch or after a pause, and when it stops: Neuron's own profile on a mouse
+  that holds one, then back to the previous one, or any other, or no change.
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another
   device does. The menu bar app routes input through the active profile, read from JSON files in its

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { useCapture } from "./capture";
@@ -6,6 +6,7 @@ import { DeviceChoice, newDeviceAction, unheld } from "./DeviceCommands";
 import { buttonName, commandName, scrollName } from "./drawings";
 import { ActionDetail, MODES, ProfileChoice, pickKey, toggleModifier } from "./Inspector";
 import { KeyPicker } from "./KeyPicker";
+import { LayerNames, givenName } from "./layerNames";
 import { MEDIA, MediaIcon, keyLabel } from "./keys";
 import type { DeviceStatus, LayerMode } from "../api";
 import { profileNames, type Action, type Profile } from "./profile";
@@ -75,6 +76,7 @@ function ActionSummary({
   layers: [string, string][];
   deviceName: (id: string) => string;
 }) {
+  const names = useContext(LayerNames);
   switch (action.type) {
     case "keys":
       return (
@@ -100,7 +102,8 @@ function ActionSummary({
     case "device":
       return (
         <span>
-          {deviceName(action.device)} · {commandName(action.command)}
+          {deviceName(action.device)} ·{" "}
+          {commandName(action.command, (n) => givenName(names, action.device, n) ?? `Layer ${n}`)}
         </span>
       );
     case "text":

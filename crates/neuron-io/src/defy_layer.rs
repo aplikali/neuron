@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use neuron_core::LayerMode;
-use neuron_devices::defy::{self, KEYS_PER_LAYER, Keymap, KeymapKey, LAYERS, Superkey, TRANSPARENT, is_key};
+use neuron_devices::defy::{self, Keymap, KeymapKey, LAYERS, Superkey, TRANSPARENT, is_key};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -51,13 +51,13 @@ impl Layers {
         default.iter().zip(first).map(|(&key, &below)| if key == TRANSPARENT { below } else { key }).collect()
     }
 
-    /// The layers as the device page's switching card picks from them: those that hold keys, and
-    /// the one in effect. Numbered from 1.
+    /// The layers as the device page picks from them: all of them, numbered from 1. One that holds
+    /// nothing plays layer 0's keys: the firmware falls back to layer 0 for a key transparent on
+    /// every active layer.
     pub(crate) fn status(&self) -> OnboardStatus {
-        let held = (0..LAYERS).filter(|&n| !empty(&self.keymap[n])).map(|n| n as u8 + 1).collect();
         OnboardStatus {
             slots: LAYERS as u8,
-            profiles: held,
+            profiles: (1..=LAYERS as u8).collect(),
             active: self.in_effect() as u8 + 1,
             owned: false,
             items: Vec::new(),
@@ -81,11 +81,6 @@ fn state(port: &mut FocusPort) -> Result<(usize, Vec<usize>), String> {
 /// say which one was activated last, which is the one in effect: the highest is a guess.
 fn in_effect(active: &[usize], default: usize) -> usize {
     active.iter().copied().max().unwrap_or(default)
-}
-
-/// Whether a layer holds nothing: every key transparent.
-fn empty(layer: &[u16]) -> bool {
-    (0..KEYS_PER_LAYER).filter(|&p| is_key(p)).all(|p| layer[p] == TRANSPARENT)
 }
 
 /// Whether `device` is a Dygma keyboard.
@@ -378,6 +373,7 @@ fn switch(port: &mut FocusPort, command: &str, n: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neuron_devices::defy::KEYS_PER_LAYER;
 
     #[test]
     fn a_save_changes_only_the_keys_the_user_changed() {
@@ -415,7 +411,7 @@ mod tests {
         let layers = Layers { keymap, default: 1, active: vec![1] };
         assert_eq!(layers.base()[..3], [0x4A, 0x05, 0x06]);
         let status = layers.status();
-        assert_eq!((status.profiles, status.active), (vec![1, 2], 2));
+        assert_eq!((status.profiles.len(), status.active), (LAYERS, 2), "empty layers too");
     }
 
     #[test]

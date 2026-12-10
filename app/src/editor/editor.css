@@ -2044,8 +2044,12 @@ kbd svg.mi {
   right: 0;
   width: 230px;
 }
-.switching .rows .r {
+.switching .rows .r,
+.rows .r.choose {
   padding: 6px 0;
+}
+.rows .r.choose:last-child {
+  padding-bottom: 0;
 }
 .switching .rows .r > span:first-child {
   flex: none;
@@ -2056,45 +2060,35 @@ kbd svg.mi {
 }
 
 /* ---------- The layers a Dygma keyboard holds, edited key by key ---------- */
-.keymap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
+.kmidle {
+  margin: 8px 0 22px;
 }
-.keymap .lchips {
-  justify-content: center;
-  margin-bottom: 0;
+.insp .card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid var(--line);
 }
-.lch .tag {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--fa);
-}
-.lch.on .tag {
-  color: var(--mu);
-}
-.keymap .kmkey {
-  width: 100%;
-  max-width: 560px;
-}
-.kmkey .ctitle {
-  margin-bottom: 12px;
-  font-size: 12.5px;
-  font-weight: 650;
-}
-.kmkey .seg.modes,
-.kmkey .hint {
-  margin-top: 10px;
-}
-.kmkey .bgrid.scroll {
+.insp .card + .card {
   margin-top: 12px;
 }
-.kmkey fieldset {
+.tiles.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.kmfields {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+}
+.lchips + .seg.modes {
+  margin-top: 0;
+}
+.tlx .row.pick {
+  cursor: pointer;
+}
+.tlx .row.pick:hover {
+  background: rgba(255, 255, 255, 0.03);
 }
 .kmstored {
   margin-top: 12px;
@@ -2133,8 +2127,13 @@ kbd svg.mi {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  max-width: 560px;
+  width: calc(100% - 44px);
+  max-width: 600px;
+  margin: 0 auto 20px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
 }
 .kmbar > span {
   flex: 1;

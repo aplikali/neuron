@@ -113,6 +113,8 @@ export type EditorState = {
   scripts: { name: string; code: string }[];
   /** By device id; a device left out gets `{ start: "neuron", stop: "previous" }`. */
   switching: Record<string, Switching>;
+  /** The names given to a keyboard's own layers, by device id, then layer number from 1. */
+  layerNames: Record<string, Record<string, string>>;
 };
 
 export const api = {
@@ -120,8 +122,13 @@ export const api = {
   /** Writes to the device's memory: only on the user's click. */
   prepareDevice: (id: string, replace: boolean) => invoke<void>("prepare_device", { id, replace }),
   useDeviceProfile: (id: string) => invoke<void>("use_device_profile", { id }),
+  /** Puts the device on its profile `profile` (a keyboard on its layer), numbered from 1. Writes
+   * nothing to its memory. */
+  setDeviceProfile: (id: string, profile: number) => invoke<void>("set_device_profile", { id, profile }),
   removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
   setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
+  /** Names layer `layer` (from 1) of a keyboard; an empty name removes the name. */
+  setLayerName: (id: string, layer: number, name: string) => invoke<void>("set_layer_name", { id, layer, name }),
   keymap: (id: string) => invoke<KeymapStatus>("keymap", { id }),
   /** What each macro of a Dygma keyboard types, numbered from 1 in this order. */
   keyboardMacros: (id: string) => invoke<KeymapKey[][]>("keyboard_macros", { id }),

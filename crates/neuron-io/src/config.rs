@@ -28,6 +28,10 @@ pub struct Settings {
     /// (`1532:00e8`). A device left out gets the default.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub devices: BTreeMap<String, Switching>,
+    /// The names given to a keyboard's own layers, by device id and layer number from 1: the
+    /// keyboard keeps none, and Bazecor keeps its own on its computer.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub layer_names: BTreeMap<String, BTreeMap<u8, String>>,
 }
 
 /// The profile Neuron puts a device on (a layer, on a keyboard) when routing starts, at launch or
@@ -608,11 +612,13 @@ mod tests {
         let config = Config::new(&dir.0);
         let switching = Switching { start: OnStart::Profile(2), stop: OnStop::Keep };
         let devices = [("1532:00e8".to_string(), switching)].into();
-        let settings = Settings { active_profile: Some("desk".into()), paused: true, devices };
+        let layer_names = [("35ef:0012".to_string(), [(3, "Games".to_string())].into())].into();
+        let settings = Settings { active_profile: Some("desk".into()), paused: true, devices, layer_names };
         config.save_settings(&settings).unwrap();
         assert_eq!(config.load_settings(), settings);
         let file = fs::read_to_string(dir.0.join("settings.json")).unwrap();
         assert!(file.contains(r#""start": {"#) && file.contains(r#""profile": 2"#), "{file}");
+        assert!(file.contains(r#""3": "Games""#), "{file}");
         assert!(file.contains(r#""stop": "keep""#), "{file}");
         // Written before devices had settings.
         fs::write(dir.0.join("settings.json"), r#"{ "paused": false }"#).unwrap();
