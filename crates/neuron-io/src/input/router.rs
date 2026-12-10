@@ -116,6 +116,9 @@ pub(crate) struct Router {
     models: BTreeMap<DeviceId, DeviceModel>,
     /// The devices whose Caps Lock reaches Neuron as `CAPS_LOCK_STAND_IN`.
     stand_ins: BTreeSet<DeviceId>,
+    /// The devices whose stand-in is held down as Caps Lock: its release is Caps Lock's, even once
+    /// the device's Caps Lock is its own again.
+    held_stand_ins: BTreeSet<DeviceId>,
     /// Modifier keys held down whose press reached the system, with how many devices hold each.
     passed: BTreeMap<Key, u32>,
     /// Modifier keys held down whose press Neuron kept from the system.
@@ -140,6 +143,7 @@ impl Router {
             engine: LayerEngine::new(profile),
             models: BTreeMap::new(),
             stand_ins: BTreeSet::new(),
+            held_stand_ins: BTreeSet::new(),
             passed: BTreeMap::new(),
             consumed: BTreeMap::new(),
             posted: BTreeSet::new(),
@@ -229,9 +233,19 @@ impl Router {
             (true, false) => Stroke::Press,
             (true, true) => Stroke::Repeat,
         };
-        if key != CAPS_LOCK_STAND_IN || !device.is_some_and(|device| self.stand_ins.contains(device)) {
+        let stand_in = |router: &Router, device: &DeviceId| match stroke {
+            Stroke::Release => router.held_stand_ins.contains(device),
+            _ => router.stand_ins.contains(device),
+        };
+        let Some(device) = device.filter(|device| key == CAPS_LOCK_STAND_IN && stand_in(self, device)) else {
             return self.route(device, Signal::Key(key), stroke, flags);
+        };
+        if stroke == Stroke::Release {
+            self.held_stand_ins.remove(device);
+        } else {
+            self.held_stand_ins.insert(device.clone());
         }
+        let device = Some(device);
         // The device's Caps Lock. Where the layer leaves it its own role, it locks capitals as
         // without Neuron; its stand-in never reaches apps.
         let (verdict, trace) = self.route(device, Signal::Key(Key::CAPS_LOCK), stroke, flags);
@@ -517,6 +531,19 @@ mod tests {
         let (verdict, trace) = r.key(tartarus.as_ref(), Key::F20, true, false, 0);
         assert_eq!(verdict, Verdict::Replace(vec![(Output::KeyDown(escape), 0)]));
         assert_eq!(trace.unwrap().input, InputId::from("key_11"));
+        r.key(tartarus.as_ref(), Key::F20, false, false, 0);
+        r.key(naga().as_ref(), key("f19"), false, false, 0);
+        // Held while the profile changes, it is released as Caps Lock, and the next press is one.
+        let devices = r.stand_ins().clone();
+        r.key(tartarus.as_ref(), Key::F20, true, false, 0);
+        r.set_stand_ins(BTreeSet::new());
+        let release = r.key(tartarus.as_ref(), Key::F20, false, false, 0).0;
+        assert_eq!(release, Verdict::Replace(vec![(Output::KeyUp(Key::CAPS_LOCK), 0)]));
+        assert_eq!(r.key(tartarus.as_ref(), Key::F20, true, false, 0).0, Verdict::Pass { flags: 0 });
+        r.key(tartarus.as_ref(), Key::F20, false, false, 0);
+        r.set_stand_ins(devices);
+        let press = r.key(tartarus.as_ref(), Key::F20, true, false, 0).0;
+        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(Key::CAPS_LOCK), 0)]));
         r.key(tartarus.as_ref(), Key::F20, false, false, 0);
         // The Defy's is taken; F20 from a device whose Caps Lock is its own goes through.
         assert_eq!(r.key(defy().as_ref(), Key::F20, true, false, 0).0, Verdict::Replace(vec![]));
