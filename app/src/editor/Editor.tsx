@@ -9,7 +9,7 @@ import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
 import { KeymapEditor } from "./KeymapEditor";
 import { useFit } from "./fit";
-import { LayerNames } from "./layerNames";
+import { LayerNames, givenName } from "./layerNames";
 import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
@@ -283,6 +283,9 @@ export default function Editor() {
   const [profileId, setProfileId] = useState<string | null>(null);
   const [deviceKey, setDeviceKey] = useState<string | null>(null);
   const [deskKey, setDeskKey] = useState<string | null>(null);
+  /** The layer of each keyboard the profile editor draws, by device id, numbered from 1: the
+   * keyboard's active layer until the user picks one. */
+  const [keyboardLayers, setKeyboardLayers] = useState<Record<string, number>>({});
   const [renaming, setRenaming] = useState<"profile" | "layer" | null>(null);
   const [layer, setLayer] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -467,7 +470,13 @@ export default function Editor() {
 
   const connected = (device: string) => devices.find((d) => deviceId(d) === device);
   const modelOf = (device: string) => data?.models.find((m) => m.id === device)?.model;
-  const drawingFor = (device: string) => drawingOf(device, connected(device));
+  /** The layer of `device`, a keyboard, the profile editor draws, numbered from 1. */
+  const keyboardLayer = (device: string) => {
+    const status = connected(device);
+    if (!status?.layerKeys.length) return undefined;
+    return keyboardLayers[device] ?? (status.activeLayer ?? 0) + 1;
+  };
+  const drawingFor = (device: string) => drawingOf(device, connected(device), keyboardLayer(device));
   // The devices the profile can be edited on, one at a time: those it binds an input of, the
   // connected ones first, then the other connected devices Neuron can draw.
   const bound = profile ? boundDevices(profile) : [];
@@ -601,11 +610,20 @@ export default function Editor() {
     const L = profile.layers[current];
     const isActive = entry.id === panel?.active;
     const drawing = shown ? drawingFor(shown) : undefined;
-    // Inputs the profile binds that the drawing has no cap for, such as a key the Defy only sends
-    // from one of its own layers: listed under it, so they can still be changed.
-    const loose = shown
-      ? boundInputs(profile, shown).filter((input) => !drawing?.caps.some((c) => c.id === input))
-      : [];
+    const drawnLayer = shown ? keyboardLayer(shown) : undefined;
+    const keyboardLayerName = (n: number) => {
+      const given = shown && givenName(data.layerNames, shown, n);
+      return given ? `${n} · ${given}` : `Layer ${n}`;
+    };
+    // Inputs the profile binds that no drawing of the device has a cap for, such as a key no layer
+    // of the keyboard sends any more: listed under it, so they can still be changed or removed. A
+    // key another layer of the keyboard sends is found on that layer's drawing.
+    const status = shown ? connected(shown) : undefined;
+    const drawings = status?.layerKeys.length
+      ? status.layerKeys.map((_, i) => drawingOf(shown!, status, i + 1))
+      : [drawing];
+    const capped = new Set(drawings.flatMap((d) => d?.caps.map((c) => c.id) ?? []));
+    const loose = shown ? boundInputs(profile, shown).filter((input) => !capped.has(input)) : [];
     const update = (next: Profile, typing = false) => commit(entry.id, next, typing);
     const action = selection ? own(profile, current, selection.device, selection.input) : undefined;
     const running = panel?.status === "active";
@@ -822,6 +840,39 @@ export default function Editor() {
                 )}
               </Switcher>
             )}
+            {shown && drawnLayer && (
+              // The keys the keyboard sends on one of its layers, which the profile binds: numbered as
+              // the keyboard's layers are elsewhere, apart from the profile's own.
+              <Switcher
+                lead={<span className="ldot" style={{ "--c": layerColor(drawnLayer - 1) } as CSSProperties} />}
+                title={keyboardLayerName(drawnLayer)}
+              >
+                {(close) => (
+                  <>
+                    <div className="mh">Layers du clavier</div>
+                    {connected(shown)?.layerKeys.map((_, i) => (
+                      <button
+                        key={i}
+                        className={`opt ${i + 1 === drawnLayer ? "on" : ""}`}
+                        onClick={() => {
+                          setKeyboardLayers((all) => ({ ...all, [shown]: i + 1 }));
+                          close();
+                        }}
+                      >
+                        <span className="mdot" style={{ background: layerColor(i) }} />
+                        <span className="nm">{keyboardLayerName(i + 1)}</span>
+                        {i === connected(shown)?.activeLayer && <span className="tag">actif</span>}
+                        {i + 1 === drawnLayer && (
+                          <span className="ck">
+                            <Icon name="check" />
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </Switcher>
+            )}
           </header>
           {error && <p className="save-error">Impossible d’enregistrer : {error}</p>}
           <div className="deskwrap" ref={deskBox}>
@@ -854,7 +905,11 @@ export default function Editor() {
                       device={shown}
                       inputs={loose}
                       name=""
-                      note="Dans le profil, hors du dessin"
+                      note={
+                        drawnLayer
+                          ? "Liées dans ce profil, mais aucun layer du clavier ne les envoie"
+                          : "Liées dans ce profil, mais absentes du dessin"
+                      }
                       model={modelOf(shown)}
                       profile={profile}
                       layer={current}

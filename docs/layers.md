@@ -200,9 +200,12 @@ Profiles are stored as JSON:
 ```
 
 `046d:c52b` stands for a device without a model: its inputs are named after their signal. The Dygma Defy has
-none either, since its keys are set on the keyboard itself: the app reads which key each position sends on the
-keyboard's default layer to draw it, and positions that send the same key are one input: to tell them apart, the
-device page gives them different keys on the keyboard (below). When a device gets a model, its bindings named after a signal move to the model's input for
+none either, since its keys are set on the keyboard itself: the app reads which key each position sends on each of
+the keyboard's layers (a key transparent on a layer as the default layer plays it) to draw it, and positions that
+send the same key are one input: to tell them apart, the device page gives them different keys on the keyboard
+(below). The profile editor draws the layer the keyboard is on, or the one picked in the menu next to the
+device's: a profile binds the keys the keyboard sends, so a binding made on one layer's drawing applies wherever
+the keyboard sends that key, on any of its layers. When a device gets a model, its bindings named after a signal move to the model's input for
 that signal, unless the layer already binds that input.
 
 A device model:

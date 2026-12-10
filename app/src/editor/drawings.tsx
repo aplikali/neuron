@@ -326,8 +326,8 @@ export function defyDrawing(cap: (position: number) => Pick<Cap, "id" | "label">
   };
 }
 
-/** The Defy's keys are set on the keyboard: a cap is what its position sends on the keyboard's
- * default layer, where positions that send the same key are one input. */
+/** The Defy's keys are set on the keyboard: a cap is what its position sends on the layer drawn,
+ * where positions that send the same key are one input. */
 function defy(keys: (string | null)[]): Drawing {
   return defyDrawing((p) => {
     const signal = keys[p];
@@ -335,15 +335,24 @@ function defy(keys: (string | null)[]): Drawing {
   });
 }
 
-let defyCache: { keys: string; drawing: Drawing } | null = null;
+/** The Defy drawings made, by the keys they draw. */
+const defyCache = new Map<string, Drawing>();
 
-/** How to draw `device`: its own drawing, or from what a Defy reports. */
-export function drawingOf(device: string, status: DeviceStatus | undefined): Drawing | undefined {
+/** How to draw `device`: its own drawing, or from what a Defy reports, on its layer `layer` (from
+ * 1) when given, else on its default layer. */
+export function drawingOf(device: string, status: DeviceStatus | undefined, layer?: number): Drawing | undefined {
   if (DRAWINGS[device]) return DRAWINGS[device];
-  if (!device.startsWith("35ef:") || status?.keys.length !== 80) return undefined;
-  const keys = status.keys.join(",");
-  if (defyCache?.keys !== keys) defyCache = { keys, drawing: defy(status.keys) };
-  return defyCache.drawing;
+  const keys = (layer !== undefined && status?.layerKeys[layer - 1]) || status?.keys;
+  if (!device.startsWith("35ef:") || keys?.length !== 80) return undefined;
+  const id = keys.join(",");
+  let drawing = defyCache.get(id);
+  if (!drawing) {
+    // A few layers of a few keymaps at most: the keymap changes when the user saves.
+    if (defyCache.size >= 32) defyCache.clear();
+    drawing = defy(keys);
+    defyCache.set(id, drawing);
+  }
+  return drawing;
 }
 
 /** Why Neuron cannot change what an input does, if it cannot. */

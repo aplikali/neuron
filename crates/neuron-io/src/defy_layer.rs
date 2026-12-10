@@ -47,8 +47,18 @@ impl Layers {
     /// The default layer as the keyboard plays it, the keys to draw and route by: a key
     /// transparent there is layer 0's.
     pub(crate) fn base(&self) -> Vec<u16> {
-        let (default, first) = (&self.keymap[self.default], &self.keymap[0]);
-        default.iter().zip(first).map(|(&key, &below)| if key == TRANSPARENT { below } else { key }).collect()
+        self.played(self.default)
+    }
+
+    /// Layer `n` as the keyboard plays it on top of its default layer, for the profile editor to
+    /// draw: a key transparent there is the default layer's, then layer 0's. Moved to alone, the
+    /// layer would play layer 0's keys through it instead, the same while the default layer is 0.
+    pub(crate) fn played(&self, n: usize) -> Vec<u16> {
+        let below = [n, self.default, 0];
+        (0..self.keymap[n].len())
+            .map(|p| below.iter().map(|&layer| self.keymap[layer][p]).find(|&key| key != TRANSPARENT))
+            .map(|key| key.unwrap_or(TRANSPARENT))
+            .collect()
     }
 
     /// The layers as the device page picks from them: all of them, numbered from 1. One that holds
@@ -408,8 +418,11 @@ mod tests {
         let mut keymap = vec![vec![TRANSPARENT; KEYS_PER_LAYER]; LAYERS];
         keymap[0][..3].copy_from_slice(&[0x04, 0x05, 0x06]);
         keymap[1][0] = 0x4A;
+        keymap[2][1] = 0x3A;
         let layers = Layers { keymap, default: 1, active: vec![1] };
         assert_eq!(layers.base()[..3], [0x4A, 0x05, 0x06]);
+        // Layer 2 sends F1 on its second key, the default layer's Home and layer 0's C around it.
+        assert_eq!(layers.played(2)[..3], [0x4A, 0x3A, 0x06]);
         let status = layers.status();
         assert_eq!((status.profiles.len(), status.active), (LAYERS, 2), "empty layers too");
     }

@@ -134,7 +134,17 @@ const SYMBOLS: Record<string, string> = {
   period: ".",
   slash: "/",
   intl_backslash: "§",
+  ...Object.fromEntries(numpad().map(([key, label]) => [key, label])),
 };
+
+/** The numeric keypad's keys, with their cap label and name, as Windows and Synapse name them: four
+ * characters fit a cap. */
+function numpad(): [string, string, string][] {
+  const keys: [string, string, string][] = Array.from({ length: 10 }, (_, d) => [`num_${d}`, String(d), String(d)]);
+  keys.push(["num_period", ".", "."], ["num_plus", "+", "+"], ["num_minus", "-", "-"], ["num_asterisk", "*", "*"]);
+  keys.push(["num_slash", "/", "/"], ["num_equal", "=", "="], ["num_enter", "↩", "Entrée"]);
+  return keys.map(([key, cap, name]) => [key, `Num${cap}`, `Num ${name}`]);
+}
 
 const NAMES: Record<string, string> = {
   escape: "Échap",
@@ -177,6 +187,7 @@ const NAMES: Record<string, string> = {
   period: "Point",
   slash: "Barre oblique",
   intl_backslash: "Touche ISO",
+  ...Object.fromEntries(numpad().map(([key, , name]) => [key, name])),
 };
 
 /** Short label for a key cap. */
@@ -214,6 +225,7 @@ export const CATEGORIES: Category[] = [
     ]),
   },
   { id: "fn", name: "Fonctions", keys: Array.from({ length: 20 }, (_, i) => `f${i + 1}`) },
+  { id: "numpad", name: "Pavé numérique", wide: true, keys: numpad().map(([key]) => key) },
   {
     id: "edit",
     name: "Édition",
@@ -263,6 +275,7 @@ const ALIASES: Record<string, string> = {
   print_screen: "prtsc print",
   caps_lock: "caps",
   num_lock: "numlock clear",
+  ...Object.fromEntries(numpad().map(([key]) => [key, "pave numerique keypad numpad"])),
 };
 
 /** Lowercase, without accents, for search. */
@@ -339,6 +352,14 @@ const CODES: Record<string, string> = {
   Backquote: "grave",
   IntlBackslash: "intl_backslash",
   NumLock: "num_lock",
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, d) => [`Numpad${d}`, `num_${d}`])),
+  NumpadDecimal: "num_period",
+  NumpadAdd: "num_plus",
+  NumpadSubtract: "num_minus",
+  NumpadMultiply: "num_asterisk",
+  NumpadDivide: "num_slash",
+  NumpadEqual: "num_equal",
+  NumpadEnter: "num_enter",
 };
 
 /** The key at a `KeyboardEvent.code`: the physical position, which is what Neuron stores. */

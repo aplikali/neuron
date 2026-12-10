@@ -45,6 +45,9 @@ pub struct DeviceStatus {
     /// sends on the keyboard's default layer, by position, `None` where the keyboard handles the
     /// key itself. Empty when unknown.
     pub keys: Vec<Option<Signal>>,
+    /// The same for each of the keyboard's layers, in order: a key transparent on a layer as its
+    /// default layer plays it. Empty when unknown.
+    pub layer_keys: Vec<Vec<Option<Signal>>>,
     /// The device's profiles, for a device whose model sets buttons on the device itself.
     pub onboard: Option<OnboardStatus>,
     pub asleep: bool,
@@ -172,7 +175,9 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
     // With the keyboard's own layers only, those the device page edits and switches.
     if let Ok(layers) = Layers::read(&mut port) {
         s.active_layer = Some(layers.in_effect());
-        s.keys = layers.base().iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        let signals = |codes: Vec<u16>| codes.iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        s.keys = signals(layers.base());
+        s.layer_keys = (0..layers.keymap.len()).map(|n| signals(layers.played(n))).collect();
         s.onboard = Some(layers.status());
         return s;
     }
