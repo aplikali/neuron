@@ -2,7 +2,7 @@
 //! event, finds the device that sent it, lets the router decide, and posts what the router asks for.
 //! Needs the Accessibility permission.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{c_char, c_void};
 use std::fmt;
 use std::ptr;
@@ -30,6 +30,7 @@ use neuron_core::{
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
 
+use super::caps_lock;
 use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
 use super::router::{Router, Trace, Verdict};
 
@@ -153,6 +154,9 @@ impl InputService {
         let mut router = Router::new(profile, models);
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
+        let caps_lock = router.caps_lock_devices();
+        remap_caps_lock(&BTreeSet::new(), &caps_lock);
+        router.set_stand_ins(caps_lock);
         let shared = Arc::new(Shared {
             state: Mutex::new(State { router, devices: HashMap::new(), held_buttons: HashMap::new() }),
             observer,
@@ -177,10 +181,18 @@ impl InputService {
 
     /// Switches profile, releasing first what the previous one held down.
     pub fn set_profile(&self, profile_id: ProfileId, profile: Profile) {
-        // Posted under the lock, so no event of the new profile can slip in before these releases.
-        let mut state = self.shared.state();
-        let outputs = state.router.set_profile(Some(profile_id), profile);
-        self.shared.post(&outputs, Via::Hid);
+        let (before, now) = {
+            // Posted under the lock, so no event of the new profile can slip in before these
+            // releases.
+            let mut state = self.shared.state();
+            let outputs = state.router.set_profile(Some(profile_id), profile);
+            self.shared.post(&outputs, Via::Hid);
+            let now = state.router.caps_lock_devices();
+            let before = state.router.stand_ins().clone();
+            state.router.set_stand_ins(now.clone());
+            (before, now)
+        };
+        remap_caps_lock(&before, &now);
     }
 
     /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
@@ -219,8 +231,22 @@ impl Drop for InputService {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let outputs = self.shared.state().router.reset();
+        let mut state = self.shared.state();
+        let outputs = state.router.reset();
         self.shared.post(&outputs, Via::Hid);
+        // Caps Lock is the devices' own again, as without Neuron.
+        remap_caps_lock(state.router.stand_ins(), &BTreeSet::new());
+    }
+}
+
+/// Hands Neuron the Caps Lock of the devices in `now` and not in `before`, and gives the devices in
+/// `before` and not in `now` theirs back (`caps_lock::remap`).
+fn remap_caps_lock(before: &BTreeSet<DeviceId>, now: &BTreeSet<DeviceId>) {
+    let changes = before.difference(now).map(|device| (device, false)).chain(now.difference(before).map(|d| (d, true)));
+    for (device, on) in changes {
+        if let Err(e) = caps_lock::remap(device, on) {
+            eprintln!("[input] Caps Lock of {}: {e}", device.0);
+        }
     }
 }
 
@@ -460,11 +486,19 @@ impl State {
     /// The device behind a HID service. A service without USB ids gets an id of its own, so that
     /// shortcuts for every device still apply to its keys.
     fn device(&mut self, service: u64) -> DeviceId {
-        self.devices
-            .entry(service)
-            .or_insert_with(|| device_of_service(service))
-            .clone()
-            .unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")))
+        let seen = self.devices.contains_key(&service);
+        let device = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
+        let device = device.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
+        // A device plugged in again has new services, which forgot its Caps Lock remapping.
+        if !seen && self.router.stand_ins().contains(&device) {
+            let again = device.clone();
+            thread::spawn(move || {
+                if let Err(e) = caps_lock::remap(&again, true) {
+                    eprintln!("[input] Caps Lock of {}: {e}", again.0);
+                }
+            });
+        }
+        device
     }
 }
 
@@ -620,6 +654,12 @@ fn post(outputs: &[(Output, u64)], via: Via) {
     };
     for &(ref output, flags) in outputs {
         let event = match *output {
+            // macOS does not lock capitals for a posted Caps Lock: Neuron locks them itself.
+            Output::KeyDown(Key::CAPS_LOCK) => {
+                caps_lock::toggle();
+                continue;
+            }
+            Output::KeyRepeat(Key::CAPS_LOCK) | Output::KeyUp(Key::CAPS_LOCK) => continue,
             Output::KeyDown(key) => key_event(&source, key, true, false, flags),
             Output::KeyRepeat(key) => key_event(&source, key, true, true, flags),
             Output::KeyUp(key) => key_event(&source, key, false, false, flags),

@@ -150,6 +150,14 @@ Picking the base layer goes back to it.
   untouched. Wheel tilts that repeat a sideways scroll while the wheel leans, as Razer mice do in their factory
   configuration, never say when they start or end: they become inputs once the device is prepared to send a key
   for each (`onboard`, below).
+- macOS handles Caps Lock itself before any app: an event tap can neither take nor change it. For each device
+  whose Caps Lock the active profile gives an action, on any layer, Neuron has the system remap that device's
+  Caps Lock to F20 while routing runs (`hidutil`'s `UserKeyMapping`, on that device only, with no administrator
+  rights), and reads F20 from it back as Caps Lock. Where the layer in effect leaves Caps Lock its own role, Neuron
+  locks capitals itself, as it does for an action that sends Caps Lock (`IOHIDSetModifierLockState`). The
+  remapping goes at a pause and when Neuron quits, with any other `UserKeyMapping` of that device; a device plugged
+  in again gets it back at its first event. After a crash, unplugging the device gives it its own Caps Lock back. A
+  key of such a device that really sends F20 is read as Caps Lock too.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.

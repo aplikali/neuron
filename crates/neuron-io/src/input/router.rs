@@ -105,9 +105,17 @@ pub struct Trace {
     pub layer_changed: bool,
 }
 
+/// What Caps Lock sends on a device whose Caps Lock the profile gives an action
+/// (`Router::caps_lock_devices`). macOS handles Caps Lock itself before any app, so the input
+/// service remaps the device's own key to this one, which devices rarely send, and the router reads
+/// it back as Caps Lock.
+pub(crate) const CAPS_LOCK_STAND_IN: Key = Key::F20;
+
 pub(crate) struct Router {
     engine: LayerEngine,
     models: BTreeMap<DeviceId, DeviceModel>,
+    /// The devices whose Caps Lock reaches Neuron as `CAPS_LOCK_STAND_IN`.
+    stand_ins: BTreeSet<DeviceId>,
     /// Modifier keys held down whose press reached the system, with how many devices hold each.
     passed: BTreeMap<Key, u32>,
     /// Modifier keys held down whose press Neuron kept from the system.
@@ -131,6 +139,7 @@ impl Router {
         let mut router = Router {
             engine: LayerEngine::new(profile),
             models: BTreeMap::new(),
+            stand_ins: BTreeSet::new(),
             passed: BTreeMap::new(),
             consumed: BTreeMap::new(),
             posted: BTreeSet::new(),
@@ -143,6 +152,26 @@ impl Router {
     /// The device models, which tell what sent each signal.
     pub(crate) fn set_models(&mut self, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) {
         self.models = models.into_iter().collect();
+    }
+
+    /// The devices whose Caps Lock the profile gives an action, on any layer: Neuron must get it
+    /// before macOS does (`CAPS_LOCK_STAND_IN`).
+    pub(crate) fn caps_lock_devices(&self) -> BTreeSet<DeviceId> {
+        let caps_lock = Signal::Key(Key::CAPS_LOCK);
+        (self.engine.profile().layers.iter())
+            .flat_map(|layer| &layer.devices)
+            .filter(|(device, bindings)| bindings.contains_key(&self.input_for(device, caps_lock)))
+            .map(|(device, _)| device.clone())
+            .collect()
+    }
+
+    /// The devices whose Caps Lock now reaches Neuron as `CAPS_LOCK_STAND_IN`.
+    pub(crate) fn set_stand_ins(&mut self, devices: BTreeSet<DeviceId>) {
+        self.stand_ins = devices;
+    }
+
+    pub(crate) fn stand_ins(&self) -> &BTreeSet<DeviceId> {
+        &self.stand_ins
     }
 
     /// Switches profile. Returns the releases of everything Neuron held down.
@@ -200,7 +229,23 @@ impl Router {
             (true, false) => Stroke::Press,
             (true, true) => Stroke::Repeat,
         };
-        self.route(device, Signal::Key(key), stroke, flags)
+        if key != CAPS_LOCK_STAND_IN || !device.is_some_and(|device| self.stand_ins.contains(device)) {
+            return self.route(device, Signal::Key(key), stroke, flags);
+        }
+        // The device's Caps Lock. Where the layer leaves it its own role, it locks capitals as
+        // without Neuron; its stand-in never reaches apps.
+        let (verdict, trace) = self.route(device, Signal::Key(Key::CAPS_LOCK), stroke, flags);
+        let own = match stroke {
+            Stroke::Press => vec![(Output::KeyDown(Key::CAPS_LOCK), flags)],
+            Stroke::Release => vec![(Output::KeyUp(Key::CAPS_LOCK), flags)],
+            Stroke::Repeat | Stroke::Notch => Vec::new(),
+        };
+        let verdict = match verdict {
+            Verdict::Pass { .. } => Verdict::Replace(own),
+            Verdict::PassAndPost { outputs, .. } => Verdict::Replace([outputs, own].concat()),
+            verdict => verdict,
+        };
+        (verdict, trace)
     }
 
     pub(crate) fn button(
@@ -439,6 +484,43 @@ mod tests {
 
     fn naga() -> Option<DeviceId> {
         Some(NAGA.into())
+    }
+
+    /// The Tartarus Pro's Caps Lock (key 11) set to Escape on Hypershift only, and the Defy's to
+    /// nothing; the Naga's ring click holds Hypershift.
+    #[test]
+    fn caps_lock_reaches_neuron_where_the_profile_sets_it() {
+        const TARTARUS: &str = "1532:0244";
+        let model: DeviceModel = serde_json::from_str(
+            r#"{ "name": "Tartarus", "inputs": [ { "id": "key_11", "label": "11", "signal": "key:caps_lock" } ] }"#,
+        )
+        .unwrap();
+        let base = Layer::new("base", "Base")
+            .bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "hypershift"))
+            .bind(DEFY, "key:caps_lock", Action::Disabled);
+        let escape = key("escape");
+        let hypershift = Layer::new("hypershift", "Hypershift").bind(TARTARUS, "key_11", Action::keys(&[escape]));
+        let profile = Profile { name: "Test".into(), layers: vec![base, hypershift] };
+        let mut r = Router::new(profile, [(NAGA.into(), naga_model()), (TARTARUS.into(), model)]);
+        let devices = r.caps_lock_devices();
+        assert_eq!(devices, [DEFY.into(), TARTARUS.into()].into());
+        r.set_stand_ins(devices);
+        let tartarus = Some(DeviceId::from(TARTARUS));
+        // On the base layer, Caps Lock keeps its own role: Neuron locks capitals itself.
+        let press = r.key(tartarus.as_ref(), Key::F20, true, false, 0).0;
+        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(Key::CAPS_LOCK), 0)]));
+        assert_eq!(r.key(tartarus.as_ref(), Key::F20, true, true, 0).0, Verdict::Replace(vec![]));
+        let release = r.key(tartarus.as_ref(), Key::F20, false, false, 0).0;
+        assert_eq!(release, Verdict::Replace(vec![(Output::KeyUp(Key::CAPS_LOCK), 0)]));
+        // On Hypershift, its action.
+        r.key(naga().as_ref(), key("f19"), true, false, 0);
+        let (verdict, trace) = r.key(tartarus.as_ref(), Key::F20, true, false, 0);
+        assert_eq!(verdict, Verdict::Replace(vec![(Output::KeyDown(escape), 0)]));
+        assert_eq!(trace.unwrap().input, InputId::from("key_11"));
+        r.key(tartarus.as_ref(), Key::F20, false, false, 0);
+        // The Defy's is taken; F20 from a device whose Caps Lock is its own goes through.
+        assert_eq!(r.key(defy().as_ref(), Key::F20, true, false, 0).0, Verdict::Replace(vec![]));
+        assert_eq!(r.key(naga().as_ref(), Key::F20, true, false, 0).0, Verdict::Pass { flags: 0 });
     }
 
     fn defy() -> Option<DeviceId> {
