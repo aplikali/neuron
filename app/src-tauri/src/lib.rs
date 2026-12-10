@@ -60,7 +60,8 @@ struct Pending {
     from: Option<u8>,
 }
 
-/// What Neuron did to a device when routing started: moved it from the profile `from` to `to`.
+/// What Neuron did to a device when routing started, or tried to: moved it from the profile `from`
+/// to `to`.
 #[derive(Clone, Copy)]
 struct Started {
     to: u8,
@@ -109,17 +110,14 @@ fn to_stop(
         .collect()
 }
 
-/// Switches `device` when routing starts. Returns what it did, or `None` when nothing changed. The
-/// profile it used is read once, before the first try: one that switched without confirming it
-/// is not taken for the profile to go back to.
-fn start_device(service: &DeviceService, device: &str, pending: &mut Pending) -> Result<Option<Started>, String> {
-    let OnStart::Profile(to) = pending.switching.start else { return Ok(None) };
-    let from = match pending.from {
-        Some(from) => from,
-        None => *pending.from.insert(service.active_profile(device)?),
-    };
-    service.use_profile(device, to, None)?;
-    Ok(Some(Started { to, from }))
+/// Switches `device` when routing starts. The profile it used is read once, before the first try:
+/// one that switched without confirming it is not taken for the profile to go back to.
+fn start_device(service: &DeviceService, device: &str, pending: &mut Pending) -> Result<(), String> {
+    let OnStart::Profile(to) = pending.switching.start else { return Ok(()) };
+    if pending.from.is_none() {
+        pending.from = Some(service.active_profile(device)?);
+    }
+    service.use_profile(device, to, None).map(drop)
 }
 
 /// Switches `device` when routing stops, after `started` when routing started.
@@ -174,8 +172,14 @@ fn switch_devices(app: &AppHandle) {
             let mut done = Vec::new();
             for (device, pending) in switched.waiting.iter_mut() {
                 if wanted {
-                    if let Ok(started) = start_device(&service, device, pending) {
-                        switched.started.extend(started.map(|started| (device.clone(), started)));
+                    let result = start_device(&service, device, pending);
+                    // Tried, the switch may have reached the device without confirming it: a stop
+                    // undoes it as one that did, which it does only while the device is on that
+                    // profile.
+                    if let (OnStart::Profile(to), Some(from)) = (pending.switching.start, pending.from) {
+                        switched.started.insert(device.clone(), Started { to, from });
+                    }
+                    if result.is_ok() {
                         done.push(device.clone());
                     }
                 } else {

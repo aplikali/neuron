@@ -239,7 +239,8 @@ Where one does not send its signal, the profile editor grays it out and says wha
 Earlier versions created a profile of their own in the mouse's last slot, with these signals, and put the mouse on
 it when routing started. That profile is now one of the user's: at launch, Neuron names it "Neuron" unless the
 user named it, keeps putting the mouse on it where it did (`start`, below), and drops its record from the
-configuration folder (`devices/`).
+configuration folder (`devices/`), as it drops a Defy's, from when Neuron kept a layer of its own there. With a
+`settings.json` Neuron cannot read, it changes nothing.
 
 The device page of a Razer mouse whose model gives its buttons' numbers (the Naga V3 Pro and the Basilisk V3
 Pro) edits the profiles in the mouse's memory, laid out as the Defy's layers are. The header picks the profile
