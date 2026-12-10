@@ -1573,28 +1573,8 @@ kbd svg.mi {
   font-size: 12.5px;
   font-weight: 650;
 }
-.setup .rows .r b {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.setup .rows .r b.ok svg.ic {
-  width: 13px;
-  height: 13px;
-  color: var(--ok);
-}
-.setup .rows .r b.todo span {
-  color: var(--mu);
-  font-weight: 450;
-}
 .setup .hint {
   margin: 12px 0 0;
-}
-.setup .act-btn {
-  margin-top: 12px;
-}
-.setup .delbtn {
-  margin-top: 12px;
 }
 
 /* ---------- Help: the legend, behind a "?" ---------- */

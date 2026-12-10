@@ -183,6 +183,9 @@ impl Routing {
             let _ = config.save_profile("default", &default);
             profiles.valid.insert("default".into(), default);
         }
+        if let Err(e) = config.adopt_neuron_profiles() {
+            eprintln!("[config] Neuron's old profiles on the mice: {e}");
+        }
         let settings = config.load_settings();
         let shortcuts = config.load_shortcuts();
         let mut state = State {

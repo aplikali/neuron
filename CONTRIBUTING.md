@@ -64,17 +64,15 @@ These rules protect real hardware. They apply to code, tests, probes and manual 
 - **Never send a Dygma Focus `upgrade.*` command.** It starts a firmware flash. `neuron-devices` refuses it;
   do not work around that.
 - **The primary button (the left click, `0x01`) is remapped only when the user saves that change** in the
-  device page, which warns first: a wrong mapping leaves the mouse unable to click, even without Neuron. Probes,
-  tests and Neuron's own writes never touch it.
+  device page, which warns first: a wrong mapping leaves the mouse unable to click, even without Neuron. Probes
+  and tests never touch it.
 - **Back up before writing** to a device's onboard memory, and **read back** after every write to verify it.
-  Probes and manual experiments back up into `tools/backups`. On Razer mice, the app writes to its own profile,
-  in a slot it created at the user's request, and to the profiles the user keeps only when the user saves them
-  in the device page or creates or deletes one there: the buttons the user changed, after a backup of the
-  profile in the configuration folder's `backups/`, never over a button that changed on the mouse since the page
-  read it. On the Dygma
-  Defy, it writes the user's layers only when the user saves them in the keymap editor, after a backup of the
-  whole keymap in the configuration folder's `backups/`, and never over a key that changed on the keyboard since
-  the editor read it.
+  Probes and manual experiments back up into `tools/backups`. On Razer mice, the app writes to the profiles only
+  when the user saves them in the device page or creates or deletes one there: the buttons the user changed,
+  after a backup of the profile in the configuration folder's `backups/`, never over a button that changed on the
+  mouse since the page read it. On the Dygma Defy, it writes the user's layers only when the user saves them in
+  the keymap editor, after a backup of the whole keymap in the configuration folder's `backups/`, and never over a
+  key that changed on the keyboard since the editor read it.
 - Writes to device memory and device mode changes (such as the Razer driver mode) only happen on purpose,
   never as a side effect of a scan or a test. Automated tests never touch hardware.
 - When a device sleeps (Razer status `0x04`), wake it and retry; do not loop on writes.

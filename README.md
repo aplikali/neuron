@@ -34,16 +34,15 @@ Windows support, sharing the same configuration, is planned.
 - Razer control protocol (90-byte feature reports), onboard profiles and button mappings. The device page edits
   the profiles in the Naga's and the Basilisk's memory, button by button on the normal and the Hypershift layer
   (keys with modifiers, media keys, mouse buttons, DPI, profile, Hypershift, scrolling or nothing), creates,
-  names and deletes them, and writes when the user saves, after a backup. On request, it also
-  creates Neuron's own profile in the mouse's last slot, where the wheel tilts and the buttons the
-  mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) send keys of
-  their own. The other profiles are left as they are.
+  names and deletes them, and writes when the user saves, after a backup. The wheel tilts and the buttons the
+  mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) reach Neuron's
+  profiles where the mouse's profile makes them send a key of their own.
 - Dygma Focus protocol over the keyboard's serial port. The device page edits the Defy's own layers key by key
   (keys with modifiers, media keys, layer keys, the superkeys and macros it holds, transparent or nothing), and
   writes them when the user saves, after a backup of the keymap.
 - For each of these devices, the device page puts a profile (a layer, on the Defy) in use by hand, and sets the one
-  Neuron puts it on when it starts, at launch or after a pause, and when it stops: Neuron's own profile on a mouse
-  that holds one, then back to the previous one, or any other, or no change.
+  Neuron puts it on when it starts, at launch or after a pause (any of them, or no change), and when it stops
+  (back to the previous one, any other, or no change).
 - Layer engine running on real input on macOS: every key, mouse button and wheel notch, left click included, is
   attributed to its device and routed through a profile, so a button on one device can change what another
   device does. The menu bar app routes input through the active profile, read from JSON files in its

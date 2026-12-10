@@ -43,7 +43,8 @@ export type Profile = { name: string; layers: Layer[] };
 /** Mirrors `neuron_core::DeviceModel`. */
 export type DeviceModel = {
   name: string;
-  /** `onboard`: the device's own number for the input, when Neuron sets it on the device. */
+  /** `onboard`: the device's own number for a button it handles itself at the factory, which sends
+   * `signal` only where the profile in use makes it. `button`: its number in the device's profiles. */
   inputs: { id: string; label: string; signal?: string; onboard?: number; button?: number }[];
 };
 

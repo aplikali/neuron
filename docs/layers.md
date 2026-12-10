@@ -67,8 +67,8 @@ the app can let the user name those inputs.
       profile meanwhile, with a `profile` command or otherwise, gets that profile's stages: the holds from before
       end, and their releases leave it alone;
     - `profile`: put one of the profiles in a Razer mouse's memory in use, numbered from 1
-      (`{ "type": "profile", "profile": 2 }`), as its profile button does. Away from Neuron's profile (see
-      [Device models](#device-models)), the buttons Neuron's profile sets do what the other profile makes them do;
+      (`{ "type": "profile", "profile": 2 }`), as its profile button does. The buttons it handles itself at the
+      factory then do what that profile makes them do (see [Device models](#device-models));
     - `layer`: engage one of a Dygma keyboard's own layers, numbered from 1 as its software does
       (`{ "type": "layer", "layer": 3, "mode": "hold" }`): `hold` while the input is held, `toggle` at each press,
       or `move_to`, that layer alone. A layer that was on before
@@ -227,21 +227,19 @@ An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro'
 keypad handles itself. `button` is the device's own number for the input in its profiles, which the device page
 edits (below).
 
-`onboard` is the device's own number for a button that only sends its signal in Neuron's profile, a profile
-Neuron keeps in the device's memory. At the factory the Razer mice handle the buttons around their wheel
-themselves (scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their
-wheel tilts repeat a sideways scroll that never says when a tilt starts or ends. In Neuron's profile, each of
-these buttons sends a key of its own, or a mouse button (the Naga's DPI buttons, left of the left click, send
-buttons 5 and 4).
+`onboard` is the device's own number for a button it handles itself at the factory, and which sends its
+signal only where the profile in use makes it. The Razer mice handle the buttons around their wheel themselves
+(scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their wheel tilts
+repeat a sideways scroll that never says when a tilt starts or ends. For a profile to give one of these buttons
+an action, the mouse's profile in use makes it send its signal, set in the device page (below): a key of its own
+(the tilts send F13 and F16), or a mouse button (the Naga's DPI buttons, left of the left click, send buttons 5
+and 4). The scan reads which profiles the mouse holds, the one in use, and what each of these buttons does in it.
+Where one does not send its signal, the profile editor grays it out and says what to set.
 
-The Razer mice hold up to five profiles. Neuron's goes in the last slot, and the others are left as they are.
-The scan reads which profiles the device holds, the one in use, and what each of these buttons does in it. The
-app's device page shows it and creates Neuron's profile, only when the user clicks: with the DPI stages of the
-profile in use, so the pointer speed stays the same, and the keys read back. A profile already in that slot is
-replaced only after a second click. Once the profile is complete, Neuron records its slot and the profile the
-device used before in `devices/<vendor>-<product>.json` of the configuration folder; after a failure, the next
-attempt starts over. A profile in that slot whose buttons no longer send Neuron's keys, such as one another app
-made there since, is no longer Neuron's: Neuron neither changes, uses nor deletes it.
+Earlier versions created a profile of their own in the mouse's last slot, with these signals, and put the mouse on
+it when routing started. That profile is now one of the user's: at launch, Neuron names it "Neuron" unless the
+user named it, keeps putting the mouse on it where it did (`start`, below), and drops its record from the
+configuration folder (`devices/`).
 
 The device page of a Razer mouse whose model gives its buttons' numbers (the Naga V3 Pro and the Basilisk V3
 Pro) edits the profiles in the mouse's memory, laid out as the Defy's layers are. The header picks the profile
@@ -267,8 +265,8 @@ it goes to `backups/razer-<vendor>-<product>-profile-<n>-<UTC date>.txt` in the 
 button is written (`02/0C`, the layer in the record's third byte) and read back.
 
 The profile menu also creates a profile in the first empty slot, with the mouse's own settings and the DPI
-stages in use, and deletes one after a second click: Neuron's own as "Supprimer le profil Neuron" does, with
-Neuron's record of it. The mouse keeps one profile at least. Names given to profiles are kept in `settings.json`
+stages in use, and deletes one after a second click, after a backup of its buttons. The mouse keeps one profile
+at least. Names given to profiles are kept in `settings.json`
 with the Defy's layer names, since profiles Neuron creates have no name area on the mouse. The Tartarus keypads
 answer none of these commands: their page shows what each key sends, as before.
 
@@ -303,18 +301,17 @@ by hand (on a keyboard, one of its layers, alone: an empty one plays the first l
 { "devices": { "1532:00a8": { "start": { "profile": 2 }, "stop": "keep" } } }
 ```
 
-- `start`: `neuron`, Neuron's profile, the default, which changes nothing on a device that does not hold one; a
-  profile, `{ "profile": 2 }`; or `keep`, nothing changes.
+- `start`: a profile, `{ "profile": 2 }`; or `keep`, the default, nothing changes. Earlier versions' `neuron`,
+  their own profile, reads as `keep` once Neuron found no such profile.
 - `stop`: `previous`, the default, back to the profile the device used before routing started, unless it is no
   longer on the profile Neuron put it on: the user picked another one, with the device, the device page or a
   `profile` command; a profile, `{ "profile": 1 }`; or `keep`.
 
 A device that does not answer, such as a sleeping mouse, is switched as soon as it does, unless the user acted on
 it in the app meanwhile; on quitting, Neuron waits a few seconds at most for them all. Launched while paused,
-Neuron only puts back a device an earlier run left on Neuron's profile. These switches write nothing to the
-device's memory, and a change of the setting applies from the next start or stop. On a keyboard, they need its own
-ten layers only (`keymap.onlyCustom`), whose numbers the device page shows. A button that does not send its signal
-in the profile in use is grayed out in the editor.
+Neuron switches nothing. These switches write nothing to the device's memory, and a change of the setting applies
+from the next start or stop. On a keyboard, they need its own ten layers only (`keymap.onlyCustom`), whose numbers
+the device page shows.
 
 ## Planned
 

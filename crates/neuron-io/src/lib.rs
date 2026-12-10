@@ -4,12 +4,13 @@
 //!   shared mode so macOS does not require root and other apps keep working.
 //! - `defy`: Dygma Focus protocol over the keyboard's serial port.
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
-//! - `onboard`: Neuron's own profile in the memory of a device whose model sets buttons there.
-//! - `defy_layer`: Neuron's own layer on the Dygma Defy.
+//! - `onboard`: the profiles in a Razer device's memory, and the records of its buttons.
+//! - `razer_buttons`: a Razer device's profiles as the device page edits them.
+//! - `defy_layer`: the Dygma Defy's layers, as the device page edits and switches them.
 //! - `dpi`: a mouse's DPI, for the `dpi` and `dpi_hold` commands of `device` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
-//! - `config`: the configuration folder (profiles, settings, Neuron's profile on each device).
+//! - `config`: the configuration folder (profiles, settings, shortcuts, scripts, backups).
 
 pub mod config;
 pub mod defy;

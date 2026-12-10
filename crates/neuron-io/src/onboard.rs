@@ -1,25 +1,24 @@
-//! Neuron's own profile in the memory of a device whose model sets buttons on the device itself
-//! (`InputDef::onboard`). The Razer mice hold up to five profiles. Neuron takes the last slot and
-//! leaves the others alone: in its profile, each such button sends a key of its own, so that
-//! Neuron sees it (the wheel tilts send F13 and F16 instead of a repeated sideways scroll, which
-//! never says when a tilt starts or ends). Neuron creates its profile only when the user asks,
-//! uses it while it runs, and puts back the profile the device used before when it quits.
+//! The profiles in the memory of a Razer device whose model knows its buttons: those it holds and
+//! the one in use, switching between them, and each button's record. The Razer mice hold up to
+//! five profiles, all the user's. A button the device handles itself at the factory
+//! (`InputDef::onboard`) reaches Neuron only where the profile in use makes it send its key (the
+//! wheel tilts send F13 and F16 instead of a repeated sideways scroll, which never says when a tilt
+//! starts or ends): the user sets it so in the device page.
 
 use std::thread;
 use std::time::Duration;
 
 use hidapi::HidApi;
-use neuron_core::{DeviceId, DeviceModel, InputId};
+use neuron_core::{DeviceModel, InputId};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
 use neuron_devices::razer::report::{commands, decode};
 use serde::Serialize;
 
-use crate::config::{Config, OnboardProfile};
 use crate::razer::{Error, RazerControl};
 
 pub(crate) type Record = [u8; RECORD_LEN];
 
-/// One button Neuron's profile sets, as it is now.
+/// A button the device handles itself at the factory, as the profile in use sets it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupItem {
@@ -32,24 +31,23 @@ pub struct SetupItem {
     pub current: String,
 }
 
-/// The profiles of a device whose model sets buttons on the device itself, or the layers of a Dygma
-/// keyboard, which Neuron sets none of (`items` empty).
+/// The profiles of a device whose model knows its buttons, or the layers of a Dygma keyboard
+/// (`items` empty).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnboardStatus {
-    /// How many profiles the device can hold: Neuron's goes in the last slot.
+    /// How many profiles the device can hold.
     pub slots: u8,
     /// The slot of each profile the device holds.
     pub profiles: Vec<u8>,
     /// The slot of the profile in use.
     pub active: u8,
-    /// The profile in the last slot is Neuron's, as the configuration folder records it.
-    pub owned: bool,
-    /// The buttons Neuron's profile sets, as they are in the profile in use.
+    /// The buttons the device handles itself at the factory, as the profile in use sets them.
     pub items: Vec<SetupItem>,
 }
 
-/// A button to set: its input, its number on the device, and the action it needs.
+/// A button the device handles itself at the factory: its input, its number on the device, and the
+/// action that makes it send its signal.
 struct Target {
     input: InputId,
     button: u8,
@@ -73,12 +71,9 @@ pub(crate) fn read_profiles(control: &RazerControl) -> Result<(u8, Vec<u8>, u8),
     Ok((slots, profiles, active))
 }
 
-/// The profile to go back to when Neuron leaves its own: the one used before, if the device still
-/// holds it, else the first other one.
-pub(crate) fn way_back(previous: Option<u8>, profiles: &[u8], slot: u8) -> Option<u8> {
-    previous
-        .filter(|profile| *profile != slot && profiles.contains(profile))
-        .or_else(|| profiles.iter().copied().find(|&profile| profile != slot))
+/// The profile to switch to before deleting the one in `slot`: the first other one.
+pub(crate) fn other_profile(profiles: &[u8], slot: u8) -> Option<u8> {
+    profiles.iter().copied().find(|&profile| profile != slot)
 }
 
 pub(crate) fn set_active(control: &RazerControl, slot: u8) -> Result<(), String> {
@@ -151,33 +146,13 @@ pub(crate) fn write_dpi_stages(control: &RazerControl, profile: u8, mut table: V
     Ok(())
 }
 
-/// Writes the buttons of Neuron's profile in `slot` that do not send their key yet.
-fn write_buttons(control: &RazerControl, slot: u8, model: &DeviceModel) -> Result<(), String> {
-    for target in targets(model) {
-        let record = read_record(control, slot, target.button).map_err(text)?;
-        if ButtonRecord::from_bytes(&record).action != target.action {
-            write_record(control, &ButtonRecord::new(slot, target.button, target.action).to_bytes())?;
-        }
-    }
-    Ok(())
-}
-
-/// Whether the profile in `slot` still looks like Neuron's: one of its buttons sends Neuron's key.
-/// A profile made in that slot by other software since is not Neuron's to change or delete. Mouse
-/// buttons do not count: back and forward are common settings, Neuron's keys are not.
-fn holds_neuron_buttons(control: &RazerControl, slot: u8, model: &DeviceModel) -> bool {
-    targets(model).iter().filter(|target| matches!(target.action, Action::Key { .. })).any(|target| {
-        read_record(control, slot, target.button)
-            .is_ok_and(|record| ButtonRecord::from_bytes(&record).action == target.action)
-    })
-}
-
-/// The profiles of the device, with the buttons `model` sets as they are in the profile in use.
+/// The profiles of the device, with the buttons it handles itself at the factory as the profile in
+/// use sets them. None for a device whose model knows none of its buttons.
 pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<OnboardStatus> {
-    let targets = targets(model);
-    if targets.is_empty() {
+    if model.inputs.iter().all(|input| input.button.is_none()) {
         return None;
     }
+    let targets = targets(model);
     let (slots, profiles, active) = read_profiles(control).ok()?;
     let items = targets
         .into_iter()
@@ -189,7 +164,7 @@ pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<Onbo
             Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into() },
         })
         .collect();
-    Some(OnboardStatus { slots, profiles, active, owned: false, items })
+    Some(OnboardStatus { slots, profiles, active, items })
 }
 
 /// The USB vendor and product ids of `device` (`1532:00e8`).
@@ -212,97 +187,6 @@ pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
 
 pub(crate) fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-
-fn model_of<'m>(models: &'m [(DeviceId, DeviceModel)], device: &str) -> Result<&'m DeviceModel, String> {
-    models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model).ok_or_else(|| format!("{device}: no model"))
-}
-
-/// Creates Neuron's profile in the last slot of `device`, or brings it up to date, and switches
-/// the device to it. A profile in that slot that is not Neuron's is replaced only with `replace`.
-pub(crate) fn prepare(
-    api: &HidApi,
-    device: &str,
-    models: &[(DeviceId, DeviceModel)],
-    config: &Config,
-    replace: bool,
-) -> Result<(), String> {
-    let model = model_of(models, device)?;
-    let control = open(api, device)?;
-    let (slot, profiles, active) = read_profiles(&control).map_err(text)?;
-    let held = profiles.contains(&slot);
-    let recorded = config.load_onboard_profile(device).map_err(text)?.is_some_and(|kept| kept.slot == slot);
-    if held && recorded && holds_neuron_buttons(&control, slot, model) {
-        write_buttons(&control, slot, model)?;
-        return switch_to(&control, device, model, config);
-    }
-    if held && !replace {
-        return Err(format!("profile {slot} is not Neuron's"));
-    }
-    // The pointer speed in use, read before anything changes: from the volatile copy of the
-    // profile in use, whose stage `dpi` actions may have moved.
-    let dpi = read_dpi_stages(&control, commands::LIVE)?;
-    let mut back = active;
-    if held {
-        // Deleting the profile in use would make the device pick another one: pick it first.
-        if active == slot {
-            back = way_back(None, &profiles, slot).ok_or("the device holds no other profile")?;
-            set_active(&control, back)?;
-        }
-        control.call(&commands::delete_profile(slot), 1).map_err(|e| format!("profile {slot}: {e}"))?;
-    }
-    control.call(&commands::create_profile(slot), 1).map_err(|e| format!("profile {slot}: {e}"))?;
-    if !read_profiles(&control).map_err(text)?.1.contains(&slot) {
-        return Err(format!("the device did not create profile {slot}"));
-    }
-    write_dpi_stages(&control, slot, dpi)?;
-    write_buttons(&control, slot, model)?;
-    // Recorded once complete: after a failure, the next attempt starts over.
-    config.save_onboard_profile(device, Some(OnboardProfile { slot, previous: Some(back) })).map_err(text)?;
-    switch_to(&control, device, model, config)
-}
-
-/// Switches the device to Neuron's profile, remembering the profile it used. A profile that no
-/// longer looks like Neuron's is forgotten instead.
-fn switch_to(control: &RazerControl, device: &str, model: &DeviceModel, config: &Config) -> Result<(), String> {
-    let Some(mut kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(()) };
-    let (_, profiles, active) = read_profiles(control).map_err(text)?;
-    if active == kept.slot && holds_neuron_buttons(control, kept.slot, model) {
-        return Ok(());
-    }
-    if !profiles.contains(&kept.slot) || !holds_neuron_buttons(control, kept.slot, model) {
-        return config.save_onboard_profile(device, None).map_err(text);
-    }
-    kept.previous = Some(active);
-    let slot = kept.slot;
-    config.save_onboard_profile(device, Some(kept)).map_err(text)?;
-    set_active(control, slot)
-}
-
-/// Switches `device` to Neuron's profile, if it holds one.
-pub(crate) fn enter(
-    api: &HidApi,
-    device: &str,
-    models: &[(DeviceId, DeviceModel)],
-    config: &Config,
-) -> Result<(), String> {
-    if config.load_onboard_profile(device).map_err(text)?.is_none() {
-        return Ok(());
-    }
-    switch_to(&open(api, device)?, device, model_of(models, device)?, config)
-}
-
-/// Switches `device` back to the profile it used before Neuron's, unless the user picked another
-/// one since.
-pub(crate) fn leave(api: &HidApi, device: &str, config: &Config) -> Result<(), String> {
-    let Some(kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(()) };
-    let control = open(api, device)?;
-    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
-    if active != kept.slot {
-        return Ok(());
-    }
-    let back = way_back(kept.previous, &profiles, kept.slot).ok_or("the device holds no other profile")?;
-    set_active(&control, back)
 }
 
 /// The profile `device` uses, for a mouse switched when routing starts (`config::Switching`).
@@ -331,46 +215,14 @@ pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8, from: Option<
     Ok(Some(active))
 }
 
-/// Deletes Neuron's profile from `device`, after switching back to the profile used before.
-pub(crate) fn remove(
-    api: &HidApi,
-    device: &str,
-    models: &[(DeviceId, DeviceModel)],
-    config: &Config,
-) -> Result<(), String> {
-    let Some(kept) = config.load_onboard_profile(device).map_err(text)? else { return Ok(()) };
-    let model = model_of(models, device)?;
-    leave(api, device, config)?;
-    let control = open(api, device)?;
-    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
-    if profiles.contains(&kept.slot) {
-        if !holds_neuron_buttons(&control, kept.slot, model) {
-            config.save_onboard_profile(device, None).map_err(text)?;
-            return Err(format!("profile {} is no longer Neuron's: it stays", kept.slot));
-        }
-        if active == kept.slot {
-            return Err("the device still uses Neuron's profile".into());
-        }
-        control.call(&commands::delete_profile(kept.slot), 1).map_err(|e| format!("profile {}: {e}", kept.slot))?;
-        if read_profiles(&control).map_err(text)?.1.contains(&kept.slot) {
-            return Err(format!("the device did not delete profile {}", kept.slot));
-        }
-    }
-    config.save_onboard_profile(device, None).map_err(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn neuron_leaves_its_profile_for_the_one_used_before() {
-        // The Basilisk holds profiles 1, 3 and Neuron's 5.
-        assert_eq!(way_back(Some(3), &[1, 3, 5], 5), Some(3));
-        // The profile used before was deleted since, or never known: the first other one.
-        assert_eq!(way_back(Some(2), &[1, 3, 5], 5), Some(1));
-        assert_eq!(way_back(None, &[1, 3, 5], 5), Some(1));
-        assert_eq!(way_back(Some(5), &[3, 5], 5), Some(3));
-        assert_eq!(way_back(None, &[5], 5), None);
+    fn a_profile_deleted_in_use_gives_way_to_another_one() {
+        assert_eq!(other_profile(&[1, 3, 5], 5), Some(1));
+        assert_eq!(other_profile(&[1, 3, 5], 1), Some(3));
+        assert_eq!(other_profile(&[5], 5), None);
     }
 }

@@ -25,14 +25,7 @@ use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard, razer_buttons};
 
 enum Request {
-    Scan(Option<Config>, mpsc::Sender<Vec<DeviceStatus>>),
-    /// Acts on Neuron's profile in a device's memory.
-    Onboard {
-        device: String,
-        config: Config,
-        action: Onboard,
-        reply: mpsc::Sender<Result<(), String>>,
-    },
+    Scan(mpsc::Sender<Vec<DeviceStatus>>),
     /// Carries out a `device` action, or ends a command that lasts while its input is held. Nobody
     /// waits for it.
     Command {
@@ -84,13 +77,6 @@ enum Request {
     Flush(mpsc::Sender<()>),
 }
 
-enum Onboard {
-    Prepare { replace: bool },
-    Enter,
-    Leave,
-    Remove,
-}
-
 /// How long after a keyboard finished playing a macro the keys it typed may still reach Neuron:
 /// the keys come through the system's event tap, the end of the macro through the serial port.
 const MACRO_ECHO: Duration = Duration::from_millis(100);
@@ -114,29 +100,13 @@ impl DeviceService {
                 let mut playing: HashMap<String, Instant> = HashMap::new();
                 for request in inbox {
                     match request {
-                        Request::Scan(config, reply) => {
+                        Request::Scan(reply) => {
                             let result = match ensure_api(&mut api) {
-                                Ok(api) => scan_with(api, config.as_ref()),
+                                Ok(api) => scan_with(api),
                                 Err(e) => {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
                             };
-                            let _ = reply.send(result);
-                        }
-                        // Never a Razer request to a keyboard that is no Razer device.
-                        Request::Onboard { device, reply, .. } if defy_layer::is_dygma(&device) => {
-                            let _ = reply.send(Err("Neuron keeps no profile on Dygma keyboards".into()));
-                        }
-                        Request::Onboard { device, config, action, reply } => {
-                            let models = neuron_devices::models::builtin();
-                            let result = ensure_api(&mut api).and_then(|api| match action {
-                                Onboard::Prepare { replace } => {
-                                    onboard::prepare(api, &device, &models, &config, replace)
-                                }
-                                Onboard::Enter => onboard::enter(api, &device, &models, &config),
-                                Onboard::Leave => onboard::leave(api, &device, &config),
-                                Onboard::Remove => onboard::remove(api, &device, &models, &config),
-                            });
                             let _ = reply.send(result);
                         }
                         Request::Command { device, command, release, at } => {
@@ -251,38 +221,14 @@ impl DeviceService {
         DeviceService { requests }
     }
 
-    /// Snapshot of every connected device. Blocks until the device thread answers. With `config`,
-    /// the profile each device keeps for Neuron is checked against Neuron's record of it.
-    pub fn scan(&self, config: Option<Config>) -> Vec<DeviceStatus> {
+    /// Snapshot of every connected device. Blocks until the device thread answers, like the calls
+    /// below.
+    pub fn scan(&self) -> Vec<DeviceStatus> {
         let (reply, answer) = mpsc::channel();
-        if self.requests.send(Request::Scan(config, reply)).is_err() {
+        if self.requests.send(Request::Scan(reply)).is_err() {
             return Vec::new();
         }
         answer.recv().unwrap_or_default()
-    }
-
-    /// Creates Neuron's profile in the last slot of `device` (`1532:00e8`), or brings it up to date,
-    /// and switches the device to it. A profile in that slot that is not Neuron's is replaced only
-    /// with `replace`. It writes to the device's memory: only on the user's request. Blocks until done,
-    /// like the calls below.
-    pub fn prepare(&self, device: &str, config: Config, replace: bool) -> Result<(), String> {
-        self.onboard(device, config, Onboard::Prepare { replace })
-    }
-
-    /// Switches `device` to Neuron's profile, if it holds one.
-    pub fn enter(&self, device: &str, config: Config) -> Result<(), String> {
-        self.onboard(device, config, Onboard::Enter)
-    }
-
-    /// Switches `device` back to the profile it used before Neuron's, unless the user picked
-    /// another one since.
-    pub fn leave(&self, device: &str, config: Config) -> Result<(), String> {
-        self.onboard(device, config, Onboard::Leave)
-    }
-
-    /// Deletes Neuron's profile from `device`, after switching back to the profile used before.
-    pub fn remove(&self, device: &str, config: Config) -> Result<(), String> {
-        self.onboard(device, config, Onboard::Remove)
     }
 
     /// Sends `command` to `device` (`1532:00e8`), for a `device` action, without waiting: the device
@@ -385,13 +331,6 @@ impl DeviceService {
         if self.requests.send(Request::Flush(reply)).is_ok() {
             let _ = answer.recv();
         }
-    }
-
-    fn onboard(&self, device: &str, config: Config, action: Onboard) -> Result<(), String> {
-        let (reply, answer) = mpsc::channel();
-        let request = Request::Onboard { device: device.to_string(), config, action, reply };
-        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
-        answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
 }
 

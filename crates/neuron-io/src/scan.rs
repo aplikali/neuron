@@ -6,7 +6,6 @@ use neuron_devices::defy::{self, Keymap};
 use neuron_devices::razer::{self, report::commands, report::decode};
 use serde::Serialize;
 
-use crate::config::Config;
 use crate::defy::{FocusPort, find_port};
 use crate::defy_layer::Layers;
 use crate::input::keycode::code_for_key;
@@ -49,7 +48,7 @@ pub struct DeviceStatus {
     /// layers on now (`Layers::played`). Empty when unknown, and with the keyboard's built-in layers
     /// on (`keymap.onlyCustom`).
     pub layer_keys: Vec<Vec<Option<Signal>>>,
-    /// The device's profiles, for a device whose model sets buttons on the device itself.
+    /// The device's profiles, for a device whose model knows its buttons.
     pub onboard: Option<OnboardStatus>,
     pub asleep: bool,
     pub error: Option<String>,
@@ -57,7 +56,7 @@ pub struct DeviceStatus {
 
 /// Queries every connected Razer and Dygma device. Only call it from the device thread
 /// (`DeviceService`): see the note there about hidapi and run loops.
-pub(crate) fn scan_with(api: &HidApi, config: Option<&Config>) -> Vec<DeviceStatus> {
+pub(crate) fn scan_with(api: &HidApi) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface).
     let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
@@ -75,13 +74,8 @@ pub(crate) fn scan_with(api: &HidApi, config: Option<&Config>) -> Vec<DeviceStat
             if vid != razer::VENDOR_ID {
                 return defy_status(pid, name);
             }
-            let kept = config.and_then(|config| config.load_onboard_profile(&id).ok().flatten());
             let model = models.iter().find(|(model, _)| model.0 == id).map(|(_, model)| model);
-            let mut s = razer_status(api, pid, name, model);
-            if let Some(onboard) = &mut s.onboard {
-                onboard.owned = kept.is_some_and(|kept| kept.slot == onboard.slots);
-            }
-            s
+            razer_status(api, pid, name, model)
         })
         .collect()
 }

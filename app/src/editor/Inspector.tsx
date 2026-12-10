@@ -106,7 +106,7 @@ export function InputInspector({
   layer: number;
   selection: Selection;
   model: DeviceModel | undefined;
-  /** Why Neuron cannot see this input in the profile the device uses (see `DeviceSetup`). */
+  /** Why Neuron does not see this input in the profile the device uses (see `onboard.ts`). */
   setupNote?: string;
   drawing: Drawing | undefined;
   deviceName: string;
@@ -134,7 +134,7 @@ export function InputInspector({
       <div className="ih">{label}</div>
     </>
   );
-  const reason = setupNote ?? unsupported(signal);
+  const reason = unsupported(signal);
   if (reason) {
     return (
       <>
@@ -265,6 +265,7 @@ export function InputInspector({
           )}
         </small>
       </div>
+      {setupNote && <div className="note warn">{setupNote}</div>}
       {shared > 1 && (
         <div className="note">
           {shared} touches envoient {signalLabel(signal)} : Neuron ne peut pas les distinguer, elles font la même chose.
