@@ -148,6 +148,26 @@ pub(crate) fn save(
     Ok(status(profile, &records(&control, keymap, profile, &buttons)?))
 }
 
+/// Makes `input` of `device`, a button the device handles itself at the factory
+/// (`InputDef::onboard`), send its signal on the normal layer of the profile in use, so that Neuron
+/// sees it: a save of that one button, as the device page makes it. Done already, nothing is
+/// written.
+pub(crate) fn reveal(api: &HidApi, device: &str, config: &Config, input: &str) -> Result<(), String> {
+    let models = neuron_devices::models::builtin();
+    let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
+    let def =
+        model.and_then(|model| model.input(&input.into())).ok_or_else(|| format!("{device}: no input {input}"))?;
+    let (Some(button), Some(action)) = (def.onboard, def.signal.and_then(Action::sending)) else {
+        return Err(format!("{input}: Neuron does not set this input on the device"));
+    };
+    let control = open(api, device)?;
+    let (_, _, profile) = read_profiles(&control).map_err(text)?;
+    let was = read_record_on(&control, Keymap::Buttons, profile, button, false).map_err(text)?;
+    drop(control);
+    let was = ButtonRecord::from_bytes(&was).action;
+    save(api, device, config, profile, &[ButtonChange { button, hypershift: false, was, action }]).map(drop)
+}
+
 /// The records to write for `changes`, checked against the profile as the device holds it now.
 fn writes(profile: u8, before: &[(u8, [Record; 2])], changes: &[ButtonChange]) -> Result<Vec<Record>, String> {
     let mut writes = Vec::new();

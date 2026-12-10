@@ -169,6 +169,9 @@ export const api = {
     profile: number,
     changes: { button: number; hypershift: boolean; was: RazerAction; action: RazerAction }[],
   ) => invoke<ProfileButtons>("save_razer_buttons", { id, profile, changes }),
+  /** Writes to the device's memory: only on the user's click. Makes `input`, a button the Razer
+   * device handles itself, send its key in the profile in use, so that Neuron sees it. */
+  revealInput: (id: string, input: string) => invoke<void>("reveal_input", { id, input }),
   /** Writes to the device's memory: only on the user's click. Returns the new profile's slot. */
   createDeviceProfile: (id: string) => invoke<number>("create_device_profile", { id }),
   /** Writes to the device's memory: only on the user's click. */

@@ -2186,3 +2186,12 @@ kbd svg.mi {
 .deskwrap .unread .hint {
   margin: 0;
 }
+.note.setupnote p {
+  margin: 0;
+}
+.note.setupnote .act-btn {
+  margin-top: 10px;
+}
+.note.setupnote .hint {
+  margin-top: 8px;
+}

@@ -990,7 +990,11 @@ export default function Editor() {
               layer={current}
               selection={selection}
               model={modelOf(selection.device)}
-              setupNote={setupNote(selection.input, connected(selection.device), modelOf(selection.device))}
+              setup={(() => {
+                const note = setupNote(selection.input, connected(selection.device), modelOf(selection.device));
+                const reveal = () => api.revealInput(selection.device, selection.input).then(loadDevicesAndModels);
+                return note && { ...note, reveal };
+              })()}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
               devices={devices}

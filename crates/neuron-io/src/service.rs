@@ -56,6 +56,14 @@ enum Request {
         save: Option<(Config, Vec<ButtonChange>)>,
         reply: mpsc::Sender<Result<ProfileButtons, String>>,
     },
+    /// Makes a button a Razer device handles itself send its signal in the profile in use, at the
+    /// user's request.
+    Reveal {
+        device: String,
+        input: String,
+        config: Config,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     /// Creates a profile on a Razer device, or deletes the one in the slot given after a backup, at
     /// the user's request. Answers the new profile's slot.
     Profiles {
@@ -184,6 +192,14 @@ impl DeviceService {
                             });
                             let _ = reply.send(result);
                         }
+                        Request::Reveal { device, reply, .. } if defy_layer::is_dygma(&device) => {
+                            let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
+                        }
+                        Request::Reveal { device, input, config, reply } => {
+                            let result = ensure_api(&mut api)
+                                .and_then(|api| razer_buttons::reveal(api, &device, &config, &input));
+                            let _ = reply.send(result);
+                        }
                         Request::Profiles { device, reply, .. } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
                         }
@@ -294,6 +310,16 @@ impl DeviceService {
     ) -> Result<ProfileButtons, String> {
         let (reply, answer) = mpsc::channel();
         let request = Request::Buttons { device: device.to_string(), profile, save, reply };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
+    }
+
+    /// Makes `input` of the Razer device `device`, a button it handles itself at the factory, send
+    /// its signal in the profile in use, so that Neuron sees it, after a backup of that profile. It
+    /// writes to the device's memory: only on the user's request.
+    pub fn reveal(&self, device: &str, config: Config, input: &str) -> Result<(), String> {
+        let (reply, answer) = mpsc::channel();
+        let request = Request::Reveal { device: device.to_string(), input: input.to_string(), config, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }

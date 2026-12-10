@@ -227,14 +227,16 @@ An input without a signal is one Neuron cannot see, such as the Tartarus V2 Pro'
 keypad handles itself. `button` is the device's own number for the input in its profiles, which the device page
 edits (below).
 
-`onboard` is the device's own number for a button it handles itself at the factory, and which sends its
-signal only where the profile in use makes it. The Razer mice handle the buttons around their wheel themselves
-(scroll mode, DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their wheel tilts
-repeat a sideways scroll that never says when a tilt starts or ends. For a profile to give one of these buttons
-an action, the mouse's profile in use makes it send its signal, set in the device page (below): a key of its own
-(the tilts send F13 and F16), or a mouse button (the Naga's DPI buttons, left of the left click, send buttons 5
-and 4). The scan reads which profiles the mouse holds, the one in use, and what each of these buttons does in it.
-Where one does not send its signal, the profile editor grays it out and says what to set.
+`onboard` is the device's own number for a button it handles itself at the factory, and which sends its signal only
+where the profile in use makes it. The Razer mice handle the buttons around their wheel themselves (scroll mode,
+DPI), as well as the Naga's ring-finger click and the Basilisk's trigger, and their wheel tilts repeat a sideways
+scroll that never says when a tilt starts or ends. For a profile to give one of these buttons an action, the
+mouse's profile in use makes it send its signal, set in the device page (below): a key of its own (the tilts send
+F13 and F16), or a mouse button (the Naga's DPI buttons, left of the left click, send buttons 5 and 4). The scan
+reads which profiles the mouse holds, the one in use, and what each of these buttons does in it. Where one does not
+send its signal, the profile editor grays it out, says what it does there, and offers to make Neuron see it: a
+click writes its signal on the normal layer of the mouse's profile in use, as a save of that button in the device
+page does (backup, conflict check, read back).
 
 Earlier versions created a profile of their own in the mouse's last slot, with these signals, and put the mouse on
 it when routing started. That profile is now one of the user's: at launch, Neuron names it "Neuron" unless the
