@@ -20,9 +20,9 @@ pub struct InputDef {
     /// such as a button the device handles itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<Signal>,
-    /// The device's own number for the input in its onboard button mapping, when the neutral
-    /// configuration is set on the device itself: Neuron makes the button send `signal`, at the
-    /// user's request.
+    /// The device's own number for a button it handles itself at the factory (a mouse's DPI or
+    /// scroll mode button): it sends `signal` only where the profile in use makes it, as the user
+    /// sets it in the device page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboard: Option<u8>,
     /// The device's own number for the input in its onboard profiles, which the device page edits.

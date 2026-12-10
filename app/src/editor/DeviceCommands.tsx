@@ -124,8 +124,6 @@ export function DeviceChoice({
     if (id === action.device || !next) return;
     onChange({ type: "device", device: id, command: fit(command, next, held) });
   };
-  // Neuron's profile, in the mouse's last slot.
-  const neuron = status?.onboard?.owned ? status.onboard.slots : null;
   // The macros the keyboard holds, and the one chosen when it no longer holds it.
   const count = macros?.length ?? 0;
   const macroNumbers = [
@@ -190,9 +188,7 @@ export function DeviceChoice({
             {profiles.map((n) => (
               <button
                 key={n}
-                title={
-                  n === neuron ? "Profil Neuron" : commands.profiles.includes(n) ? undefined : "Absent de la souris"
-                }
+                title={commands.profiles.includes(n) ? undefined : "Absent de la souris"}
                 className={command.type === "profile" && command.profile === n ? "on" : ""}
                 onClick={() => set({ type: "profile", profile: n })}
               >
@@ -205,9 +201,7 @@ export function DeviceChoice({
               ? `${dpiShown(command.step).hint} Les paliers sont ceux du profil que la souris utilise.`
               : command.type === "dpi_hold"
                 ? "Tant que l’entrée est maintenue, la souris passe à cette DPI, puis revient à celle d’avant au relâchement."
-                : neuron && command.type === "profile" && command.profile !== neuron
-                  ? `Met ce profil de la souris en service. Hors du profil Neuron (${neuron}), les boutons qu’il règle font ce que ce profil leur fait faire.`
-                  : "Met ce profil de la souris en service, comme son bouton de profil."}
+                : "Met ce profil de la souris en service, comme son bouton de profil."}
           </p>
         </>
       ) : (

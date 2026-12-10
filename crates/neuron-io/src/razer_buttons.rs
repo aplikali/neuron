@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::onboard::{
-    Record, open, read_dpi_stages, read_profiles, read_record_on, set_active, text, way_back, write_dpi_stages,
+    Record, open, other_profile, read_dpi_stages, read_profiles, read_record_on, set_active, text, write_dpi_stages,
     write_record,
 };
 use crate::razer::RazerControl;
@@ -206,7 +206,7 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
         .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
         .map_err(|e| format!("backup: {e}"))?;
     if active == slot {
-        let other = way_back(None, &profiles, slot).ok_or("the device keeps one profile at least")?;
+        let other = other_profile(&profiles, slot).ok_or("the device keeps one profile at least")?;
         set_active(&control, other)?;
     }
     control.call(&commands::delete_profile(slot), 1).map_err(|e| format!("profile {slot}: {e}"))?;

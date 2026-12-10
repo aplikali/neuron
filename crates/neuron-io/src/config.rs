@@ -1,6 +1,6 @@
 //! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json`,
-//! `settings.json`, the script modules in `scripts/`, and in `devices/` the profile Neuron keeps in
-//! a device's memory.
+//! `settings.json`, the script modules in `scripts/`, and in `backups/` what a device's memory held
+//! before Neuron wrote to it.
 //!
 //! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
@@ -47,12 +47,12 @@ pub struct Switching {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OnStart {
-    /// Neuron's profile, when the device holds it (`OnboardProfile`); else nothing changes.
-    #[default]
-    Neuron,
     /// The profile in this slot.
     Profile(u8),
-    /// Nothing changes.
+    /// Nothing changes. Also what earlier versions' `neuron`, Neuron's own profile, reads as once
+    /// `adopt_neuron_profiles` found none.
+    #[default]
+    #[serde(alias = "neuron")]
     Keep,
 }
 
@@ -275,64 +275,86 @@ impl Config {
     }
 }
 
-/// The profile Neuron keeps in a device's memory: the slot it created it in, and the profile the
-/// device used before Neuron switched to its own, to put back when Neuron quits. Numbered from 1.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OnboardProfile {
-    pub slot: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous: Option<u8>,
+impl Config {
+    /// Earlier versions kept a profile of their own on a Razer mouse, in its last slot, with a record
+    /// in `devices/`, and put the mouse on it when routing started. That profile is now one of the
+    /// user's: the mouse still goes to it where it did, by its slot, and it keeps the name "Neuron"
+    /// unless the user gave it another. A Dygma keyboard's record, from when Neuron kept a layer of
+    /// its own there, only goes: that layer already is one of the user's. Settings Neuron cannot
+    /// read stay as they are, with the records.
+    pub fn adopt_neuron_profiles(&self) -> io::Result<()> {
+        let folder = self.dir.join("devices");
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        // The files Neuron wrote, `<vendor>-<product>.json`, with the slot to adopt.
+        let mut records = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            let name = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".json"));
+            let Some(device) = name.map(|name| name.replacen('-', ":", 1)).filter(|device| is_device_id(device)) else {
+                continue;
+            };
+            if !path.is_file() {
+                continue;
+            }
+            if crate::is_dygma(&device) {
+                records.push((path, device, None));
+                continue;
+            }
+            let record: Option<Value> =
+                fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok());
+            if let Some(slot) =
+                record.and_then(|record| record["slot"].as_u64()).and_then(|slot| u8::try_from(slot).ok())
+            {
+                records.push((path, device, Some(slot)));
+            }
+        }
+        let path = self.dir.join("settings.json");
+        let mut settings = None;
+        if records.iter().any(|(.., slot)| slot.is_some()) {
+            let mut value = match fs::read_to_string(&path) {
+                Ok(text) => serde_json::from_str(&text).map_err(io::Error::other)?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),
+                Err(e) => return Err(e),
+            };
+            if !value.is_object() || serde_json::from_value::<Settings>(value.clone()).is_err() {
+                return Err(io::Error::other("settings.json cannot be read"));
+            }
+            for (_, device, slot) in &records {
+                let Some(slot) = slot else { continue };
+                let start = &mut value["devices"][device.as_str()]["start"];
+                if start.is_null() || start == "neuron" {
+                    *start = json!({ "profile": slot });
+                }
+                let name = &mut value["layer_names"][device.as_str()][slot.to_string()];
+                if name.is_null() {
+                    *name = json!("Neuron");
+                }
+            }
+            settings = Some(value);
+        }
+        // The records go first: one left after the settings changed would adopt its profile again at
+        // the next launch, over what the user picked since.
+        for (record, ..) in &records {
+            fs::remove_file(record)?;
+        }
+        // Gone once empty; anything else in it stays.
+        let _ = fs::remove_dir(&folder);
+        match settings {
+            Some(settings) => write_json(&path, &settings),
+            None => Ok(()),
+        }
+    }
 }
 
-impl Config {
-    fn onboard_profile_path(&self, device: &str) -> io::Result<PathBuf> {
-        // Device ids are `vendor:product` in hex; anything else could leave the folder.
-        let valid = device.split_once(':').is_some_and(|(vendor, product)| {
-            [vendor, product].iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_hexdigit()))
-        });
-        if !valid {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{device}: not a device id")));
-        }
-        Ok(self.dir.join("devices").join(format!("{}.json", device.replace(':', "-"))))
-    }
-
-    /// Neuron's profile on `device` (`1532:00e8`), if it created one.
-    pub fn load_onboard_profile(&self, device: &str) -> io::Result<Option<OnboardProfile>> {
-        let path = self.onboard_profile_path(device)?;
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                serde_json::from_str(&text).map(Some).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Saves Neuron's profile on `device`; with none, removes the file.
-    pub fn save_onboard_profile(&self, device: &str, profile: Option<OnboardProfile>) -> io::Result<()> {
-        let path = self.onboard_profile_path(device)?;
-        match profile {
-            Some(profile) => write_json(&path, &profile),
-            None => match fs::remove_file(&path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            },
-        }
-    }
-
-    /// The devices Neuron keeps a profile on, by id.
-    pub fn onboard_profile_devices(&self) -> Vec<String> {
-        let Ok(entries) = fs::read_dir(self.dir.join("devices")) else { return Vec::new() };
-        let mut devices: Vec<String> = entries
-            .filter_map(|entry| {
-                let name = entry.ok()?.file_name().into_string().ok()?;
-                let device = name.strip_suffix(".json")?.replacen('-', ":", 1);
-                self.load_onboard_profile(&device).ok()?.map(|_| device)
-            })
-            .collect();
-        devices.sort();
-        devices
-    }
+/// Whether `device` is a device id, `vendor:product` in hex.
+fn is_device_id(device: &str) -> bool {
+    device.split_once(':').is_some_and(|(vendor, product)| {
+        [vendor, product].iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_hexdigit()))
+    })
 }
 
 /// Reads a profile file, written by this version or an earlier one. The file follows on the next save.
@@ -558,20 +580,56 @@ mod tests {
     }
 
     #[test]
-    fn onboard_profiles_read_back_and_stay_in_their_folder() {
-        let dir = TempDir::new("onboard");
-        let config = Config::new(dir.0.clone());
-        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
-        assert_eq!(config.onboard_profile_devices(), Vec::<String>::new());
-        let profile = OnboardProfile { slot: 5, previous: Some(1) };
-        config.save_onboard_profile("1532:00ab", Some(profile.clone())).unwrap();
-        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), Some(profile.clone()));
-        let file = fs::read_to_string(dir.0.join("devices/1532-00ab.json")).unwrap();
-        assert!(file.contains("\"slot\": 5"), "{file}");
-        assert_eq!(config.onboard_profile_devices(), vec!["1532:00ab".to_string()]);
-        config.save_onboard_profile("1532:00ab", None).unwrap();
-        assert_eq!(config.load_onboard_profile("1532:00ab").unwrap(), None);
-        assert!(config.save_onboard_profile("../x:1", Some(profile)).is_err());
+    fn neuron_s_old_profiles_become_the_user_s() {
+        let dir = TempDir::new("adopt");
+        let config = Config::new(&dir.0);
+        // Nothing to adopt.
+        config.adopt_neuron_profiles().unwrap();
+        assert!(!dir.0.join("settings.json").exists());
+        fs::create_dir_all(dir.0.join("devices")).unwrap();
+        // Settings Neuron cannot read: nothing changes.
+        fs::write(dir.0.join("devices/1532-00e8.json"), r#"{ "slot": 5, "previous": 1 }"#).unwrap();
+        fs::write(dir.0.join("settings.json"), r#"{ "paused": "true" }"#).unwrap();
+        assert!(config.adopt_neuron_profiles().is_err());
+        assert!(dir.0.join("devices/1532-00e8.json").exists());
+        assert_eq!(fs::read_to_string(dir.0.join("settings.json")).unwrap(), r#"{ "paused": "true" }"#);
+        fs::write(dir.0.join("devices/1532-00ab.json"), r#"{ "slot": 5 }"#).unwrap();
+        // The Defy's layer 10, from when Neuron kept one there, is already the user's.
+        fs::write(dir.0.join("devices/35ef-0010.json"), r#"{ "slot": 10 }"#).unwrap();
+        // Not Neuron's: stays.
+        fs::write(dir.0.join("devices/1532-0099.bak"), r#"{ "slot": 5 }"#).unwrap();
+        let settings = r#"{
+            "active_profile": "desk",
+            "devices": {
+                "1532:00ab": { "start": "keep", "stop": "keep" },
+                "1532:0099": { "start": "neuron" }
+            },
+            "layer_names": { "1532:00ab": { "5": "Mine" } }
+        }"#;
+        fs::write(dir.0.join("settings.json"), settings).unwrap();
+        config.adopt_neuron_profiles().unwrap();
+        let settings = config.load_settings();
+        assert_eq!(settings.active_profile.as_deref(), Some("desk"));
+        // The Naga went to Neuron's profile when routing started: it still does.
+        let naga = Switching { start: OnStart::Profile(5), stop: OnStop::Previous };
+        let kept = Switching { start: OnStart::Keep, stop: OnStop::Keep };
+        let none = Switching { start: OnStart::Keep, stop: OnStop::Previous };
+        assert_eq!(
+            settings.devices,
+            [("1532:0099".to_string(), none), ("1532:00ab".to_string(), kept), ("1532:00e8".to_string(), naga)].into()
+        );
+        let names = |names: &[(u8, &str)]| names.iter().map(|&(n, name)| (n, name.to_string())).collect();
+        assert_eq!(
+            settings.layer_names,
+            [("1532:00ab".to_string(), names(&[(5, "Mine")])), ("1532:00e8".to_string(), names(&[(5, "Neuron")]))]
+                .into()
+        );
+        assert!(!dir.0.join("devices/1532-00e8.json").exists() && !dir.0.join("devices/35ef-0010.json").exists());
+        assert!(dir.0.join("devices/1532-0099.bak").exists());
+        // Once adopted, a choice the user makes stays.
+        config.save_settings(&Settings::default()).unwrap();
+        config.adopt_neuron_profiles().unwrap();
+        assert_eq!(config.load_settings(), Settings::default());
     }
 
     #[test]

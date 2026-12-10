@@ -256,8 +256,6 @@ export function RazerEditor({
   /** The profiles the device holds, for replies that come back after one was deleted. */
   const held = useRef(profiles);
   held.current = profiles;
-  const neuron = (n: number) => !!onboard?.owned && n === onboard.slots;
-  const title = (n: number) => (neuron(n) && !given(n) ? "Profil Neuron" : name(n));
   // A mouse is drawn small: grown to fill the page, as the Defy does.
   useFit(box, desk, `${id}/${profile !== null && read[profile] ? "ready" : ""}`, 1.6);
 
@@ -304,8 +302,8 @@ export function RazerEditor({
   );
   const changed = (n: number) => changes.some((change) => change.profile === n);
   const count = changes.length;
-  // A scan may find a profile gone, deleted in Synapse or with "Supprimer le profil Neuron": its
-  // reading and its draft go, and a profile made later in its slot is read afresh.
+  // A scan may find a profile gone, deleted in Synapse for instance: its reading and its draft go,
+  // and a profile made later in its slot is read afresh.
   const heldKey = profiles.join(",");
   useEffect(() => {
     const keep = <T,>(all: Record<number, T>) =>
@@ -392,7 +390,7 @@ export function RazerEditor({
           onChange={setRenaming}
           onDone={() => {
             // The name a profile has without one is no name.
-            const next = [`Profil ${profile}`, "Profil Neuron"].includes(renaming.trim()) ? "" : renaming.trim();
+            const next = renaming.trim() === `Profil ${profile}` ? "" : renaming.trim();
             if (next !== (given(profile) ?? "")) onRename(profile, next);
             setRenaming(null);
           }}
@@ -402,7 +400,7 @@ export function RazerEditor({
     const free = onboard && profiles.length < onboard.slots;
     return (
       <>
-        <Switcher lead={lead} title={title(profile)}>
+        <Switcher lead={lead} title={name(profile)}>
           {(close) => (
             <>
               <div className="mh">Profils de la souris</div>
@@ -417,7 +415,7 @@ export function RazerEditor({
                     close();
                   }}
                 >
-                  <span className="nm">{title(n)}</span>
+                  <span className="nm">{name(n)}</span>
                   {n === onboard?.active && <span className="tag">actif</span>}
                   {changed(n) && <span className="tag">modifié</span>}
                   {n === profile && (
@@ -445,14 +443,14 @@ export function RazerEditor({
                 className="opt"
                 onClick={() => {
                   close();
-                  setRenaming(title(profile));
+                  setRenaming(name(profile));
                 }}
               >
-                <span className="nm">Renommer « {title(profile)} »</span>
+                <span className="nm">Renommer « {name(profile)} »</span>
               </button>
               <ConfirmItem
                 key={`${id}/${profile}`}
-                label={`Supprimer « ${title(profile)} »`}
+                label={`Supprimer « ${name(profile)} »`}
                 confirm="Cliquer encore pour supprimer de la souris"
                 disabled={profiles.length < 2 ? "La souris garde un profil au moins." : busy ? "…" : undefined}
                 onConfirm={() => {
@@ -501,7 +499,7 @@ export function RazerEditor({
 
   const layer = hypershift ? 1 : 0;
   const layerName = hypershift ? "Hypershift" : "couche normale";
-  const where = `${title(profile)}${hypershift ? " · Hypershift" : ""}`;
+  const where = `${name(profile)}${hypershift ? " · Hypershift" : ""}`;
   const buttonOf = (input: string) => model.inputs.find((i) => i.id === input)?.button;
   const drawn = new Set((drawing?.caps ?? []).map((cap) => buttonOf(cap.id)));
   const extras = Object.keys(layers)
@@ -650,7 +648,7 @@ export function RazerEditor({
           )}
           {unclicking.length > 0 && (
             <p className="hint warn">
-              Sur {unclicking.map(title).join(", ")}, le clic gauche ne cliquera plus, même sans Neuron.
+              Sur {unclicking.map(name).join(", ")}, le clic gauche ne cliquera plus, même sans Neuron.
             </p>
           )}
           {error && <p className="hint warn">Impossible d’écrire dans la souris : {error}</p>}

@@ -5,7 +5,7 @@ import { api, type DeviceStatus, type EditorState, type PanelState, type Switchi
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { Board, CapButton, capState, type Selection } from "./Board";
-import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
+import { awaitsSetup, setupNote } from "./onboard";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
 import { KeymapEditor } from "./KeymapEditor";
 import { RazerEditor } from "./RazerEditor";
@@ -225,7 +225,6 @@ function DevicePanel({
           </p>
         )}
       </div>
-      <DeviceSetup device={device} model={model} drawing={drawing} onDone={onChanged} />
       <DeviceSwitching device={device} switching={switching} onChange={onSwitching} />
     </>
   );
@@ -385,9 +384,8 @@ export default function Editor() {
     [flush],
   );
 
-  /** Neuron wrote to a device or switched it: the device's model may have changed with it (the
-   * Defy's layer comes with inputs of its own), and routing moved bindings to the new inputs. The
-   * edits still waiting are saved first. */
+  /** Neuron wrote to a device or switched it: the devices are read again, and the profiles once the
+   * edits still waiting are saved. */
   const loadDevicesAndModels = useCallback(() => {
     loadDevices();
     flushAll().then(loadData, () => {});
@@ -399,7 +397,7 @@ export default function Editor() {
     loadDevices();
     const unlisten = [
       listen("routing-changed", loadPanel),
-      // Neuron switched a device to its profile by itself.
+      // Neuron switched a device's profile by itself.
       listen("devices-changed", loadDevicesAndModels),
       // The files win over edits still waiting to be saved: "Recharger" means reading them.
       listen("profiles-reloaded", () => {
@@ -981,7 +979,7 @@ export default function Editor() {
               layer={current}
               selection={selection}
               model={modelOf(selection.device)}
-              setupNote={setupNote(selection.input, connected(selection.device))}
+              setupNote={setupNote(selection.input, connected(selection.device), modelOf(selection.device))}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
               devices={devices}

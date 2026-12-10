@@ -27,10 +27,9 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 
 const TRAY: &str = "neuron";
 
-/// The devices go to the profiles in their memory the user picked for Neuron while routing runs,
-/// Neuron's own by default, and back when it stops (`config::Switching`): paused, or without the
-/// Accessibility permission, they are as they are without Neuron. On the Defy, the keys Neuron's
-/// layer tells apart only do what they stand for through routing.
+/// The devices go to the profiles in their memory the user picked for Neuron while routing runs, and
+/// back when it stops (`config::Switching`): paused, or without the Accessibility permission, they
+/// are as they are without Neuron.
 #[derive(Default)]
 struct PendingProfiles {
     /// Routing runs: what the devices should follow. Set on the main thread (`follow_routing`).
@@ -54,21 +53,19 @@ struct Switched {
 }
 
 /// A device still to switch: with its setting as it was at the switch, which a change applies to
-/// from the next one, and for a start on another profile than Neuron's, the profile the device
-/// used before the first try.
+/// from the next one, and for a start, the profile the device used before the first try.
 #[derive(Clone, Copy)]
 struct Pending {
     switching: Switching,
     from: Option<u8>,
 }
 
-/// What Neuron did to a device when routing started.
+/// What Neuron did to a device when routing started, or tried to: moved it from the profile `from`
+/// to `to`.
 #[derive(Clone, Copy)]
-enum Started {
-    /// Moved it to Neuron's profile, which remembers the profile it left.
-    Neuron,
-    /// Moved it from the profile `from` to `to`.
-    Profile { to: u8, from: u8 },
+struct Started {
+    to: u8,
+    from: u8,
 }
 
 impl PendingProfiles {
@@ -83,89 +80,49 @@ impl PendingProfiles {
     }
 }
 
-/// The devices Neuron may switch: those holding Neuron's profile, and those with settings.
-fn switchable(config: &Config, settings: &BTreeMap<String, Switching>) -> BTreeSet<String> {
-    config.onboard_profile_devices().into_iter().chain(settings.keys().cloned()).collect()
-}
-
 /// The devices to switch when routing starts, with their setting.
-fn to_start(
-    config: &Config,
-    settings: &BTreeMap<String, Switching>,
-    started: &BTreeMap<String, Started>,
-) -> BTreeMap<String, Pending> {
-    (switchable(config, settings).into_iter())
-        .map(|device| {
-            let switching = settings.get(&device).copied().unwrap_or_default();
+fn to_start(settings: &BTreeMap<String, Switching>, started: &BTreeMap<String, Started>) -> BTreeMap<String, Pending> {
+    (settings.iter())
+        .map(|(device, &switching)| {
             // A stop that never reached the device: the profile it used before is still the one.
-            let from = match started.get(&device) {
-                Some(Started::Profile { from, .. }) => Some(*from),
-                _ => None,
-            };
-            (device, Pending { switching, from })
+            let from = started.get(device).map(|started| started.from);
+            (device.clone(), Pending { switching, from })
         })
         .collect()
 }
 
-/// The devices to switch when routing stops, with their setting, and those a start moved. Unless
-/// routing ran (`ran`), at launch while paused: only a device an earlier run left on Neuron's
-/// profile goes back.
+/// The devices to switch when routing stops, with their setting, and those a start moved. None
+/// unless routing ran (`ran`): at launch while paused, the devices are as the user left them.
 fn to_stop(
-    config: &Config,
     settings: &BTreeMap<String, Switching>,
     started: &BTreeMap<String, Started>,
     ran: bool,
 ) -> BTreeMap<String, Pending> {
-    (switchable(config, settings).into_iter().chain(started.keys().cloned()))
+    if !ran {
+        return BTreeMap::new();
+    }
+    let devices: BTreeSet<&String> = settings.keys().chain(started.keys()).collect();
+    (devices.into_iter())
         .map(|device| {
-            let mut switching = settings.get(&device).copied().unwrap_or_default();
-            if !ran {
-                switching.stop = OnStop::Previous;
-            }
-            (device, Pending { switching, from: None })
+            let switching = settings.get(device).copied().unwrap_or_default();
+            (device.clone(), Pending { switching, from: None })
         })
         .collect()
 }
 
-/// Whether `device` goes to Neuron's profile when routing starts: it holds one, and the user did
-/// not pick another profile or none. Dygma keyboards hold none: an earlier version's record of
-/// Neuron's layer there leaves a layer the user picks to `use_profile`.
-fn starts_on_neuron(config: &Config, device: &str, switching: Switching) -> bool {
-    let neuron = (!neuron_io::is_dygma(device))
-        .then(|| config.load_onboard_profile(device).ok().flatten().map(|kept| kept.slot))
-        .flatten();
-    match switching.start {
-        OnStart::Neuron => neuron.is_some(),
-        OnStart::Profile(profile) => neuron == Some(profile),
-        OnStart::Keep => false,
+/// Switches `device` when routing starts. The profile it used is read once, before the first try:
+/// one that switched without confirming it is not taken for the profile to go back to.
+fn start_device(service: &DeviceService, device: &str, pending: &mut Pending) -> Result<(), String> {
+    let OnStart::Profile(to) = pending.switching.start else { return Ok(()) };
+    if pending.from.is_none() {
+        pending.from = Some(service.active_profile(device)?);
     }
-}
-
-/// Switches `device` when routing starts. Returns what it did, or `None` when nothing changed. The
-/// profile it used is read once, before the first try: one that switched without confirming it
-/// is not taken for the profile to go back to.
-fn start_device(
-    service: &DeviceService,
-    config: &Config,
-    device: &str,
-    pending: &mut Pending,
-) -> Result<Option<Started>, String> {
-    if starts_on_neuron(config, device, pending.switching) {
-        return service.enter(device, config.clone()).map(|_| Some(Started::Neuron));
-    }
-    let OnStart::Profile(to) = pending.switching.start else { return Ok(None) };
-    let from = match pending.from {
-        Some(from) => from,
-        None => *pending.from.insert(service.active_profile(device)?),
-    };
-    service.use_profile(device, to, None)?;
-    Ok(Some(Started::Profile { to, from }))
+    service.use_profile(device, to, None).map(drop)
 }
 
 /// Switches `device` when routing stops, after `started` when routing started.
 fn stop_device(
     service: &DeviceService,
-    config: &Config,
     device: &str,
     switching: Switching,
     started: Option<Started>,
@@ -173,15 +130,7 @@ fn stop_device(
     match (switching.stop, started) {
         (OnStop::Keep, _) => Ok(()),
         (OnStop::Profile(to), _) => service.use_profile(device, to, None).map(drop),
-        (OnStop::Previous, Some(Started::Profile { to, from })) => {
-            service.use_profile(device, from, Some(to)).map(drop)
-        }
-        (OnStop::Previous, Some(Started::Neuron)) => service.leave(device, config.clone()),
-        // Also for a device the start never reached: one still on Neuron's profile, from an
-        // earlier run, goes back too.
-        (OnStop::Previous, None) if starts_on_neuron(config, device, switching) => {
-            service.leave(device, config.clone())
-        }
+        (OnStop::Previous, Some(Started { to, from })) => service.use_profile(device, from, Some(to)).map(drop),
         (OnStop::Previous, None) => Ok(()),
     }
 }
@@ -192,7 +141,7 @@ fn follow_routing(app: &AppHandle) {
     let running = app.state::<Routing>().running();
     if app.state::<PendingProfiles>().wanted.swap(running, Ordering::SeqCst) != running {
         let handle = app.clone();
-        let _ = thread::Builder::new().name("neuron-onboard".into()).spawn(move || switch_devices(&handle));
+        let _ = thread::Builder::new().name("neuron-switching".into()).spawn(move || switch_devices(&handle));
     }
 }
 
@@ -201,7 +150,6 @@ fn follow_routing(app: &AppHandle) {
 fn switch_devices(app: &AppHandle) {
     let (pending, service, routing) =
         (app.state::<PendingProfiles>(), app.state::<DeviceService>(), app.state::<Routing>());
-    let config = Config::new(routing.config_dir());
     let mut round = None;
     loop {
         {
@@ -211,9 +159,9 @@ fn switch_devices(app: &AppHandle) {
             if switched.on != Some(wanted) {
                 let settings = routing.device_switching();
                 switched.waiting = if wanted {
-                    to_start(&config, &settings, &switched.started)
+                    to_start(&settings, &switched.started)
                 } else {
-                    to_stop(&config, &settings, &switched.started, switched.on == Some(true))
+                    to_stop(&settings, &switched.started, switched.on == Some(true))
                 };
                 switched.on = Some(wanted);
                 switched.round += 1;
@@ -224,13 +172,19 @@ fn switch_devices(app: &AppHandle) {
             let mut done = Vec::new();
             for (device, pending) in switched.waiting.iter_mut() {
                 if wanted {
-                    if let Ok(started) = start_device(&service, &config, device, pending) {
-                        switched.started.extend(started.map(|started| (device.clone(), started)));
+                    let result = start_device(&service, device, pending);
+                    // Tried, the switch may have reached the device without confirming it: a stop
+                    // undoes it as one that did, which it does only while the device is on that
+                    // profile.
+                    if let (OnStart::Profile(to), Some(from)) = (pending.switching.start, pending.from) {
+                        switched.started.insert(device.clone(), Started { to, from });
+                    }
+                    if result.is_ok() {
                         done.push(device.clone());
                     }
                 } else {
                     let started = switched.started.get(device).copied();
-                    if stop_device(&service, &config, device, pending.switching, started).is_ok() {
+                    if stop_device(&service, device, pending.switching, started).is_ok() {
                         switched.started.remove(device);
                         done.push(device.clone());
                     }
@@ -249,64 +203,30 @@ fn switch_devices(app: &AppHandle) {
 }
 
 /// Switches the devices back when Neuron quits: as a stop after routing ran, else only those whose
-/// stop has not reached them yet, or at launch while paused, the devices an earlier run left on
-/// Neuron's profile.
+/// stop has not reached them yet.
 fn stop_devices_on_quit(app: &AppHandle) {
     let (service, routing) = (app.state::<DeviceService>(), app.state::<Routing>());
-    let config = Config::new(routing.config_dir());
     // Waits for a switch in progress, which a few seconds at most cover (`run`).
     let switched = app.state::<PendingProfiles>().switched.lock().expect("pending profiles").take();
     let Switched { on, waiting, started, .. } = switched.unwrap_or_default();
     let stops = match on {
         Some(false) => waiting,
-        _ => to_stop(&config, &routing.device_switching(), &started, on == Some(true)),
+        _ => to_stop(&routing.device_switching(), &started, on == Some(true)),
     };
     // Routing stopping ended the commands inputs held (a mouse's DPI, a keyboard's layer): done
     // first.
     service.flush();
     for (device, pending) in stops {
-        let _ = stop_device(&service, &config, &device, pending.switching, started.get(&device).copied());
+        let _ = stop_device(&service, &device, pending.switching, started.get(&device).copied());
     }
 }
 
 /// Snapshot of every connected device (battery, DPI, firmware…). The device thread does the
 /// work; we only wait for its answer off the async runtime.
 #[tauri::command]
-async fn devices(service: State<'_, DeviceService>, routing: State<'_, Routing>) -> Result<Vec<DeviceStatus>, String> {
+async fn devices(service: State<'_, DeviceService>) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
-    let config = Config::new(routing.config_dir());
-    tauri::async_runtime::spawn_blocking(move || service.scan(Some(config))).await.map_err(|e| e.to_string())
-}
-
-/// Creates Neuron's profile in the device's memory, or brings it up to date, and switches the device
-/// to it. It writes to the device's memory: the app calls it only when the user asks, and with
-/// `replace` only once the user agreed to replace the profile in that slot.
-#[tauri::command]
-async fn prepare_device(
-    id: String,
-    replace: bool,
-    service: State<'_, DeviceService>,
-    routing: State<'_, Routing>,
-    pending: State<'_, PendingProfiles>,
-) -> Result<(), String> {
-    pending.forget(&id);
-    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.prepare(&id, config, replace))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// Switches the device to Neuron's profile.
-#[tauri::command]
-async fn use_device_profile(
-    id: String,
-    service: State<'_, DeviceService>,
-    routing: State<'_, Routing>,
-    pending: State<'_, PendingProfiles>,
-) -> Result<(), String> {
-    pending.forget(&id);
-    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.enter(&id, config)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || service.scan()).await.map_err(|e| e.to_string())
 }
 
 /// Puts the device on its profile `profile` (a keyboard on its layer `profile`, alone), as the user
@@ -387,8 +307,8 @@ async fn create_device_profile(id: String, service: State<'_, DeviceService>) ->
     tauri::async_runtime::spawn_blocking(move || service.edit_profiles(&id, None)).await.map_err(|e| e.to_string())?
 }
 
-/// Deletes a profile of a Razer device, and the name Neuron kept for it: only when the user asks.
-/// Neuron's own profile goes as "Supprimer le profil Neuron" does, with Neuron's record of it.
+/// Deletes a profile of a Razer device, after a backup, and the name Neuron kept for it: only when
+/// the user asks.
 #[tauri::command]
 async fn delete_device_profile(
     id: String,
@@ -400,17 +320,9 @@ async fn delete_device_profile(
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
     let device = id.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let neuron =
-            config.load_onboard_profile(&device).map_err(|e| e.to_string())?.is_some_and(|kept| kept.slot == slot);
-        if neuron {
-            service.remove(&device, config)
-        } else {
-            service.edit_profiles(&device, Some((config, slot))).map(drop)
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || service.edit_profiles(&device, Some((config, slot))))
+        .await
+        .map_err(|e| e.to_string())??;
     routing.set_layer_name(&id, slot, "")
 }
 
@@ -424,28 +336,6 @@ fn set_device_switching(id: String, switching: Switching, routing: State<'_, Rou
 #[tauri::command]
 fn set_layer_name(id: String, layer: u8, name: String, routing: State<'_, Routing>) -> Result<(), String> {
     routing.set_layer_name(&id, layer, &name)
-}
-
-/// Deletes Neuron's profile from the device's memory, after switching back to the profile it used.
-#[tauri::command]
-async fn remove_device_profile(
-    id: String,
-    service: State<'_, DeviceService>,
-    routing: State<'_, Routing>,
-    pending: State<'_, PendingProfiles>,
-) -> Result<(), String> {
-    pending.forget(&id);
-    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    // The slot goes with the name Neuron kept for it, which a profile made there later must not get.
-    let slot = config.load_onboard_profile(&id).map_err(|e| e.to_string())?.map(|kept| kept.slot);
-    let device = id.clone();
-    tauri::async_runtime::spawn_blocking(move || service.remove(&device, config))
-        .await
-        .map_err(|e| e.to_string())??;
-    match slot {
-        Some(slot) => routing.set_layer_name(&id, slot, ""),
-        None => Ok(()),
-    }
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -705,10 +595,7 @@ pub fn run() {
         .manage(PendingProfiles::default())
         .invoke_handler(tauri::generate_handler![
             devices,
-            prepare_device,
-            use_device_profile,
             set_device_profile,
-            remove_device_profile,
             razer_buttons,
             save_razer_buttons,
             create_device_profile,
@@ -819,13 +706,13 @@ pub fn run() {
                 }
             })?;
 
-            // The devices use Neuron's profile while routing runs (`PendingProfiles`): a first switch
-            // either way, then one at each change.
+            // The devices use the profiles the user picked while routing runs (`PendingProfiles`): a
+            // first switch either way, then one at each change.
             let pending = app.state::<PendingProfiles>();
             *pending.switched.lock().expect("pending profiles") = Some(Switched::default());
             pending.wanted.store(app.state::<Routing>().running(), Ordering::SeqCst);
             let handle = app.handle().clone();
-            thread::Builder::new().name("neuron-onboard".into()).spawn(move || switch_devices(&handle))?;
+            thread::Builder::new().name("neuron-switching".into()).spawn(move || switch_devices(&handle))?;
             Ok(())
         })
         .on_window_event(|window, event| match event {

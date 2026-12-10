@@ -3,18 +3,17 @@ import type { DeviceModel, Profile } from "./editor/profile";
 import type { Shortcut } from "./editor/shortcuts";
 
 /** Mirrors `neuron_io::DeviceStatus` (serde camelCase). */
-/** The profiles in a device's memory, or a keyboard's layers. Neuron's profile goes in the last slot,
- * `slots`; a keyboard holds none. Numbered from 1. */
+/** The profiles in a device's memory, or a keyboard's layers. Numbered from 1. */
 export type OnboardStatus = {
   slots: number;
   /** The slot of each profile the device holds. */
   profiles: number[];
   /** The slot of the profile in use. */
   active: number;
-  /** The profile in the last slot is Neuron's, as the configuration folder records it. */
-  owned: boolean;
-  /** The buttons Neuron's profile sets, as they are in the profile in use: `current` is what the
-   * button sends (`key:f18`) or what the device does itself (`scroll_left`). None on a keyboard. */
+  /** The buttons the device handles itself at the factory (the model's `onboard` ones), as the
+   * profile in use sets them: `ready` when the button sends its signal, so that Neuron sees it;
+   * `current` is what it sends (`key:f18`) or what the device does itself (`scroll_left`). None on
+   * a keyboard. */
   items: { input: string; ready: boolean; current: string }[];
 };
 
@@ -132,7 +131,7 @@ export type PanelState = {
 /** What Neuron does with a device's profiles (a keyboard's layers) when routing starts, at launch
  * or after a pause, and when it stops, at a pause or when Neuron quits. Numbered from 1. */
 export type Switching = {
-  start: "neuron" | "keep" | { profile: number };
+  start: "keep" | { profile: number };
   stop: "previous" | "keep" | { profile: number };
 };
 
@@ -143,7 +142,7 @@ export type EditorState = {
   shortcuts: { shortcuts: Shortcut[] } | null;
   shortcutsError: string | null;
   scripts: { name: string; code: string }[];
-  /** By device id; a device left out gets `{ start: "neuron", stop: "previous" }`. */
+  /** By device id; a device left out gets `{ start: "keep", stop: "previous" }`. */
   switching: Record<string, Switching>;
   /** The names given to a keyboard's own layers, by device id, then layer number from 1. */
   layerNames: Record<string, Record<string, string>>;
@@ -151,13 +150,9 @@ export type EditorState = {
 
 export const api = {
   devices: () => invoke<DeviceStatus[]>("devices"),
-  /** Writes to the device's memory: only on the user's click. */
-  prepareDevice: (id: string, replace: boolean) => invoke<void>("prepare_device", { id, replace }),
-  useDeviceProfile: (id: string) => invoke<void>("use_device_profile", { id }),
   /** Puts the device on its profile `profile` (a keyboard on its layer), numbered from 1. Writes
    * nothing to its memory. */
   setDeviceProfile: (id: string, profile: number) => invoke<void>("set_device_profile", { id, profile }),
-  removeDeviceProfile: (id: string) => invoke<void>("remove_device_profile", { id }),
   setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
   /** Names layer `layer` (from 1) of a keyboard, or profile `layer` of a mouse; an empty name removes it. */
   setLayerName: (id: string, layer: number, name: string) => invoke<void>("set_layer_name", { id, layer, name }),

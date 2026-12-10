@@ -3,7 +3,9 @@
 
 use neuron_core::{DeviceId, DeviceModel};
 
-/// Razer Naga V3 Pro. Its neutral configuration has seven buttons set on the mouse (`onboard`):
+/// Razer Naga V3 Pro. In its neutral configuration, seven buttons the mouse handles itself at the
+/// factory (`onboard`) send a signal of their own, where the profile in use makes them, as the user
+/// sets it in the device page:
 /// - the wheel tilts send F13 and F16 instead of a repeated sideways scroll, which never says when
 ///   a tilt starts or ends;
 /// - the button below the wheel sends F18 instead of switching the scroll mode;
@@ -19,8 +21,9 @@ use neuron_core::{DeviceId, DeviceModel};
 /// 0x55), which the device page edits apart from the drawing.
 const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-naga-v3-pro.json"));
 
-/// Razer Basilisk V3 Pro. Its neutral configuration sets every button the mouse handles itself
-/// to a key, with the same keys as the Naga's buttons of the same role: the wheel tilts send F13
+/// Razer Basilisk V3 Pro. In its neutral configuration, every button the mouse handles itself at
+/// the factory sends a key, where the profile in use makes it, with the same keys as the Naga's
+/// buttons of the same role: the wheel tilts send F13
 /// and F16, the scroll mode button right below the wheel (0x6A, as on the Naga) F18, the DPI
 /// button below it (0x60) F17 and the multi-function trigger (0x0F) F19. The mouse lists 13
 /// records for its 13 buttons; the maintainer found which top button is which on 2026-12-07 (rz3,
