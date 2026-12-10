@@ -138,9 +138,7 @@ pub(crate) fn save(
     let before = records(&control, keymap, profile, &buttons)?;
     let writes = writes(profile, &before, changes)?;
     if !writes.is_empty() {
-        config
-            .save_backup(&format!("razer-{}-profile-{profile}", device.replace(':', "-")), &backup(device, &before))
-            .map_err(|e| format!("backup: {e}"))?;
+        keep(config, device, profile, &before)?;
         for record in &writes {
             write_record(&control, keymap, record)?;
         }
@@ -148,11 +146,29 @@ pub(crate) fn save(
     Ok(status(profile, &records(&control, keymap, profile, &buttons)?))
 }
 
+/// Keeps `profile` of `device` as it holds it, `before`, in the configuration folder's backups.
+fn keep(config: &Config, device: &str, profile: u8, before: &[(u8, [Record; 2])]) -> Result<(), String> {
+    let name = format!("razer-{}-profile-{profile}", device.replace(':', "-"));
+    config.save_backup(&name, &backup(device, before)).map(drop).map_err(|e| format!("backup: {e}"))
+}
+
+/// The mouse changed since the page read it: the user decides again on what it holds now.
+const STALE: &str = "the device changed since the page read it";
+
 /// Makes `input` of `device`, a button the device handles itself at the factory
-/// (`InputDef::onboard`), send its signal on the normal layer of the profile in use, so that Neuron
-/// sees it: a save of that one button, as the device page makes it. Done already, nothing is
-/// written.
-pub(crate) fn reveal(api: &HidApi, device: &str, config: &Config, input: &str) -> Result<(), String> {
+/// (`InputDef::onboard`), send its signal on the normal layer of `profile`, so that Neuron sees it:
+/// a save of that one button, as the device page makes it, after a backup of the profile. The page
+/// showed `profile` in use and the button doing `current` (`Action::describe`): a device on another
+/// profile since, before or during the backup, or a button that does something else, is not
+/// written to. Done already, nothing is written.
+pub(crate) fn reveal(
+    api: &HidApi,
+    device: &str,
+    config: &Config,
+    input: &str,
+    profile: u8,
+    current: &str,
+) -> Result<(), String> {
     let models = neuron_devices::models::builtin();
     let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
     let def =
@@ -161,11 +177,31 @@ pub(crate) fn reveal(api: &HidApi, device: &str, config: &Config, input: &str) -
         return Err(format!("{input}: Neuron does not set this input on the device"));
     };
     let control = open(api, device)?;
-    let (_, _, profile) = read_profiles(&control).map_err(text)?;
-    let was = read_record_on(&control, Keymap::Buttons, profile, button, false).map_err(text)?;
-    drop(control);
-    let was = ButtonRecord::from_bytes(&was).action;
-    save(api, device, config, profile, &[ButtonChange { button, hypershift: false, was, action }]).map(drop)
+    let in_use = |control: &RazerControl| read_profiles(control).map(|(_, _, active)| active == profile).map_err(text);
+    if !in_use(&control)? {
+        return Err(STALE.into());
+    }
+    let (keymap, buttons) = buttons(&control, device)?;
+    let before = records(&control, keymap, profile, &buttons)?;
+    let Some((_, [normal, _])) = before.iter().find(|(b, _)| *b == button) else {
+        return Err(format!("the device has no button {button:#04x}"));
+    };
+    let was = ButtonRecord::from_bytes(normal).action;
+    if was == action.as_held() {
+        return Ok(());
+    }
+    if was.describe() != current {
+        return Err(STALE.into());
+    }
+    let writes = writes(profile, &before, &[ButtonChange { button, hypershift: false, was, action }])?;
+    keep(config, device, profile, &before)?;
+    if !in_use(&control)? {
+        return Err(STALE.into());
+    }
+    for record in &writes {
+        write_record(&control, keymap, record)?;
+    }
+    Ok(())
 }
 
 /// The records to write for `changes`, checked against the profile as the device holds it now.

@@ -48,7 +48,7 @@ export function setupNote(
   input: string,
   status: DeviceStatus | undefined,
   model: DeviceModel | undefined,
-): { note: string; sends?: string } | undefined {
+): { note: string; sends?: string; seen?: [number, string] } | undefined {
   const item = status?.onboard?.items.find((item) => item.input === input && !item.ready);
   if (!item) return undefined;
   if (item.current === "unreadable")
@@ -56,5 +56,7 @@ export function setupNote(
   return {
     note: `Dans le profil que l’appareil utilise, ce bouton fait « ${onboardLabel(item.current)} » : Neuron ne le voit pas.`,
     sends: signalLabel(signalOf(input, model)),
+    // The profile in use and what the button does there, as shown: a click writes only if they hold.
+    seen: [status!.onboard!.active, item.current],
   };
 }
