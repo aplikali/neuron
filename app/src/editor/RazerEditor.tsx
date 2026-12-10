@@ -213,6 +213,7 @@ export function RazerEditor({
   notice,
   onRename,
   onChanged,
+  onRefresh,
 }: {
   device: DeviceStatus;
   model: DeviceModel;
@@ -229,6 +230,8 @@ export function RazerEditor({
   onRename: (n: number, name: string) => void;
   /** Neuron wrote to the device: read it again. */
   onChanged: () => void;
+  /** Reads the device's status again, alone. */
+  onRefresh: () => void;
 }) {
   const id = deviceId(device);
   const onboard = device.onboard;
@@ -257,7 +260,8 @@ export function RazerEditor({
   }, [shown, profile]);
   /** The profiles the device holds, for replies that come back after one was deleted. */
   const held = useRef(profiles);
-  held.current = profiles;
+  // While the device cannot say (asleep), the profiles it held are taken to be there still.
+  if (onboard) held.current = profiles;
   // A mouse is drawn small: grown to fill the page, as the Defy does.
   useFit(box, desk, `${id}/${profile !== null && read[profile] ? "ready" : ""}`, 1.6);
 
@@ -268,8 +272,8 @@ export function RazerEditor({
     setRead((all) => ({ ...all, [status.profile]: layersOf(status) }));
     setDrafts((all) => ({ ...all, [status.profile]: layersOf(status) }));
   }, []);
-  const wrote = useRef(onChanged);
-  wrote.current = onChanged;
+  const refresh = useRef(onRefresh);
+  refresh.current = onRefresh;
   /** Reads profile `n`. A read that fails reads the device's status again: a mouse found asleep is
    * read again once it wakes. */
   const readProfile = useCallback(
@@ -277,7 +281,7 @@ export function RazerEditor({
       setUnread(null);
       api.razerButtons(id, n).then(show, (e) => {
         setUnread(String(e));
-        wrote.current();
+        refresh.current();
       });
     },
     [id, show],
@@ -319,15 +323,16 @@ export function RazerEditor({
   const changed = (n: number) => changes.some((change) => change.profile === n);
   const count = changes.length;
   // A scan may find a profile gone, deleted in Synapse for instance: its reading and its draft go,
-  // and a profile made later in its slot is read afresh.
+  // and a profile made later in its slot is read afresh. Not while the device cannot say.
   const heldKey = profiles.join(",");
   useEffect(() => {
+    if (!reachable) return;
     const keep = <T,>(all: Record<number, T>) =>
       Object.fromEntries(Object.entries(all).filter(([p]) => held.current.includes(Number(p))));
     setRead(keep);
     setDrafts(keep);
     setShown((n) => (n !== null && !held.current.includes(n) ? null : n));
-  }, [heldKey]);
+  }, [heldKey, reachable]);
   /** Profiles whose left click would no longer click on the normal layer once saved. */
   const unclicking = [
     ...new Set(changes.filter((c) => c.button === 1 && !c.hypershift && !clicks(c.action)).map((c) => c.profile)),
@@ -503,12 +508,14 @@ export function RazerEditor({
   const layers = profile !== null ? drafts[profile] : undefined;
   if (profile === null || !layers) {
     const why = !reachable
-      ? device.error && "La souris ne répond pas : bouge-la pour la réveiller."
+      ? device.asleep || device.error
+        ? "La souris ne répond pas : bouge-la pour la réveiller."
+        : "Neuron n’a pas pu lire les profils de la souris."
       : unread
         ? `Impossible de lire la souris : ${unread}`
         : error;
     // A device asleep is read again by itself once it wakes; this tries at once, or after another failure.
-    const retry = () => (reachable && profile !== null ? readProfile(profile) : onChanged());
+    const retry = () => (reachable && profile !== null ? readProfile(profile) : onRefresh());
     return frame(
       header,
       <div className="deskwrap">
