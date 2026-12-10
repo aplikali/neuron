@@ -28,6 +28,11 @@ const NAMES: &[(&str, u16)] = &[
     ("print_screen", 0x46), ("scroll_lock", 0x47), ("pause", 0x48), ("insert", 0x49),
     ("home", 0x4A), ("page_up", 0x4B), ("delete", 0x4C), ("end", 0x4D), ("page_down", 0x4E),
     ("right", 0x4F), ("left", 0x50), ("down", 0x51), ("up", 0x52), ("num_lock", 0x53),
+    // The numeric keypad, named as Windows names it (Num 7).
+    ("num_slash", 0x54), ("num_asterisk", 0x55), ("num_minus", 0x56), ("num_plus", 0x57),
+    ("num_enter", 0x58), ("num_1", 0x59), ("num_2", 0x5A), ("num_3", 0x5B), ("num_4", 0x5C),
+    ("num_5", 0x5D), ("num_6", 0x5E), ("num_7", 0x5F), ("num_8", 0x60), ("num_9", 0x61),
+    ("num_0", 0x62), ("num_period", 0x63), ("num_equal", 0x67),
     ("intl_backslash", 0x64),
     ("f13", 0x68), ("f14", 0x69), ("f15", 0x6A), ("f16", 0x6B), ("f17", 0x6C), ("f18", 0x6D),
     ("f19", 0x6E), ("f20", 0x6F), ("f21", 0x70), ("f22", 0x71), ("f23", 0x72), ("f24", 0x73),
@@ -127,6 +132,8 @@ mod tests {
         assert_eq!(Key::W.to_string(), "W");
         assert_eq!(Key::SPACE.to_string(), "space");
         assert_eq!(Key(0x99).to_string(), "0x99");
+        // The keypad's 7, saved by its usage before it had a name.
+        assert_eq!(Key::from_name("0x5f").and_then(Key::name), Some("num_7"));
     }
 
     #[test]

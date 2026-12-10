@@ -164,6 +164,32 @@ pub struct Profile {
     pub layers: Vec<Layer>,
 }
 
+impl Profile {
+    /// Binds the keys an earlier version saved by their usage, before they had a name, under their
+    /// name, the input routing looks up for them: `key:0x5f` becomes `key:num_7`. One the layer
+    /// already binds by its name stays as it was. Returns whether anything changed.
+    pub fn name_legacy_keys(&mut self) -> bool {
+        let mut changed = false;
+        for bindings in self.layers.iter_mut().flat_map(|layer| layer.devices.values_mut()) {
+            let legacy: Vec<(InputId, InputId)> = (bindings.keys())
+                .filter(|id| id.0.starts_with("key:0x"))
+                .filter_map(|id| match id.0.parse::<Signal>() {
+                    Ok(signal @ Signal::Key(key)) if key.name().is_some() => Some((id.clone(), signal.into())),
+                    _ => None,
+                })
+                .collect();
+            for (old, new) in legacy {
+                if !bindings.contains_key(&new) {
+                    let action = bindings.remove(&old).expect("listed above");
+                    bindings.insert(new, action);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+}
+
 /// A configuration mistake the app should point out. The engine tolerates all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -434,5 +460,29 @@ mod tests {
         assert_eq!(profile.lookup(2, &"046d:c52b".into(), &input("key:a")), Some((0, &Action::keys(&[key("b")]))));
         let again: Profile = serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();
         assert_eq!(again, profile);
+    }
+
+    #[test]
+    fn keys_saved_by_their_usage_are_bound_under_their_name() {
+        let mut profile = Profile {
+            name: "Jeux".into(),
+            layers: vec![
+                Layer::new("base", "Base")
+                    .bind(DEFY, "key:0x5f", Action::keys(&[Key::A]))
+                    .bind(DEFY, "key:0x60", Action::keys(&[Key::D]))
+                    .bind(DEFY, "key:num_8", Action::keys(&[Key::E]))
+                    .bind(DEFY, "key:0x99", Action::keys(&[Key::Q])),
+            ],
+        };
+        assert!(profile.name_legacy_keys());
+        let bindings = &profile.layers[0].devices[&DeviceId::from(DEFY)];
+        assert_eq!(bindings[&InputId::from("key:num_7")], Action::keys(&[Key::A]));
+        assert!(!bindings.contains_key(&InputId::from("key:0x5f")));
+        // Bound by its name already: neither is lost.
+        assert_eq!(bindings[&InputId::from("key:0x60")], Action::keys(&[Key::D]));
+        assert_eq!(bindings[&InputId::from("key:num_8")], Action::keys(&[Key::E]));
+        // A usage with no name yet stays as it is.
+        assert!(bindings.contains_key(&InputId::from("key:0x99")));
+        assert!(!profile.name_legacy_keys());
     }
 }

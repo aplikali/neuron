@@ -37,6 +37,9 @@ export type DeviceStatus = {
   /** What each key position of a keyboard configured on the device (the Defy) sends on its
    * default layer, `null` where the keyboard handles the key itself. Empty when unknown. */
   keys: (string | null)[];
+  /** The same for each of the keyboard's layers, in order, as the keyboard plays it on top of the
+   * layers on now. Empty when unknown, and with the keyboard's built-in layers on. */
+  layerKeys: (string | null)[][];
   /** The device's profiles, for a device whose model sets buttons on the device itself. */
   onboard: OnboardStatus | null;
   asleep: boolean;
