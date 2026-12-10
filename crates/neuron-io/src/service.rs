@@ -63,11 +63,11 @@ enum Request {
         save: Option<(Config, Vec<ButtonChange>)>,
         reply: mpsc::Sender<Result<ProfileButtons, String>>,
     },
-    /// Creates a profile on a Razer device, or deletes the one in the slot given, at the user's
-    /// request. Answers the new profile's slot.
+    /// Creates a profile on a Razer device, or deletes the one in the slot given after a backup, at
+    /// the user's request. Answers the new profile's slot.
     Profiles {
         device: String,
-        delete: Option<u8>,
+        delete: Option<(Config, u8)>,
         reply: mpsc::Sender<Result<u8, String>>,
     },
     /// Reads what each macro of a Dygma keyboard types, for the `macro` command's picker.
@@ -219,7 +219,9 @@ impl DeviceService {
                         }
                         Request::Profiles { device, delete, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| match delete {
-                                Some(slot) => razer_buttons::delete(api, &device, slot).map(|()| slot),
+                                Some((config, slot)) => {
+                                    razer_buttons::delete(api, &device, &config, slot).map(|()| slot)
+                                }
                                 None => razer_buttons::create(api, &device),
                             });
                             let _ = reply.send(result);
@@ -351,8 +353,9 @@ impl DeviceService {
     }
 
     /// Creates a profile on the Razer device `device`, in its first empty slot, or deletes the one
-    /// in `delete`; returns the slot. It writes to the device's memory: only on the user's request.
-    pub fn edit_profiles(&self, device: &str, delete: Option<u8>) -> Result<u8, String> {
+    /// in `delete`, after a backup in the configuration folder; returns the slot. It writes to the
+    /// device's memory: only on the user's request.
+    pub fn edit_profiles(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
         let (reply, answer) = mpsc::channel();
         let request = Request::Profiles { device: device.to_string(), delete, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;

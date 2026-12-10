@@ -98,11 +98,19 @@ function asAction(action: RazerAction): Action | undefined {
   return undefined;
 }
 
-/** `picked` in the key picker, for `action`: it replaces the key, and the modifiers stay. */
+/** `picked` in the key picker, for `action`: it replaces the key, and the modifiers stay. A modifier
+ * that was the key, such as the right Control picked first, stays held with a key picked next. */
 function pickFor(action: RazerAction, picked: string): RazerAction {
   if (MEDIA[picked]) return { type: "media", media: picked };
-  const bit = MODIFIER_BITS.find(([, name]) => name === picked)?.[0] ?? 0;
-  return { type: "key", modifiers: action.type === "key" ? action.modifiers & ~bit : 0, key: picked };
+  const bit = (key: string) => MODIFIER_BITS.find(([, name]) => name === key)?.[0] ?? 0;
+  if (action.type !== "key") return { type: "key", modifiers: 0, key: picked };
+  const held = action.modifiers | (bit(picked) ? 0 : bit(action.key));
+  return { type: "key", modifiers: held & ~bit(picked), key: picked };
+}
+
+/** Whether a button set to `action` clicks as the left click does. */
+function clicks(action: RazerAction | undefined): boolean {
+  return action?.type === "mouse_button" && action.button === 1;
 }
 
 function same(a: RazerAction, b: RazerAction): boolean {
@@ -229,12 +237,21 @@ export function RazerEditor({
 
   const profiles = onboard?.profiles ?? [];
   const profile = shown !== null && profiles.includes(shown) ? shown : (onboard?.active ?? null);
+  // The profile shown stays put while the mouse switches to another one: what the user edits, or
+  // deletes after a second click, does not change under them.
+  useEffect(() => {
+    if (shown === null && profile !== null) setShown(profile);
+  }, [shown, profile]);
+  /** The profiles the device holds, for replies that come back after one was deleted. */
+  const held = useRef(profiles);
+  held.current = profiles;
   const neuron = (n: number) => !!onboard?.owned && n === onboard.slots;
   const title = (n: number) => (neuron(n) && !given(n) ? "Profil Neuron" : name(n));
   // A mouse is drawn small: grown to fill the page, as the Defy does.
   useFit(box, desk, `${id}/${profile !== null && read[profile] ? "ready" : ""}`, 1.6);
 
   const show = useCallback((status: ProfileButtons) => {
+    if (!held.current.includes(status.profile)) return;
     setError(null);
     setRead((all) => ({ ...all, [status.profile]: layersOf(status) }));
     setDrafts((all) => ({ ...all, [status.profile]: layersOf(status) }));
@@ -276,18 +293,60 @@ export function RazerEditor({
   );
   const changed = (n: number) => changes.some((change) => change.profile === n);
   const count = changes.length;
+  // A scan may find a profile gone, deleted in Synapse or with "Supprimer le profil Neuron": its
+  // reading and its draft go, and a profile made later in its slot is read afresh.
+  const heldKey = profiles.join(",");
+  useEffect(() => {
+    const keep = <T,>(all: Record<number, T>) =>
+      Object.fromEntries(Object.entries(all).filter(([p]) => held.current.includes(Number(p))));
+    setRead(keep);
+    setDrafts(keep);
+    setShown((n) => (n !== null && !held.current.includes(n) ? null : n));
+  }, [heldKey]);
+  /** Profiles whose left click would no longer click on the normal layer once saved. */
+  const unclicking = [
+    ...new Set(changes.filter((c) => c.button === 1 && !c.hypershift && !clicks(c.action)).map((c) => c.profile)),
+  ];
 
+  /** After a save of `p` that failed part way: the buttons it wrote already hold the draft on the
+   * device, and become what the page compares the draft with. The others keep what was read, so
+   * that a button changed in Synapse still stops the next save. */
+  const reconcile = (p: number, draft: Layers | undefined) =>
+    api.razerButtons(id, p).then(
+      (status) => {
+        const now = layersOf(status);
+        setRead((all) => {
+          const before = all[p];
+          if (!before || !draft) return all;
+          const next = Object.fromEntries(
+            Object.entries(before).map(([b, layers]) => [
+              b,
+              layers.map((was, l) => {
+                const wanted = draft[Number(b)]?.[l];
+                const holds = now[Number(b)]?.[l];
+                return wanted && holds && same(wanted, holds) ? holds : was;
+              }),
+            ]),
+          ) as Layers;
+          return { ...all, [p]: next };
+        });
+      },
+      () => {},
+    );
   const save = async () => {
     setBusy(true);
     setError(null);
+    let saving: number | null = null;
     try {
       for (const p of [...new Set(changes.map((change) => change.profile))]) {
+        saving = p;
         const mine = changes.filter((change) => change.profile === p).map(({ profile: _, ...change }) => change);
         show(await api.saveRazerButtons(id, p, mine));
       }
       onChanged();
     } catch (e) {
       setError(String(e));
+      if (saving !== null) await reconcile(saving, drafts[saving]);
     } finally {
       setBusy(false);
     }
@@ -381,6 +440,7 @@ export function RazerEditor({
                 <span className="nm">Renommer « {title(profile)} »</span>
               </button>
               <ConfirmItem
+                key={`${id}/${profile}`}
                 label={`Supprimer « ${title(profile)} »`}
                 confirm="Cliquer encore pour supprimer de la souris"
                 disabled={profiles.length < 2 ? "La souris garde un profil au moins." : busy ? "…" : undefined}
@@ -532,6 +592,11 @@ export function RazerEditor({
               </button>
             </>
           )}
+          {unclicking.length > 0 && (
+            <p className="hint warn">
+              Sur {unclicking.map(title).join(", ")}, le clic gauche ne cliquera plus, même sans Neuron.
+            </p>
+          )}
           {error && <p className="hint warn">Impossible d’écrire dans la souris : {error}</p>}
         </div>
       )}
@@ -570,7 +635,7 @@ export function RazerEditor({
   const locked = hypershift && layers[selected][0].type === "hypershift";
   // The left click set to something else on the normal layer: the mouse no longer clicks, even
   // without Neuron, until it is set back.
-  const unclicked = selected === 1 && !hypershift && !(action.type === "mouse_button" && action.button === 1);
+  const unclicked = selected === 1 && !clicks(layers[1]?.[0]);
   const pick = (next: Action | null) => {
     const picked = next?.type === "keys" ? fromKeys(next.keys) : next?.type === "media" ? next : null;
     if (picked) set(picked as RazerAction);
@@ -638,18 +703,27 @@ export function RazerEditor({
         </div>
         {action.type === "dpi_clutch" ? (
           <label className="dpirow">
-            <input
-              className="field"
-              type="number"
-              min={100}
-              max={30000}
-              step={50}
-              value={action.x}
-              onChange={(e) => {
-                const dpi = Math.round(Number(e.target.value));
-                if (dpi >= 100 && dpi <= 30000) set({ type: "dpi_clutch", x: dpi, y: dpi });
-              }}
-            />
+            {(action.x === action.y ? (["both"] as const) : (["x", "y"] as const)).map((axis) => (
+              <input
+                key={axis}
+                className="field"
+                type="number"
+                min={100}
+                max={30000}
+                step={50}
+                title={axis === "both" ? undefined : axis.toUpperCase()}
+                value={axis === "y" ? action.y : action.x}
+                onChange={(e) => {
+                  const dpi = Math.round(Number(e.target.value));
+                  if (dpi < 100 || dpi > 30000) return;
+                  set({
+                    type: "dpi_clutch",
+                    x: axis === "y" ? action.x : dpi,
+                    y: axis === "x" ? action.y : dpi,
+                  });
+                }}
+              />
+            ))}
             <span>DPI tant que le bouton est maintenu</span>
           </label>
         ) : (

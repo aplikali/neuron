@@ -403,7 +403,11 @@ async fn delete_device_profile(
     tauri::async_runtime::spawn_blocking(move || {
         let neuron =
             config.load_onboard_profile(&device).map_err(|e| e.to_string())?.is_some_and(|kept| kept.slot == slot);
-        if neuron { service.remove(&device, config) } else { service.edit_profiles(&device, Some(slot)).map(drop) }
+        if neuron {
+            service.remove(&device, config)
+        } else {
+            service.edit_profiles(&device, Some((config, slot))).map(drop)
+        }
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -432,7 +436,16 @@ async fn remove_device_profile(
 ) -> Result<(), String> {
     pending.forget(&id);
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.remove(&id, config)).await.map_err(|e| e.to_string())?
+    // The slot goes with the name Neuron kept for it, which a profile made there later must not get.
+    let slot = config.load_onboard_profile(&id).map_err(|e| e.to_string())?.map(|kept| kept.slot);
+    let device = id.clone();
+    tauri::async_runtime::spawn_blocking(move || service.remove(&device, config))
+        .await
+        .map_err(|e| e.to_string())??;
+    match slot {
+        Some(slot) => routing.set_layer_name(&id, slot, ""),
+        None => Ok(()),
+    }
 }
 
 fn show_main_window(app: &AppHandle) {

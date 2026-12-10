@@ -63,17 +63,22 @@ fn held(control: &RazerControl, profile: u8) -> Result<(), String> {
     Ok(())
 }
 
-/// Each button's records in `profile`: the normal layer's, then the Hypershift layer's.
+/// Each button's records in `profile`: the normal layer's, then the Hypershift layer's. Every
+/// button of one layer is read before the other layer's: a reply comes late at times, and the two
+/// layers' replies about one button look the same, while two buttons' replies do not.
 fn records(control: &RazerControl, profile: u8, buttons: &[u8]) -> Result<Vec<(u8, [Record; 2])>, String> {
-    buttons
-        .iter()
-        .map(|&button| {
-            let read = |hypershift| {
+    if buttons.len() < 2 {
+        return Err("the device lists too few buttons to read both layers apart".into());
+    }
+    let layer = |hypershift| -> Result<Vec<Record>, String> {
+        (buttons.iter())
+            .map(|&button| {
                 read_record_on(control, profile, button, hypershift).map_err(|e| format!("button {button:#04x}: {e}"))
-            };
-            Ok((button, [read(false)?, read(true)?]))
-        })
-        .collect()
+            })
+            .collect()
+    };
+    let (normal, shifted) = (layer(false)?, layer(true)?);
+    Ok(buttons.iter().zip(normal.into_iter().zip(shifted)).map(|(&b, (n, h))| (b, [n, h])).collect())
 }
 
 fn status(profile: u8, records: &[(u8, [Record; 2])]) -> ProfileButtons {
@@ -165,7 +170,8 @@ fn backup(device: &str, records: &[(u8, [Record; 2])]) -> String {
 }
 
 /// Creates a profile in the first empty slot of `device`, with the device's own settings and the
-/// pointer speed in use, and returns its slot.
+/// pointer speed in use, and returns its slot. The pointer speed is copied at best: the profile
+/// exists once created, and another try would take another slot.
 pub(crate) fn create(api: &HidApi, device: &str) -> Result<u8, String> {
     let control = open(api, device)?;
     let (slots, profiles, _) = read_profiles(&control).map_err(text)?;
@@ -177,18 +183,28 @@ pub(crate) fn create(api: &HidApi, device: &str) -> Result<u8, String> {
     if !read_profiles(&control).map_err(text)?.1.contains(&slot) {
         return Err(format!("the device did not create profile {slot}"));
     }
-    write_dpi_stages(&control, slot, dpi)?;
+    if let Err(e) = write_dpi_stages(&control, slot, dpi) {
+        eprintln!("[razer] {device}: profile {slot} keeps the device's own DPI stages: {e}");
+    }
     Ok(slot)
 }
 
-/// Deletes the profile in `slot` of `device`, after switching to another one if the device uses
-/// it. The device keeps one profile at least.
-pub(crate) fn delete(api: &HidApi, device: &str, slot: u8) -> Result<(), String> {
+/// Deletes the profile in `slot` of `device`, after a backup of its buttons in the configuration
+/// folder, and after switching to another profile if the device uses it. The device keeps one
+/// profile at least.
+pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> Result<(), String> {
     let control = open(api, device)?;
     let (_, profiles, active) = read_profiles(&control).map_err(text)?;
     if !profiles.contains(&slot) {
         return Ok(());
     }
+    if profiles.len() < 2 {
+        return Err("the device keeps one profile at least".into());
+    }
+    let before = records(&control, slot, &buttons(&control)?)?;
+    config
+        .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
+        .map_err(|e| format!("backup: {e}"))?;
     if active == slot {
         let other = way_back(None, &profiles, slot).ok_or("the device keeps one profile at least")?;
         set_active(&control, other)?;
