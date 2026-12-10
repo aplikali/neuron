@@ -300,6 +300,24 @@ async fn save_razer_buttons(
         .map_err(|e| e.to_string())?
 }
 
+/// Makes a button the Razer device handles itself send its key in the profile in use, so that
+/// Neuron sees it, after a backup of that profile: only when the user asks, from the profile
+/// editor, which passes the profile it showed in use and what it showed the button doing.
+#[tauri::command]
+async fn reveal_input(
+    id: String,
+    input: String,
+    profile: u8,
+    current: String,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<(), String> {
+    let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
+    tauri::async_runtime::spawn_blocking(move || service.reveal(&id, config, &input, profile, &current))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Creates a profile on a Razer device, in its first empty slot, and returns the slot: only when
 /// the user asks.
 #[tauri::command]
@@ -600,6 +618,7 @@ pub fn run() {
             razer_buttons,
             save_razer_buttons,
             create_device_profile,
+            reveal_input,
             delete_device_profile,
             set_device_switching,
             set_layer_name,

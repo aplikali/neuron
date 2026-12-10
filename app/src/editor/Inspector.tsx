@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { DeviceStatus, LayerMode } from "../api";
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
@@ -84,12 +85,40 @@ export function pickKey(action: Action | undefined, key: string): Action {
 }
 
 /** Edits what the selected input does on the layer being edited. */
+/** Why Neuron does not see an input the device handles itself, and the click that makes the
+ * device's profile in use send the input's key instead. */
+function SetupNote({ note, sends, reveal }: { note: string; sends?: string; reveal: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = () => {
+    setBusy(true);
+    setError(null);
+    reveal()
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="note warn setupnote">
+      <p>{note}</p>
+      {sends && (
+        <>
+          <button className="act-btn" disabled={busy} onClick={run}>
+            {busy ? "Écriture…" : "Faire voir ce bouton à Neuron"}
+          </button>
+          <p className="hint">Il enverra {sends} dans ce profil de l’appareil, à la place.</p>
+        </>
+      )}
+      {error && <p className="hint warn">Impossible d’écrire dans l’appareil : {error}</p>}
+    </div>
+  );
+}
+
 export function InputInspector({
   profile,
   layer,
   selection,
   model,
-  setupNote,
+  setup,
   drawing,
   deviceName,
   devices,
@@ -106,8 +135,9 @@ export function InputInspector({
   layer: number;
   selection: Selection;
   model: DeviceModel | undefined;
-  /** Why Neuron does not see this input in the profile the device uses (see `onboard.ts`). */
-  setupNote?: string;
+  /** Why Neuron does not see this input in the profile the device uses (see `onboard.ts`), and the
+   * click that writes the key it sends instead: on the user's click only. */
+  setup?: { note: string; sends?: string; reveal: () => Promise<void> };
   drawing: Drawing | undefined;
   deviceName: string;
   /** The connected devices, for `device` actions. */
@@ -265,7 +295,7 @@ export function InputInspector({
           )}
         </small>
       </div>
-      {setupNote && <div className="note warn">{setupNote}</div>}
+      {setup && <SetupNote {...setup} />}
       {shared > 1 && (
         <div className="note">
           {shared} touches envoient {signalLabel(signal)} : Neuron ne peut pas les distinguer, elles font la même chose.

@@ -990,7 +990,21 @@ export default function Editor() {
               layer={current}
               selection={selection}
               model={modelOf(selection.device)}
-              setupNote={setupNote(selection.input, connected(selection.device), modelOf(selection.device))}
+              setup={(() => {
+                const { device, input } = selection;
+                const note = setupNote(input, connected(device), modelOf(device));
+                if (!note) return undefined;
+                // Written or refused (the device changed since), the devices are read again before
+                // the note can be clicked again.
+                const reveal = async () => {
+                  if (!note.seen) return;
+                  const [profile, current] = note.seen;
+                  await api
+                    .revealInput(device, input, profile, current)
+                    .finally(() => api.devices().then(setDevices, () => {}));
+                };
+                return { ...note, reveal };
+              })()}
               drawing={drawingFor(selection.device)}
               deviceName={deviceName(selection.device)}
               devices={devices}

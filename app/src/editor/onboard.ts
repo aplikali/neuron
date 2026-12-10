@@ -42,18 +42,21 @@ export function awaitsSetup(input: string, status: DeviceStatus | undefined): bo
   return status?.onboard?.items.some((item) => item.input === input && !item.ready) ?? false;
 }
 
-/** Why Neuron does not see `input`, when `awaitsSetup`, and how to make it. */
+/** Why Neuron does not see `input`, when `awaitsSetup`, and what the device would send instead
+ * once the user makes Neuron see it (`api.revealInput`): none when its action could not be read. */
 export function setupNote(
   input: string,
   status: DeviceStatus | undefined,
   model: DeviceModel | undefined,
-): string | undefined {
+): { note: string; sends?: string; seen?: [number, string] } | undefined {
   const item = status?.onboard?.items.find((item) => item.input === input && !item.ready);
   if (!item) return undefined;
   if (item.current === "unreadable")
-    return "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils.";
-  return (
-    `Dans le profil que l’appareil utilise, ce bouton fait « ${onboardLabel(item.current)} » : Neuron ne le voit ` +
-    `pas. Pour qu’il le voie, fais-lui envoyer ${signalLabel(signalOf(input, model))} dans Appareils, sur ce profil.`
-  );
+    return { note: "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils." };
+  return {
+    note: `Dans le profil que l’appareil utilise, ce bouton fait « ${onboardLabel(item.current)} » : Neuron ne le voit pas.`,
+    sends: signalLabel(signalOf(input, model)),
+    // The profile in use and what the button does there, as shown: a click writes only if they hold.
+    seen: [status!.onboard!.active, item.current],
+  };
 }
