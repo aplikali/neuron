@@ -11,7 +11,7 @@ use std::time::Duration;
 use hidapi::HidApi;
 use neuron_core::{DeviceModel, InputId};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
-use neuron_devices::razer::report::{commands, decode};
+use neuron_devices::razer::report::{Status, commands, decode};
 use serde::Serialize;
 
 use crate::razer::{Error, RazerControl};
@@ -84,20 +84,37 @@ pub(crate) fn set_active(control: &RazerControl, slot: u8) -> Result<(), String>
     }
 }
 
+/// How a device's profiles hold what its buttons do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keymap {
+    /// A mouse's buttons, which the device lists (`02/84`): records read with `02/8C` and written
+    /// with `02/0C`.
+    Buttons,
+    /// A keypad's keys (the Tartarus V2 Pro), which its model lists: records read with `02/8D`,
+    /// and written with `02/12` along with an analog key's actuation and release points, as
+    /// `02/92` reads them, or with `02/0D` for another key.
+    Keys,
+}
+
 fn read_record(control: &RazerControl, profile: u8, button: u8) -> Result<Record, Error> {
-    read_record_on(control, profile, button, false)
+    read_record_on(control, Keymap::Buttons, profile, button, false)
 }
 
 /// The record of `button` in `profile`, on the Hypershift layer or the normal one.
 pub(crate) fn read_record_on(
     control: &RazerControl,
+    keymap: Keymap,
     profile: u8,
     button: u8,
     hypershift: bool,
 ) -> Result<Record, Error> {
+    let command = match keymap {
+        Keymap::Buttons => commands::button_mapping_on(profile, button, hypershift),
+        Keymap::Keys => commands::key_mapping(profile, button, hypershift),
+    };
     // A late reply about another button answers the same command: ask again.
     for _ in 0..3 {
-        let reply = control.call(&commands::button_mapping_on(profile, button, hypershift), 1)?;
+        let reply = control.call(&command, 1)?;
         let record: Record = reply.args[..RECORD_LEN].try_into().expect("a reply holds 80 bytes");
         if record[0] == profile && record[1] == button {
             return Ok(record);
@@ -107,11 +124,30 @@ pub(crate) fn read_record_on(
 }
 
 /// Writes `record`, on the layer its mode byte names, and checks that the device keeps its action.
-pub(crate) fn write_record(control: &RazerControl, record: &Record) -> Result<(), String> {
+pub(crate) fn write_record(control: &RazerControl, keymap: Keymap, record: &Record) -> Result<(), String> {
     let failed = |e: Error| format!("button {:#04x}: {e}", record[1]);
-    control.call(&commands::set_button_mapping(record), 1).map_err(failed)?;
+    let mut record = *record;
+    // A keypad holds Hypershift as type 0x11 (`Action::Hypershift`).
+    if keymap == Keymap::Keys && record[3] == 0x0C && record[5] == 0x01 {
+        record[3] = 0x11;
+    }
+    let record = &record;
+    let hypershift = record[2] != 0;
+    let command = match keymap {
+        Keymap::Buttons => commands::set_button_mapping(record),
+        // An analog key keeps its points; another key has none to read.
+        Keymap::Keys => match control.call(&commands::analog_key_mapping(record[0], record[1], hypershift), 1) {
+            Ok(reply) if reply.args[..2] == record[..2] => {
+                commands::set_analog_key_mapping(record, [reply.args[3], reply.args[4]])
+            }
+            Ok(_) => return Err(failed(Error::NoReply)),
+            Err(Error::Status(Status::Failed)) => commands::set_key_mapping(record),
+            Err(e) => return Err(failed(e)),
+        },
+    };
+    control.call(&command, 1).map_err(failed)?;
     thread::sleep(Duration::from_millis(40));
-    let stored = read_record_on(control, record[0], record[1], record[2] == 1).map_err(failed)?;
+    let stored = read_record_on(control, keymap, record[0], record[1], hypershift).map_err(failed)?;
     if ButtonRecord::from_bytes(&stored).action != ButtonRecord::from_bytes(record).action {
         return Err(format!("button {:#04x} did not keep the new setting", record[1]));
     }

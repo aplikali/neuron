@@ -36,7 +36,8 @@ Windows support, sharing the same configuration, is planned.
   (keys with modifiers, media keys, mouse buttons, DPI, profile, Hypershift, scrolling or nothing), creates,
   names and deletes them, and writes when the user saves, after a backup. The wheel tilts and the buttons the
   mouse handles itself (scroll mode, DPI, the Naga's ring-finger click, the Basilisk's trigger) reach Neuron's
-  profiles where the mouse's profile makes them send a key of their own.
+  profiles where the mouse's profile makes them send a key of their own. The Tartarus V2 Pro's page edits its
+  profiles the same way, key by key.
 - Dygma Focus protocol over the keyboard's serial port. The device page edits the Defy's own layers key by key
   (keys with modifiers, media keys, layer keys, the superkeys and macros it holds, transparent or nothing), and
   writes them when the user saves, after a backup of the keymap.
@@ -66,8 +67,8 @@ Windows support, sharing the same configuration, is planned.
 | --------------------------- | --------------------------------------------------------------- |
 | Razer Naga V3 Pro           | Status, onboard button mappings decoded, model and drawing      |
 | Razer Basilisk V3 Pro       | Status, model and drawing                                       |
-| Razer Tartarus V2 Pro       | Status, model and drawing, analog stick to keys (prototype)     |
-| Razer Tartarus Pro          | Model and drawing                                               |
+| Razer Tartarus V2 Pro       | Status, onboard profiles and keys, analog stick (prototype)     |
+| Razer Tartarus Pro          | Model and drawing (keeps no key settings of its own)            |
 | Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, drawn from keymap |
 
 ## Repository layout

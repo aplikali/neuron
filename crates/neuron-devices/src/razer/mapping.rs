@@ -70,7 +70,8 @@ pub enum Action {
     Profile {
         step: u8,
     },
-    /// The device's Hypershift layer while the button is held (Synapse's Hypershift).
+    /// The device's Hypershift layer while the button is held (Synapse's Hypershift): type 0x0C on a
+    /// mouse, 0x11 on a keypad, which `encode` leaves to the keypad's writes.
     Hypershift,
     /// A sideways scroll repeated while held: 0x68 left, 0x69 right (the factory wheel tilts).
     SideScroll {
@@ -126,6 +127,8 @@ impl Action {
         match self {
             Action::Disabled => (0x00, vec![]),
             Action::MouseButton { button } => (0x01, vec![*button]),
+            // A modifier alone is held, with no key, as the device holds its own Shift keys.
+            Action::Key { modifiers, key } if key.is_modifier() => (0x02, vec![modifiers | modifier_bit(*key), 0]),
             Action::Key { modifiers, key } => (0x02, vec![*modifiers, key.usage() as u8]),
             Action::Dpi { step } => (0x06, vec![*step]),
             Action::DpiClutch { x, y } => {
@@ -179,6 +182,11 @@ impl ButtonRecord {
         let action = match b[3] {
             0x00 => Action::Disabled,
             0x01 => Action::MouseButton { button: data[0] },
+            // Modifiers with no key: the lowest one is the key, held with the others.
+            0x02 if data[1] == 0 && data[0] != 0 => {
+                let key = Key(0xE0 + data[0].trailing_zeros() as u16);
+                Action::Key { modifiers: data[0] & !modifier_bit(key), key }
+            }
             0x02 => Action::Key { modifiers: data[0], key: Key(u16::from(data[1])) },
             0x06 if data[0] == 0x05 => Action::DpiClutch {
                 x: u16::from_be_bytes([data[1], data[2]]),
@@ -191,6 +199,8 @@ impl ButtonRecord {
                 None => Action::Unknown { kind: 0x0A, data: data[..2].to_vec() },
             },
             0x0C if data[0] == 0x01 => Action::Hypershift,
+            // A keypad's (the Tartarus V2 Pro's thumb button, 2026-12-10).
+            0x11 if data[0] == 0x01 => Action::Hypershift,
             0x0E => Action::SideScroll { direction: data[0], interval: data[2] },
             0x12 => Action::ScrollMode,
             kind => Action::Unknown { kind, data: data[..usize::from(b[4]).clamp(1, data.len())].to_vec() },
@@ -216,6 +226,11 @@ impl ButtonRecord {
         b[5..5 + data.len()].copy_from_slice(&data);
         b
     }
+}
+
+/// The bit of the modifier `key` (0xE0 to 0xE7) in a record's modifiers.
+fn modifier_bit(key: Key) -> u8 {
+    1 << (key.usage() - 0xE0)
 }
 
 /// The media keys a button can send.
@@ -272,6 +287,8 @@ mod tests {
     fn decodes_what_synapse_sets() {
         let action = |raw: &str| ButtonRecord::from_bytes(&rec(raw)).action;
         assert_eq!(action("01 0f 01 0c 01 01 00 00 00 00"), Action::Hypershift);
+        // The Tartarus V2 Pro's thumb button.
+        assert_eq!(action("01 3b 00 11 01 01 00 00 00 00"), Action::Hypershift);
         assert_eq!(action("05 0f 00 06 01 05 01 90 01 90"), Action::DpiClutch { x: 400, y: 400 });
         assert_eq!(action("01 60 00 06 01 06 00 00 00 00"), Action::Dpi { step: 6 });
         assert_eq!(action("01 0e 00 07 01 04 00 00 00 00"), Action::Profile { step: 4 });
@@ -284,6 +301,22 @@ mod tests {
         assert_eq!(serde_json::to_string(&Action::Hypershift).unwrap(), r#"{"type":"hypershift"}"#);
         let json = serde_json::to_string(&Action::Key { modifiers: 1, key: up }).unwrap();
         assert_eq!(json, r#"{"type":"key","modifiers":1,"key":"up"}"#);
+    }
+
+    /// The Tartarus V2 Pro's Shift and Control keys (key 19 and 24), read 2026-12-10: modifiers,
+    /// and no key.
+    #[test]
+    fn a_lone_modifier_is_that_modifier_key() {
+        let action = |raw: &str| ButtonRecord::from_bytes(&rec(raw)).action;
+        let key = |name: &str| Key::from_name(name).unwrap();
+        let shift = Action::Key { modifiers: 0, key: key("left_shift") };
+        assert_eq!(action("01 2c 00 02 02 02 00 00 00 00"), shift);
+        assert_eq!(action("01 3a 00 02 02 01 00 00 00 00"), Action::Key { modifiers: 0, key: key("left_control") });
+        // Several: the lowest is the key, held with the others.
+        let both = Action::Key { modifiers: 0x02, key: key("left_control") };
+        assert_eq!(action("01 3a 00 02 02 03 00 00 00 00"), both);
+        assert_eq!(ButtonRecord::on_layer(1, 0x3A, false, both).to_bytes(), rec("01 3a 00 02 02 03 00 00 00 00"));
+        assert_eq!(ButtonRecord::on_layer(1, 0x2C, false, shift).to_bytes(), rec("01 2c 00 02 02 02 00 00 00 00"));
     }
 
     #[test]

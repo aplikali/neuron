@@ -1,20 +1,20 @@
-//! The profiles of a Razer device, as the device page edits them: what each button does on the
-//! normal layer and on the Hypershift one (the layer the device uses while its Hypershift button is
-//! held). Read button by button, and written only when the user saves: the buttons the user
-//! changed, after a backup of the profile, each read back to check. Profiles are created and
-//! deleted at the user's request too.
+//! The profiles of a Razer device, as the device page edits them: what each button (a keypad's
+//! key) does on the normal layer and on the Hypershift one (the layer the device uses while its
+//! Hypershift button is held). Read button by button, and written only when the user saves: the
+//! buttons the user changed, after a backup of the profile, each read back to check. Profiles are
+//! created and deleted at the user's request too.
 
 use hidapi::HidApi;
 use neuron_devices::razer::mapping::{Action, ButtonRecord};
-use neuron_devices::razer::report::{commands, decode};
+use neuron_devices::razer::report::{Status, commands, decode};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::onboard::{
-    Record, open, other_profile, read_dpi_stages, read_profiles, read_record_on, set_active, text, write_dpi_stages,
-    write_record,
+    Keymap, Record, open, other_profile, read_dpi_stages, read_profiles, read_record_on, set_active, text,
+    write_dpi_stages, write_record,
 };
-use crate::razer::RazerControl;
+use crate::razer::{Error, RazerControl};
 
 /// One profile of the device, as the device page shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -45,14 +45,22 @@ pub struct ButtonChange {
     pub action: Action,
 }
 
-/// The buttons the device maps.
-fn buttons(control: &RazerControl) -> Result<Vec<u8>, String> {
-    let reply = control.call(&commands::buttons(), 1).map_err(|e| format!("buttons: {e}"))?;
-    let buttons = decode::buttons(&reply);
+/// How the device holds its buttons, and the buttons it maps: those a mouse lists, or a keypad's
+/// keys, which its model lists.
+fn buttons(control: &RazerControl, device: &str) -> Result<(Keymap, Vec<u8>), String> {
+    let (keymap, buttons) = match control.call(&commands::buttons(), 1) {
+        Ok(reply) => (Keymap::Buttons, decode::buttons(&reply)),
+        Err(Error::Status(Status::Unsupported)) => {
+            let models = neuron_devices::models::builtin();
+            let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
+            (Keymap::Keys, model.map_or_else(Vec::new, |model| model.inputs.iter().filter_map(|i| i.button).collect()))
+        }
+        Err(e) => return Err(format!("buttons: {e}")),
+    };
     if buttons.is_empty() {
         return Err("the device lists no buttons".into());
     }
-    Ok(buttons)
+    Ok((keymap, buttons))
 }
 
 /// Checks that the device holds `profile`.
@@ -66,14 +74,20 @@ fn held(control: &RazerControl, profile: u8) -> Result<(), String> {
 /// Each button's records in `profile`: the normal layer's, then the Hypershift layer's. Every
 /// button of one layer is read before the other layer's: a reply comes late at times, and the two
 /// layers' replies about one button look the same, while two buttons' replies do not.
-fn records(control: &RazerControl, profile: u8, buttons: &[u8]) -> Result<Vec<(u8, [Record; 2])>, String> {
+fn records(
+    control: &RazerControl,
+    keymap: Keymap,
+    profile: u8,
+    buttons: &[u8],
+) -> Result<Vec<(u8, [Record; 2])>, String> {
     if buttons.len() < 2 {
         return Err("the device lists too few buttons to read both layers apart".into());
     }
     let layer = |hypershift| -> Result<Vec<Record>, String> {
         (buttons.iter())
             .map(|&button| {
-                read_record_on(control, profile, button, hypershift).map_err(|e| format!("button {button:#04x}: {e}"))
+                read_record_on(control, keymap, profile, button, hypershift)
+                    .map_err(|e| format!("button {button:#04x}: {e}"))
             })
             .collect()
     };
@@ -99,8 +113,8 @@ fn status(profile: u8, records: &[(u8, [Record; 2])]) -> ProfileButtons {
 pub(crate) fn read(api: &HidApi, device: &str, profile: u8) -> Result<ProfileButtons, String> {
     let control = open(api, device)?;
     held(&control, profile)?;
-    let buttons = buttons(&control)?;
-    Ok(status(profile, &records(&control, profile, &buttons)?))
+    let (keymap, buttons) = buttons(&control, device)?;
+    Ok(status(profile, &records(&control, keymap, profile, &buttons)?))
 }
 
 /// Writes the buttons the user changed in `profile`, the others as the device holds them, and
@@ -116,18 +130,18 @@ pub(crate) fn save(
 ) -> Result<ProfileButtons, String> {
     let control = open(api, device)?;
     held(&control, profile)?;
-    let buttons = buttons(&control)?;
-    let before = records(&control, profile, &buttons)?;
+    let (keymap, buttons) = buttons(&control, device)?;
+    let before = records(&control, keymap, profile, &buttons)?;
     let writes = writes(profile, &before, changes)?;
     if !writes.is_empty() {
         config
             .save_backup(&format!("razer-{}-profile-{profile}", device.replace(':', "-")), &backup(device, &before))
             .map_err(|e| format!("backup: {e}"))?;
         for record in &writes {
-            write_record(&control, record)?;
+            write_record(&control, keymap, record)?;
         }
     }
-    Ok(status(profile, &records(&control, profile, &buttons)?))
+    Ok(status(profile, &records(&control, keymap, profile, &buttons)?))
 }
 
 /// The records to write for `changes`, checked against the profile as the device holds it now.
@@ -201,7 +215,8 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
     if profiles.len() < 2 {
         return Err("the device keeps one profile at least".into());
     }
-    let before = records(&control, slot, &buttons(&control)?)?;
+    let (keymap, buttons) = buttons(&control, device)?;
+    let before = records(&control, keymap, slot, &buttons)?;
     config
         .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
         .map_err(|e| format!("backup: {e}"))?;

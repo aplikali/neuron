@@ -11,7 +11,7 @@ import { api, type DeviceStatus, type ProfileButtons, type RazerAction } from ".
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { CapButton, type CapState } from "./Board";
-import { deviceId, shortName } from "./device";
+import { deviceIcon, deviceId, shortName } from "./device";
 import type { Drawing } from "./drawings";
 import { useFit } from "./fit";
 import { toggleModifier } from "./Inspector";
@@ -31,6 +31,15 @@ const TYPES: [string, IconName, string][] = [
   ["scroll", "split", "Défilement"],
   ["disabled", "off", "Aucune"],
 ];
+
+/** What a keypad's keys can do: the others are a mouse's. */
+const KEYPAD_TYPES = ["key", "profile", "hypershift", "disabled"];
+
+/** The device, as the page's sentences name it. */
+const WORDS = {
+  mouse: { the: "la souris", The: "La souris", of: "de la souris", in: "dans la souris", button: "bouton" },
+  keypad: { the: "le pavé", The: "Le pavé", of: "du pavé", in: "dans le pavé", button: "touche" },
+};
 
 /** The modifiers a key holds along with it, by their bit in the device's record. */
 const MODIFIER_BITS: [number, string][] = [
@@ -184,7 +193,7 @@ function actionWords(action: RazerAction): string {
     case "scroll_mode":
       return "Mode de défilement";
     case "unknown":
-      return "Fonction réglée avec Synapse";
+      return "Fonction Razer";
   }
 }
 
@@ -235,6 +244,9 @@ export function RazerEditor({
 }) {
   const id = deviceId(device);
   const onboard = device.onboard;
+  // A keypad's keys (the Tartarus V2 Pro): no left click to keep, nor a mouse's functions.
+  const keypad = device.kind === "keypad";
+  const words = keypad ? WORDS.keypad : WORDS.mouse;
   const [shown, setShown] = useState<number | null>(null);
   const [hypershift, setHypershift] = useState(false);
   /** Each profile as read from the device, and as the user changed it. */
@@ -335,7 +347,9 @@ export function RazerEditor({
   }, [heldKey, reachable]);
   /** Profiles whose left click would no longer click on the normal layer once saved. */
   const unclicking = [
-    ...new Set(changes.filter((c) => c.button === 1 && !c.hypershift && !clicks(c.action)).map((c) => c.profile)),
+    ...new Set(
+      changes.filter((c) => !keypad && c.button === 1 && !c.hypershift && !clicks(c.action)).map((c) => c.profile),
+    ),
   ];
 
   /** After a save of `p` that failed part way: the buttons it wrote already hold the draft on the
@@ -424,7 +438,7 @@ export function RazerEditor({
         <Switcher lead={lead} title={name(profile)}>
           {(close) => (
             <>
-              <div className="mh">Profils de la souris</div>
+              <div className="mh">Profils {words.of}</div>
               {profiles.map((n) => (
                 <button
                   key={n}
@@ -472,8 +486,8 @@ export function RazerEditor({
               <ConfirmItem
                 key={`${id}/${profile}`}
                 label={`Supprimer « ${name(profile)} »`}
-                confirm="Cliquer encore pour supprimer de la souris"
-                disabled={profiles.length < 2 ? "La souris garde un profil au moins." : busy ? "…" : undefined}
+                confirm={`Cliquer encore pour supprimer ${words.of}`}
+                disabled={profiles.length < 2 ? `${words.The} garde un profil au moins.` : busy ? "…" : undefined}
                 onConfirm={() => {
                   close();
                   edit(api.deleteDeviceProfile(id, profile), () => {
@@ -508,11 +522,11 @@ export function RazerEditor({
   const layers = profile !== null ? drafts[profile] : undefined;
   if (profile === null || !layers) {
     const why = !reachable
-      ? device.asleep || device.error
+      ? device.asleep
         ? "La souris ne répond pas : bouge-la pour la réveiller."
-        : "Neuron n’a pas pu lire les profils de la souris."
+        : `Neuron n’a pas pu lire les profils ${words.of}.`
       : unread
-        ? `Impossible de lire la souris : ${unread}`
+        ? `Impossible de lire ${words.the} : ${unread}`
         : error;
     // A device asleep is read again by itself once it wakes; this tries at once, or after another failure.
     const retry = () => (reachable && profile !== null ? readProfile(profile) : onRefresh());
@@ -527,7 +541,7 @@ export function RazerEditor({
             </button>
           </div>
         ) : (
-          reachable && <p className="hint">Lecture de la souris…</p>
+          reachable && <p className="hint">Lecture {words.of}…</p>
         )}
       </div>,
       info,
@@ -535,7 +549,7 @@ export function RazerEditor({
   }
 
   const layer = hypershift ? 1 : 0;
-  const layerName = hypershift ? "Hypershift" : "couche normale";
+  const layerName = hypershift ? "couche Hypershift" : "couche normale";
   const where = `${name(profile)}${hypershift ? " · Hypershift" : ""}`;
   const buttonOf = (input: string) => model.inputs.find((i) => i.id === input)?.button;
   const drawn = new Set((drawing?.caps ?? []).map((cap) => buttonOf(cap.id)));
@@ -672,14 +686,12 @@ export function RazerEditor({
         <div className="kmbar">
           {count > 0 && (
             <>
-              <span>
-                {count} {count > 1 ? "boutons modifiés" : "bouton modifié"}
-              </span>
+              <span>{`${count} ${words.button}${count > 1 ? "s" : ""} modifié${keypad ? "e" : ""}${count > 1 ? "s" : ""}`}</span>
               <button className="act-btn quiet" disabled={busy} onClick={cancel}>
                 Annuler
               </button>
               <button className="act-btn" disabled={busy} onClick={save}>
-                {busy ? "Écriture…" : "Enregistrer dans la souris"}
+                {busy ? "Écriture…" : `Enregistrer ${words.in}`}
               </button>
             </>
           )}
@@ -688,7 +700,11 @@ export function RazerEditor({
               Sur {unclicking.map(name).join(", ")}, le clic gauche ne cliquera plus, même sans Neuron.
             </p>
           )}
-          {error && <p className="hint warn">Impossible d’écrire dans la souris : {error}</p>}
+          {error && (
+            <p className="hint warn">
+              Impossible d’écrire {words.in} : {error}
+            </p>
+          )}
         </div>
       )}
     </>
@@ -698,13 +714,16 @@ export function RazerEditor({
     const idle = (
       <>
         <div className="idle kmidle">
-          <Icon name="mouse" />
+          <Icon name={deviceIcon(device)} />
           <p>
-            Clique un bouton pour choisir ce qu’il fait sur <b>{where}</b>.
+            {keypad ? "Clique une touche pour choisir ce qu’elle fait" : "Clique un bouton pour choisir ce qu’il fait"}{" "}
+            sur <b>{where}</b>.
           </p>
           {hypershift && !Object.values(layers).some(([normal]) => normal.type === "hypershift") && (
             <p className="hint warn">
-              Aucun bouton n’active Hypershift dans ce profil : donne ce rôle à un bouton sur la couche normale.
+              {keypad
+                ? "Aucune touche n’active Hypershift dans ce profil : donne ce rôle à une touche sur la couche normale."
+                : "Aucun bouton n’active Hypershift dans ce profil : donne ce rôle à un bouton sur la couche normale."}
             </p>
           )}
         </div>
@@ -726,7 +745,7 @@ export function RazerEditor({
   const locked = hypershift && layers[selected][0].type === "hypershift";
   // The left click set to something else on the normal layer: the mouse no longer clicks, even
   // without Neuron, until it is set back.
-  const unclicked = selected === 1 && !clicks(layers[1]?.[0]);
+  const unclicked = !keypad && selected === 1 && !clicks(layers[1]?.[0]);
   const pick = (next: Action | null) => {
     const picked = next?.type === "keys" ? fromKeys(next.keys) : next?.type === "media" ? next : null;
     if (picked) set(picked as RazerAction);
@@ -827,8 +846,9 @@ export function RazerEditor({
   } else if (action.type === "hypershift") {
     detail = (
       <p className="hint flush">
-        Maintenu, ce bouton fait passer la souris sur sa couche Hypershift : les autres boutons y font ce que cette
-        couche leur donne.
+        {keypad
+          ? "Maintenue, cette touche fait passer le pavé sur sa couche Hypershift : les autres touches y font ce que cette couche leur donne."
+          : "Maintenu, ce bouton fait passer la souris sur sa couche Hypershift : les autres boutons y font ce que cette couche leur donne."}
       </p>
     );
   } else if (action.type === "side_scroll" || action.type === "scroll_mode") {
@@ -856,11 +876,16 @@ export function RazerEditor({
       </>
     );
   } else if (action.type === "disabled") {
-    detail = <p className="hint flush">Le bouton ne fait rien sur {where}.</p>;
+    detail = (
+      <p className="hint flush">
+        {keypad ? "La touche" : "Le bouton"} ne fait rien sur {where}.
+      </p>
+    );
   } else {
     detail = (
       <p className="hint flush">
-        Réglé avec le logiciel de la souris : Neuron le garde tel quel. Choisis autre chose pour le remplacer.
+        Une fonction Razer que Neuron ne connaît pas, d’origine ou réglée avec Synapse : Neuron la garde telle quelle.
+        Choisis autre chose pour la remplacer.
       </p>
     );
   }
@@ -881,10 +906,12 @@ export function RazerEditor({
           {!same(action, was) ? " · modifié" : ""}
         </small>
       </div>
-      <div className="sh">Bouton sur la {layerName}</div>
+      <div className="sh">
+        {keypad ? "Touche" : "Bouton"} sur la {layerName}
+      </div>
       <fieldset className="kmfields" disabled={busy || locked}>
         <div className="tiles three" style={{ "--c": color } as CSSProperties}>
-          {TYPES.map(([type, icon, typeName]) => (
+          {TYPES.filter(([type]) => !keypad || KEYPAD_TYPES.includes(type)).map(([type, icon, typeName]) => (
             <button
               key={type}
               className={`tl ${kind === type ? "on" : ""}`}
@@ -905,7 +932,10 @@ export function RazerEditor({
         </div>
         <div className="dtl">
           {locked ? (
-            <p className="hint flush">Ce bouton active Hypershift : change-le sur la couche normale.</p>
+            <p className="hint flush">
+              {keypad ? "Cette touche active Hypershift : change-la" : "Ce bouton active Hypershift : change-le"} sur la
+              couche normale.
+            </p>
           ) : (
             detail
           )}
