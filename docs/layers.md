@@ -270,7 +270,8 @@ stages in use, and deletes one after a second click, after a backup of its butto
 at least. Names given to profiles are kept in `settings.json`
 with the Defy's layer names, since profiles Neuron creates have no name area on the mouse.
 
-The Tartarus V2 Pro's page edits its four profiles the same way, key by key on both layers: a key with modifiers,
+The Tartarus V2 Pro's page edits its four profiles the same way, key by key on both layers, but neither creates nor
+deletes one: a key with modifiers,
 a media key, the next or previous profile, Hypershift, or nothing. The keypad lists none of its keys (`02/84`
 answers "unsupported"): its model gives each key's number, the position of its factory key on a full keyboard (1
 for the key left of 1, 0x3D for the space bar), and the round buttons by the stick theirs (0x3B Hypershift, 0xDA
