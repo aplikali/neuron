@@ -201,6 +201,31 @@ pub mod commands {
     pub fn buttons() -> Command {
         Command::new(0x02, 0x84, 0x50, &[])
     }
+    /// What `key` does in `profile` on a keypad (the Tartarus V2 Pro, read 2026-12-10), on the
+    /// Hypershift layer or the normal one: a record as a mouse's `button_mapping_on` gives it,
+    /// `[profile, key, layer, type, size, data…]`. Keys are numbered by the position of their
+    /// factory key on a full keyboard (1 for the key left of 1, 0x3D for the space bar).
+    pub fn key_mapping(profile: u8, key: u8, hypershift: bool) -> Command {
+        Command::new(0x02, 0x8D, 0x50, &[profile, key, u8::from(hypershift)])
+    }
+    /// The same for an analog key, with its actuation and release points after the layer:
+    /// `[profile, key, layer, actuation, release, type, size, data…]`. A key without them answers
+    /// "failed".
+    pub fn analog_key_mapping(profile: u8, key: u8, hypershift: bool) -> Command {
+        Command::new(0x02, 0x92, 0x50, &[profile, key, u8::from(hypershift)])
+    }
+    /// Writes a key's record, as `key_mapping` reads it.
+    pub fn set_key_mapping(record: &[u8; 10]) -> Command {
+        let size = if record[3] == 0x00 { 0 } else { usize::from(record[4]).min(5) };
+        Command::new(0x02, 0x0D, 0x50, &[&record[..4], &[size as u8], &record[5..5 + size]].concat())
+    }
+    /// Writes an analog key's record, with its actuation and release `points`, as
+    /// `analog_key_mapping` reads it.
+    pub fn set_analog_key_mapping(record: &[u8; 10], points: [u8; 2]) -> Command {
+        let size = if record[3] == 0x00 { 0 } else { usize::from(record[4]).min(5) };
+        let args = [&record[..3], &points, &record[3..4], &[size as u8], &record[5..5 + size]].concat();
+        Command::new(0x02, 0x12, 0x50, &args)
+    }
 }
 
 /// Decoders for the replies of `commands`.
@@ -277,6 +302,23 @@ mod tests {
         assert_eq!(decode::buttons(&reply), [1, 2, 3, 4, 5, 0x34, 0x35, 0x60, 0x0E, 0x0F, 0x6A, 9, 10]);
         let off = commands::set_button_mapping(&[5, 0x60, 1, 0, 1, 0, 0, 0, 0, 0]).to_report(TRANSACTION_ID);
         assert_eq!(&off[5..12], hex("03 02 0c 05 60 01 00").as_slice(), "three bytes for a button set to nothing");
+    }
+
+    /// The writes that set the Tartarus V2 Pro's keys on 2026-12-10, read back as written: key 2
+    /// (`1`) to F13 with its points (`7f 79`), and the stick's click (no points) to L.
+    #[test]
+    fn writes_a_keypad_s_keys() {
+        let args = |command: Command| command.to_report(TRANSACTION_ID)[5..20].to_vec();
+        let f13 = [4, 0x02, 0, 0x02, 0x02, 0x00, 0x68, 0, 0, 0];
+        assert_eq!(
+            args(commands::set_analog_key_mapping(&f13, [0x7f, 0x79])),
+            hex("50 02 12 04 02 00 7f 79 02 02 00 68 00 00 00")
+        );
+        let l = [4, 0xDB, 0, 0x02, 0x02, 0x00, 0x0F, 0, 0, 0];
+        assert_eq!(args(commands::set_key_mapping(&l)), hex("50 02 0d 04 db 00 02 02 00 0f 00 00 00 00 00"));
+        let off = [4, 0xDB, 0, 0x00, 0x01, 0, 0, 0, 0, 0];
+        assert_eq!(args(commands::set_key_mapping(&off)), hex("50 02 0d 04 db 00 00 00 00 00 00 00 00 00 00"));
+        assert!(commands::key_mapping(1, 1, true).is_read() && commands::analog_key_mapping(1, 1, false).is_read());
     }
 
     /// Replies read on 2026-12-07: the Basilisk holds profiles 1 and 3, the Naga profile 1.

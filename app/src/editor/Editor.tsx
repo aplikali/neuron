@@ -290,7 +290,11 @@ function DevicePanel({
         )}
         <div className="dcol">
           {cards}
-          <p className="hint">Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version.</p>
+          <p className="hint">
+            {device.kind === "keypad"
+              ? "Ce pavé ne garde pas de réglages pour ses touches : elles se règlent dans les profils de Neuron."
+              : "Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version."}
+          </p>
         </div>
       </div>
     </section>

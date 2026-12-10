@@ -15,6 +15,12 @@ pub mod pid {
     pub const TARTARUS_V2_PRO: u16 = 0x02EB;
 }
 
+/// Whether the device's profiles hold keys as a keyboard's (`02/8D`, `02/12`, `02/0D`), not buttons
+/// as a mouse's: the Tartarus V2 Pro (2026-12-10).
+pub fn holds_keys(product_id: u16) -> bool {
+    product_id == pid::TARTARUS_V2_PRO
+}
+
 /// The USB interface that answers the control reports, on the devices where it was measured
 /// (2026-12-07, macOS). The other interfaces echo the request back without answering: asking one
 /// costs 300 ms, or 5 s when its reads time out (keyboard interfaces, the Tartarus V2 Pro's 64-byte
