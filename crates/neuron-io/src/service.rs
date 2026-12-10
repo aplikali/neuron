@@ -7,8 +7,10 @@
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.
 
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use hidapi::HidApi;
 use neuron_core::DeviceCommand;
@@ -36,6 +38,8 @@ enum Request {
         device: String,
         command: DeviceCommand,
         release: bool,
+        /// When the input was pressed or released.
+        at: Instant,
     },
     /// Puts a device on one of its profiles (a layer, on a keyboard), when routing starts or stops.
     Use {
@@ -71,6 +75,10 @@ enum Onboard {
     Remove,
 }
 
+/// How long after a keyboard finished playing a macro the keys it typed may still reach Neuron:
+/// the keys come through the system's event tap, the end of the macro through the serial port.
+const MACRO_ECHO: Duration = Duration::from_millis(100);
+
 /// Handle to the device thread. Cheap to clone; every clone talks to the same thread.
 #[derive(Clone)]
 pub struct DeviceService {
@@ -86,6 +94,8 @@ impl DeviceService {
                 let mut api: Option<HidApi> = None;
                 let mut holds = Holds::default();
                 let mut layers = LayerHolds::default();
+                // Until when each keyboard's macro presses are ignored, after it played one.
+                let mut playing: HashMap<String, Instant> = HashMap::new();
                 for request in inbox {
                     match request {
                         Request::Scan(config, reply) => {
@@ -113,7 +123,7 @@ impl DeviceService {
                             });
                             let _ = reply.send(result);
                         }
-                        Request::Command { device, command, release } => {
+                        Request::Command { device, command, release, at } => {
                             let result = match command {
                                 DeviceCommand::Layer { layer, mode } if defy_layer::is_dygma(&device) => {
                                     defy_layer::command(&device, &mut layers, layer, mode, release)
@@ -123,8 +133,16 @@ impl DeviceService {
                                 }
                                 // Played at the press: a macro does not last while held.
                                 DeviceCommand::Macro { .. } if release => Ok(()),
+                                // Pressed while the keyboard played a macro, or just after: the press
+                                // may be one of the keys the macro typed, and a macro typing a key
+                                // that plays it would never stop.
+                                DeviceCommand::Macro { .. } if playing.get(&device).is_some_and(|&end| at < end) => {
+                                    Ok(())
+                                }
                                 DeviceCommand::Macro { number } if defy_layer::is_dygma(&device) => {
-                                    defy_layer::play_macro(&device, number)
+                                    let played = defy_layer::play_macro(&device, number);
+                                    playing.insert(device.clone(), Instant::now() + MACRO_ECHO);
+                                    played
                                 }
                                 DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
                                 DeviceCommand::Dpi { step } => {
@@ -224,7 +242,8 @@ impl DeviceService {
     /// thread does it after what it is busy with, in order. With `release`, ends a command that lasts
     /// while its input is held (`DeviceCommand::held`).
     pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
-        let _ = self.requests.send(Request::Command { device: device.to_string(), command, release });
+        let request = Request::Command { device: device.to_string(), command, release, at: Instant::now() };
+        let _ = self.requests.send(request);
     }
 
     /// Puts `device` on its profile `profile` (a layer, on a keyboard), only while it uses the

@@ -97,21 +97,24 @@ export function DeviceChoice({
     (action.command.type === "layer" || action.command.type === "macro"
       ? { kind: "keyboard", layers: 10 }
       : { kind: "mouse", profiles: numbers(5) });
-  // What the keyboard's macros type, read from it while it is connected.
-  const [macros, setMacros] = useState<KeymapKey[][] | null>(null);
-  const keyboard = commands.kind === "keyboard" && !!status;
+  // What the keyboard's macros type, read from it while it is connected, and again after each scan:
+  // they may have changed in Bazecor while the window was in the background.
+  const [read, setRead] = useState<{ device: string; macros?: KeymapKey[][]; error?: string } | null>(null);
+  const keyboard = commands.kind === "keyboard" ? status : undefined;
   useEffect(() => {
-    setMacros(null);
     if (!keyboard) return;
-    let shown = true;
-    api.keyboardMacros(action.device).then(
-      (macros) => shown && setMacros(macros),
-      () => {},
+    const device = action.device;
+    let live = true;
+    api.keyboardMacros(device).then(
+      (macros) => live && setRead({ device, macros }),
+      (e) => live && setRead({ device, error: String(e) }),
     );
     return () => {
-      shown = false;
+      live = false;
     };
   }, [action.device, keyboard]);
+  const shown = keyboard && read?.device === action.device ? read : null;
+  const macros = shown?.macros ?? null;
   const offered = [...new Set([...devices.map(deviceId).filter((id) => commandsOf(id, statusOf(id))), action.device])];
   const { command } = action;
   const set = (command: DeviceCommand, typing = false) => onChange({ ...action, command }, typing);
@@ -259,6 +262,7 @@ export function DeviceChoice({
               </div>
             </>
           )}
+          {shown?.error && <p className="hint warn">Impossible de lire les macros du clavier : {shown.error}</p>}
           {command.type === "macro" &&
             (macros && !macros[command.number - 1] ? (
               <p className="hint warn">Le clavier n’a pas de macro {command.number} : la commande ne fait rien.</p>
