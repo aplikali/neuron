@@ -86,6 +86,7 @@ export function KeymapEditor({
   switcher,
   chips,
   info,
+  notice,
   onRename,
   onSaved,
 }: {
@@ -96,6 +97,8 @@ export function KeymapEditor({
   chips: ReactNode;
   /** The keyboard's details and settings, on the right while no key is selected. */
   info: ReactNode;
+  /** Under the header: a save of the device page that failed. */
+  notice: ReactNode;
   /** Names layer `n` (from 1); an empty name removes the name. */
   onRename: (n: number, name: string) => void;
   onSaved: () => void;
@@ -138,6 +141,7 @@ export function KeymapEditor({
           {header}
           {chips}
         </header>
+        {notice}
         {body}
       </section>
       <aside className="insp">{aside}</aside>

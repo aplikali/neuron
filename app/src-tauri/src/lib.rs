@@ -49,7 +49,7 @@ struct Switched {
     /// The devices still to switch for the last switch, a start or a stop: a wireless mouse asleep
     /// is switched once it answers. A device the user acts on in the app is left to the user.
     waiting: BTreeMap<String, Pending>,
-    /// What a start did to each device, until a stop undid it.
+    /// What a start did to each device, until a stop undid it or the user acted on the device.
     started: BTreeMap<String, Started>,
 }
 
@@ -72,9 +72,13 @@ enum Started {
 }
 
 impl PendingProfiles {
+    /// The user acted on `device` in the app: Neuron leaves it to the user, with no switch waiting,
+    /// and no profile from before a start to go back to at a stop, or at the start after a stop
+    /// that did not reach it.
     fn forget(&self, device: &str) {
         if let Some(switched) = self.switched.lock().expect("pending profiles").as_mut() {
             switched.waiting.remove(device);
+            switched.started.remove(device);
         }
     }
 }

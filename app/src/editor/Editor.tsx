@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type EditorState, type PanelState, type Switching } from "../api";
@@ -9,7 +9,7 @@ import { DeviceSetup, awaitsSetup, setupNote } from "./DeviceSetup";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
 import { KeymapEditor } from "./KeymapEditor";
 import { useFit } from "./fit";
-import { LayerNames, givenName } from "./layerNames";
+import { LayerNames } from "./layerNames";
 import { drawingOf, inputLabel, signalOf } from "./drawings";
 import { InputInspector, LayerSummary, pickKey, toggleModifier } from "./Inspector";
 import { Legend } from "./Legend";
@@ -111,6 +111,7 @@ function DevicePanel({
   switching,
   onSwitching,
   onRename,
+  saveError,
 }: {
   device: DeviceStatus | undefined;
   devices: DeviceStatus[];
@@ -123,8 +124,9 @@ function DevicePanel({
   onSwitching: (switching: Switching) => void;
   /** Names layer `n` (from 1) of a keyboard; an empty name removes the name. */
   onRename: (n: number, name: string) => void;
+  /** Why the last save failed: a name, a setting. */
+  saveError: string | null;
 }) {
-  const names = useContext(LayerNames);
   if (!device) {
     return (
       <section className="dp">
@@ -134,6 +136,7 @@ function DevicePanel({
     );
   }
   const name = (d: DeviceStatus) => drawingOf(deviceId(d), d)?.short ?? shortName(d.name);
+  const notice = saveError && <p className="save-error">Impossible d’enregistrer : {saveError}</p>;
   const drawing = drawingOf(deviceId(device), device);
   const rows: [string, string][] = [
     ["Identifiant", deviceId(device)],
@@ -143,12 +146,10 @@ function DevicePanel({
       ? ([["Paliers DPI", device.dpiStages.map((v) => v.toLocaleString("fr-FR")).join(" · ")]] as [string, string][])
       : []),
     ...(device.pollingHz !== null ? ([["Fréquence", `${device.pollingHz} Hz`]] as [string, string][]) : []),
-    // A keyboard whose layers Neuron cannot switch (`ActiveProfile`): only shown. Numbered from 1,
-    // as the keyboard's software does.
+    // A keyboard whose layers Neuron cannot switch (`ActiveProfile`): only shown, by the firmware's
+    // number, from 1, which counts the keyboard's built-in layers too, and so names none.
     ...(device.activeLayer !== null && !device.onboard
-      ? ([
-          ["Layer actif", givenName(names, deviceId(device), device.activeLayer + 1) ?? String(device.activeLayer + 1)],
-        ] as [string, string][])
+      ? ([["Layer actif", String(device.activeLayer + 1)]] as [string, string][])
       : []),
   ];
   const switcher = (
@@ -237,6 +238,7 @@ function DevicePanel({
         switcher={switcher}
         chips={chips}
         info={cards}
+        notice={notice}
         onRename={onRename}
         onSaved={onChanged}
       />
@@ -248,6 +250,7 @@ function DevicePanel({
         {switcher}
         {chips}
       </header>
+      {notice}
       <div className="dbody">
         {drawing && (
           <div className="hero">
@@ -575,6 +578,11 @@ export default function Editor() {
       />
     );
   } else if (section === "devices") {
+    const saved = () => {
+      setError(null);
+      loadData();
+    };
+    const failed = (e: unknown) => setError(String(e));
     const device = devices.find((d) => deviceId(d) === deviceKey) ?? devices[0];
     main = (
       <DevicePanel
@@ -584,12 +592,9 @@ export default function Editor() {
         onSelect={setDeviceKey}
         onChanged={loadDevicesAndModels}
         switching={device && data?.switching[deviceId(device)]}
-        onSwitching={(switching) =>
-          device && api.setDeviceSwitching(deviceId(device), switching).then(loadData, (e) => setError(String(e)))
-        }
-        onRename={(n, name) =>
-          device && api.setLayerName(deviceId(device), n, name).then(loadData, (e) => setError(String(e)))
-        }
+        onSwitching={(switching) => device && api.setDeviceSwitching(deviceId(device), switching).then(saved, failed)}
+        onRename={(n, name) => device && api.setLayerName(deviceId(device), n, name).then(saved, failed)}
+        saveError={error}
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {

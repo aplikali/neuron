@@ -15,11 +15,16 @@ export function givenName(
   return names[device]?.[n] || undefined;
 }
 
-/** `device`'s layers by name: the name given to layer `n` (from 1), else `Layer n`. */
+/** `device`'s layers by name: the name given to layer `n` (from 1), else `Layer n`; `label` keeps
+ * the number with a given name, for a list where two layers may share one. */
 export function useLayerName(device: string) {
   const names = useContext(LayerNames);
   const given = (n: number) => givenName(names, device, n);
-  return { given, name: (n: number) => given(n) ?? `Layer ${n}` };
+  return {
+    given,
+    name: (n: number) => given(n) ?? `Layer ${n}`,
+    label: (n: number) => (given(n) ? `${n} · ${given(n)}` : `Layer ${n}`),
+  };
 }
 
 /** Picks one of a keyboard's `count` layers: each by its number, as the keyboard and its software

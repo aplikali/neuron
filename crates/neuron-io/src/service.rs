@@ -162,7 +162,13 @@ impl DeviceService {
                             }
                         }
                         Request::Use { device, profile, from, reply } if defy_layer::is_dygma(&device) => {
-                            let _ = reply.send(defy_layer::use_layer(&device, profile, from));
+                            let result = defy_layer::use_layer(&device, profile, from);
+                            // The keyboard is on that layer alone: the layers inputs hold are off,
+                            // none is Neuron's to turn off at their release.
+                            if matches!(result, Ok(Some(_))) {
+                                layers.disown(&device, None);
+                            }
+                            let _ = reply.send(result);
                         }
                         Request::Use { device, profile, from, reply } => {
                             let result =

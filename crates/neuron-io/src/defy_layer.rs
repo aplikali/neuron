@@ -250,7 +250,7 @@ impl LayerHolds {
     /// `layer` (every layer, with `None`) is no longer Neuron's to disengage: Neuron did, or a
     /// toggle or a move changed it since. The inputs still holding it engage it again only if it
     /// is off when another one presses.
-    fn disown(&mut self, device: &str, layer: Option<usize>) {
+    pub(crate) fn disown(&mut self, device: &str, layer: Option<usize>) {
         self.0.retain(|(held_on, n), held| {
             if held_on == device && layer.is_none_or(|layer| layer == *n) {
                 held.ours = false;
