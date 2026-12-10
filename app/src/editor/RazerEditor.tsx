@@ -37,8 +37,8 @@ const KEYPAD_TYPES = ["key", "profile", "hypershift", "disabled"];
 
 /** The device, as the page's sentences name it. */
 const WORDS = {
-  mouse: { the: "la souris", The: "La souris", of: "de la souris", in: "dans la souris", button: "bouton" },
-  keypad: { the: "le pavé", The: "Le pavé", of: "du pavé", in: "dans le pavé", button: "touche" },
+  mouse: { the: "la souris", of: "de la souris", in: "dans la souris", button: "bouton" },
+  keypad: { the: "le pavé", of: "du pavé", in: "dans le pavé", button: "touche" },
 };
 
 /** The modifiers a key holds along with it, by their bit in the device's record. */
@@ -432,7 +432,8 @@ export function RazerEditor({
         />
       );
     }
-    const free = onboard && profiles.length < onboard.slots;
+    // A keypad keeps its profiles: they are edited, not created or deleted.
+    const free = !keypad && onboard && profiles.length < onboard.slots;
     return (
       <>
         <Switcher lead={lead} title={name(profile)}>
@@ -483,21 +484,23 @@ export function RazerEditor({
               >
                 <span className="nm">Renommer « {name(profile)} »</span>
               </button>
-              <ConfirmItem
-                key={`${id}/${profile}`}
-                label={`Supprimer « ${name(profile)} »`}
-                confirm={`Cliquer encore pour supprimer ${words.of}`}
-                disabled={profiles.length < 2 ? `${words.The} garde un profil au moins.` : busy ? "…" : undefined}
-                onConfirm={() => {
-                  close();
-                  edit(api.deleteDeviceProfile(id, profile), () => {
-                    setShown(null);
-                    setSelected(null);
-                    setRead(({ [profile]: _, ...rest }) => rest);
-                    setDrafts(({ [profile]: _, ...rest }) => rest);
-                  });
-                }}
-              />
+              {!keypad && (
+                <ConfirmItem
+                  key={`${id}/${profile}`}
+                  label={`Supprimer « ${name(profile)} »`}
+                  confirm="Cliquer encore pour supprimer de la souris"
+                  disabled={profiles.length < 2 ? "La souris garde un profil au moins." : busy ? "…" : undefined}
+                  onConfirm={() => {
+                    close();
+                    edit(api.deleteDeviceProfile(id, profile), () => {
+                      setShown(null);
+                      setSelected(null);
+                      setRead(({ [profile]: _, ...rest }) => rest);
+                      setDrafts(({ [profile]: _, ...rest }) => rest);
+                    });
+                  }}
+                />
+              )}
             </>
           )}
         </Switcher>

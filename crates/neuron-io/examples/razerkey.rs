@@ -9,18 +9,23 @@
 //! and after.
 //! It writes to the keypad's memory: run it only on purpose.
 
-use neuron_devices::razer::report::Command;
-use neuron_io::razer::RazerControl;
+use neuron_devices::razer::report::{Command, Status};
+use neuron_io::razer::{Error, RazerControl};
 
 fn hex(s: &str) -> u8 {
     u8::from_str_radix(s, 16).unwrap_or_else(|_| panic!("{s}: not a hex byte"))
 }
 
-/// The key as `02/92` reads it, or, for a key without points (`02/92` fails), as `02/8D` does.
+/// The key as `02/92` reads it, or, for a key without points (`02/92` answers "failed"), as
+/// `02/8D` does.
 fn read(control: &RazerControl, profile: u8, key: u8, layer: u8) -> (Vec<u8>, bool) {
-    if let Ok(reply) = control.call(&Command::new(0x02, 0x92, 0x50, &[profile, key, layer]), 1) {
-        let len = usize::from(reply.args[6]);
-        return (reply.args[..7 + len].to_vec(), true);
+    match control.call(&Command::new(0x02, 0x92, 0x50, &[profile, key, layer]), 1) {
+        Ok(reply) => {
+            let len = usize::from(reply.args[6]);
+            return (reply.args[..7 + len].to_vec(), true);
+        }
+        Err(Error::Status(Status::Failed)) => {}
+        Err(e) => panic!("read: {e}"),
     }
     let reply = control.call(&Command::new(0x02, 0x8D, 0x50, &[profile, key, layer]), 1).expect("read");
     let len = usize::from(reply.args[4]);

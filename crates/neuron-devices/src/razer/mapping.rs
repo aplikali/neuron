@@ -144,6 +144,12 @@ impl Action {
         }
     }
 
+    /// The action as the device holds it once written: a chord of modifiers alone reads back with
+    /// its lowest modifier as the key.
+    pub fn as_held(&self) -> Action {
+        ButtonRecord::new(0, 0, self.clone()).action_as_held()
+    }
+
     /// Whether the device can hold this action: a key it can send, a DPI it can set.
     pub fn check(&self) -> Result<(), String> {
         match self {
@@ -198,14 +204,17 @@ impl ButtonRecord {
                 Some(&media) => Action::Media { media },
                 None => Action::Unknown { kind: 0x0A, data: data[..2].to_vec() },
             },
-            0x0C if data[0] == 0x01 => Action::Hypershift,
-            // A keypad's (the Tartarus V2 Pro's thumb button, 2026-12-10).
-            0x11 if data[0] == 0x01 => Action::Hypershift,
+            // A mouse's, and a keypad's (the Tartarus V2 Pro's thumb button, 2026-12-10).
+            0x0C | 0x11 if b[4] == 1 && data[0] == 0x01 => Action::Hypershift,
             0x0E => Action::SideScroll { direction: data[0], interval: data[2] },
             0x12 => Action::ScrollMode,
             kind => Action::Unknown { kind, data: data[..usize::from(b[4]).clamp(1, data.len())].to_vec() },
         };
         Self { profile: b[0], button: b[1], mode: b[2], action }
+    }
+
+    fn action_as_held(&self) -> Action {
+        ButtonRecord::from_bytes(&self.to_bytes()).action
     }
 
     pub fn to_bytes(&self) -> [u8; RECORD_LEN] {
@@ -315,8 +324,16 @@ mod tests {
         // Several: the lowest is the key, held with the others.
         let both = Action::Key { modifiers: 0x02, key: key("left_control") };
         assert_eq!(action("01 3a 00 02 02 03 00 00 00 00"), both);
-        assert_eq!(ButtonRecord::on_layer(1, 0x3A, false, both).to_bytes(), rec("01 3a 00 02 02 03 00 00 00 00"));
+        assert_eq!(
+            ButtonRecord::on_layer(1, 0x3A, false, both.clone()).to_bytes(),
+            rec("01 3a 00 02 02 03 00 00 00 00")
+        );
         assert_eq!(ButtonRecord::on_layer(1, 0x2C, false, shift).to_bytes(), rec("01 2c 00 02 02 02 00 00 00 00"));
+        // Shift picked with Control held reads back as Control with Shift held.
+        let picked = Action::Key { modifiers: 0x01, key: key("left_shift") };
+        assert_eq!(picked.as_held(), both);
+        // Not Hypershift: a longer action of the same type.
+        assert_eq!(action("01 3b 00 11 02 01 75 00 00 00"), Action::Unknown { kind: 0x11, data: vec![0x01, 0x75] });
     }
 
     #[test]

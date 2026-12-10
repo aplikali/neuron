@@ -112,44 +112,62 @@ pub(crate) fn read_record_on(
         Keymap::Buttons => commands::button_mapping_on(profile, button, hypershift),
         Keymap::Keys => commands::key_mapping(profile, button, hypershift),
     };
+    // A keypad's reply names the layer, a mouse's does not (see `mapping`).
+    let layer = |record: &Record| keymap == Keymap::Buttons || record[2] == u8::from(hypershift);
     // A late reply about another button answers the same command: ask again.
     for _ in 0..3 {
         let reply = control.call(&command, 1)?;
         let record: Record = reply.args[..RECORD_LEN].try_into().expect("a reply holds 80 bytes");
-        if record[0] == profile && record[1] == button {
+        if record[0] == profile && record[1] == button && layer(&record) {
             return Ok(record);
         }
     }
     Err(Error::NoReply)
 }
 
-/// Writes `record`, on the layer its mode byte names, and checks that the device keeps its action.
+/// The actuation and release points of a keypad's analog key, in the profile and on the layer of
+/// `record`; `None` for a key without them, which answers "failed".
+fn analog_points(control: &RazerControl, record: &Record) -> Result<Option<[u8; 2]>, Error> {
+    let command = commands::analog_key_mapping(record[0], record[1], record[2] != 0);
+    // A late reply about another key or layer answers the same command: ask again.
+    for _ in 0..3 {
+        match control.call(&command, 1) {
+            Ok(reply) if reply.args[..3] == record[..3] => return Ok(Some([reply.args[3], reply.args[4]])),
+            Ok(_) => {}
+            Err(Error::Status(Status::Failed)) => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(Error::NoReply)
+}
+
+/// Writes `record`, on the layer its mode byte names, and checks that the device keeps its action,
+/// and an analog key its points.
 pub(crate) fn write_record(control: &RazerControl, keymap: Keymap, record: &Record) -> Result<(), String> {
     let failed = |e: Error| format!("button {:#04x}: {e}", record[1]);
     let mut record = *record;
-    // A keypad holds Hypershift as type 0x11 (`Action::Hypershift`).
-    if keymap == Keymap::Keys && record[3] == 0x0C && record[5] == 0x01 {
+    // A keypad holds Hypershift as type 0x11 where a mouse holds 0x0C (`Action::Hypershift`).
+    if keymap == Keymap::Keys && record[3..] == [0x0C, 0x01, 0x01, 0, 0, 0, 0] {
         record[3] = 0x11;
     }
     let record = &record;
-    let hypershift = record[2] != 0;
-    let command = match keymap {
-        Keymap::Buttons => commands::set_button_mapping(record),
-        // An analog key keeps its points; another key has none to read.
-        Keymap::Keys => match control.call(&commands::analog_key_mapping(record[0], record[1], hypershift), 1) {
-            Ok(reply) if reply.args[..2] == record[..2] => {
-                commands::set_analog_key_mapping(record, [reply.args[3], reply.args[4]])
-            }
-            Ok(_) => return Err(failed(Error::NoReply)),
-            Err(Error::Status(Status::Failed)) => commands::set_key_mapping(record),
-            Err(e) => return Err(failed(e)),
-        },
+    let points = match keymap {
+        Keymap::Buttons => None,
+        Keymap::Keys => analog_points(control, record).map_err(failed)?,
+    };
+    let command = match (keymap, points) {
+        (Keymap::Buttons, _) => commands::set_button_mapping(record),
+        (Keymap::Keys, Some(points)) => commands::set_analog_key_mapping(record, points),
+        (Keymap::Keys, None) => commands::set_key_mapping(record),
     };
     control.call(&command, 1).map_err(failed)?;
     thread::sleep(Duration::from_millis(40));
-    let stored = read_record_on(control, keymap, record[0], record[1], hypershift).map_err(failed)?;
+    let stored = read_record_on(control, keymap, record[0], record[1], record[2] != 0).map_err(failed)?;
     if ButtonRecord::from_bytes(&stored).action != ButtonRecord::from_bytes(record).action {
         return Err(format!("button {:#04x} did not keep the new setting", record[1]));
+    }
+    if points.is_some() && analog_points(control, record).map_err(failed)? != points {
+        return Err(format!("key {:#04x} did not keep its actuation and release points", record[1]));
     }
     Ok(())
 }

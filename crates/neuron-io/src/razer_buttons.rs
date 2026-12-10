@@ -6,15 +6,15 @@
 
 use hidapi::HidApi;
 use neuron_devices::razer::mapping::{Action, ButtonRecord};
-use neuron_devices::razer::report::{Status, commands, decode};
+use neuron_devices::razer::report::{commands, decode};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::onboard::{
-    Keymap, Record, open, other_profile, read_dpi_stages, read_profiles, read_record_on, set_active, text,
+    Keymap, Record, ids, open, other_profile, read_dpi_stages, read_profiles, read_record_on, set_active, text,
     write_dpi_stages, write_record,
 };
-use crate::razer::{Error, RazerControl};
+use crate::razer::RazerControl;
 
 /// One profile of the device, as the device page shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -45,17 +45,21 @@ pub struct ButtonChange {
     pub action: Action,
 }
 
+/// Whether `device` is a keypad whose profiles hold keys (`neuron_devices::razer::holds_keys`).
+fn holds_keys(device: &str) -> Result<bool, String> {
+    Ok(neuron_devices::razer::holds_keys(ids(device)?.1))
+}
+
 /// How the device holds its buttons, and the buttons it maps: those a mouse lists, or a keypad's
-/// keys, which its model lists.
+/// keys, which it does not list (`02/84` answers "unsupported") but its model does.
 fn buttons(control: &RazerControl, device: &str) -> Result<(Keymap, Vec<u8>), String> {
-    let (keymap, buttons) = match control.call(&commands::buttons(), 1) {
-        Ok(reply) => (Keymap::Buttons, decode::buttons(&reply)),
-        Err(Error::Status(Status::Unsupported)) => {
-            let models = neuron_devices::models::builtin();
-            let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
-            (Keymap::Keys, model.map_or_else(Vec::new, |model| model.inputs.iter().filter_map(|i| i.button).collect()))
-        }
-        Err(e) => return Err(format!("buttons: {e}")),
+    let (keymap, buttons) = if holds_keys(device)? {
+        let models = neuron_devices::models::builtin();
+        let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
+        (Keymap::Keys, model.map_or_else(Vec::new, |model| model.inputs.iter().filter_map(|i| i.button).collect()))
+    } else {
+        let reply = control.call(&commands::buttons(), 1).map_err(|e| format!("buttons: {e}"))?;
+        (Keymap::Buttons, decode::buttons(&reply))
     };
     if buttons.is_empty() {
         return Err("the device lists no buttons".into());
@@ -153,11 +157,12 @@ fn writes(profile: u8, before: &[(u8, [Record; 2])], changes: &[ButtonChange]) -
             return Err(format!("the device has no button {:#04x}", change.button));
         };
         let now = ButtonRecord::from_bytes(&layers[usize::from(change.hypershift)]).action;
-        // Holding the new action already is a save tried again.
-        if now == change.action {
+        // Holding the new action already is a save tried again, the action as the device reads it
+        // back: Shift picked with Control held reads as Control with Shift held.
+        if now == change.action.as_held() {
             continue;
         }
-        if now != change.was {
+        if now != change.was.as_held() {
             return Err(format!(
                 "button {:#04x} changed on the device since it was read: cancel to read it again",
                 change.button
@@ -187,6 +192,9 @@ fn backup(device: &str, records: &[(u8, [Record; 2])]) -> String {
 /// pointer speed in use, and returns its slot. The pointer speed is copied at best: the profile
 /// exists once created, and another try would take another slot.
 pub(crate) fn create(api: &HidApi, device: &str) -> Result<u8, String> {
+    if holds_keys(device)? {
+        return Err("Neuron does not create a keypad's profiles".into());
+    }
     let control = open(api, device)?;
     let (slots, profiles, _) = read_profiles(&control).map_err(text)?;
     let slot =
@@ -207,6 +215,11 @@ pub(crate) fn create(api: &HidApi, device: &str) -> Result<u8, String> {
 /// folder, and after switching to another profile if the device uses it. The device keeps one
 /// profile at least.
 pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> Result<(), String> {
+    // A keypad keeps its profiles: a backup of its keys would leave out their points and the
+    // records no key sends.
+    if holds_keys(device)? {
+        return Err("Neuron does not delete a keypad's profiles".into());
+    }
     let control = open(api, device)?;
     let (_, profiles, active) = read_profiles(&control).map_err(text)?;
     if !profiles.contains(&slot) {
