@@ -100,7 +100,7 @@ const naga: Drawing = {
       <path d="M235 12V118" stroke="rgba(0,0,0,.55)" strokeWidth="2" />
       <rect x="223" y="293" width="24" height="3" rx="1.5" style={{ fill: "var(--lc)" }} opacity=".85" />
       <text className="plate-cap" x="76" y="304">
-        PANNEAU LATÉRAL
+        PANNEAU 12 BOUTONS
       </text>
     </svg>
   ),

@@ -2167,3 +2167,33 @@ kbd svg.mi {
   width: 84px;
   resize: none;
 }
+.rzrow {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.rzplate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.rzplate .plain {
+  gap: 6px;
+  padding: 12px;
+  border-radius: 22px;
+}
+.rzunder {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 48px;
+}
+.rzcap {
+  font: 500 9.5px var(--sans);
+  color: var(--fa);
+  text-transform: uppercase;
+  white-space: nowrap;
+}

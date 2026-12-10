@@ -74,14 +74,14 @@ const SCROLLS: [number, string, string][] = [
 ];
 
 /** Buttons the drawings do not show, by the models' ids: a short name under the cap, and the full
- * one. The Naga keeps the buttons of its other side plates in each profile too. */
+ * one. The Naga keeps the buttons of its other side panels in each profile too. */
 const UNDRAWN: Record<string, [string, string]> = {
   profile_button: ["Profil", "Bouton de profil, dessous"],
   ...Object.fromEntries(
     [2, 6].flatMap((plate) =>
       Array.from({ length: plate }, (_, i) => [
         `plate${plate}_${i + 1}`,
-        [`Plaque ${plate} · ${i + 1}`, `Plaque à ${plate} boutons, bouton ${i + 1}`],
+        [`Panneau ${plate} · ${i + 1}`, `Panneau ${plate} boutons, bouton ${i + 1}`],
       ]),
     ),
   ),
@@ -507,15 +507,16 @@ export function RazerEditor({
   const extras = Object.keys(layers)
     .map(Number)
     .filter((b) => !drawn.has(b));
-  /** What the buttons listed under the drawing are. */
-  const extraIds = extras.map((b) => model.inputs.find((i) => i.button === b)?.id ?? "");
-  const parts = [
-    extraIds.includes("profile_button") && "le bouton de profil, sous la souris",
-    extraIds.some((i) => i.startsWith("plate")) && "les boutons des autres plaques latérales",
-    extraIds.some((i) => !UNDRAWN[i]) && "des boutons que le dessin ne montre pas",
-  ].filter((part): part is string => !!part);
-  const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} et ${parts[parts.length - 1]}` : (parts[0] ?? "");
-  const undrawnCaption = `${listed.charAt(0).toUpperCase()}${listed.slice(1)}.`;
+  const idOf = (b: number) => model.inputs.find((i) => i.button === b)?.id ?? "";
+  /** The mouse's other side plates, drawn beside the one the drawing shows, each button in order. */
+  const plates = [2, 6]
+    .map((size) => ({ size, buttons: extras.filter((b) => idOf(b).startsWith(`plate${size}_`)) }))
+    .filter((plate) => plate.buttons.length > 0);
+  /** The button underneath the mouse, drawn below it, under the wheel. */
+  const under = drawing ? extras.find((b) => idOf(b) === "profile_button") : undefined;
+  const wheel = drawing?.caps.find((cap) => cap.id === "wheel_click");
+  const underX = wheel ? wheel.x + wheel.w / 2 : (drawing?.w ?? 0) / 2;
+  const others = extras.filter((b) => b !== under && !plates.some((plate) => plate.buttons.includes(b)));
   /** The name of a button on the device, shorter under a cap with `short`. */
   const buttonName = (b: number, short = false) => {
     const input = model.inputs.find((i) => i.button === b);
@@ -558,47 +559,76 @@ export function RazerEditor({
       <div className="deskwrap" ref={box}>
         <div className="desk" ref={desk}>
           <div className="dev">
-            {drawing && (
-              <div className="board" style={{ width: drawing.w, height: drawing.h }}>
-                {drawing.body}
-                {drawing.caps.map((cap) => {
-                  const b = buttonOf(cap.id);
-                  if (b === undefined || !layers[b]) return null;
-                  return (
-                    <CapButton
-                      key={cap.id}
-                      cap={cap}
-                      state={state(b)}
-                      selected={b === selected}
-                      onSelect={() => select(b)}
-                      style={{ position: "absolute", left: cap.x, top: cap.y }}
-                    />
-                  );
-                })}
-              </div>
-            )}
-            {extras.length > 0 && (
-              <div
-                className="plain"
-                style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(4, extras.length))}, 64px)` }}
-              >
-                {extras.map((b) => (
-                  <div key={b} className="pin">
-                    <CapButton
-                      cap={{ w: 48, h: 44, label: buttonName(b) }}
-                      state={state(b)}
-                      selected={b === selected}
-                      onSelect={() => select(b)}
-                    />
-                    <span>{buttonName(b, true)}</span>
+            <div className="rzrow" style={{ paddingBottom: under !== undefined ? 84 : 0 }}>
+              {plates.map(({ size, buttons }) => (
+                <div key={size} className="rzplate">
+                  <div className="plain" style={{ gridTemplateColumns: `repeat(${size > 2 ? 2 : 1}, 38px)` }}>
+                    {buttons.map((b, i) => (
+                      <CapButton
+                        key={b}
+                        cap={{ w: 38, h: 38, num: String(i + 1), label: buttonName(b) }}
+                        state={state(b)}
+                        selected={b === selected}
+                        onSelect={() => select(b)}
+                      />
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-            {extras.length > 0 && (
-              <div className="devlab">
-                <span>{undrawnCaption}</span>
-              </div>
+                  <span className="rzcap">Panneau {size} boutons</span>
+                </div>
+              ))}
+              {drawing && (
+                <div className="board" style={{ width: drawing.w, height: drawing.h }}>
+                  {drawing.body}
+                  {drawing.caps.map((cap) => {
+                    const b = buttonOf(cap.id);
+                    if (b === undefined || !layers[b]) return null;
+                    return (
+                      <CapButton
+                        key={cap.id}
+                        cap={cap}
+                        state={state(b)}
+                        selected={b === selected}
+                        onSelect={() => select(b)}
+                        style={{ position: "absolute", left: cap.x, top: cap.y }}
+                      />
+                    );
+                  })}
+                  {under !== undefined && (
+                    <div className="rzunder" style={{ left: underX - 24, top: drawing.h + 18 }}>
+                      <CapButton
+                        cap={{ w: 48, h: 40, label: buttonName(under) }}
+                        state={state(under)}
+                        selected={under === selected}
+                        onSelect={() => select(under)}
+                      />
+                      <span className="rzcap">Dessous</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {others.length > 0 && (
+              <>
+                <div
+                  className="plain"
+                  style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(4, others.length))}, 64px)` }}
+                >
+                  {others.map((b) => (
+                    <div key={b} className="pin">
+                      <CapButton
+                        cap={{ w: 48, h: 44, label: buttonName(b) }}
+                        state={state(b)}
+                        selected={b === selected}
+                        onSelect={() => select(b)}
+                      />
+                      <span>{buttonName(b, true)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="devlab">
+                  <span>Des boutons que le dessin ne montre pas.</span>
+                </div>
+              </>
             )}
           </div>
         </div>
