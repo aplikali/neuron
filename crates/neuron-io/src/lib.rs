@@ -3,6 +3,7 @@
 //! - `razer`: Razer control channel (90-byte HID feature reports) through `hidapi`, opened in
 //!   shared mode so macOS does not require root and other apps keep working.
 //! - `defy`: Dygma Focus protocol over the keyboard's serial port.
+//! - `bluetooth`: Razer devices over Bluetooth, through their vendor GATT service.
 //! - `scan`: one snapshot of every supported device (battery, DPI, firmware…).
 //! - `onboard`: the profiles in a Razer device's memory, and the records of its buttons.
 //! - `razer_buttons`: a Razer device's profiles as the device page edits them.
@@ -12,6 +13,8 @@
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
 //! - `config`: the configuration folder (profiles, settings, shortcuts, scripts, backups).
 
+#[cfg(target_os = "macos")]
+mod bluetooth;
 pub mod config;
 pub mod defy;
 mod defy_layer;
@@ -19,6 +22,7 @@ mod dpi;
 pub mod input;
 pub mod onboard;
 pub mod razer;
+mod razer_ble;
 mod razer_buttons;
 pub mod scan;
 pub mod service;

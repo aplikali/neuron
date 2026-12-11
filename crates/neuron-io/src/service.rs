@@ -20,6 +20,7 @@ use neuron_devices::defy::KeymapKey;
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiRequest, Holds};
+use crate::razer_ble;
 use crate::razer_buttons::{ButtonChange, ProfileButtons};
 use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard, razer_buttons};
@@ -105,6 +106,11 @@ impl DeviceService {
             .name("neuron-devices".into())
             .spawn(move || {
                 let mut api: Option<HidApi> = None;
+                // Razer devices over Bluetooth, through CoreBluetooth, started at their first use.
+                #[cfg(target_os = "macos")]
+                let mut bluetooth = crate::bluetooth::Lazy::default();
+                #[cfg(not(target_os = "macos"))]
+                let mut bluetooth = razer_ble::Unavailable;
                 let mut holds = Holds::default();
                 let mut layers = LayerHolds::default();
                 // Until when each keyboard's macro presses are ignored, after it played one.
@@ -113,7 +119,7 @@ impl DeviceService {
                     match request {
                         Request::Scan(only, reply) => {
                             let result = match ensure_api(&mut api) {
-                                Ok(api) => scan_with(api, only.as_deref()),
+                                Ok(api) => scan_with(api, only.as_deref(), &mut bluetooth),
                                 Err(e) => {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
@@ -153,6 +159,12 @@ impl DeviceService {
                                         if release { DpiRequest::Release(dpi) } else { DpiRequest::Hold(dpi) };
                                     dpi::apply(ensure_api(&mut api), &mut holds, &device, request)
                                 }
+                                DeviceCommand::Profile { profile } if razer_ble::is_bluetooth(&device) => {
+                                    ensure_api(&mut api)
+                                        .and_then(|api| razer_ble::name_of(api, &device))
+                                        .and_then(|name| razer_ble::use_profile(&mut bluetooth, &name, profile, None))
+                                        .map(drop)
+                                }
                                 DeviceCommand::Profile { profile } => ensure_api(&mut api)
                                     .and_then(|api| onboard::use_profile(api, &device, profile, None))
                                     .map(drop),
@@ -175,6 +187,12 @@ impl DeviceService {
                             if matches!(result, Ok(Some(_))) {
                                 layers.disown(&device, None);
                             }
+                            let _ = reply.send(result);
+                        }
+                        Request::Use { device, profile, from, reply } if razer_ble::is_bluetooth(&device) => {
+                            let result = ensure_api(&mut api)
+                                .and_then(|api| razer_ble::name_of(api, &device))
+                                .and_then(|name| razer_ble::use_profile(&mut bluetooth, &name, profile, from));
                             let _ = reply.send(result);
                         }
                         Request::Use { device, profile, from, reply } => {
@@ -236,6 +254,12 @@ impl DeviceService {
                         }
                         Request::Active { device, reply } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(defy_layer::active_layer(&device));
+                        }
+                        Request::Active { device, reply } if razer_ble::is_bluetooth(&device) => {
+                            let result = ensure_api(&mut api)
+                                .and_then(|api| razer_ble::name_of(api, &device))
+                                .and_then(|name| razer_ble::active_profile(&mut bluetooth, &name));
+                            let _ = reply.send(result);
                         }
                         Request::Active { device, reply } => {
                             let _ =
