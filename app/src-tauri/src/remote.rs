@@ -428,8 +428,9 @@ fn index(app: &AppHandle) -> String {
     page
 }
 
-/// The commands `device` takes: a Razer mouse its DPI stages and its profiles, a Razer keypad its
-/// profiles, a Dygma keyboard its layers and its macros. `names` names its profiles or layers.
+/// The commands `device` takes: a Razer mouse its DPI stages and its profiles, only its profiles
+/// over Bluetooth, a Razer keypad its profiles, a Dygma keyboard its layers and its macros. `names`
+/// names its profiles or layers.
 fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, String>>) -> Vec<(String, String)> {
     let url = |command: &str| format!("{base}/device/{}/{command}", device.id);
     let named = |what: &str, n: u8| match names.and_then(|names| names.get(&n)) {
@@ -448,11 +449,12 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
         lines.push((url("macro/1"), "Joue la macro 1 (de même pour les autres)".into()));
         return lines;
     }
-    if device.vendor_id != neuron_devices::razer::VENDOR_ID {
+    let bluetooth = device.vendor_id == neuron_devices::razer::BLUETOOTH_VENDOR_ID;
+    if device.vendor_id != neuron_devices::razer::VENDOR_ID && !bluetooth {
         return lines;
     }
     let mouse = device.kind == Some(DeviceKind::Mouse);
-    if mouse {
+    if mouse && !bluetooth {
         lines.push((url("dpi/up"), "Palier DPI suivant".into()));
         lines.push((url("dpi/down"), "Palier DPI précédent".into()));
         lines.push((url("dpi/cycle"), "Palier DPI suivant, puis le premier après le dernier".into()));

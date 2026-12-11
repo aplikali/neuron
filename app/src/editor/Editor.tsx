@@ -206,7 +206,7 @@ function DevicePanel({
       {device.battery !== null && <Battery level={device.battery} charging={device.charging} />}
       {device.batteryLeft !== null && <Battery label="G" level={device.batteryLeft} />}
       {device.batteryRight !== null && <Battery label="D" level={device.batteryRight} />}
-      {/* Over Bluetooth, the battery is not read yet: the device is no wired one either. */}
+      {/* A device over Bluetooth whose battery was not read is no wired one either. */}
       {device.battery === null && device.batteryLeft === null && !device.bluetooth && (
         <span className="chip">{device.asleep ? "En veille" : "Filaire"}</span>
       )}
@@ -293,7 +293,7 @@ function DevicePanel({
           {cards}
           <p className="hint">
             {device.bluetooth
-              ? "En Bluetooth, l’appareil ne donne pas accès à ses réglages : branche-le par câble ou par son récepteur pour les modifier."
+              ? "En Bluetooth, Neuron lit la souris et change son profil. Pour modifier ses boutons, branche-la par câble ou par son récepteur."
               : device.kind === "keypad"
                 ? "Ce pavé ne garde pas de réglages pour ses touches : elles se règlent dans les profils de Neuron."
                 : "Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version."}

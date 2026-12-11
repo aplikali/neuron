@@ -20,6 +20,7 @@ use neuron_devices::defy::KeymapKey;
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiRequest, Holds};
+use crate::razer_ble::{self, BluetoothService};
 use crate::razer_buttons::{ButtonChange, ProfileButtons};
 use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard, razer_buttons};
@@ -96,6 +97,8 @@ const MACRO_ECHO: Duration = Duration::from_millis(100);
 #[derive(Clone)]
 pub struct DeviceService {
     requests: mpsc::Sender<Request>,
+    /// Razer devices over Bluetooth, on a thread of their own (`razer_ble`).
+    bluetooth: BluetoothService,
 }
 
 impl DeviceService {
@@ -248,23 +251,51 @@ impl DeviceService {
                 }
             })
             .expect("spawn the device thread");
-        DeviceService { requests }
+        DeviceService { requests, bluetooth: BluetoothService::start() }
     }
 
     /// Snapshot of every connected device, or only of the one `only` names (`1532:00e8`): none when
-    /// it is gone. Blocks until the device thread answers, like the calls below.
+    /// it is gone. Blocks until the device thread answers, like the calls below, and the Bluetooth
+    /// thread for a Razer device over Bluetooth.
     pub fn scan(&self, only: Option<&str>) -> Vec<DeviceStatus> {
         let (reply, answer) = mpsc::channel();
         if self.requests.send(Request::Scan(only.map(str::to_string), reply)).is_err() {
             return Vec::new();
         }
-        answer.recv().unwrap_or_default()
+        let statuses = answer.recv().unwrap_or_default();
+        (statuses.into_iter())
+            .map(|status| {
+                if !status.bluetooth {
+                    return status;
+                }
+                let id = status.id.clone();
+                let read = self.bluetooth.run(move |link| {
+                    let mut status = status;
+                    if let Err(e) = razer_ble::read_status(link, &mut status) {
+                        status.error = Some(e);
+                    }
+                    status
+                });
+                read.unwrap_or_else(|e| DeviceStatus { id, error: Some(e), bluetooth: true, ..Default::default() })
+            })
+            .collect()
     }
 
     /// Sends `command` to `device` (`1532:00e8`), for a `device` action, without waiting: the device
     /// thread does it after what it is busy with, in order. With `release`, ends a command that lasts
     /// while its input is held (`DeviceCommand::held`).
     pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
+        if razer_ble::is_bluetooth(device) {
+            if !release {
+                let device = device.to_string();
+                self.bluetooth.spawn(move |link| {
+                    if let Err(e) = bluetooth_command(link, &device, command) {
+                        eprintln!("[device] {device}: {e}");
+                    }
+                });
+            }
+            return;
+        }
         let request =
             Request::Command { device: device.to_string(), command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
@@ -273,6 +304,10 @@ impl DeviceService {
     /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and
     /// answers how it went. A command that lasts while its input is held has no release here.
     pub fn run_command(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
+        if razer_ble::is_bluetooth(device) {
+            let device = device.to_string();
+            return self.bluetooth.run(move |link| bluetooth_command(link, &device, command))?;
+        }
         let (reply, answer) = mpsc::channel();
         let at = Instant::now();
         let request = Request::Command { device: device.to_string(), command, release: false, at, reply: Some(reply) };
@@ -284,6 +319,10 @@ impl DeviceService {
     /// profile `from`, if given. Returns the profile it used, or `None` when it used another one than
     /// `from`. Nothing is written to the device's memory.
     pub fn use_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
+        if razer_ble::is_bluetooth(device) {
+            let device = device.to_string();
+            return self.bluetooth.run(move |link| razer_ble::use_profile(link, &device, profile, from))?;
+        }
         let (reply, answer) = mpsc::channel();
         let request = Request::Use { device: device.to_string(), profile, from, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
@@ -372,19 +411,37 @@ impl DeviceService {
 
     /// The profile `device` uses (the layer in effect, on a keyboard), numbered from 1.
     pub fn active_profile(&self, device: &str) -> Result<u8, String> {
+        if razer_ble::is_bluetooth(device) {
+            let device = device.to_string();
+            return self.bluetooth.run(move |link| razer_ble::active_profile(link, &device))?;
+        }
         let (reply, answer) = mpsc::channel();
         let request = Request::Active { device: device.to_string(), reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
 
-    /// Waits until the device thread has done everything asked before, such as the commands asked
-    /// without waiting.
+    /// Waits until the device thread and the Bluetooth one have done everything asked before, such
+    /// as the commands asked without waiting.
     pub fn flush(&self) {
         let (reply, answer) = mpsc::channel();
         if self.requests.send(Request::Flush(reply)).is_ok() {
             let _ = answer.recv();
         }
+        let _ = self.bluetooth.run(|_| ());
+    }
+}
+
+/// Carries out `command` on the Razer device `device` over Bluetooth, as a press: only a profile's
+/// for now.
+fn bluetooth_command(
+    link: &mut dyn razer_ble::BluetoothLink,
+    device: &str,
+    command: DeviceCommand,
+) -> Result<(), String> {
+    match command {
+        DeviceCommand::Profile { profile } => razer_ble::use_profile(link, device, profile, None).map(drop),
+        _ => Err("over Bluetooth, Neuron only switches a mouse's profile".into()),
     }
 }
 

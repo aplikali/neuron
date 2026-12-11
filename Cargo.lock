@@ -2022,12 +2022,14 @@ version = "0.1.0"
 dependencies = [
  "core-foundation",
  "core-graphics",
+ "dispatch2",
  "foreign-types",
  "hidapi",
  "neuron-core",
  "neuron-devices",
  "objc2",
  "objc2-app-kit",
+ "objc2-core-bluetooth",
  "objc2-core-graphics",
  "objc2-foundation",
  "serde",
@@ -2129,6 +2131,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73ad74d880bb43877038da939b7427bba67e9dd42004a18b809ba7d87cee241c"
 dependencies = [
  "bitflags 2.13.2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-bluetooth"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79b30b9eacc37434a61377866f68b27acef9fa5496f25cc9ca8b2549032e0394"
+dependencies = [
+ "bitflags 2.13.2",
+ "dispatch2",
  "objc2",
  "objc2-foundation",
 ]

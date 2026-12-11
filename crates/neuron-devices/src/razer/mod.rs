@@ -2,6 +2,7 @@
 //! interface whose max feature report size is 90.
 
 pub mod analog;
+pub mod ble;
 pub mod mapping;
 pub mod report;
 

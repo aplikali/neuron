@@ -11,6 +11,7 @@ use crate::defy_layer::Layers;
 use crate::input::keycode::code_for_key;
 use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
+use crate::razer_ble::razer_bluetooth;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,13 +52,14 @@ pub struct DeviceStatus {
     /// The device's profiles, for a device whose model knows its buttons.
     pub onboard: Option<OnboardStatus>,
     pub asleep: bool,
-    /// Connected over Bluetooth, where a Razer device takes no control reports: its status is its
-    /// name and kind only.
+    /// Connected over Bluetooth, where a Razer device takes its vendor service's requests
+    /// (`razer_ble`) instead of control reports: its buttons are not read.
     pub bluetooth: bool,
     pub error: Option<String>,
 }
 
-/// Queries every connected Razer and Dygma device, or only the one `only` names (`1532:00e8`). Only
+/// Queries every connected Razer and Dygma device, or only the one `only` names (`1532:00e8`), but
+/// the Razer ones over Bluetooth, which `DeviceService::scan` asks on the Bluetooth thread. Only
 /// call it from the device thread (`DeviceService`): see the note there about hidapi and run loops.
 pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
@@ -85,13 +87,8 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
         .collect()
 }
 
-/// Whether `d` is a Razer device connected over Bluetooth.
-fn razer_bluetooth(d: &hidapi::DeviceInfo) -> bool {
-    d.vendor_id() == razer::BLUETOOTH_VENDOR_ID && d.manufacturer_string() == Some("Razer")
-}
-
-/// A Razer device over Bluetooth, which takes no control reports: named as on its cable, its
-/// Bluetooth name being short (`BSK V3 PRO`).
+/// A Razer device over Bluetooth, named as on its cable, its Bluetooth name `name` being short
+/// (`BSK V3 PRO`). What it tells of itself comes from `razer_ble::read_status`.
 fn bluetooth_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {
     let pointer = (api.device_list())
         .any(|d| razer_bluetooth(d) && d.product_id() == pid && (d.usage_page(), d.usage()) == (1, 2));
