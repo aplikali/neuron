@@ -5,10 +5,13 @@
 //! - `keycode`: macOS key codes and the HID usages they stand for.
 //! - `router`: the decisions, free of OS calls.
 //! - `macos`: the event tap, device attribution and event posting.
+//! - `caps_lock`: Caps Lock, which macOS handles before any app.
 
 pub mod keycode;
 mod router;
 
+#[cfg(target_os = "macos")]
+mod caps_lock;
 #[cfg(target_os = "macos")]
 mod macos;
 

@@ -359,8 +359,6 @@ export function drawingOf(device: string, status: DeviceStatus | undefined, laye
 export function unsupported(signal: string | undefined): string | null {
   if (!signal)
     return "Neuron ne voit pas ce bouton : l’appareil le gère lui-même. Il garde son rôle d’origine sur tous les layers.";
-  if (signal === "key:caps_lock")
-    return "macOS gère Verr. maj avant toute app : Neuron ne peut pas changer cette touche.";
   if (signal.startsWith("stick:")) return "Neuron ne lit pas encore le stick : il garde son rôle d’origine.";
   return null;
 }

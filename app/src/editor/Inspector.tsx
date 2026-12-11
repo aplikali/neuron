@@ -318,6 +318,12 @@ export function InputInspector({
         ))}
       </div>
       <div className="dtl">{detail}</div>
+      {signal === "key:caps_lock" && (
+        <p className="hint">
+          Dès qu’un layer lui donne une action, Neuron prend Verr. Maj de cet appareil tant qu’il tourne. Sur les autres
+          layers, elle verrouille toujours les majuscules.
+        </p>
+      )}
       {signal === "button:1" && layer === 0 && (
         <p className="hint">
           Garde un autre moyen de cliquer (trackpad, autre souris) avant de changer le clic gauche.

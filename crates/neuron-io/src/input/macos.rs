@@ -2,7 +2,7 @@
 //! event, finds the device that sent it, lets the router decide, and posts what the router asks for.
 //! Needs the Accessibility permission.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{c_char, c_void};
 use std::fmt;
 use std::ptr;
@@ -30,6 +30,7 @@ use neuron_core::{
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
 
+use super::caps_lock::{self, Remapper, Remapping};
 use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
 use super::router::{Router, Trace, Verdict};
 
@@ -90,6 +91,8 @@ pub struct InputService {
     shared: Arc<Shared>,
     run_loop: CFRunLoop,
     thread: Option<JoinHandle<()>>,
+    /// Gives the devices their Caps Lock back once dropped, after the tap is gone.
+    caps_lock: Option<Remapper>,
 }
 
 struct Shared {
@@ -107,6 +110,8 @@ struct Shared {
 
 struct State {
     router: Router,
+    /// Asks for the devices whose Caps Lock reaches Neuron to be remapped (`caps_lock`).
+    caps_lock: Remapping,
     /// Device behind each HID service seen so far (`None`: not a device Neuron can name).
     devices: HashMap<u64, Option<DeviceId>>,
     /// For each mouse button held, the button its press reached apps as (`None`: none, the press
@@ -153,8 +158,15 @@ impl InputService {
         let mut router = Router::new(profile, models);
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
+        // Dropped on an error below, it gives the devices their Caps Lock back.
+        let remapper = Remapper::start();
+        let caps_lock = remapper.remapping();
+        let devices = caps_lock_devices(&router);
+        router.set_stand_ins(devices.clone());
+        caps_lock.want(devices);
+        let state = State { router, caps_lock, devices: HashMap::new(), held_buttons: HashMap::new() };
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { router, devices: HashMap::new(), held_buttons: HashMap::new() }),
+            state: Mutex::new(state),
             observer,
             requests,
             scripts,
@@ -169,7 +181,7 @@ impl InputService {
             .spawn(move || run_tap(tap_shared, ready))
             .expect("spawn the input thread");
         match started.recv() {
-            Ok(Ok(run_loop)) => Ok(InputService { shared, run_loop, thread: Some(thread) }),
+            Ok(Ok(run_loop)) => Ok(InputService { shared, run_loop, thread: Some(thread), caps_lock: Some(remapper) }),
             Ok(Err(error)) => Err(error),
             Err(_) => Err(InputError::TapUnavailable),
         }
@@ -181,6 +193,9 @@ impl InputService {
         let mut state = self.shared.state();
         let outputs = state.router.set_profile(Some(profile_id), profile);
         self.shared.post(&outputs, Via::Hid);
+        let devices = caps_lock_devices(&state.router);
+        state.router.set_stand_ins(devices.clone());
+        state.caps_lock.want(devices);
     }
 
     /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
@@ -196,11 +211,6 @@ impl InputService {
 
     pub fn set_shortcuts(&self, shortcuts: Shortcuts) {
         self.shared.state().router.set_shortcuts(shortcuts);
-    }
-
-    /// The device models, when Neuron made one for a device (`OnboardProfile::model`) or dropped it.
-    pub fn set_models(&self, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) {
-        self.shared.state().router.set_models(models);
     }
 
     /// Posts what a script produced outside of a call, such as from a timer.
@@ -221,7 +231,15 @@ impl Drop for InputService {
         }
         let outputs = self.shared.state().router.reset();
         self.shared.post(&outputs, Via::Hid);
+        // Caps Lock is the devices' own again, as without Neuron: waits for it.
+        drop(self.caps_lock.take());
     }
+}
+
+/// The devices whose Caps Lock the router's profile gives an action, named as events name them:
+/// one named otherwise would be remapped without its events ever being read back.
+fn caps_lock_devices(router: &Router) -> BTreeSet<DeviceId> {
+    router.caps_lock_devices().into_iter().filter(caps_lock::remappable).collect()
 }
 
 fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError>>) {
@@ -460,11 +478,14 @@ impl State {
     /// The device behind a HID service. A service without USB ids gets an id of its own, so that
     /// shortcuts for every device still apply to its keys.
     fn device(&mut self, service: u64) -> DeviceId {
-        self.devices
-            .entry(service)
-            .or_insert_with(|| device_of_service(service))
-            .clone()
-            .unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")))
+        let seen = self.devices.contains_key(&service);
+        let device = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
+        let device = device.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
+        // A device plugged in again has new services, which may have forgotten its remapping.
+        if !seen && self.router.stand_ins().contains(&device) {
+            self.caps_lock.plugged(device.clone());
+        }
+        device
     }
 }
 
@@ -620,6 +641,12 @@ fn post(outputs: &[(Output, u64)], via: Via) {
     };
     for &(ref output, flags) in outputs {
         let event = match *output {
+            // macOS does not lock capitals for a posted Caps Lock: Neuron locks them itself.
+            Output::KeyDown(Key::CAPS_LOCK) => {
+                caps_lock::toggle();
+                continue;
+            }
+            Output::KeyRepeat(Key::CAPS_LOCK) | Output::KeyUp(Key::CAPS_LOCK) => continue,
             Output::KeyDown(key) => key_event(&source, key, true, false, flags),
             Output::KeyRepeat(key) => key_event(&source, key, true, true, flags),
             Output::KeyUp(key) => key_event(&source, key, false, false, flags),

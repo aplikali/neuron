@@ -59,6 +59,7 @@ impl Key {
     pub const F18: Key = Key(0x6D);
     pub const F19: Key = Key(0x6E);
     pub const F20: Key = Key(0x6F);
+    pub const CAPS_LOCK: Key = Key(0x39);
     pub const LEFT_SHIFT: Key = Key(0xE1);
     pub const LEFT_ALT: Key = Key(0xE2);
 
