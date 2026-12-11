@@ -273,11 +273,17 @@ fn switch(peripheral: &mut Peripheral, profile: u8) -> Result<(), String> {
 pub(crate) fn create_profile(link: &mut dyn BluetoothLink, device: &str) -> Result<u8, String> {
     use ble::keys;
     let mut peripheral = Peripheral::find(link, device)?;
-    let (held, _) = profiles(&mut peripheral)?;
+    let (held, _) = held_profiles(&mut peripheral)?;
     let slot = (2..=SLOTS).find(|slot| !held.contains(slot)).ok_or("the device holds as many profiles as it can")?;
-    let owner = held.iter().find_map(|&profile| owner(&mut peripheral, profile));
+    let owner = held
+        .iter()
+        .find_map(|&profile| read_metadata(&mut peripheral, profile).ok().as_deref().and_then(ble::decode::owner));
     let metadata =
         ble::metadata(new_uuid()?, &format!("Profile {slot}"), owner.as_deref().unwrap_or(ble::FALLBACK_OWNER));
+    // The slot still empty right before the first write: the device may have changed meanwhile.
+    if held_profiles(&mut peripheral)?.0.contains(&slot) {
+        return Err(format!("profile {slot} appeared on the device: nothing was written"));
+    }
     let failed = |e: String| format!("profile {slot}: {e}");
     peripheral.write(keys::delete_profile(slot), &[]).map_err(failed)?;
     peripheral.write(keys::prepare_profile(slot), &[0]).map_err(failed)?;
@@ -286,28 +292,44 @@ pub(crate) fn create_profile(link: &mut dyn BluetoothLink, device: &str) -> Resu
     }
     peripheral.write(keys::apply_profile(slot), &[0]).map_err(failed)?;
     peripheral.write(keys::add_profile(slot), &[]).map_err(failed)?;
-    if !profiles(&mut peripheral)?.0.contains(&slot) {
-        return Err(format!("the device did not create profile {slot}"));
-    }
+    // From here on the device may hold the profile: a failure says so, for the user to delete it.
+    let created = |e: String| format!("profile {slot} was created, but {e}: delete it and create another one");
     for offset in ble::METADATA_OFFSETS {
         let piece = ble::metadata_piece(offset, &metadata);
-        peripheral
-            .write(keys::set_profile_metadata(slot), &piece)
-            .map_err(|e| format!("profile {slot} created, its name: {e}"))?;
+        peripheral.write(keys::set_profile_metadata(slot), &piece).map_err(|e| created(format!("its name: {e}")))?;
+    }
+    if !held_profiles(&mut peripheral).map_err(created)?.0.contains(&slot) {
+        return Err(format!("the device did not create profile {slot}"));
+    }
+    if read_metadata(&mut peripheral, slot).map_err(created)? != metadata {
+        return Err(created("the device did not keep its name".into()));
     }
     Ok(slot)
 }
 
-/// The owner in the metadata of `profile`, when Synapse takes it.
-fn owner(peripheral: &mut Peripheral, profile: u8) -> Option<String> {
+/// The metadata of `profile`, read piece by piece.
+fn read_metadata(peripheral: &mut Peripheral, profile: u8) -> Result<Vec<u8>, String> {
     let mut metadata = vec![0; ble::METADATA_LEN];
     for offset in ble::METADATA_OFFSETS {
-        let reply = peripheral.ask(ble::keys::profile_metadata(profile), &ble::metadata_request(offset)).ok()?;
-        let piece = ble::decode::metadata_piece(&reply, offset)?;
-        let end = (offset + piece.len()).min(ble::METADATA_LEN);
+        let reply = peripheral.ask(ble::keys::profile_metadata(profile), &ble::metadata_request(offset))?;
+        let piece = ble::decode::metadata_piece(&reply, offset).ok_or("the metadata of another offset")?;
+        let end = offset + usize::from(ble::metadata_request(offset)[2]);
+        if piece.len() < end - offset {
+            return Err("a piece of metadata too short".into());
+        }
         metadata[offset..end].copy_from_slice(&piece[..end - offset]);
     }
-    ble::decode::owner(&metadata)
+    Ok(metadata)
+}
+
+/// The profiles the device holds and the one it uses, which must be one of them: a device that
+/// says otherwise is not written to.
+fn held_profiles(peripheral: &mut Peripheral) -> Result<(Vec<u8>, u8), String> {
+    let (held, active) = profiles(peripheral)?;
+    if !held.contains(&active) {
+        return Err(format!("the device uses profile {active}, which it does not list: nothing was written"));
+    }
+    Ok((held, active))
 }
 
 /// A random UUID, version 4, for a new profile's metadata.
@@ -331,7 +353,7 @@ pub(crate) fn delete_profile(
     slot: u8,
 ) -> Result<(), String> {
     let mut memory = BluetoothMemory::new(link, device)?;
-    let (held, active) = memory.profiles()?;
+    let (held, _) = held_profiles(&mut memory.peripheral)?;
     if !held.contains(&slot) {
         return Ok(());
     }
@@ -340,6 +362,11 @@ pub(crate) fn delete_profile(
     }
     let before = memory.records(slot)?;
     razer_buttons::keep(config, device, slot, &before)?;
+    // The profile in use read again: it may have changed on the device during the backup.
+    let (held, active) = held_profiles(&mut memory.peripheral)?;
+    if !held.contains(&slot) {
+        return Ok(());
+    }
     if active == slot {
         let other = onboard::other_profile(&held, slot).ok_or("the device keeps one profile at least")?;
         switch(&mut memory.peripheral, other)?;
@@ -435,6 +462,13 @@ mod tests {
         writes: Vec<String>,
         /// The key of every other write.
         steps: Vec<ble::Key>,
+        /// The link fails after this write.
+        fail_after: Option<ble::Key>,
+        broken: bool,
+        /// The piece of metadata at this offset is acknowledged, not kept.
+        forgets: Option<usize>,
+        /// At this request, the mouse puts this profile in use, as its profile button would.
+        moves_to: Option<(usize, u8)>,
     }
 
     impl Default for Buttons {
@@ -448,6 +482,10 @@ mod tests {
                 clobbers: false,
                 writes: Vec::new(),
                 steps: Vec::new(),
+                fail_after: None,
+                broken: false,
+                forgets: None,
+                moves_to: None,
             }
         }
     }
@@ -462,10 +500,15 @@ mod tests {
             if self.swap_at == Some(self.requests) {
                 self.connected = "B".into();
             }
-            if peripheral != self.connected {
+            if peripheral != self.connected || self.broken {
                 return Err("disconnected".into());
             }
             let mouse = self.mice.get_mut(peripheral).unwrap();
+            if let Some((at, profile)) = self.moves_to
+                && at == self.requests
+            {
+                mouse.active = profile;
+            }
             let offset = |payload: &[u8], at: usize| usize::from(u16::from_le_bytes([payload[at], payload[at + 1]]));
             let refused = Err("refused (Rejected)".to_string());
             match key {
@@ -493,6 +536,7 @@ mod tests {
                 ble::keys::SET_ACTIVE_PROFILE if !mouse.held.contains(&payload[0]) => return refused,
                 ble::keys::SET_ACTIVE_PROFILE => mouse.active = payload[0],
                 [0x03, 0x04, profile, 0] if !mouse.held.contains(&profile) => return refused,
+                [0x03, 0x04, _, 0] if self.forgets == Some(offset(payload, 2)) => {}
                 [0x03, 0x04, profile, 0] => {
                     let at = offset(payload, 2);
                     let metadata = mouse.metadata.entry(profile).or_insert(vec![0; ble::METADATA_LEN]);
@@ -509,6 +553,7 @@ mod tests {
                 _ => return Err("unexpected request".into()),
             }
             self.steps.push(key);
+            self.broken = self.fail_after == Some(key);
             Ok(Vec::new())
         }
     }
@@ -629,6 +674,39 @@ mod tests {
         mouse.mice.get_mut("A").unwrap().held = vec![1, 2, 3, 4, 5];
         assert!(create_profile(&mut mouse, "068e:00ac").is_err());
         assert!(mouse.steps.is_empty());
+    }
+
+    #[test]
+    fn a_profile_is_created_only_on_what_the_device_says_and_checked_after() {
+        use ble::keys;
+        let a = |mouse: &mut Buttons| mouse.mice.get_mut("A").unwrap().clone();
+        // The device uses a profile it does not list: nothing is written.
+        let mut mouse = Buttons::default();
+        mouse.mice.get_mut("A").unwrap().held = vec![1];
+        assert!(create_profile(&mut mouse, "068e:00ac").is_err());
+        assert!(mouse.steps.is_empty());
+        // The link fails once the slot is taken: the error names the profile created.
+        let mut mouse = Buttons { fail_after: Some(keys::add_profile(3)), ..Buttons::default() };
+        let error = create_profile(&mut mouse, "068e:00ac").unwrap_err();
+        assert!(error.contains("profile 3 was created"), "{error}");
+        assert_eq!(a(&mut mouse).held, [1, 2, 3]);
+        // A piece of the name acknowledged but not kept.
+        let mut mouse = Buttons { forgets: Some(0x98), ..Buttons::default() };
+        let error = create_profile(&mut mouse, "068e:00ac").unwrap_err();
+        assert!(error.contains("did not keep its name"), "{error}");
+    }
+
+    #[test]
+    fn a_profile_put_in_use_during_the_backup_gives_way_before_it_is_deleted() {
+        let dir = std::env::temp_dir().join(format!("neuron-ble-moved-{}", std::process::id()));
+        let config = Config::new(&dir);
+        // On profile 1, the profile button puts profile 2 in use while its buttons are kept.
+        let mut mouse = Buttons { moves_to: Some((5, 2)), ..Buttons::default() };
+        mouse.mice.get_mut("A").unwrap().active = 1;
+        delete_profile(&mut mouse, "068e:00ac", &config, 2).unwrap();
+        assert_eq!(mouse.steps, [ble::keys::SET_ACTIVE_PROFILE, ble::keys::delete_profile(2)]);
+        assert_eq!((mouse.mice["A"].held.clone(), mouse.mice["A"].active), (vec![1], 1));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
