@@ -11,7 +11,7 @@
 //! buttons (read 2026-12-07). A write takes the layer there (0 normal, 1 Hypershift, as rz3
 //! documents for the Basilisk V3 Pro 35K), so a record read is written back with a mode of 0.
 
-use neuron_core::{Key, MediaKey, Signal};
+use neuron_core::{Cardinal, Key, MediaKey, Signal};
 use serde::{Deserialize, Serialize};
 
 pub const RECORD_LEN: usize = 10;
@@ -94,6 +94,38 @@ impl Action {
             Signal::Key(key) if key.usage() <= 0xFF && !key.is_modifier() => Some(Action::Key { modifiers: 0, key }),
             Signal::Button(button) => Some(Action::MouseButton { button }),
             _ => None,
+        }
+    }
+
+    /// The signal a button with this action sends, by which Neuron can tell the button: a key
+    /// alone, a modifier alone, a mouse button or a wheel notch. None for a combination, which
+    /// sends several, and for what the device does itself.
+    pub fn signal(&self) -> Option<Signal> {
+        match self {
+            Action::Key { modifiers: 0, key } if key.usage() != 0 => Some(Signal::Key(*key)),
+            Action::Key { .. } => None,
+            Action::MouseButton { button } => match *button {
+                naga_v3_pro::WHEEL_UP => Some(Signal::Wheel(Cardinal::Up)),
+                naga_v3_pro::WHEEL_DOWN => Some(Signal::Wheel(Cardinal::Down)),
+                WHEEL_LEFT => Some(Signal::Wheel(Cardinal::Left)),
+                WHEEL_RIGHT => Some(Signal::Wheel(Cardinal::Right)),
+                button @ 1..=8 => Some(Signal::Button(button)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Every signal a button with this action sends: its own, or each key of a combination.
+    pub fn signals(&self) -> Vec<Signal> {
+        match self {
+            Action::Key { modifiers, key } => (0..8)
+                .filter(|bit| modifiers & (1 << bit) != 0)
+                .map(|bit| Key(0xE0 + bit))
+                .chain((key.usage() != 0).then_some(*key))
+                .map(Signal::Key)
+                .collect(),
+            action => action.signal().into_iter().collect(),
         }
     }
 
@@ -237,6 +269,11 @@ impl ButtonRecord {
     }
 }
 
+/// A mouse button's numbers for the wheel's sideways notches, as for its direction in
+/// `Action::SideScroll`: a Basilisk V3 Pro's Hypershift layer scrolls sideways with its wheel.
+const WHEEL_LEFT: u8 = 0x68;
+const WHEEL_RIGHT: u8 = 0x69;
+
 /// The bit of the modifier `key` (0xE0 to 0xE7) in a record's modifiers.
 fn modifier_bit(key: Key) -> u8 {
     1 << (key.usage() - 0xE0)
@@ -368,5 +405,27 @@ mod tests {
         let basilisk = ButtonRecord::from_bytes(&rec("01 34 01 0e 03 68 00 14 00 00"));
         assert_eq!(basilisk.action.describe(), "scroll_left");
         assert_eq!(ButtonRecord::from_bytes(&rec("01 6a 01 12 01 01 00 00 00 00")).action.describe(), "scroll_mode");
+    }
+
+    #[test]
+    fn a_button_is_told_by_the_one_signal_it_sends() {
+        let signal = |record| ButtonRecord::from_bytes(&rec(record)).action.signal();
+        // The Basilisk's scroll mode button set to Q, and its back button.
+        assert_eq!(signal("02 6a 00 02 02 00 14 00 00 00"), Some(Signal::Key(Key::from_name("q").unwrap())));
+        assert_eq!(signal("02 04 00 01 01 04 00 00 00 00"), Some(Signal::Button(4)));
+        // Its wheel, whose notches the device numbers 9 and 10.
+        assert_eq!(signal("02 09 00 01 01 09 00 00 00 00"), Some(Signal::Wheel(Cardinal::Up)));
+        assert_eq!(signal("02 0a 00 01 01 0a 00 00 00 00"), Some(Signal::Wheel(Cardinal::Down)));
+        // A keypad's thumb key set to Left Alt alone, a modifier with no key.
+        assert_eq!(signal("01 1f 00 02 02 04 00 00 00 00"), Some(Signal::Key(Key::LEFT_ALT)));
+        // Under the Basilisk's Hypershift, its wheel scrolls sideways a notch at a time.
+        assert_eq!(signal("02 09 01 01 01 68 00 00 00 00"), Some(Signal::Wheel(Cardinal::Left)));
+        assert_eq!(signal("02 0a 01 01 01 69 00 00 00 00"), Some(Signal::Wheel(Cardinal::Right)));
+        // Ctrl+↑, mute, a sideways scroll: nothing Neuron can tell the button by.
+        assert_eq!(signal("02 03 01 02 02 01 52 00 00 00"), None);
+        let ctrl_up = ButtonRecord::from_bytes(&rec("02 03 01 02 02 01 52 00 00 00")).action;
+        assert_eq!(ctrl_up.signals(), [Signal::Key(Key(0xE0)), Signal::Key(Key::from_name("up").unwrap())]);
+        assert_eq!(signal("01 60 00 0a 02 00 e2 00 00 00"), None);
+        assert_eq!(signal("01 34 01 0e 03 68 00 14 00 00"), None);
     }
 }

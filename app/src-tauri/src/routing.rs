@@ -1,14 +1,18 @@
 //! Keeps input routing in line with the configuration folder and the menu bar: which profile is
 //! active, whether Neuron is paused, and whether macOS lets Neuron see input at all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
-use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
-use neuron_io::DeviceService;
+use neuron_core::{
+    Action, DeviceId, DeviceModel, InputId, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Sends, Shortcuts,
+    Signal,
+};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
+use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
 use serde::Serialize;
 
@@ -46,6 +50,42 @@ pub enum InputEvent {
     LayerChanged,
     /// A `profile` action asks for this profile.
     Profile(ProfileId),
+    /// A device whose buttons Neuron reads was used: it may use another profile now, chosen on the
+    /// device itself, which says nothing of it. At most every `USED_PAUSE` per device, or every
+    /// `UNEXPECTED_PAUSE` when it sent a signal none of its inputs sends, as Neuron knows them.
+    Used(DeviceId),
+}
+
+/// How often a device in use is checked for another profile in use (`InputEvent::Used`).
+const USED_PAUSE: Duration = Duration::from_secs(5);
+/// How often when it sends signals none of its inputs sends, as after such a switch.
+const UNEXPECTED_PAUSE: Duration = Duration::from_secs(1);
+
+/// What a device's buttons send in the profile it uses, as last read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Setting {
+    active: u8,
+    sends: BTreeMap<InputId, Sends>,
+    /// When the read that gave it started.
+    read_from: Instant,
+}
+
+impl Setting {
+    /// What a read that started at `read_from` found, `onboard`, given what Neuron knew: a button
+    /// the device did not answer about keeps what it sent in the same profile. None when the read
+    /// started before the one Neuron knows.
+    fn read(known: Option<&Setting>, onboard: &OnboardStatus, read_from: Instant) -> Option<Setting> {
+        if known.is_some_and(|known| known.read_from > read_from) {
+            return None;
+        }
+        let mut sends = onboard.sends();
+        if let Some(known) = known.filter(|known| known.active == onboard.active) {
+            for (input, sent) in &known.sends {
+                sends.entry(input.clone()).or_insert_with(|| sent.clone());
+            }
+        }
+        Some(Setting { active: onboard.active, sends, read_from })
+    }
 }
 
 /// A layer as the popover shows it: its name, and the inputs that engage it.
@@ -128,6 +168,8 @@ struct State {
     devices: DeviceService,
     /// The device models shipped with Neuron.
     models: Vec<(DeviceId, DeviceModel)>,
+    /// What each device's buttons send, where the device keeps its own settings (`Routing::learn`).
+    settings_of: BTreeMap<DeviceId, Setting>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
 }
@@ -150,6 +192,17 @@ impl State {
     fn active_profile(&self) -> Option<(ProfileId, Profile)> {
         let id = self.settings.active_profile.as_ref()?;
         self.profiles.valid.get(id).map(|profile| (id.clone(), profile.clone()))
+    }
+
+    /// The device models as the devices are set now (`DeviceModel::as_set`), which routing tells
+    /// the inputs by.
+    fn models_as_set(&self) -> Vec<(DeviceId, DeviceModel)> {
+        (self.models.iter())
+            .map(|(id, model)| match self.settings_of.get(id) {
+                Some(setting) => (id.clone(), model.as_set(&setting.sends)),
+                None => (id.clone(), model.clone()),
+            })
+            .collect()
     }
 
     /// The shortcuts routing applies: none while the editor records a combination.
@@ -198,6 +251,7 @@ impl Routing {
             events,
             devices,
             models,
+            settings_of: BTreeMap::new(),
             shortcuts_suspended: false,
         };
         if state.fix_active() {
@@ -241,7 +295,15 @@ impl Routing {
             return;
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
-        let models = state.models.clone();
+        let models = state.models_as_set();
+        // The devices whose buttons Neuron reads: they may use another profile, chosen on the device
+        // since, all the more when they send a signal none of their inputs sends. A modifier may be
+        // part of a combination.
+        let told: Mutex<HashMap<DeviceId, Instant>> = Mutex::default();
+        let read: BTreeSet<DeviceId> = (state.models.iter())
+            .filter(|(_, model)| model.inputs.iter().any(|input| input.button.is_some()))
+            .map(|(id, _)| id.clone())
+            .collect();
         // The observer runs on the input thread, in the middle of an event, and so do the requests,
         // unless a profile switch or routing stopping releases something: what they ask for is
         // done elsewhere. Device commands go straight to the device thread, so that the releases of
@@ -250,6 +312,19 @@ impl Routing {
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
                 let _ = events.send(InputEvent::LayerChanged);
+            }
+            if let Some(device) = &trace.device
+                && trace.pressed
+                && read.contains(device)
+            {
+                let unexpected = trace.input == InputId::from(trace.signal)
+                    && !matches!(trace.signal, Signal::Key(key) if key.is_modifier());
+                let pause = if unexpected { UNEXPECTED_PAUSE } else { USED_PAUSE };
+                let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+                if told.get(device).is_none_or(|at| at.elapsed() >= pause) {
+                    told.insert(device.clone(), Instant::now());
+                    let _ = events.send(InputEvent::Used(device.clone()));
+                }
             }
         });
         let (events, devices) = (state.events.clone(), state.devices.clone());
@@ -568,6 +643,36 @@ impl Routing {
         self.state().models.clone()
     }
 
+    /// Takes what the buttons of each device in `statuses` send in the profile it uses, as a read
+    /// that started at `read_from` found them: routing tells the buttons by it from now on
+    /// (`DeviceModel::as_set`). A device read without its buttons keeps what Neuron knew of them,
+    /// and a button it did not answer about what it sent in the same profile. A read that started
+    /// before the one Neuron knows is left out: the device may have changed in between.
+    pub fn learn(&self, statuses: &[DeviceStatus], read_from: Instant) {
+        let mut state = self.state();
+        let mut changed = false;
+        for status in statuses {
+            let Some(onboard) = status.onboard.as_ref().filter(|onboard| !onboard.items.is_empty()) else {
+                continue;
+            };
+            let device = DeviceId::new(status.id.clone());
+            let known = state.settings_of.get(&device);
+            let Some(setting) = Setting::read(known, onboard, read_from) else {
+                continue;
+            };
+            changed |= known.is_none_or(|known| known.sends != setting.sends);
+            state.settings_of.insert(device, setting);
+        }
+        if changed && let Some(service) = &state.service {
+            service.set_models(state.models_as_set());
+        }
+    }
+
+    /// The profile `device` used when Neuron last read its buttons (`learn`).
+    pub fn learned_profile(&self, device: &str) -> Option<u8> {
+        self.state().settings_of.get(&DeviceId::from(device)).map(|setting| setting.active)
+    }
+
     /// Whether a readable profile has the id `id`.
     pub fn has_profile(&self, id: &str) -> bool {
         self.state().profiles.valid.contains_key(id)
@@ -613,5 +718,44 @@ impl Routing {
             manual_layer: layer.as_ref().is_some_and(|(_, picked)| *picked),
             current_layer: layer.map(|(id, _)| id),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neuron_io::SetupItem;
+
+    /// A mouse on `active`, whose button below the wheel sends Q, or did not answer.
+    fn onboard(active: u8, answered: bool) -> OnboardStatus {
+        let q = Signal::Key(neuron_core::Key::from_name("q").unwrap());
+        let item = SetupItem {
+            input: "below_wheel".into(),
+            current: if answered { "key:q" } else { "unreadable" }.into(),
+            action: answered.then_some(neuron_devices::razer::mapping::Action::Key {
+                modifiers: 0,
+                key: neuron_core::Key::from_name("q").unwrap(),
+            }),
+            signal: answered.then_some(q),
+            shares: None,
+            revealable: true,
+        };
+        OnboardStatus { slots: 5, profiles: vec![1, 2], active, items: vec![item] }
+    }
+
+    #[test]
+    fn a_read_keeps_what_it_missed_and_an_older_one_gives_way() {
+        let start = Instant::now();
+        let later = start + Duration::from_secs(1);
+        let known = Setting::read(None, &onboard(2, true), start).unwrap();
+        let q = known.sends[&InputId::from("below_wheel")].clone();
+        // The button did not answer this time, in the same profile: it still sends Q.
+        let again = Setting::read(Some(&known), &onboard(2, false), later).unwrap();
+        assert_eq!(again.sends.get(&InputId::from("below_wheel")), Some(&q));
+        // In another profile, what it sent in the first one says nothing.
+        let other = Setting::read(Some(&known), &onboard(1, false), later).unwrap();
+        assert!(other.sends.is_empty());
+        // A read that started before the one known is left out.
+        assert_eq!(Setting::read(Some(&again), &onboard(1, true), start), None);
     }
 }

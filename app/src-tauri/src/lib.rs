@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hud::Hud;
 use neuron_devices::defy::KeymapKey;
@@ -227,9 +227,57 @@ fn stop_devices_on_quit(app: &AppHandle) {
 /// for a device asleep the app waits for. The device thread does the work; we only wait for its
 /// answer off the async runtime.
 #[tauri::command]
-async fn devices(id: Option<String>, service: State<'_, DeviceService>) -> Result<Vec<DeviceStatus>, String> {
+async fn devices(
+    id: Option<String>,
+    service: State<'_, DeviceService>,
+    routing: State<'_, Routing>,
+) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || service.scan(id.as_deref())).await.map_err(|e| e.to_string())
+    let read_from = Instant::now();
+    let statuses =
+        tauri::async_runtime::spawn_blocking(move || service.scan(id.as_deref())).await.map_err(|e| e.to_string())?;
+    routing.learn(&statuses, read_from);
+    Ok(statuses)
+}
+
+/// Why Neuron reads a device's buttons again (`follow_buttons`).
+enum Refresh {
+    /// Neuron changed the profile the device uses, or its buttons.
+    Changed(String),
+    /// The device was used, and may use another profile, chosen on the device (`InputEvent::Used`).
+    Used(String),
+}
+
+/// Keeps what routing knows of the devices' buttons in line with them (`Routing::learn`): every
+/// device at start, then each one Neuron changes, and one in use whose profile in use changed on
+/// the device, which a single request tells. What it reads goes to the window as well
+/// (`device-read`).
+fn follow_buttons(app: &AppHandle, refreshes: mpsc::Receiver<Refresh>) {
+    let service = app.state::<DeviceService>().inner().clone();
+    let routing = app.state::<Routing>();
+    let read_from = Instant::now();
+    routing.learn(&service.scan(None), read_from);
+    while let Ok(first) = refreshes.recv() {
+        let (mut changed, mut used) = (BTreeSet::new(), BTreeSet::new());
+        for refresh in std::iter::once(first).chain(refreshes.try_iter()) {
+            match refresh {
+                Refresh::Changed(device) => changed.insert(device),
+                Refresh::Used(device) => used.insert(device),
+            };
+        }
+        for device in used.difference(&changed.clone()) {
+            let known = routing.learned_profile(device);
+            if known.is_none_or(|known| service.active_profile(device) != Ok(known)) {
+                changed.insert(device.clone());
+            }
+        }
+        for device in changed {
+            let read_from = Instant::now();
+            let statuses = service.scan(Some(&device));
+            routing.learn(&statuses, read_from);
+            let _ = app.emit("device-read", &statuses);
+        }
+    }
 }
 
 /// Puts the device on its profile `profile` (a keyboard on its layer `profile`, alone), as the user
@@ -663,19 +711,31 @@ pub fn run() {
             let scripts = Arc::new(Scripts::start(config_dir.join("scripts"), host));
             let (input_events, inputs) = mpsc::channel();
             let devices = app.state::<DeviceService>().inner().clone();
+            let (refresh, refreshes) = mpsc::channel();
+            let told = refresh.clone();
+            devices.watch(move |device| {
+                let _ = told.send(Refresh::Changed(device.to_string()));
+            });
             let routing = Routing::new(config_dir, scripts, input_events, devices);
             routing.start(true);
             app.manage(routing);
+            let handle = app.handle().clone();
+            thread::Builder::new().name("neuron-buttons".into()).spawn(move || follow_buttons(&handle, refreshes))?;
 
             // An input changed the layer in effect, which the popover shows, or asked for another
             // profile.
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-inputs".into()).spawn(move || {
                 for event in inputs {
+                    if let InputEvent::Used(device) = event {
+                        let _ = refresh.send(Refresh::Used(device.0));
+                        continue;
+                    }
                     let main = handle.clone();
                     let _ = handle.run_on_main_thread(move || match event {
                         InputEvent::LayerChanged => changed(&main),
                         InputEvent::Profile(id) => act(&main, Request::Select(id)),
+                        InputEvent::Used(_) => {}
                     });
                 }
             })?;

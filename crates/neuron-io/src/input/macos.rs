@@ -187,6 +187,17 @@ impl InputService {
         }
     }
 
+    /// The device models, which tell what sent each signal: the devices' own settings changed
+    /// (`DeviceModel::as_set`).
+    pub fn set_models(&self, models: impl IntoIterator<Item = (DeviceId, DeviceModel)>) {
+        let mut state = self.shared.state();
+        state.router.set_models(models);
+        // Caps Lock may be another input of a device now, or no longer one.
+        let devices = caps_lock_devices(&state.router);
+        state.router.set_stand_ins(devices.clone());
+        state.caps_lock.want(devices);
+    }
+
     /// Switches profile, releasing first what the previous one held down.
     pub fn set_profile(&self, profile_id: ProfileId, profile: Profile) {
         // Posted under the lock, so no event of the new profile can slip in before these releases.

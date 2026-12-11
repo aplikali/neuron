@@ -152,9 +152,7 @@ pub(crate) fn read_status(link: &mut dyn BluetoothLink, status: &mut DeviceStatu
     status.dpi_stage = read(keys::DPI_STAGE).ok().and_then(|payload| decode::dpi_stage(&payload));
     let (profiles, active) = profiles(&mut peripheral)?;
     let items = match model_of(&device) {
-        Some(model) => {
-            onboard::items(&model, |button| button_records(&mut peripheral, active, button).map(|[normal, _]| normal))
-        }
+        Some(model) => onboard::items(&model, |button| button_records(&mut peripheral, active, button)),
         None => Vec::new(),
     };
     status.onboard = Some(OnboardStatus { slots: SLOTS, profiles, active, items });

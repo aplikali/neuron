@@ -152,7 +152,7 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     }
     s.polling_hz = ok(commands::polling_rate()).and_then(|r| decode::polling_rate_hz(&r));
     if let Some(model) = model {
-        s.onboard = onboard::status(&control, model);
+        s.onboard = onboard::status(&control, model, onboard::Keymap::of(pid));
     }
     if s.kind.is_none() {
         s.kind = Some(if s.name.contains("Tartarus") { DeviceKind::Keypad } else { DeviceKind::Other });

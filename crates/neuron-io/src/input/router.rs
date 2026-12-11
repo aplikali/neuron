@@ -127,6 +127,9 @@ pub(crate) struct Router {
     posted: BTreeSet<Key>,
     /// Modifier keys physically held, per device, to tell presses from releases.
     physical: BTreeSet<(Option<DeviceId>, Key)>,
+    /// The input each held signal went to at its press: its repeats and its release go there too,
+    /// whatever the device models say since (`set_models`).
+    held: BTreeMap<(DeviceId, Signal), InputId>,
 }
 
 fn count(counts: &mut BTreeMap<Key, u32>, key: Key, pressed: bool) {
@@ -148,6 +151,7 @@ impl Router {
             consumed: BTreeMap::new(),
             posted: BTreeSet::new(),
             physical: BTreeSet::new(),
+            held: BTreeMap::new(),
         };
         router.set_models(models);
         router
@@ -282,9 +286,36 @@ impl Router {
         self.route(device, Signal::Wheel(direction), Stroke::Notch, flags)
     }
 
-    /// The input of `device` that sends `signal`.
+    /// The input of `device` that sends `signal`. A profile may bind the signal itself, as before
+    /// Neuron knew which input sends it (`DeviceModel::as_set`): the signal stays its own input then,
+    /// unless the profile binds the input that sends it.
     fn input_for(&self, device: &DeviceId, signal: Signal) -> InputId {
-        self.models.get(device).map_or_else(|| InputId::from(signal), |model| model.input_for(signal))
+        let by_signal = InputId::from(signal);
+        let Some(model) = self.models.get(device) else {
+            return by_signal;
+        };
+        let input = model.input_for(signal);
+        let binds = |input: &InputId| {
+            (self.engine.profile().layers.iter())
+                .any(|layer| layer.devices.get(device).is_some_and(|bindings| bindings.contains_key(input)))
+        };
+        if input != by_signal && !binds(&input) && binds(&by_signal) { by_signal } else { input }
+    }
+
+    /// The input `signal` of `device` goes to for `stroke`: the one its press went to, for a repeat
+    /// and a release.
+    fn input_of_stroke(&mut self, device: &DeviceId, signal: Signal, stroke: Stroke) -> InputId {
+        let held = (device.clone(), signal);
+        match stroke {
+            Stroke::Press => {
+                let input = self.input_for(device, signal);
+                self.held.insert(held, input.clone());
+                input
+            }
+            Stroke::Repeat => self.held.get(&held).cloned().unwrap_or_else(|| self.input_for(device, signal)),
+            Stroke::Release => self.held.remove(&held).unwrap_or_else(|| self.input_for(device, signal)),
+            Stroke::Notch => self.input_for(device, signal),
+        }
     }
 
     /// A modifier change event, which does not say whether the key went down or up.
@@ -336,7 +367,7 @@ impl Router {
             };
             return (Verdict::Pass { flags }, Some(trace));
         };
-        let input = self.input_for(device, signal);
+        let input = self.input_of_stroke(device, signal, stroke);
         // A key held since before routing started: the app got its press, so it gets its repeats
         // as well, and its release then goes through as for any press Neuron did not see.
         let key = match signal {
@@ -552,6 +583,53 @@ mod tests {
 
     fn defy() -> Option<DeviceId> {
         Some(DEFY.into())
+    }
+
+    /// A mouse whose button below the wheel sends F18 in the model, set to Q on the device.
+    fn below_wheel_model() -> (DeviceModel, DeviceModel) {
+        let model: DeviceModel = serde_json::from_str(
+            r#"{ "name": "Mouse", "inputs": [ { "id": "below_wheel", "label": "Below", "signal": "key:f18" } ] }"#,
+        )
+        .unwrap();
+        let q = Signal::Key(key("q"));
+        let set = model.as_set(&[(InputId::from("below_wheel"), Some(q).into())].into());
+        (model, set)
+    }
+
+    #[test]
+    fn a_release_goes_to_the_input_its_press_went_to() {
+        let (model, set) = below_wheel_model();
+        let z = key("z");
+        let profile = Profile {
+            name: "Test".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "below_wheel", Action::keys(&[z]))],
+        };
+        let mut r = Router::new(profile, [(NAGA.into(), set)]);
+        let press = r.key(naga().as_ref(), key("q"), true, false, 0).0;
+        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(z), 0)]));
+        // The device read again while Q is held: Q is no button of the model's now.
+        r.set_models([(NAGA.into(), model)]);
+        let repeat = r.key(naga().as_ref(), key("q"), true, true, 0).0;
+        assert!(matches!(repeat, Verdict::Replace(_)), "repeats as the press did: {repeat:?}");
+        let release = r.key(naga().as_ref(), key("q"), false, false, 0).0;
+        assert_eq!(release, Verdict::Replace(vec![(Output::KeyUp(z), 0)]));
+        assert_eq!(r.key(naga().as_ref(), key("q"), true, false, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
+    fn a_profile_that_binds_a_signal_keeps_it_until_it_binds_its_input() {
+        let (_, set) = below_wheel_model();
+        let (x, z) = (key("x"), key("z"));
+        let base = Layer::new("base", "Base").bind(NAGA, "key:q", Action::keys(&[x]));
+        let profile = Profile { name: "Test".into(), layers: vec![base.clone()] };
+        let mut r = Router::new(profile, [(NAGA.into(), set.clone())]);
+        let press = r.key(naga().as_ref(), key("q"), true, false, 0).0;
+        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(x), 0)]));
+        r.key(naga().as_ref(), key("q"), false, false, 0);
+        let profile = Profile { name: "Test".into(), layers: vec![base.bind(NAGA, "below_wheel", Action::keys(&[z]))] };
+        let mut r = Router::new(profile, [(NAGA.into(), set)]);
+        let press = r.key(naga().as_ref(), key("q"), true, false, 0).0;
+        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(z), 0)]));
     }
 
     #[test]
