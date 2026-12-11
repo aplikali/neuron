@@ -277,7 +277,8 @@ impl LayerHolds {
 }
 
 /// Carries out a `layer` command (`DeviceCommand::Layer`) on the keyboard `device`, for a press or
-/// the release of an input holding the layer. Nothing is written to the keyboard's memory.
+/// the release of an input holding the layer; refused while the keyboard also uses its built-in
+/// layers. Nothing is written to the keyboard's memory.
 pub(crate) fn command(
     device: &str,
     holds: &mut LayerHolds,
@@ -289,10 +290,17 @@ pub(crate) fn command(
         return Err(format!("the keyboard has no layer {layer}"));
     }
     let n = usize::from(layer) - 1;
+    // Opened to engage a layer, once the keyboard uses its own layers only: else the number names
+    // another one.
+    let engage = || {
+        let mut port = open(device)?;
+        custom_layers(&mut port)?;
+        Ok::<_, String>(port)
+    };
     match (mode, release) {
         (LayerMode::Hold, false) => {
             holds.press(device, n);
-            let mut port = open(device)?;
+            let mut port = engage()?;
             // Off, even while other inputs hold it: a toggle or a move turned it off since.
             if !state(&mut port)?.1.contains(&n) {
                 switch(&mut port, "layer.activate", n)?;
@@ -306,13 +314,13 @@ pub(crate) fn command(
             }
         }
         (LayerMode::Toggle, false) => {
-            let mut port = open(device)?;
+            let mut port = engage()?;
             let command = if state(&mut port)?.1.contains(&n) { "layer.deactivate" } else { "layer.activate" };
             switch(&mut port, command, n)?;
             holds.disown(device, Some(n));
         }
         (LayerMode::MoveTo, false) => {
-            switch(&mut open(device)?, "layer.moveTo", n)?;
+            switch(&mut engage()?, "layer.moveTo", n)?;
             holds.disown(device, None);
         }
         (LayerMode::OneShot, _) => return Err("a keyboard layer is held, toggled or moved to".into()),

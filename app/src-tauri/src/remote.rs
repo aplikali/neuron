@@ -6,11 +6,12 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use neuron_core::{DeviceCommand, DpiStep, LayerMode};
 use neuron_io::{DeviceKind, DeviceService, DeviceStatus, is_dygma};
@@ -21,6 +22,16 @@ use crate::{Request, act};
 
 /// The port Neuron listens on, on this Mac only.
 pub const PORT: u16 = 47811;
+
+/// How long a program has to send its request, and to take the answer.
+const WAIT: Duration = Duration::from_secs(2);
+
+/// The longest request Neuron reads: a command's takes a few hundred bytes.
+const LONGEST: usize = 8 * 1024;
+
+/// How many requests Neuron answers at once: one waiting for a slow device does not hold up a
+/// pause. Beyond, a request is turned away.
+const AT_ONCE: usize = 4;
 
 /// What a request asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,7 +60,7 @@ enum AppCommand {
 /// What the request for `target` (`/device/1532:00e8/dpi/up`) asks for; `None` when it names
 /// nothing.
 fn parse(target: &str) -> Option<Target> {
-    let path = target.split(['?', '#']).next().unwrap_or_default();
+    let path = target.split(['?', '#']).next().unwrap_or_default().strip_prefix('/')?;
     let parts: Vec<String> = path.split('/').filter(|part| !part.is_empty()).map(decode).collect::<Option<_>>()?;
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     let app = |command| Some(Target::App(command));
@@ -115,18 +126,30 @@ fn encode(part: &str) -> String {
         .collect()
 }
 
-/// Whether a browser sent the request without its user asking: for a web page, or any site the user
-/// visits could command the devices, or ahead of time, while the user types an address. Browsers
-/// say where a request comes from and why; a URL typed in the address bar is the user's. A site
-/// whose name leads to this Mac still names itself in `Host`.
-fn unasked(headers: &[(String, String)]) -> bool {
-    let header = |name: &str| headers.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
-    let ours = |host: &str| host == format!("127.0.0.1:{PORT}") || host == format!("localhost:{PORT}");
-    header("sec-purpose").is_some()
-        || header("purpose").is_some()
-        || header("sec-fetch-site").is_some_and(|site| site != "none")
-        || header("origin").is_some_and(|origin| origin.strip_prefix("http://").is_none_or(|host| !ours(host)))
-        || header("host").is_some_and(|host| !ours(host))
+/// Whether Neuron takes a request with these headers, or the status that refuses it. A browser can
+/// send one without its user asking: for a web page, or any site the user visits could command the
+/// devices, or ahead of time, while the user types an address. Browsers say where a request comes
+/// from and why; a URL typed in the address bar is the user's. A site whose name leads to this Mac
+/// still names itself in `Host`, which every request names once.
+fn admitted(headers: &[(String, String)]) -> Result<(), u16> {
+    // A header said twice says nothing for sure.
+    let one = |name: &str| {
+        let mut values = headers.iter().filter(|(n, _)| n == name).map(|(_, value)| value.as_str());
+        match (values.next(), values.next()) {
+            (value, None) => Ok(value),
+            _ => Err(400_u16),
+        }
+    };
+    let ours =
+        |host: &str| ["127.0.0.1", "localhost"].iter().any(|ours| host.eq_ignore_ascii_case(&format!("{ours}:{PORT}")));
+    let host = one("host")?.ok_or(400_u16)?;
+    let origin = one("origin")?.map(str::to_ascii_lowercase);
+    let unasked = !ours(host)
+        || one("sec-purpose")?.is_some()
+        || one("purpose")?.is_some()
+        || one("sec-fetch-site")?.is_some_and(|site| !site.eq_ignore_ascii_case("none"))
+        || origin.is_some_and(|origin| origin.strip_prefix("http://").is_none_or(|host| !ours(host)));
+    if unasked { Err(403) } else { Ok(()) }
 }
 
 /// Listens for requests, unless another program holds the port: Neuron then runs without them.
@@ -139,15 +162,39 @@ pub fn start(app: AppHandle) {
         }
     };
     let spawned = thread::Builder::new().name("neuron-remote".into()).spawn(move || {
-        // One request at a time, as a key press on a Stream Deck makes one.
+        let busy = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming().flatten() {
-            if let Err(e) = serve(&stream, |target| answer(&app, target)) {
+            let Some(slot) = Busy::take(&busy) else { continue };
+            let app = app.clone();
+            let spawned = thread::Builder::new().name("neuron-remote-request".into()).spawn(move || {
+                let _slot = slot;
+                if let Err(e) = serve(&stream, |target| answer(&app, target)) {
+                    eprintln!("[remote] {e}");
+                }
+            });
+            if let Err(e) = spawned {
                 eprintln!("[remote] {e}");
             }
         }
     });
     if let Err(e) = spawned {
         eprintln!("[remote] {e}");
+    }
+}
+
+/// One of the `AT_ONCE` requests answered at once, given back when dropped.
+struct Busy(Arc<AtomicUsize>);
+
+impl Busy {
+    fn take(busy: &Arc<AtomicUsize>) -> Option<Busy> {
+        let taken = busy.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < AT_ONCE).then_some(n + 1));
+        taken.ok().map(|_| Busy(Arc::clone(busy)))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -158,41 +205,101 @@ struct HttpRequest {
     headers: Vec<(String, String)>,
 }
 
-fn read_request(stream: &TcpStream) -> io::Result<HttpRequest> {
-    // A program that says nothing does not hold the next ones up for long.
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let mut reader = BufReader::new(stream.take(8 * 1024));
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    let mut words = line.split_whitespace();
-    let (method, target) = (words.next().unwrap_or_default().to_string(), words.next().unwrap_or_default().to_string());
-    let mut headers = Vec::new();
+/// Reads a request up to the empty line that ends its headers, within `WAIT`; else the status that
+/// says why not. Its body, if any, is left unread.
+fn read_head(mut stream: &TcpStream) -> Result<Vec<u8>, u16> {
+    let deadline = Instant::now() + WAIT;
+    let mut head = Vec::new();
+    let mut chunk = [0; 1024];
     loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
-            break;
+        match head_end(&head) {
+            Some(end) if end <= LONGEST => {
+                head.truncate(end);
+                return Ok(head);
+            }
+            Some(_) => return Err(431),
+            None if head.len() > LONGEST => return Err(431),
+            None => {}
         }
-        if let Some((name, value)) = line.split_once(':') {
-            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return Err(408);
+        }
+        match stream.read(&mut chunk) {
+            // The program stopped before the end of its headers.
+            Ok(0) => return Err(400),
+            Ok(n) => head.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(408),
+            Err(_) => return Err(400),
         }
     }
-    Ok(HttpRequest { method, target, headers })
+}
+
+/// Where the headers end in `bytes`: after the first empty line below the request line.
+fn head_end(bytes: &[u8]) -> Option<usize> {
+    let mut start = 0;
+    for (i, _) in bytes.iter().enumerate().filter(|&(_, &b)| b == b'\n') {
+        if start > 0 && matches!(&bytes[start..i], b"" | b"\r") {
+            return Some(i + 1);
+        }
+        start = i + 1;
+    }
+    None
+}
+
+/// The request `head` makes, or `None` when it is no HTTP/1 request for a path.
+fn parse_head(head: &[u8]) -> Option<HttpRequest> {
+    let mut lines = std::str::from_utf8(head).ok()?.lines();
+    let mut words = lines.next()?.split(' ');
+    let (method, target, version) = (words.next()?, words.next()?, words.next()?);
+    if words.next().is_some() || method.is_empty() || !target.starts_with('/') {
+        return None;
+    }
+    if !matches!(version, "HTTP/1.0" | "HTTP/1.1") {
+        return None;
+    }
+    let mut headers = Vec::new();
+    for line in lines.take_while(|line| !line.is_empty()) {
+        let (name, value) = line.split_once(':')?;
+        // A header folded onto the next line starts with a space.
+        if name.is_empty() || name.contains(|c: char| c.is_ascii_whitespace()) {
+            return None;
+        }
+        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+    }
+    Some(HttpRequest { method: method.to_string(), target: target.to_string(), headers })
 }
 
 /// Answers one request, with the status and text `answer` gives for what it asks.
 fn serve(stream: &TcpStream, answer: impl FnOnce(Target) -> (u16, String)) -> io::Result<()> {
-    let request = read_request(stream)?;
-    let (status, body) = if request.method != "GET" {
-        (405, "Neuron ne répond qu’aux requêtes GET.".to_string())
-    } else if unasked(&request.headers) {
-        (403, "Neuron ne prend que les commandes demandées, pas celles d’une page web.".to_string())
-    } else {
-        match parse(&request.target) {
-            None => (404, format!("Neuron ne connaît pas cette adresse. La liste : http://127.0.0.1:{PORT}/")),
-            Some(target) => answer(target),
-        }
+    stream.set_write_timeout(Some(WAIT))?;
+    let request = read_head(stream).and_then(|head| parse_head(&head).ok_or(400));
+    let head_only = request.as_ref().is_ok_and(|request| request.method == "HEAD");
+    let refused = |status| (status, refusal(status).to_string());
+    let (status, body) = match request {
+        Err(status) => refused(status),
+        Ok(request) if request.method != "GET" => refused(405),
+        Ok(request) => match admitted(&request.headers) {
+            Err(status) => refused(status),
+            Ok(()) => match parse(&request.target) {
+                None => (404, format!("Neuron ne connaît pas cette adresse. La liste : http://127.0.0.1:{PORT}/")),
+                Some(target) => answer(target),
+            },
+        },
     };
-    respond(stream, status, &body)
+    respond(stream, status, &body, head_only)
+}
+
+/// Why Neuron refuses a request, with `status`.
+fn refusal(status: u16) -> &'static str {
+    match status {
+        403 => "Neuron ne prend que les commandes demandées, pas celles d’une page web.",
+        405 => "Neuron ne répond qu’aux requêtes GET.",
+        408 => "Neuron n’a pas reçu la requête à temps.",
+        431 => "La requête est trop longue pour Neuron.",
+        _ => "Neuron ne comprend pas cette requête.",
+    }
 }
 
 fn answer(app: &AppHandle, target: Target) -> (u16, String) {
@@ -206,33 +313,54 @@ fn answer(app: &AppHandle, target: Target) -> (u16, String) {
     }
 }
 
-fn respond(mut stream: &TcpStream, status: u16, body: &str) -> io::Result<()> {
+/// Writes the answer, without its text for a `HEAD` request.
+fn respond(mut stream: &TcpStream, status: u16, body: &str, head_only: bool) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
+        400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        431 => "Request Header Fields Too Large",
         _ => "Service Unavailable",
     };
+    let allow = if status == 405 { "Allow: GET\r\n" } else { "" };
     let body = format!("{}\n", body.trim_end());
     write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\n{allow}Content-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
+    if !head_only {
+        stream.write_all(body.as_bytes())?;
+    }
     stream.flush()
 }
 
-/// Carries out one of Neuron's own commands on the main thread, as the menu's are.
+/// Carries out one of Neuron's own commands on the main thread, as the menu's are. A command the
+/// main thread has not taken within 5 s is given up, so that a request sent again does not carry it
+/// out twice: either the main thread takes it, or the request gives it up, never both.
 fn run_on_main_thread(app: &AppHandle, command: AppCommand) -> Result<(), (u16, String)> {
     let (reply, answer) = mpsc::channel();
-    let handle = app.clone();
+    let claimed = Arc::new(AtomicBool::new(false));
+    let (handle, taken) = (app.clone(), Arc::clone(&claimed));
     (app.run_on_main_thread(move || {
-        let _ = reply.send(apply(&handle, command));
+        if !taken.swap(true, Ordering::SeqCst) {
+            let _ = reply.send(apply(&handle, command));
+        }
     }))
     .map_err(|e| (503, e.to_string()))?;
-    answer.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| Err((503, "Neuron n’a pas répondu.".into())))
+    let unanswered = || Err((503, "Neuron n’a pas répondu.".to_string()));
+    match answer.recv_timeout(Duration::from_secs(5)) {
+        Ok(result) => result,
+        Err(_) if !claimed.swap(true, Ordering::SeqCst) => {
+            Err((503, "Neuron n’a pas répondu à temps : la commande n’a pas été faite.".into()))
+        }
+        // Taken just now: it is being carried out.
+        Err(_) => answer.recv().unwrap_or_else(|_| unanswered()),
+    }
 }
 
 fn apply(app: &AppHandle, command: AppCommand) -> Result<(), (u16, String)> {
@@ -310,11 +438,13 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
     };
     let mut lines = Vec::new();
     if is_dygma(&device.id) {
-        let layers = device.onboard.as_ref().map_or(10, |onboard| onboard.slots);
-        for n in 1..=layers {
-            lines.push((url(&format!("layer/{n}")), named("Layer", n)));
+        // Known only while the keyboard uses its own layers alone, whose numbers are Bazecor's.
+        if let Some(onboard) = &device.onboard {
+            for n in 1..=onboard.slots {
+                lines.push((url(&format!("layer/{n}")), named("Layer", n)));
+            }
+            lines.push((url("layer/2/toggle"), "Active ou désactive le layer 2 (de même pour les autres)".into()));
         }
-        lines.push((url("layer/2/toggle"), "Active ou désactive le layer 2 (de même pour les autres)".into()));
         lines.push((url("macro/1"), "Joue la macro 1 (de même pour les autres)".into()));
         return lines;
     }
@@ -395,48 +525,94 @@ mod tests {
     fn a_request_gets_its_answer() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let asked = 6;
         let server = thread::spawn(move || {
-            for _ in 0..3 {
+            for _ in 0..asked {
                 let (stream, _) = listener.accept().unwrap();
                 serve(&stream, |target| (200, format!("{target:?}"))).unwrap();
             }
         });
-        let ask = |request: &str| {
+        let ask = |request: &[u8]| {
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-            stream.write_all(request.as_bytes()).unwrap();
+            stream.write_all(request).unwrap();
+            // The program says no more.
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
             let mut reply = String::new();
             stream.read_to_string(&mut reply).unwrap();
             reply
         };
-        let reply = ask("GET /device/1532:00e8/dpi/up HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
+        let reply = ask(b"GET /device/1532:00e8/dpi/up HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
         assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
         assert!(reply.ends_with("\r\n\r\nDevice { device: \"1532:00e8\", command: Dpi { step: Up } }\n"), "{reply}");
-        let reply = ask("GET /pause HTTP/1.1\r\nHost: 127.0.0.1:47811\r\nSec-Fetch-Site: cross-site\r\n\r\n");
+        let reply = ask(b"GET /pause HTTP/1.1\r\nHost: 127.0.0.1:47811\r\nSec-Fetch-Site: cross-site\r\n\r\n");
         assert!(reply.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{reply}");
-        let reply = ask("GET /nowhere HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
+        let reply = ask(b"GET /nowhere HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
         let body = "Neuron ne connaît pas cette adresse. La liste : http://127.0.0.1:47811/\n";
         assert!(reply.contains(&format!("Content-Length: {}\r\n", body.len())), "{reply}");
+        assert!(reply.ends_with(body), "{reply}");
+        // A header that would refuse the request may come after the end: none runs before it.
+        let reply = ask(b"GET /pause HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n");
+        assert!(reply.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{reply}");
+        let mut long = b"GET /pause HTTP/1.1\r\nHost: 127.0.0.1:47811\r\nX: ".to_vec();
+        long.resize(LONGEST + 1, b'x');
+        let reply = ask(&long);
+        assert!(reply.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"), "{reply}");
+        let reply = ask(b"HEAD / HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
+        assert!(reply.starts_with("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\n"), "{reply}");
+        assert!(reply.ends_with("\r\n\r\n"), "no text for HEAD: {reply}");
         server.join().unwrap();
     }
 
     #[test]
+    fn requests_are_read_to_the_end_of_their_headers() {
+        let request = |head: &str| parse_head(head.as_bytes()).map(|r| (r.method, r.target, r.headers));
+        let (method, target, headers) = request("GET /pause HTTP/1.0\r\nHOST:  localhost:47811 \r\n\r\n").unwrap();
+        assert_eq!((method.as_str(), target.as_str()), ("GET", "/pause"));
+        assert_eq!(headers, [("host".to_string(), "localhost:47811".to_string())]);
+        for head in [
+            "GET /pause\r\n\r\n",
+            "GET /pause HTTP/2\r\n\r\n",
+            "GET  /pause HTTP/1.1\r\n\r\n",
+            "GET http://127.0.0.1:47811/pause HTTP/1.1\r\n\r\n",
+            "GET /pause HTTP/1.1\r\nHost : 127.0.0.1:47811\r\n\r\n",
+            "GET /pause HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n  folded\r\n\r\n",
+            "GET /pause HTTP/1.1\r\n   \r\n\r\n",
+        ] {
+            assert!(request(head).is_none(), "{head:?}");
+        }
+        assert_eq!(head_end(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nbody"), Some(27));
+        assert_eq!(head_end(b"GET / HTTP/1.1\nHost: a\n\n"), Some(24));
+        assert_eq!(head_end(b"GET / HTTP/1.1\r\nHost: a\r\n   \r\n"), None);
+    }
+
+    #[test]
     fn browsers_send_commands_only_when_asked() {
-        let headers = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-            pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()
+        let admitted = |pairs: &[(&str, &str)]| {
+            admitted(&pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect::<Vec<_>>())
         };
+        let host = ("host", "127.0.0.1:47811");
         // A Stream Deck, curl, Shortcuts.
-        assert!(!unasked(&headers(&[("host", "127.0.0.1:47811")])));
-        assert!(!unasked(&headers(&[("host", "localhost:47811"), ("user-agent", "curl/8.7.1")])));
+        assert_eq!(admitted(&[host]), Ok(()));
+        assert_eq!(admitted(&[("host", "LocalHost:47811"), ("user-agent", "curl/8.7.1")]), Ok(()));
         // The address typed in a browser.
-        assert!(!unasked(&headers(&[("host", "127.0.0.1:47811"), ("sec-fetch-site", "none")])));
+        assert_eq!(admitted(&[host, ("sec-fetch-site", "none")]), Ok(()));
+        assert_eq!(admitted(&[host, ("origin", "http://127.0.0.1:47811")]), Ok(()));
         // A page's request, an image's included.
-        assert!(unasked(&headers(&[("host", "127.0.0.1:47811"), ("sec-fetch-site", "cross-site")])));
-        assert!(unasked(&headers(&[("host", "127.0.0.1:47811"), ("origin", "https://example.com")])));
-        assert!(unasked(&headers(&[("host", "127.0.0.1:47811"), ("origin", "null")])));
+        assert_eq!(admitted(&[host, ("sec-fetch-site", "cross-site")]), Err(403));
+        assert_eq!(admitted(&[host, ("origin", "https://example.com")]), Err(403));
+        assert_eq!(admitted(&[host, ("origin", "null")]), Err(403));
         // An address the browser loads while the user types it.
-        assert!(unasked(&headers(&[("host", "127.0.0.1:47811"), ("sec-purpose", "prefetch;prerender")])));
-        assert!(unasked(&headers(&[("host", "127.0.0.1:47811"), ("purpose", "prefetch")])));
+        assert_eq!(admitted(&[host, ("sec-purpose", "prefetch;prerender")]), Err(403));
+        assert_eq!(admitted(&[host, ("purpose", "prefetch")]), Err(403));
         // A site whose name leads to this Mac.
-        assert!(unasked(&headers(&[("host", "rebind.example.com:47811")])));
+        assert_eq!(admitted(&[("host", "rebind.example.com:47811")]), Err(403));
+        assert_eq!(admitted(&[("host", "127.0.0.1")]), Err(403));
+        // Headers that say nothing for sure.
+        assert_eq!(admitted(&[]), Err(400));
+        assert_eq!(admitted(&[host, ("host", "rebind.example.com:47811")]), Err(400));
+        assert_eq!(
+            admitted(&[host, ("origin", "http://127.0.0.1:47811"), ("origin", "https://example.com")]),
+            Err(400)
+        );
     }
 }

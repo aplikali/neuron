@@ -132,8 +132,11 @@ impl DeviceService {
                                 DeviceCommand::Macro { .. } if release => Ok(()),
                                 // Pressed while the keyboard played a macro, or just after: the press
                                 // may be one of the keys the macro typed, and a macro typing a key
-                                // that plays it would never stop.
-                                DeviceCommand::Macro { .. } if playing.get(&device).is_some_and(|&end| at < end) => {
+                                // that plays it would never stop. Another program's request is no
+                                // key press.
+                                DeviceCommand::Macro { .. }
+                                    if reply.is_none() && playing.get(&device).is_some_and(|&end| at < end) =>
+                                {
                                     Ok(())
                                 }
                                 DeviceCommand::Macro { number } if defy_layer::is_dygma(&device) => {

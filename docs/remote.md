@@ -39,15 +39,34 @@ Raycast, BetterTouchTool.
 
 A device is named by its USB vendor and product ids (`1532:00e8`), as in `device` actions. Device commands are
 the `device` action's, except those that last while an input is held: a request is a press without a release.
-They work while Neuron is paused; a layer of the active profile can only be put in effect while Neuron runs.
+They work while Neuron is paused; a layer of the active profile can only be put in effect while Neuron runs. A
+Dygma keyboard's layers are numbered as in Bazecor, and only while the keyboard uses its own layers alone
+(`keymap.onlyCustom`): with its built-in layers, the numbers would name others, so Neuron refuses.
 
-Neuron answers `ok` with status 200, or says what went wrong: 404 for an address it does not know, or a profile
-or layer that does not exist, and 503 when the device or Neuron could not carry the command out.
+Neuron answers `ok` with status 200, or says what went wrong:
+
+| Status | Meaning                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| 400    | Not an HTTP/1 request, or one whose headers stop before their end                                      |
+| 403    | A request Neuron does not take (see Safety)                                                            |
+| 404    | An address Neuron does not know, or a Neuron profile or layer that does not exist                      |
+| 405    | Anything but `GET`                                                                                     |
+| 408    | Headers not received within 2 seconds                                                                  |
+| 431    | Headers longer than 8 KiB                                                                              |
+| 503    | The device or Neuron could not carry the command out, as for a device that is gone or has no such slot |
+
+Neuron answers up to four requests at once, so one waiting for a slow device does not hold up the others; beyond,
+it turns them away. A command for Neuron itself that is not taken within 5 seconds is given up, with 503, and
+never carried out later.
 
 ## Safety
 
 Requests sent by a web page are refused: any site could otherwise command the devices. So are those a browser
 sends ahead of time, while its user types an address. Browsers say where a request comes from and why
 (`Sec-Fetch-Site`, `Origin`, `Sec-Purpose`), and a site whose name leads to the Mac still names itself in
-`Host`. An address typed in the browser's address bar is the user's and works. Programs running on the Mac can
+`Host`, which every request must give once, as `127.0.0.1:47811` or `localhost:47811`. Any of these headers given
+twice is refused. An address typed in the browser's address bar is the user's and works. Programs running on the Mac can
 send commands, as they could send keys.
+
+Browsers older than 2023 (Safari before 16.4) do not say where a request comes from: with one of them, a web page
+could send a command. The addresses carry no secret, so that they stay short and copyable.
