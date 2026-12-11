@@ -52,7 +52,7 @@ export type DeviceStatus = {
   onboard: OnboardStatus | null;
   asleep: boolean;
   /** Connected over Bluetooth, where a Razer mouse answers through its own service: no DPI commands,
-   * and its profiles are neither created nor deleted there. */
+   * and its first profile is never deleted. */
   bluetooth: boolean;
   error: string | null;
 };
