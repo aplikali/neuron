@@ -5,7 +5,7 @@
 //! read the same on every platform, and two inputs can never be confused as long as the model
 //! gives each one its own signal (`DeviceModel::problems` reports those that share one).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,22 @@ pub struct InputDef {
     /// The device's own number for the input in its onboard profiles, which the device page edits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<u8>,
+}
+
+/// What an input sends where the device keeps its own settings (`DeviceModel::as_set`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sends {
+    /// The one signal it sends, by which Neuron can tell it: none when it sends nothing of the kind.
+    pub signal: Option<Signal>,
+    /// The signals it sends at other times: each key of a combination, or what it sends on a layer
+    /// the device holds itself (a Razer device's Hypershift).
+    pub also: Vec<Signal>,
+}
+
+impl From<Option<Signal>> for Sends {
+    fn from(signal: Option<Signal>) -> Sends {
+        Sends { signal, also: Vec::new() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,27 +73,31 @@ impl DeviceModel {
             .map_or_else(|| InputId::from(signal), |input| input.id.clone())
     }
 
-    /// The model as the device is set now. `sends` gives, for inputs it lists, the signal each
-    /// sends where the device keeps its own settings, or none when it sends nothing Neuron can tell
-    /// it by; the other inputs send the model's. A signal several inputs send stays with the input
-    /// the model gives it to, or else with the first one: Neuron cannot tell the others apart from
-    /// it, and sees none of them.
-    pub fn as_set(&self, sends: &BTreeMap<InputId, Option<Signal>>) -> DeviceModel {
+    /// The model as the device is set now: `sends` says what the inputs it lists send where the
+    /// device keeps its own settings, and the other inputs send the model's. A signal more than one
+    /// input may send stays with the input the model gives it to, if that one sends it: Neuron
+    /// cannot tell the others apart from it, and sees none of them; it sees none at all when the
+    /// model gives the signal to none of them.
+    pub fn as_set(&self, sends: &BTreeMap<InputId, Sends>) -> DeviceModel {
         let mut model = self.clone();
         for input in &mut model.inputs {
-            if let Some(&signal) = sends.get(&input.id) {
-                input.signal = signal;
+            if let Some(sends) = sends.get(&input.id) {
+                input.signal = sends.signal;
             }
         }
-        let mut taken = BTreeMap::new();
-        // The inputs that send what the model gives them first, so that they keep it.
-        let order = (0..model.inputs.len()).filter(|&i| self.inputs[i].signal == model.inputs[i].signal);
-        let others = (0..model.inputs.len()).filter(|&i| self.inputs[i].signal != model.inputs[i].signal);
-        for i in order.chain(others).collect::<Vec<_>>() {
-            if let Some(signal) = model.inputs[i].signal
-                && taken.insert(signal, i).is_some()
+        let mut senders: BTreeMap<Signal, BTreeSet<usize>> = BTreeMap::new();
+        for (i, input) in model.inputs.iter().enumerate() {
+            let also = sends.get(&input.id).map_or(&[][..], |sends| &sends.also[..]);
+            for &signal in input.signal.iter().chain(also) {
+                senders.entry(signal).or_default().insert(i);
+            }
+        }
+        for (i, input) in model.inputs.iter_mut().enumerate() {
+            if let Some(signal) = input.signal
+                && senders[&signal].len() > 1
+                && self.inputs[i].signal != Some(signal)
             {
-                model.inputs[i].signal = None;
+                input.signal = None;
             }
         }
         model
@@ -145,7 +165,9 @@ mod tests {
     fn a_device_s_own_settings_say_what_each_input_sends() {
         let model = naga();
         let q = Signal::Key(Key::from_name("q").unwrap());
-        let sends = |list: &[(&str, Option<Signal>)]| list.iter().map(|(id, s)| (InputId::from(*id), *s)).collect();
+        let sends = |list: &[(&str, Option<Signal>)]| {
+            list.iter().map(|(id, signal)| (InputId::from(*id), Sends::from(*signal))).collect()
+        };
         // The button below the wheel set to Q: Q is that button, F18 no input of the model's.
         let set = model.as_set(&sends(&[("below_wheel", Some(q))]));
         assert_eq!(set.input_for(q), InputId::from("below_wheel"));
@@ -157,20 +179,29 @@ mod tests {
         assert_eq!(set.input_for(Signal::Button(1)), InputId::from("left_click"));
         assert_eq!(set.input(&"below_wheel".into()).unwrap().signal, None);
         // Two buttons swapped: each is told by what it sends now.
-        let set = model.as_set(&sends(&[
-            ("ring_click", Some(Signal::Key(Key::F18))),
-            ("below_wheel", Some(Signal::Key(Key::F19))),
-        ]));
+        let swapped = [("ring_click", Some(Signal::Key(Key::F18))), ("below_wheel", Some(Signal::Key(Key::F19)))];
+        let set = model.as_set(&sends(&swapped));
         assert_eq!(set.input_for(Signal::Key(Key::F18)), InputId::from("ring_click"));
         assert_eq!(set.input_for(Signal::Key(Key::F19)), InputId::from("below_wheel"));
         // A button that sends nothing Neuron can tell it by, as one the device handles itself.
         let set = model.as_set(&sends(&[("ring_click", None)]));
         assert_eq!(set.input_for(Signal::Key(Key::F19)), InputId::from("key:f19"));
-        // Two buttons set to one signal the model gives neither: the first in the model keeps it.
+        // Two buttons set to one signal the model gives neither: Neuron tells neither by it.
         let set = model.as_set(&sends(&[("ring_click", Some(q)), ("below_wheel", Some(q))]));
-        assert_eq!(set.input_for(q), InputId::from("ring_click"));
-        assert_eq!(set.input(&"below_wheel".into()).unwrap().signal, None);
+        assert_eq!(set.input_for(q), InputId::from("key:q"));
         assert!(set.problems().is_empty());
+        // Q under the device's Hypershift, or in a combination, on another button: the same.
+        let shifted = Sends { signal: None, also: vec![Signal::Key(Key::LEFT_SHIFT), q] };
+        let mut list: BTreeMap<InputId, Sends> = sends(&[("below_wheel", Some(q))]);
+        list.insert("ring_click".into(), shifted);
+        assert_eq!(model.as_set(&list).input_for(q), InputId::from("key:q"));
+        // Its own Hypershift sending Q as well changes nothing.
+        let list = [("below_wheel".into(), Sends { signal: Some(q), also: vec![q] })].into();
+        assert_eq!(model.as_set(&list).input_for(q), InputId::from("below_wheel"));
+        // What the model gives an input stays with it, though another sends it at times.
+        let list = [("ring_click".into(), Sends { signal: None, also: vec![Signal::Button(1)] })].into();
+        assert_eq!(model.as_set(&list).input_for(Signal::Button(1)), InputId::from("left_click"));
+        let set = model.as_set(&sends(&[("below_wheel", Some(q))]));
         assert_eq!(set.as_set(&BTreeMap::new()), set, "applied once and for all");
     }
 

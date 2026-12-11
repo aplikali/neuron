@@ -210,8 +210,8 @@ pub(crate) fn reveal(
     let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
     let def =
         model.and_then(|model| model.input(&input.into())).ok_or_else(|| format!("{device}: no input {input}"))?;
-    let (Some(button), Some(action)) = (def.button, def.signal.and_then(Action::sending)) else {
-        return Err(format!("{input}: Neuron does not set this input on the device"));
+    let Some((button, action)) = crate::onboard::revealing(def) else {
+        return Err(format!("{input}: Neuron does not set this input on the device here"));
     };
     let in_use = |memory: &mut dyn ProfileMemory| memory.profiles().map(|(_, active)| active == profile);
     if !in_use(memory)? {

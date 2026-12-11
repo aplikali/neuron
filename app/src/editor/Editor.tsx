@@ -410,6 +410,12 @@ export default function Editor() {
       listen("routing-changed", loadPanel),
       // Neuron switched a device's profile by itself.
       listen("devices-changed", loadDevicesAndModels),
+      // Neuron read a device's buttons again, after a change on the device or by Neuron.
+      listen<DeviceStatus[]>("device-read", ({ payload }) =>
+        setDevices((devices) =>
+          devices.map((device) => payload.find((read) => deviceId(read) === deviceId(device)) ?? device),
+        ),
+      ),
       // The files win over edits still waiting to be saved: "Recharger" means reading them.
       listen("profiles-reloaded", () => {
         timers.current.forEach((timer) => window.clearTimeout(timer));

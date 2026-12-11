@@ -13,13 +13,16 @@ export type OnboardStatus = {
   /** The buttons the model knows the device's number of, as the profile in use sets them: `current`
    * is what one sends (`key:f18`) or what the device does itself (`scroll_left`), `action` the
    * action itself, null when unreadable. Neuron tells the button by `signal`, null when it does not
-   * see it; `shares` is the input Neuron takes it for, which sends the same. None on a keyboard. */
+   * see it; `shares` is another input that sends the same, at times at least: the one Neuron takes
+   * it for, if any. `revealable`: `api.revealInput` can make it send the model's signal. None on a
+   * keyboard. */
   items: {
     input: string;
     current: string;
     action: RazerAction | null;
     signal: string | null;
     shares: string | null;
+    revealable: boolean;
   }[];
 };
 

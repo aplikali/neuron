@@ -62,7 +62,8 @@ export function modelAsSet(model: DeviceModel | undefined, status: DeviceStatus 
 }
 
 /** Why Neuron does not see `input`, when `awaitsSetup`, and what the device would send instead
- * once the user makes Neuron see it (`api.revealInput`): none when its action could not be read. */
+ * once the user makes Neuron see it (`api.revealInput`): none when Neuron cannot set it so, or its
+ * action could not be read. The left click is set in the device page, which warns first. */
 export function setupNote(
   input: string,
   status: DeviceStatus | undefined,
@@ -73,10 +74,13 @@ export function setupNote(
   if (!item) return undefined;
   if (!item.action) return { note: "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils." };
   const does = onboardLabel(item.current);
+  const why = item.shares
+    ? `Dans le profil que l’appareil utilise, ce bouton envoie « ${does} », comme « ${inputLabel(item.shares, model, drawing)} » : Neuron ne peut pas les distinguer.`
+    : `Dans le profil que l’appareil utilise, ce bouton fait « ${does} » : Neuron ne le voit pas.`;
+  if (!item.revealable)
+    return { note: signalOf(input, model) === "button:1" ? `${why} Le clic gauche se règle dans Appareils.` : why };
   return {
-    note: item.shares
-      ? `Dans le profil que l’appareil utilise, ce bouton envoie « ${does} », comme « ${inputLabel(item.shares, model, drawing)} » : Neuron ne peut pas les distinguer.`
-      : `Dans le profil que l’appareil utilise, ce bouton fait « ${does} » : Neuron ne le voit pas.`,
+    note: why,
     sends: signalLabel(signalOf(input, model)),
     // The profile in use and the button's action there, as read: a click writes only if they hold.
     seen: [status!.onboard!.active, item.action],

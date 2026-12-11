@@ -15,7 +15,7 @@ use std::time::Duration;
 use hidapi::HidApi;
 use std::collections::BTreeMap;
 
-use neuron_core::{DeviceModel, InputId, Signal};
+use neuron_core::{DeviceModel, InputDef, InputId, Sends, Signal};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
 use neuron_devices::razer::report::{Status, commands, decode};
 use serde::Serialize;
@@ -39,8 +39,11 @@ pub struct SetupItem {
     /// The signal Neuron tells the button by (`DeviceModel::as_set`): none when Neuron does not see
     /// it. The model's own when the device did not answer.
     pub signal: Option<Signal>,
-    /// The input Neuron takes the button for, which sends the same signal.
+    /// Another input that sends the same signal, at times at least: the one Neuron takes the
+    /// button for, if any.
     pub shares: Option<InputId>,
+    /// "Faire voir ce bouton à Neuron" can make the button send the model's signal (`reveal`).
+    pub revealable: bool,
 }
 
 /// The profiles of a device whose model knows its buttons, or the layers of a Dygma keyboard
@@ -59,10 +62,13 @@ pub struct OnboardStatus {
 }
 
 impl OnboardStatus {
-    /// What each button sends in the profile in use, for `DeviceModel::as_set`: the buttons the
-    /// device did not answer about are left out.
-    pub fn sends(&self) -> BTreeMap<InputId, Option<Signal>> {
-        (self.items.iter()).filter(|item| item.action.is_some()).map(|item| (item.input.clone(), item.signal)).collect()
+    /// The signal Neuron tells each button by in the profile in use, for `DeviceModel::as_set`:
+    /// the buttons the device did not answer about are left out.
+    pub fn sends(&self) -> BTreeMap<InputId, Sends> {
+        (self.items.iter())
+            .filter(|item| item.action.is_some())
+            .map(|item| (item.input.clone(), Sends::from(item.signal)))
+            .collect()
     }
 }
 
@@ -208,34 +214,77 @@ pub(crate) fn write_dpi_stages(control: &RazerControl, profile: u8, mut table: V
 /// The profiles of the device, with its buttons as the profile in use sets them. None for a device
 /// whose model knows none of its buttons.
 pub(crate) fn status(control: &RazerControl, model: &DeviceModel, keymap: Keymap) -> Option<OnboardStatus> {
-    if model.inputs.iter().all(|input| input.button.is_none()) {
+    let buttons: Vec<u8> = model.inputs.iter().filter_map(|input| input.button).collect();
+    if buttons.is_empty() {
         return None;
     }
     let (slots, profiles, active) = read_profiles(control).ok()?;
-    let items = items(model, |button| read_record_on(control, keymap, active, button, false).map_err(text));
+    // Every button of one layer before the other's: a late reply about a button on one layer looks
+    // the same as on the other (`razer_buttons::records`).
+    let layer = |hypershift| -> BTreeMap<u8, Result<Record, String>> {
+        let read = |button| read_record_on(control, keymap, active, button, hypershift).map_err(text);
+        buttons.iter().map(|&button| (button, read(button))).collect()
+    };
+    let (normal, hypershift) = (layer(false), layer(true));
+    let items = items(model, |button| {
+        let normal = normal[&button].clone()?;
+        Ok([normal, hypershift[&button].clone().unwrap_or(normal)])
+    });
     Some(OnboardStatus { slots, profiles, active, items })
 }
 
 /// The buttons `model` knows the device's number of, as the profile in use sets them: `read` gives
-/// a button's record there, on the normal layer.
-pub(crate) fn items(model: &DeviceModel, mut read: impl FnMut(u8) -> Result<Record, String>) -> Vec<SetupItem> {
-    let actions: Vec<(InputId, Option<Action>)> = (model.inputs.iter())
+/// a button's records there, on the normal layer and on the Hypershift one.
+pub(crate) fn items(model: &DeviceModel, mut read: impl FnMut(u8) -> Result<[Record; 2], String>) -> Vec<SetupItem> {
+    let actions: Vec<(&InputDef, Option<[Action; 2]>)> = (model.inputs.iter())
         .filter_map(|input| {
-            Some((input.id.clone(), read(input.button?).ok().map(|r| ButtonRecord::from_bytes(&r).action)))
+            let records = read(input.button?).ok();
+            Some((input, records.map(|layers| layers.map(|record| ButtonRecord::from_bytes(&record).action))))
         })
         .collect();
-    let sends =
-        (actions.iter()).filter_map(|(input, action)| Some((input.clone(), action.as_ref()?.signal()))).collect();
+    let sends: BTreeMap<InputId, Sends> = (actions.iter())
+        .filter_map(|(input, layers)| {
+            let [normal, hypershift] = layers.as_ref()?;
+            let also = [normal, hypershift].into_iter().flat_map(Action::signals).filter(seen).collect();
+            Some((input.id.clone(), Sends { signal: normal.signal().filter(seen), also }))
+        })
+        .collect();
     let set = model.as_set(&sends);
     (actions.into_iter())
-        .map(|(input, action)| {
+        .map(|(def, layers)| {
+            let input = def.id.clone();
             let signal = set.input(&input).and_then(|def| def.signal);
-            let sent = action.as_ref().and_then(Action::signal);
-            let shares = sent.filter(|_| signal.is_none()).map(|sent| set.input_for(sent));
+            let action = layers.map(|[normal, _]| normal);
+            let sent = action.as_ref().and_then(Action::signal).filter(seen);
+            // The input Neuron takes the signal for, or else another one that sends it at times.
+            let other = |sent: Signal| {
+                Some(set.input_for(sent)).filter(|owner| *owner != InputId::from(sent)).or_else(|| {
+                    (sends.iter())
+                        .find(|(id, sends)| **id != input && (sends.signal == Some(sent) || sends.also.contains(&sent)))
+                        .map(|(id, _)| id.clone())
+                })
+            };
+            let shares = sent.filter(|_| signal.is_none()).and_then(other);
             let current = action.as_ref().map_or_else(|| "unreadable".into(), Action::describe);
-            SetupItem { input, current, action, signal, shares }
+            SetupItem { input, current, action, signal, shares, revealable: revealing(def).is_some() }
         })
         .collect()
+}
+
+/// Whether the event tap can see `signal`: a key it has a code for.
+fn seen(signal: &Signal) -> bool {
+    match signal {
+        Signal::Key(key) => crate::input::keycode::code_for_key(*key).is_some(),
+        _ => true,
+    }
+}
+
+/// The action "Faire voir ce bouton à Neuron" writes on `input`, the model's signal: none for an
+/// input that has no number on the device, or a signal no button can be set to send. The left
+/// click is set in the device page, which warns first.
+pub(crate) fn revealing(input: &InputDef) -> Option<(u8, Action)> {
+    let signal = input.signal.filter(|signal| *signal != Signal::Button(1))?;
+    Some((input.button?, Action::sending(signal)?))
 }
 
 /// The USB vendor and product ids of `device` (`1532:00e8`).
@@ -297,39 +346,63 @@ mod tests {
         assert_eq!(other_profile(&[5], 5), None);
     }
 
-    /// The maintainer's Basilisk V3 Pro over Bluetooth, profile 2, on 2026-12-11.
+    /// The maintainer's Basilisk V3 Pro over Bluetooth, profile 2, on 2026-12-11: its Hypershift
+    /// layer set with Synapse (Ctrl and an arrow, sideways notches).
     #[test]
     fn each_button_is_told_by_what_it_sends_in_the_profile_in_use() {
+        use neuron_devices::razer::ble;
         let models = neuron_devices::models::builtin();
         let model = &models.iter().find(|(id, _)| id.0 == "068e:00ac").unwrap().1;
-        let record = |text: &str| -> Record {
-            let bytes: Vec<u8> = text.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
-            bytes.try_into().unwrap()
+        let payload = |text: &str| -> Vec<u8> { text.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect() };
+        let read = |forward: &str| {
+            let forward = forward.to_string();
+            move |button: u8| -> Result<[Record; 2], String> {
+                let reply = match button {
+                    // Q, Ctrl+↓ under Hypershift; mouse button 4, the next track.
+                    0x6a => payload("6a 00 02 02 02 02 00 01 14 51 00 00 00 00 00 00"),
+                    0x60 => payload("60 00 01 0a 01 02 04 00 00 b5 00 00 00 00 00 00"),
+                    // A sideways scroll, Ctrl+←; a click, Ctrl+↑; a notch up, one to the left.
+                    0x34 => payload("34 01 0e 02 01 02 68 01 00 50 14 00 00 00 00 00"),
+                    0x03 => payload("03 01 01 02 01 02 03 01 00 52 00 00 00 00 00 00"),
+                    0x09 => payload("09 01 01 01 01 01 09 68 00 00 00 00 00 00 00 00"),
+                    0x05 => payload(&forward),
+                    // F21, which macOS does not pass on.
+                    0x0e => payload("0e 00 02 02 02 02 00 00 70 70 00 00 00 00 00 00"),
+                    0x0f => return Err("no reply".into()),
+                    // The others send what the model gives them.
+                    button => {
+                        let mut reply = vec![button, 0, 1, 1, 1, 1, button, button];
+                        reply.resize(16, 0);
+                        reply
+                    }
+                };
+                ble::decode::button_records(2, &reply).ok_or_else(|| "unreadable".into())
+            }
         };
-        let items = items(model, |button| match button {
-            // The scroll mode button set to Q, the DPI button to mouse button 4, as the back button.
-            0x6a => Ok(record("02 6a 00 02 02 00 14 00 00 00")),
-            0x60 => Ok(record("02 60 00 01 01 04 00 00 00 00")),
-            // The left tilt scrolls sideways; the trigger did not answer.
-            0x34 => Ok(record("02 34 01 0e 03 68 00 14 00 00")),
-            0x0f => Err("no reply".into()),
-            // The others send what the model gives them.
-            0x09 | 0x0a | 1..=5 => Ok(record(&format!("02 {button:02x} 00 01 01 {button:02x} 00 00 00 00"))),
-            _ => Ok(record(&format!("02 {button:02x} 00 00 01 00 00 00 00 00"))),
-        });
-        let item = |input: &str| items.iter().find(|item| item.input == InputId::from(input)).unwrap();
+        let forward = "05 01 01 01 01 01 05 05 00 00 00 00 00 00 00 00";
+        let items = items(model, read(forward));
+        let item = |input: &str| items.iter().find(|item| item.input == InputId::from(input)).unwrap().clone();
         let q = Signal::Key(neuron_core::Key::from_name("q").unwrap());
-        assert_eq!((item("scroll_mode").signal, &item("scroll_mode").shares), (Some(q), &None));
+        assert_eq!((item("scroll_mode").signal, item("scroll_mode").shares), (Some(q), None));
         assert_eq!(item("back").signal, Some(Signal::Button(4)));
-        assert_eq!((item("dpi_cycle").signal, &item("dpi_cycle").shares), (None, &Some("back".into())));
-        assert_eq!((item("tilt_left").signal, &item("tilt_left").shares), (None, &None));
+        assert_eq!((item("dpi_cycle").signal, item("dpi_cycle").shares), (None, Some("back".into())));
+        assert_eq!((item("tilt_left").signal, item("tilt_left").shares), (None, None));
         assert_eq!(item("tilt_left").current, "scroll_left");
         assert_eq!(item("wheel_up").signal, Some(Signal::Wheel(neuron_core::Cardinal::Up)));
+        assert_eq!(item("wheel_click").signal, Some(Signal::Button(3)), "Ctrl+↑ under Hypershift is no other's");
+        assert_eq!((item("profile_button").signal, item("profile_button").current.as_str()), (None, "key:f21"));
         // Not read: the model's signal, which `sends` leaves out.
-        assert_eq!((item("trigger").current.as_str(), item("trigger").action.as_ref()), ("unreadable", None));
+        assert_eq!((item("trigger").current.as_str(), item("trigger").action), ("unreadable", None));
         assert_eq!(items.len(), 13, "every button the model numbers");
         let status = OnboardStatus { slots: 5, profiles: vec![1, 2], active: 2, items: items.clone() };
         assert!(!status.sends().contains_key(&InputId::from("trigger")));
         assert_eq!(model.as_set(&status.sends()).input_for(q), InputId::from("scroll_mode"));
+        // "Faire voir" writes the model's signal, but never on the left click, nor a wheel notch.
+        assert!(item("scroll_mode").revealable && item("back").revealable);
+        assert!(!item("left_click").revealable && !item("wheel_up").revealable);
+        // Forward sending Q under Hypershift: Neuron can no longer tell the scroll mode button by Q.
+        let items = super::items(model, read("05 01 01 02 01 02 05 00 00 14 00 00 00 00 00 00"));
+        let scroll = items.iter().find(|item| item.input == InputId::from("scroll_mode")).unwrap();
+        assert_eq!((scroll.signal, scroll.shares.clone()), (None, Some("forward".into())));
     }
 }

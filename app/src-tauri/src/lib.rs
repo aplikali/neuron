@@ -5,7 +5,7 @@ mod remote;
 mod routing;
 mod script_host;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -233,9 +233,10 @@ async fn devices(
     routing: State<'_, Routing>,
 ) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
+    let read_from = Instant::now();
     let statuses =
         tauri::async_runtime::spawn_blocking(move || service.scan(id.as_deref())).await.map_err(|e| e.to_string())?;
-    routing.learn(&statuses);
+    routing.learn(&statuses, read_from);
     Ok(statuses)
 }
 
@@ -243,42 +244,38 @@ async fn devices(
 enum Refresh {
     /// Neuron changed the profile the device uses, or its buttons.
     Changed(String),
-    /// The device sent a signal none of its inputs sends, as Neuron knows them
-    /// (`InputEvent::Unexpected`).
-    Unexpected(String),
+    /// The device was used, and may use another profile, chosen on the device (`InputEvent::Used`).
+    Used(String),
 }
 
-/// How long after an unexpected signal led Neuron to check a device the next ones are let be.
-const UNEXPECTED_PAUSE: Duration = Duration::from_secs(5);
-
 /// Keeps what routing knows of the devices' buttons in line with them (`Routing::learn`): every
-/// device at start, then each one Neuron changes, and one that may use another profile, chosen on
-/// the device. Its profile in use is read first: a single request.
+/// device at start, then each one Neuron changes, and one in use whose profile in use changed on
+/// the device, which a single request tells. What it reads goes to the window as well
+/// (`device-read`).
 fn follow_buttons(app: &AppHandle, refreshes: mpsc::Receiver<Refresh>) {
     let service = app.state::<DeviceService>().inner().clone();
     let routing = app.state::<Routing>();
-    routing.learn(&service.scan(None));
-    let mut checked: HashMap<String, Instant> = HashMap::new();
+    let read_from = Instant::now();
+    routing.learn(&service.scan(None), read_from);
     while let Ok(first) = refreshes.recv() {
-        let (mut changed, mut unexpected) = (BTreeSet::new(), BTreeSet::new());
+        let (mut changed, mut used) = (BTreeSet::new(), BTreeSet::new());
         for refresh in std::iter::once(first).chain(refreshes.try_iter()) {
             match refresh {
                 Refresh::Changed(device) => changed.insert(device),
-                Refresh::Unexpected(device) => unexpected.insert(device),
+                Refresh::Used(device) => used.insert(device),
             };
         }
-        for device in unexpected {
-            if changed.contains(&device) || checked.get(&device).is_some_and(|at| at.elapsed() < UNEXPECTED_PAUSE) {
-                continue;
-            }
-            checked.insert(device.clone(), Instant::now());
-            let known = routing.learned_profile(&device);
-            if known.is_none_or(|known| service.active_profile(&device) != Ok(known)) {
-                changed.insert(device);
+        for device in used.difference(&changed.clone()) {
+            let known = routing.learned_profile(device);
+            if known.is_none_or(|known| service.active_profile(device) != Ok(known)) {
+                changed.insert(device.clone());
             }
         }
         for device in changed {
-            routing.learn(&service.scan(Some(&device)));
+            let read_from = Instant::now();
+            let statuses = service.scan(Some(&device));
+            routing.learn(&statuses, read_from);
+            let _ = app.emit("device-read", &statuses);
         }
     }
 }
@@ -730,15 +727,15 @@ pub fn run() {
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-inputs".into()).spawn(move || {
                 for event in inputs {
-                    if let InputEvent::Unexpected(device) = event {
-                        let _ = refresh.send(Refresh::Unexpected(device.0));
+                    if let InputEvent::Used(device) = event {
+                        let _ = refresh.send(Refresh::Used(device.0));
                         continue;
                     }
                     let main = handle.clone();
                     let _ = handle.run_on_main_thread(move || match event {
                         InputEvent::LayerChanged => changed(&main),
                         InputEvent::Profile(id) => act(&main, Request::Select(id)),
-                        InputEvent::Unexpected(_) => {}
+                        InputEvent::Used(_) => {}
                     });
                 }
             })?;
