@@ -432,9 +432,15 @@ export function RazerEditor({
         />
       );
     }
-    // A keypad keeps its profiles: they are edited, not created or deleted.
-    // Over Bluetooth, Neuron neither creates nor deletes a profile: the cable or the receiver does.
-    const free = !keypad && !device.bluetooth && onboard && profiles.length < onboard.slots;
+    // A keypad keeps its profiles: they are edited, not created or deleted. Over Bluetooth, a mouse
+    // keeps its first profile.
+    const free = !keypad && onboard && profiles.length < onboard.slots;
+    const kept =
+      profiles.length < 2
+        ? "La souris garde un profil au moins."
+        : device.bluetooth && profile === 1
+          ? "En Bluetooth, la souris garde son premier profil."
+          : undefined;
     return (
       <>
         <Switcher lead={lead} title={name(profile)}>
@@ -485,12 +491,12 @@ export function RazerEditor({
               >
                 <span className="nm">Renommer « {name(profile)} »</span>
               </button>
-              {!keypad && !device.bluetooth && (
+              {!keypad && (
                 <ConfirmItem
                   key={`${id}/${profile}`}
                   label={`Supprimer « ${name(profile)} »`}
                   confirm="Cliquer encore pour supprimer de la souris"
-                  disabled={profiles.length < 2 ? "La souris garde un profil au moins." : busy ? "…" : undefined}
+                  disabled={kept ?? (busy ? "…" : undefined)}
                   onConfirm={() => {
                     close();
                     edit(api.deleteDeviceProfile(id, profile), () => {

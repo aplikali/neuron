@@ -184,7 +184,7 @@ pub(crate) fn save(
 }
 
 /// Keeps `profile` of `device` as it holds it, `before`, in the configuration folder's backups.
-fn keep(config: &Config, device: &str, profile: u8, before: &[(u8, [Record; 2])]) -> Result<(), String> {
+pub(crate) fn keep(config: &Config, device: &str, profile: u8, before: &[(u8, [Record; 2])]) -> Result<(), String> {
     let name = format!("razer-{}-profile-{profile}", device.replace(':', "-"));
     config.save_backup(&name, &backup(device, before)).map(drop).map_err(|e| format!("backup: {e}"))
 }
