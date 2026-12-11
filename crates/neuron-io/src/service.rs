@@ -16,6 +16,7 @@ use hidapi::HidApi;
 use neuron_core::DeviceCommand;
 
 use neuron_devices::defy::KeymapKey;
+use neuron_devices::razer::mapping::Action;
 
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
@@ -63,8 +64,8 @@ enum Request {
     Reveal {
         device: String,
         input: String,
-        /// The profile the page showed in use, and what it showed the button doing there.
-        seen: (u8, String),
+        /// The profile the page showed in use, and the button's action there, as the page read it.
+        seen: (u8, Action),
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
@@ -213,10 +214,10 @@ impl DeviceService {
                         Request::Reveal { device, reply, .. } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
                         }
-                        Request::Reveal { device, input, seen: (profile, current), config, reply } => {
+                        Request::Reveal { device, input, seen: (profile, action), config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
                                 Usb::open(api, &device).and_then(|mut usb| {
-                                    razer_buttons::reveal(&mut usb, &device, &config, &input, profile, &current)
+                                    razer_buttons::reveal(&mut usb, &device, &config, &input, profile, &action)
                                 })
                             });
                             let _ = reply.send(result);
@@ -395,18 +396,18 @@ impl DeviceService {
     /// Makes `input` of the Razer device `device`, a button it handles itself at the factory, send
     /// its signal in `profile`, the profile in use, so that Neuron sees it, after a backup of that
     /// profile. Nothing is written when the device is on another profile or the button does
-    /// something else than `current` (`Action::describe`), as the page showed it. It writes to the
-    /// device's memory: only on the user's request.
-    pub fn reveal(&self, device: &str, config: Config, input: &str, profile: u8, current: &str) -> Result<(), String> {
+    /// something else than `action`, as the page read it. It writes to the device's memory: only on
+    /// the user's request.
+    pub fn reveal(&self, device: &str, config: Config, input: &str, profile: u8, action: Action) -> Result<(), String> {
         if razer_ble::is_bluetooth(device) {
-            let (device, input, current) = (device.to_string(), input.to_string(), current.to_string());
+            let (device, input) = (device.to_string(), input.to_string());
             return self.bluetooth.run(move |link| {
                 let mut memory = BluetoothMemory::new(link, &device)?;
-                razer_buttons::reveal(&mut memory, &device, &config, &input, profile, &current)
+                razer_buttons::reveal(&mut memory, &device, &config, &input, profile, &action)
             })?;
         }
         let (reply, answer) = mpsc::channel();
-        let seen = (profile, current.to_string());
+        let seen = (profile, action);
         let request = Request::Reveal { device: device.to_string(), input: input.to_string(), seen, config, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
         answer.recv().map_err(|_| "the device thread stopped".to_string())?

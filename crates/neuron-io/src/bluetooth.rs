@@ -228,12 +228,20 @@ pub(crate) struct Bluetooth {
 pub(crate) struct Lazy(Option<Bluetooth>);
 
 impl BluetoothLink for Lazy {
-    fn read(&mut self, device: &str, key: Key) -> Result<Vec<u8>, String> {
-        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(device, key, &[]))
+    fn peripheral(&mut self, device: &str) -> Result<String, String> {
+        autoreleasepool(|_| {
+            let bluetooth = self.0.get_or_insert_with(Bluetooth::start);
+            bluetooth.ready()?;
+            bluetooth.peripheral(device)
+        })
     }
 
-    fn write(&mut self, device: &str, key: Key, payload: &[u8]) -> Result<(), String> {
-        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(device, key, payload).map(drop))
+    fn read(&mut self, peripheral: &str, key: Key) -> Result<Vec<u8>, String> {
+        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(peripheral, key, &[]))
+    }
+
+    fn write(&mut self, peripheral: &str, key: Key, payload: &[u8]) -> Result<(), String> {
+        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(peripheral, key, payload).map(drop))
     }
 }
 
@@ -276,17 +284,22 @@ impl Bluetooth {
         }
     }
 
-    /// Sends a request for `key` with `payload` to the Razer device `device` (`068e:00ac`), and
-    /// gathers its reply's payload.
-    fn ask(&mut self, device: &str, key: Key, payload: &[u8]) -> Result<Vec<u8>, String> {
-        self.ready()?;
-        let peripheral = self.peripheral(device)?;
-        let what = |e: String| format!("{device}, {:02x} {:02x}: {e}", key[0], key[1]);
-        match self.exchange(&peripheral, key, payload) {
+    /// Sends a request for `key` with `payload` to `peripheral`, as `peripheral` found it, and
+    /// gathers its reply's payload. A peripheral no longer linked and connected is not linked
+    /// again here: the device that answers for its ids now may be another one.
+    fn ask(&mut self, peripheral: &str, key: Key, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let what = |e: String| format!("{:02x} {:02x}: {e}", key[0], key[1]);
+        // SAFETY: plain getter.
+        let connected = |link: &Link| unsafe { link.peripheral.state() } == CBPeripheralState::Connected;
+        if !self.links.get(peripheral).is_some_and(connected) {
+            self.links.remove(peripheral);
+            return Err(what("disconnected".into()));
+        }
+        match self.exchange(peripheral, key, payload) {
             Ok(reply) => Ok(reply),
             Err(Failure::Refused(status)) => Err(what(format!("refused ({status:?})"))),
             Err(Failure::Link(e)) => {
-                self.links.remove(&peripheral);
+                self.links.remove(peripheral);
                 Err(what(e))
             }
         }

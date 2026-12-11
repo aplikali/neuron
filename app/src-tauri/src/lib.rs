@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use hud::Hud;
 use neuron_devices::defy::KeymapKey;
+use neuron_devices::razer::mapping::Action as RazerAction;
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
 use neuron_io::{ButtonChange, KeyChange, KeymapStatus, ProfileButtons};
 use neuron_io::{DeviceService, DeviceStatus};
@@ -303,18 +304,18 @@ async fn save_razer_buttons(
 
 /// Makes a button the Razer device handles itself send its key in the profile in use, so that
 /// Neuron sees it, after a backup of that profile: only when the user asks, from the profile
-/// editor, which passes the profile it showed in use and what it showed the button doing.
+/// editor, which passes the profile it showed in use and the button's action there, as read.
 #[tauri::command]
 async fn reveal_input(
     id: String,
     input: String,
     profile: u8,
-    current: String,
+    action: RazerAction,
     service: State<'_, DeviceService>,
     routing: State<'_, Routing>,
 ) -> Result<(), String> {
     let (service, config) = (service.inner().clone(), Config::new(routing.config_dir()));
-    tauri::async_runtime::spawn_blocking(move || service.reveal(&id, config, &input, profile, &current))
+    tauri::async_runtime::spawn_blocking(move || service.reveal(&id, config, &input, profile, action))
         .await
         .map_err(|e| e.to_string())?
 }

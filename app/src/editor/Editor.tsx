@@ -999,9 +999,9 @@ export default function Editor() {
                 // the note can be clicked again.
                 const reveal = async () => {
                   if (!note.seen) return;
-                  const [profile, current] = note.seen;
+                  const [profile, action] = note.seen;
                   await api
-                    .revealInput(device, input, profile, current)
+                    .revealInput(device, input, profile, action)
                     .finally(() => api.devices().then(setDevices, () => {}));
                 };
                 return { ...note, reveal };

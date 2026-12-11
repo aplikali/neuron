@@ -29,6 +29,9 @@ pub struct SetupItem {
     /// (`scroll_left`, `scroll_mode`…), as `Action::describe` says; `unreadable` when the device
     /// did not answer.
     pub current: String,
+    /// The action itself, which the page hands back with a request to make Neuron see the button:
+    /// none when the device did not answer.
+    pub action: Option<Action>,
 }
 
 /// The profiles of a device whose model knows its buttons, or the layers of a Dygma keyboard
@@ -218,9 +221,10 @@ pub(crate) fn items(model: &DeviceModel, mut read: impl FnMut(u8) -> Result<Reco
         .map(|target| match read(target.button) {
             Ok(record) => {
                 let current = ButtonRecord::from_bytes(&record).action;
-                SetupItem { input: target.input, ready: current == target.action, current: current.describe() }
+                let ready = current == target.action;
+                SetupItem { input: target.input, ready, current: current.describe(), action: Some(current) }
             }
-            Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into() },
+            Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into(), action: None },
         })
         .collect()
 }

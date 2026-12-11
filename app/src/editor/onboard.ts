@@ -1,7 +1,7 @@
 /** The buttons a device handles itself at the factory (the model's `onboard` ones): Neuron sees one
  * only where the profile the device uses makes it send its signal, which the device page sets. */
 
-import type { DeviceStatus } from "../api";
+import type { DeviceStatus, RazerAction } from "../api";
 import { buttonName, signalLabel, signalOf } from "./drawings";
 import type { DeviceModel } from "./profile";
 
@@ -48,15 +48,14 @@ export function setupNote(
   input: string,
   status: DeviceStatus | undefined,
   model: DeviceModel | undefined,
-): { note: string; sends?: string; seen?: [number, string] } | undefined {
+): { note: string; sends?: string; seen?: [number, RazerAction] } | undefined {
   const item = status?.onboard?.items.find((item) => item.input === input && !item.ready);
   if (!item) return undefined;
-  if (item.current === "unreadable")
-    return { note: "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils." };
+  if (!item.action) return { note: "Neuron n’a pas pu lire ce que fait ce bouton dans l’appareil : voir Appareils." };
   return {
     note: `Dans le profil que l’appareil utilise, ce bouton fait « ${onboardLabel(item.current)} » : Neuron ne le voit pas.`,
     sends: signalLabel(signalOf(input, model)),
-    // The profile in use and what the button does there, as shown: a click writes only if they hold.
-    seen: [status!.onboard!.active, item.current],
+    // The profile in use and the button's action there, as read: a click writes only if they hold.
+    seen: [status!.onboard!.active, item.action],
   };
 }

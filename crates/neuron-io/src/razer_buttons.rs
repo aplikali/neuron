@@ -195,16 +195,16 @@ const STALE: &str = "the device changed since the page read it";
 /// Makes `input` of `device`, a button the device handles itself at the factory
 /// (`InputDef::onboard`), send its signal on the normal layer of `profile`, so that Neuron sees it:
 /// a save of that one button, as the device page makes it, after a backup of the profile. The page
-/// showed `profile` in use and the button doing `current` (`Action::describe`): a device on another
-/// profile since, before or during the backup, or a button that does something else, is not
-/// written to. Done already, nothing is written.
+/// read `profile` in use and the button doing `seen` there: a device on another profile since,
+/// before or during the backup, or a button that does something else, is not written to. Done
+/// already, nothing is written.
 pub(crate) fn reveal(
     memory: &mut dyn ProfileMemory,
     device: &str,
     config: &Config,
     input: &str,
     profile: u8,
-    current: &str,
+    seen: &Action,
 ) -> Result<(), String> {
     let models = neuron_devices::models::builtin();
     let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
@@ -225,7 +225,8 @@ pub(crate) fn reveal(
     if was == action.as_held() {
         return Ok(());
     }
-    if was.describe() != current {
+    // The whole action: Ctrl+↑ and Ctrl+↓ are both described as a combination.
+    if was != *seen {
         return Err(STALE.into());
     }
     let writes = writes(profile, &before, &[ButtonChange { button, hypershift: false, was, action }])?;
@@ -311,16 +312,17 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
     if holds_keys(device)? {
         return Err("Neuron does not delete a keypad's profiles".into());
     }
-    let mut usb = Usb::open(api, device)?;
-    let (profiles, active) = usb.profiles()?;
+    let control = open(api, device)?;
+    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
     if !profiles.contains(&slot) {
         return Ok(());
     }
     if profiles.len() < 2 {
         return Err("the device keeps one profile at least".into());
     }
-    let before = usb.records(slot)?;
-    let control = usb.control;
+    // Its buttons are listed only once the profile is known to be there: deleting it again is done.
+    let (keymap, buttons) = buttons(&control, device)?;
+    let before = records(&control, keymap, slot, &buttons)?;
     config
         .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
         .map_err(|e| format!("backup: {e}"))?;
