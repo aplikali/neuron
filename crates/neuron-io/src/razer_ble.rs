@@ -1,6 +1,6 @@
 //! Razer devices over Bluetooth, whatever carries the requests (`bluetooth` on macOS): what the scan
-//! shows of them, and the profile they use. A device is named by the ids of its PnP ID, as by its
-//! HID (`068e:00ac`).
+//! shows of them, the profile they use, and their buttons (`BluetoothMemory`). A device is named by
+//! the ids of its PnP ID, as by its HID (`068e:00ac`).
 //!
 //! Every request goes through one thread of its own (`BluetoothService`), apart from the device
 //! thread: a Bluetooth device slow to answer or asleep does not hold up USB devices.
@@ -8,9 +8,12 @@
 use std::sync::mpsc;
 use std::thread;
 
+use neuron_core::DeviceModel;
+use neuron_devices::razer::mapping::ButtonRecord;
 use neuron_devices::razer::{self, ble};
 
-use crate::onboard::{self, OnboardStatus};
+use crate::onboard::{self, OnboardStatus, Record};
+use crate::razer_buttons::ProfileMemory;
 use crate::scan::DeviceStatus;
 
 /// Requests to a Razer device over Bluetooth (`razer::ble`).
@@ -96,8 +99,14 @@ pub(crate) fn razer_bluetooth(d: &hidapi::DeviceInfo) -> bool {
     d.vendor_id() == razer::BLUETOOTH_VENDOR_ID && d.manufacturer_string() == Some("Razer")
 }
 
-/// Fills `status` with what the device tells: firmware, battery, the DPI of the profile in use, and
-/// its profiles. Its buttons are not read: `onboard` holds no items.
+/// The model of `device`, built in.
+fn model_of(device: &str) -> Option<DeviceModel> {
+    let models = neuron_devices::models::builtin();
+    models.into_iter().find(|(id, _)| id.0 == device).map(|(_, model)| model)
+}
+
+/// Fills `status` with what the device tells: firmware, battery, the DPI of the profile in use, its
+/// profiles, and the buttons it handles itself as the profile in use sets them.
 pub(crate) fn read_status(link: &mut dyn BluetoothLink, status: &mut DeviceStatus) -> Result<(), String> {
     use ble::{decode, keys};
     let device = status.id.clone();
@@ -109,8 +118,66 @@ pub(crate) fn read_status(link: &mut dyn BluetoothLink, status: &mut DeviceStatu
     status.dpi_stages = read(keys::DPI_STAGES).map(|payload| decode::dpi_stages(&payload)).unwrap_or_default();
     status.dpi_stage = read(keys::DPI_STAGE).ok().and_then(|payload| decode::dpi_stage(&payload));
     let (profiles, active) = profiles(link, &device)?;
-    status.onboard = Some(OnboardStatus { slots: SLOTS, profiles, active, items: Vec::new() });
+    let items = match model_of(&device) {
+        Some(model) => {
+            onboard::items(&model, |button| button_records(link, &device, active, button).map(|[normal, _]| normal))
+        }
+        None => Vec::new(),
+    };
+    status.onboard = Some(OnboardStatus { slots: SLOTS, profiles, active, items });
     Ok(())
+}
+
+/// The records of `button` in `profile` of `device`, on the normal layer and on the Hypershift one.
+fn button_records(link: &mut dyn BluetoothLink, device: &str, profile: u8, button: u8) -> Result<[Record; 2], String> {
+    let payload = link.read(device, ble::keys::button(profile, button))?;
+    match ble::decode::button_records(profile, &payload) {
+        Some(records) if records[0][1] == button => Ok(records),
+        _ => Err(format!("button {button:#04x}: unreadable")),
+    }
+}
+
+/// A Razer device's profiles over Bluetooth, for the device page: the buttons its model knows,
+/// which the device does not list there.
+pub(crate) struct BluetoothMemory<'a> {
+    link: &'a mut dyn BluetoothLink,
+    device: String,
+    buttons: Vec<u8>,
+}
+
+impl<'a> BluetoothMemory<'a> {
+    pub(crate) fn new(link: &'a mut dyn BluetoothLink, device: &str) -> Result<BluetoothMemory<'a>, String> {
+        let buttons: Vec<u8> = model_of(device)
+            .map(|model| model.inputs.iter().filter_map(|input| input.button).collect())
+            .unwrap_or_default();
+        if buttons.is_empty() {
+            return Err(format!("{device}: Neuron does not know its buttons"));
+        }
+        Ok(BluetoothMemory { link, device: device.to_string(), buttons })
+    }
+}
+
+impl ProfileMemory for BluetoothMemory<'_> {
+    fn profiles(&mut self) -> Result<(Vec<u8>, u8), String> {
+        profiles(self.link, &self.device)
+    }
+
+    fn records(&mut self, profile: u8) -> Result<Vec<(u8, [Record; 2])>, String> {
+        (self.buttons.iter())
+            .map(|&button| Ok((button, button_records(self.link, &self.device, profile, button)?)))
+            .collect()
+    }
+
+    fn write(&mut self, record: &Record) -> Result<(), String> {
+        let (profile, button, layer) = (record[0], record[1], usize::from(record[2] != 0));
+        let failed = |e: String| format!("button {button:#04x}: {e}");
+        self.link.write(&self.device, ble::keys::set_button(profile, button), record).map_err(failed)?;
+        let stored = button_records(self.link, &self.device, profile, button).map_err(failed)?[layer];
+        if ButtonRecord::from_bytes(&stored).action != ButtonRecord::from_bytes(record).action {
+            return Err(format!("button {button:#04x} did not keep the new setting"));
+        }
+        Ok(())
+    }
 }
 
 /// The profiles the device holds, and the one it uses.
@@ -189,6 +256,60 @@ mod tests {
         assert_eq!(use_profile(&mut mouse, "068e:00ac", 1, Some(2)), Ok(Some(2)));
         assert_eq!(mouse.writes, [(ble::keys::SET_ACTIVE_PROFILE, vec![1])]);
         assert_eq!(active_profile(&mut mouse, "068e:00ac"), Ok(1));
+    }
+
+    /// A Basilisk V3 Pro over Bluetooth, its buttons as `08 84` gives them, writes applied.
+    #[derive(Default)]
+    struct Buttons(HashMap<(u8, u8), Vec<u8>>);
+
+    impl BluetoothLink for Buttons {
+        fn read(&mut self, _: &str, key: ble::Key) -> Result<Vec<u8>, String> {
+            match key {
+                ble::keys::PROFILES => Ok(vec![1, 2]),
+                ble::keys::ACTIVE_PROFILE => Ok(vec![2]),
+                // A button not set below is a mouse button of its own number on both layers.
+                [0x08, 0x84, profile, button] => Ok(self.0.get(&(profile, button)).cloned().unwrap_or_else(|| {
+                    let mut payload = vec![button, 0, 1, 1, 1, 1, button, button];
+                    payload.resize(16, 0);
+                    payload
+                })),
+                _ => Err("unexpected read".into()),
+            }
+        }
+
+        fn write(&mut self, device: &str, key: ble::Key, record: &[u8]) -> Result<(), String> {
+            let [0x08, 0x04, profile, button] = key else { return Err("unexpected write".into()) };
+            let mut payload = self.read(device, ble::keys::button(profile, button))?;
+            for (i, byte) in record[3..].iter().enumerate() {
+                payload[2 + 2 * i + usize::from(record[2])] = *byte;
+            }
+            self.0.insert((profile, button), payload);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_bluetooth_mouse_s_buttons_are_read_and_written_as_over_usb() {
+        use neuron_core::Key;
+        use neuron_devices::razer::mapping::Action;
+        let mut mouse = Buttons::default();
+        // The wheel of profile 2, as read on 2026-12-11: a click, Ctrl+↑ under Hypershift.
+        let wheel = "03 01 01 02 01 02 03 01 00 52 00 00 00 00 00 00";
+        let bytes = wheel.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+        mouse.0.insert((2, 3), bytes);
+        let mut memory = BluetoothMemory::new(&mut mouse, "068e:00ac").unwrap();
+        let read = crate::razer_buttons::read(&mut memory, 2).unwrap();
+        assert_eq!(read.buttons.len(), 13, "the model's buttons");
+        let wheel = read.buttons.iter().find(|b| b.button == 3).unwrap();
+        let up = Action::Key { modifiers: 0x01, key: Key::from_name("up").unwrap() };
+        assert_eq!((&wheel.normal, &wheel.hypershift), (&Action::MouseButton { button: 3 }, &up));
+        // F17 under Hypershift: written on that layer only, then read back.
+        let f17 = Action::Key { modifiers: 0, key: Key::from_name("f17").unwrap() };
+        memory.write(&ButtonRecord::on_layer(2, 3, true, f17.clone()).to_bytes()).unwrap();
+        let [normal, shifted] = button_records(&mut mouse, "068e:00ac", 2, 3).unwrap();
+        assert_eq!(ButtonRecord::from_bytes(&normal).action, Action::MouseButton { button: 3 });
+        assert_eq!(ButtonRecord::from_bytes(&shifted).action, f17);
+        assert!(crate::razer_buttons::read(&mut BluetoothMemory::new(&mut mouse, "068e:00ac").unwrap(), 4).is_err());
     }
 
     #[test]

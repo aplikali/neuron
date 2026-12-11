@@ -433,7 +433,8 @@ export function RazerEditor({
       );
     }
     // A keypad keeps its profiles: they are edited, not created or deleted.
-    const free = !keypad && onboard && profiles.length < onboard.slots;
+    // Over Bluetooth, Neuron neither creates nor deletes a profile: the cable or the receiver does.
+    const free = !keypad && !device.bluetooth && onboard && profiles.length < onboard.slots;
     return (
       <>
         <Switcher lead={lead} title={name(profile)}>
@@ -484,7 +485,7 @@ export function RazerEditor({
               >
                 <span className="nm">Renommer « {name(profile)} »</span>
               </button>
-              {!keypad && (
+              {!keypad && !device.bluetooth && (
                 <ConfirmItem
                   key={`${id}/${profile}`}
                   label={`Supprimer « ${name(profile)} »`}

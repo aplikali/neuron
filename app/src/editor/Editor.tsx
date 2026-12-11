@@ -249,7 +249,7 @@ function DevicePanel({
       />
     );
   }
-  if (!device.bluetooth && model?.inputs.some((input) => input.button !== undefined)) {
+  if (model?.inputs.some((input) => input.button !== undefined)) {
     // A Razer device whose buttons Neuron knows: its profiles, to edit, as the Defy's layers are.
     return (
       <RazerEditor
@@ -292,11 +292,9 @@ function DevicePanel({
         <div className="dcol">
           {cards}
           <p className="hint">
-            {device.bluetooth
-              ? "En Bluetooth, Neuron lit la souris et change son profil. Pour modifier ses boutons, branche-la par câble ou par son récepteur."
-              : device.kind === "keypad"
-                ? "Ce pavé ne garde pas de réglages pour ses touches : elles se règlent dans les profils de Neuron."
-                : "Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version."}
+            {device.kind === "keypad"
+              ? "Ce pavé ne garde pas de réglages pour ses touches : elles se règlent dans les profils de Neuron."
+              : "Les réglages de l’appareil (DPI, fréquence) arrivent dans une prochaine version."}
           </p>
         </div>
       </div>

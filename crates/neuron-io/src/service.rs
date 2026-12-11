@@ -20,8 +20,8 @@ use neuron_devices::defy::KeymapKey;
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiRequest, Holds};
-use crate::razer_ble::{self, BluetoothService};
-use crate::razer_buttons::{ButtonChange, ProfileButtons};
+use crate::razer_ble::{self, BluetoothMemory, BluetoothService};
+use crate::razer_buttons::{ButtonChange, ProfileButtons, Usb};
 use crate::scan::{DeviceStatus, scan_with};
 use crate::{defy_layer, onboard, razer_buttons};
 
@@ -201,10 +201,12 @@ impl DeviceService {
                         }
                         Request::Buttons { device, profile, save, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| match save {
-                                Some((config, changes)) => {
-                                    razer_buttons::save(api, &device, &config, profile, &changes)
+                                Some((config, changes)) => Usb::open(api, &device).and_then(|mut usb| {
+                                    razer_buttons::save(&mut usb, &device, &config, profile, &changes)
+                                }),
+                                None => {
+                                    Usb::open(api, &device).and_then(|mut usb| razer_buttons::read(&mut usb, profile))
                                 }
-                                None => razer_buttons::read(api, &device, profile),
                             });
                             let _ = reply.send(result);
                         }
@@ -213,7 +215,9 @@ impl DeviceService {
                         }
                         Request::Reveal { device, input, seen: (profile, current), config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
-                                razer_buttons::reveal(api, &device, &config, &input, profile, &current)
+                                Usb::open(api, &device).and_then(|mut usb| {
+                                    razer_buttons::reveal(&mut usb, &device, &config, &input, profile, &current)
+                                })
                             });
                             let _ = reply.send(result);
                         }
@@ -372,6 +376,16 @@ impl DeviceService {
         profile: u8,
         save: Option<(Config, Vec<ButtonChange>)>,
     ) -> Result<ProfileButtons, String> {
+        if razer_ble::is_bluetooth(device) {
+            let device = device.to_string();
+            return self.bluetooth.run(move |link| {
+                let mut memory = BluetoothMemory::new(link, &device)?;
+                match save {
+                    Some((config, changes)) => razer_buttons::save(&mut memory, &device, &config, profile, &changes),
+                    None => razer_buttons::read(&mut memory, profile),
+                }
+            })?;
+        }
         let (reply, answer) = mpsc::channel();
         let request = Request::Buttons { device: device.to_string(), profile, save, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
@@ -384,6 +398,13 @@ impl DeviceService {
     /// something else than `current` (`Action::describe`), as the page showed it. It writes to the
     /// device's memory: only on the user's request.
     pub fn reveal(&self, device: &str, config: Config, input: &str, profile: u8, current: &str) -> Result<(), String> {
+        if razer_ble::is_bluetooth(device) {
+            let (device, input, current) = (device.to_string(), input.to_string(), current.to_string());
+            return self.bluetooth.run(move |link| {
+                let mut memory = BluetoothMemory::new(link, &device)?;
+                razer_buttons::reveal(&mut memory, &device, &config, &input, profile, &current)
+            })?;
+        }
         let (reply, answer) = mpsc::channel();
         let seen = (profile, current.to_string());
         let request = Request::Reveal { device: device.to_string(), input: input.to_string(), seen, config, reply };
@@ -395,6 +416,9 @@ impl DeviceService {
     /// in `delete`, after a backup in the configuration folder; returns the slot. It writes to the
     /// device's memory: only on the user's request.
     pub fn edit_profiles(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
+        if razer_ble::is_bluetooth(device) {
+            return Err("over Bluetooth, Neuron does not create or delete a mouse's profiles".into());
+        }
         let (reply, answer) = mpsc::channel();
         let request = Request::Profiles { device: device.to_string(), delete, reply };
         self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;

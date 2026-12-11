@@ -1,8 +1,9 @@
 //! The profiles of a Razer device, as the device page edits them: what each button (a keypad's
 //! key) does on the normal layer and on the Hypershift one (the layer the device uses while its
 //! Hypershift button is held). Read button by button, and written only when the user saves: the
-//! buttons the user changed, after a backup of the profile, each read back to check. Profiles are
-//! created and deleted at the user's request too.
+//! buttons the user changed, after a backup of the profile, each read back to check. Over USB
+//! (`Usb`) and over Bluetooth (`razer_ble::BluetoothMemory`) alike. Profiles are created and deleted
+//! at the user's request too, over USB.
 
 use hidapi::HidApi;
 use neuron_devices::razer::mapping::{Action, ButtonRecord};
@@ -45,6 +46,46 @@ pub struct ButtonChange {
     pub action: Action,
 }
 
+/// Where a device's profiles are read and written: its control reports over USB (`Usb`), or
+/// Razer's vendor service over Bluetooth (`razer_ble::BluetoothMemory`).
+pub(crate) trait ProfileMemory {
+    /// The profiles the device holds, and the one it uses.
+    fn profiles(&mut self) -> Result<(Vec<u8>, u8), String>;
+    /// Each button's records in `profile`: the normal layer's, then the Hypershift layer's.
+    fn records(&mut self, profile: u8) -> Result<Vec<(u8, [Record; 2])>, String>;
+    /// Writes `record`, on the layer its mode byte names, and checks that the device keeps it.
+    fn write(&mut self, record: &Record) -> Result<(), String>;
+}
+
+/// A Razer device's profiles over USB.
+pub(crate) struct Usb {
+    control: RazerControl,
+    keymap: Keymap,
+    buttons: Vec<u8>,
+}
+
+impl Usb {
+    pub(crate) fn open(api: &HidApi, device: &str) -> Result<Usb, String> {
+        let control = open(api, device)?;
+        let (keymap, buttons) = buttons(&control, device)?;
+        Ok(Usb { control, keymap, buttons })
+    }
+}
+
+impl ProfileMemory for Usb {
+    fn profiles(&mut self) -> Result<(Vec<u8>, u8), String> {
+        read_profiles(&self.control).map(|(_, profiles, active)| (profiles, active)).map_err(text)
+    }
+
+    fn records(&mut self, profile: u8) -> Result<Vec<(u8, [Record; 2])>, String> {
+        records(&self.control, self.keymap, profile, &self.buttons)
+    }
+
+    fn write(&mut self, record: &Record) -> Result<(), String> {
+        write_record(&self.control, self.keymap, record)
+    }
+}
+
 /// Whether `device` is a keypad whose profiles hold keys (`neuron_devices::razer::holds_keys`).
 fn holds_keys(device: &str) -> Result<bool, String> {
     Ok(neuron_devices::razer::holds_keys(ids(device)?.1))
@@ -68,8 +109,8 @@ fn buttons(control: &RazerControl, device: &str) -> Result<(Keymap, Vec<u8>), St
 }
 
 /// Checks that the device holds `profile`.
-fn held(control: &RazerControl, profile: u8) -> Result<(), String> {
-    if !read_profiles(control).map_err(text)?.1.contains(&profile) {
+fn held(memory: &mut dyn ProfileMemory, profile: u8) -> Result<(), String> {
+    if !memory.profiles()?.0.contains(&profile) {
         return Err(format!("the device holds no profile {profile}"));
     }
     Ok(())
@@ -113,12 +154,10 @@ fn status(profile: u8, records: &[(u8, [Record; 2])]) -> ProfileButtons {
     }
 }
 
-/// Reads `profile` of `device` for the device page.
-pub(crate) fn read(api: &HidApi, device: &str, profile: u8) -> Result<ProfileButtons, String> {
-    let control = open(api, device)?;
-    held(&control, profile)?;
-    let (keymap, buttons) = buttons(&control, device)?;
-    Ok(status(profile, &records(&control, keymap, profile, &buttons)?))
+/// Reads `profile` of the device for the device page.
+pub(crate) fn read(memory: &mut dyn ProfileMemory, profile: u8) -> Result<ProfileButtons, String> {
+    held(memory, profile)?;
+    Ok(status(profile, &memory.records(profile)?))
 }
 
 /// Writes the buttons the user changed in `profile`, the others as the device holds them, and
@@ -126,24 +165,22 @@ pub(crate) fn read(api: &HidApi, device: &str, profile: u8) -> Result<ProfileBut
 /// configuration folder's backups first. A button that changed on the device since the page read
 /// it, in Synapse for instance, is not overwritten: nothing is written.
 pub(crate) fn save(
-    api: &HidApi,
+    memory: &mut dyn ProfileMemory,
     device: &str,
     config: &Config,
     profile: u8,
     changes: &[ButtonChange],
 ) -> Result<ProfileButtons, String> {
-    let control = open(api, device)?;
-    held(&control, profile)?;
-    let (keymap, buttons) = buttons(&control, device)?;
-    let before = records(&control, keymap, profile, &buttons)?;
+    held(memory, profile)?;
+    let before = memory.records(profile)?;
     let writes = writes(profile, &before, changes)?;
     if !writes.is_empty() {
         keep(config, device, profile, &before)?;
         for record in &writes {
-            write_record(&control, keymap, record)?;
+            memory.write(record)?;
         }
     }
-    Ok(status(profile, &records(&control, keymap, profile, &buttons)?))
+    Ok(status(profile, &memory.records(profile)?))
 }
 
 /// Keeps `profile` of `device` as it holds it, `before`, in the configuration folder's backups.
@@ -162,7 +199,7 @@ const STALE: &str = "the device changed since the page read it";
 /// profile since, before or during the backup, or a button that does something else, is not
 /// written to. Done already, nothing is written.
 pub(crate) fn reveal(
-    api: &HidApi,
+    memory: &mut dyn ProfileMemory,
     device: &str,
     config: &Config,
     input: &str,
@@ -176,13 +213,11 @@ pub(crate) fn reveal(
     let (Some(button), Some(action)) = (def.onboard, def.signal.and_then(Action::sending)) else {
         return Err(format!("{input}: Neuron does not set this input on the device"));
     };
-    let control = open(api, device)?;
-    let in_use = |control: &RazerControl| read_profiles(control).map(|(_, _, active)| active == profile).map_err(text);
-    if !in_use(&control)? {
+    let in_use = |memory: &mut dyn ProfileMemory| memory.profiles().map(|(_, active)| active == profile);
+    if !in_use(memory)? {
         return Err(STALE.into());
     }
-    let (keymap, buttons) = buttons(&control, device)?;
-    let before = records(&control, keymap, profile, &buttons)?;
+    let before = memory.records(profile)?;
     let Some((_, [normal, _])) = before.iter().find(|(b, _)| *b == button) else {
         return Err(format!("the device has no button {button:#04x}"));
     };
@@ -195,11 +230,11 @@ pub(crate) fn reveal(
     }
     let writes = writes(profile, &before, &[ButtonChange { button, hypershift: false, was, action }])?;
     keep(config, device, profile, &before)?;
-    if !in_use(&control)? {
+    if !in_use(memory)? {
         return Err(STALE.into());
     }
     for record in &writes {
-        write_record(&control, keymap, record)?;
+        memory.write(record)?;
     }
     Ok(())
 }
@@ -276,16 +311,16 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
     if holds_keys(device)? {
         return Err("Neuron does not delete a keypad's profiles".into());
     }
-    let control = open(api, device)?;
-    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
+    let mut usb = Usb::open(api, device)?;
+    let (profiles, active) = usb.profiles()?;
     if !profiles.contains(&slot) {
         return Ok(());
     }
     if profiles.len() < 2 {
         return Err("the device keeps one profile at least".into());
     }
-    let (keymap, buttons) = buttons(&control, device)?;
-    let before = records(&control, keymap, slot, &buttons)?;
+    let before = usb.records(slot)?;
+    let control = usb.control;
     config
         .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
         .map_err(|e| format!("backup: {e}"))?;

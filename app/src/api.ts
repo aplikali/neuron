@@ -42,7 +42,8 @@ export type DeviceStatus = {
   /** The device's profiles, for a device whose model sets buttons on the device itself. */
   onboard: OnboardStatus | null;
   asleep: boolean;
-  /** Connected over Bluetooth, where a Razer device gives its name and kind only. */
+  /** Connected over Bluetooth, where a Razer mouse answers through its own service: no DPI commands,
+   * and its profiles are neither created nor deleted there. */
   bluetooth: boolean;
   error: string | null;
 };
