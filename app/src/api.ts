@@ -42,6 +42,8 @@ export type DeviceStatus = {
   /** The device's profiles, for a device whose model sets buttons on the device itself. */
   onboard: OnboardStatus | null;
   asleep: boolean;
+  /** Connected over Bluetooth, where a Razer device gives its name and kind only. */
+  bluetooth: boolean;
   error: string | null;
 };
 

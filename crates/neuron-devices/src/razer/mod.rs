@@ -7,11 +7,18 @@ pub mod report;
 
 pub const VENDOR_ID: u16 = 0x1532;
 
+/// The vendor id a Razer device gives over Bluetooth, where it takes no control reports: the
+/// Basilisk V3 Pro's feature reports hold 1 byte there (2026-12-11). Another maker's USB devices
+/// have this id too, so a device is Razer's by its manufacturer name as well.
+pub const BLUETOOTH_VENDOR_ID: u16 = 0x068E;
+
 /// Product IDs seen on the user's hardware (2026-11-28). A wireless mouse has another one on its
 /// cable: the Basilisk V3 Pro's, seen on 2026-12-11.
 pub mod pid {
     pub const BASILISK_V3_PRO_WIRED: u16 = 0x00AA;
     pub const BASILISK_V3_PRO_WIRELESS: u16 = 0x00AB;
+    /// Over Bluetooth, with `BLUETOOTH_VENDOR_ID`.
+    pub const BASILISK_V3_PRO_BLUETOOTH: u16 = 0x00AC;
     pub const NAGA_V3_PRO: u16 = 0x00E8;
     pub const TARTARUS_PRO: u16 = 0x0244;
     pub const TARTARUS_V2_PRO: u16 = 0x02EB;
