@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
 import { readDevice, useWaking } from "../waking";
 import { Board, CapButton, capState, type Selection } from "./Board";
-import { awaitsSetup, setupNote } from "./onboard";
+import { awaitsSetup, modelAsSet, setupNote } from "./onboard";
 import { ActiveProfile, DeviceSwitching } from "./DeviceSwitching";
 import { KeymapEditor } from "./KeymapEditor";
 import { RazerEditor } from "./RazerEditor";
@@ -497,6 +497,8 @@ export default function Editor() {
 
   const connected = (device: string) => devices.find((d) => deviceId(d) === device);
   const modelOf = (device: string) => data?.models.find((m) => m.id === device)?.model;
+  /** The model of `device` as it is set: what its buttons send in the profile it uses. */
+  const modelAsSetOf = (device: string) => modelAsSet(modelOf(device), connected(device));
   /** The layer of `device`, a keyboard, the profile editor draws, numbered from 1. */
   const keyboardLayer = (device: string) => {
     const status = connected(device);
@@ -923,7 +925,7 @@ export default function Editor() {
                     profile={profile}
                     layer={current}
                     signals={(input) =>
-                      awaitsSetup(input, connected(shown)) ? undefined : signalOf(input, modelOf(shown))
+                      awaitsSetup(input, connected(shown)) ? undefined : signalOf(input, modelAsSetOf(shown))
                     }
                     selection={selection}
                     onSelect={(s) => {
@@ -990,10 +992,10 @@ export default function Editor() {
               profile={profile}
               layer={current}
               selection={selection}
-              model={modelOf(selection.device)}
+              model={modelAsSetOf(selection.device)}
               setup={(() => {
                 const { device, input } = selection;
-                const note = setupNote(input, connected(device), modelOf(device));
+                const note = setupNote(input, connected(device), modelOf(device), drawingFor(device));
                 if (!note) return undefined;
                 // Written or refused (the device changed since), the devices are read again before
                 // the note can be clicked again.

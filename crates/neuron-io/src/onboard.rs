@@ -1,15 +1,21 @@
 //! The profiles in the memory of a Razer device whose model knows its buttons: those it holds and
 //! the one in use, switching between them, and each button's record. The Razer mice hold up to
-//! five profiles, all the user's. A button the device handles itself at the factory
-//! (`InputDef::onboard`) reaches Neuron only where the profile in use makes it send its key (the
-//! wheel tilts send F13 and F16 instead of a repeated sideways scroll, which never says when a tilt
-//! starts or ends): the user sets it so in the device page.
+//! five profiles, all the user's.
+//!
+//! Neuron tells a button by what it sends in the profile in use (`SetupItem::signal`,
+//! `DeviceModel::as_set`): a key or a mouse button set there is the button. A button that does
+//! something itself there (a DPI step, a sideways scroll, a combination), or sends what another
+//! button sends, reaches Neuron only once the profile makes it send a signal of its own: the
+//! model's, which "Faire voir ce bouton à Neuron" writes (the wheel tilts send F13 and F16 instead
+//! of a repeated sideways scroll, which never says when a tilt starts or ends).
 
 use std::thread;
 use std::time::Duration;
 
 use hidapi::HidApi;
-use neuron_core::{DeviceModel, InputId};
+use std::collections::BTreeMap;
+
+use neuron_core::{DeviceModel, InputId, Signal};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
 use neuron_devices::razer::report::{Status, commands, decode};
 use serde::Serialize;
@@ -18,13 +24,11 @@ use crate::razer::{Error, RazerControl};
 
 pub(crate) type Record = [u8; RECORD_LEN];
 
-/// A button the device handles itself at the factory, as the profile in use sets it.
+/// A button the model knows the device's number of, as the profile in use sets it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupItem {
     pub input: InputId,
-    /// The button sends what the model expects.
-    pub ready: bool,
     /// What the button does: what it sends (`key:f18`, `button:4`), or what the device does itself
     /// (`scroll_left`, `scroll_mode`…), as `Action::describe` says; `unreadable` when the device
     /// did not answer.
@@ -32,6 +36,11 @@ pub struct SetupItem {
     /// The action itself, which the page hands back with a request to make Neuron see the button:
     /// none when the device did not answer.
     pub action: Option<Action>,
+    /// The signal Neuron tells the button by (`DeviceModel::as_set`): none when Neuron does not see
+    /// it. The model's own when the device did not answer.
+    pub signal: Option<Signal>,
+    /// The input Neuron takes the button for, which sends the same signal.
+    pub shares: Option<InputId>,
 }
 
 /// The profiles of a device whose model knows its buttons, or the layers of a Dygma keyboard
@@ -45,26 +54,16 @@ pub struct OnboardStatus {
     pub profiles: Vec<u8>,
     /// The slot of the profile in use.
     pub active: u8,
-    /// The buttons the device handles itself at the factory, as the profile in use sets them.
+    /// The buttons the model knows the device's number of, as the profile in use sets them.
     pub items: Vec<SetupItem>,
 }
 
-/// A button the device handles itself at the factory: its input, its number on the device, and the
-/// action that makes it send its signal.
-struct Target {
-    input: InputId,
-    button: u8,
-    action: Action,
-}
-
-fn targets(model: &DeviceModel) -> Vec<Target> {
-    model
-        .inputs
-        .iter()
-        .filter_map(|input| {
-            Some(Target { input: input.id.clone(), button: input.onboard?, action: Action::sending(input.signal?)? })
-        })
-        .collect()
+impl OnboardStatus {
+    /// What each button sends in the profile in use, for `DeviceModel::as_set`: the buttons the
+    /// device did not answer about are left out.
+    pub fn sends(&self) -> BTreeMap<InputId, Option<Signal>> {
+        (self.items.iter()).filter(|item| item.action.is_some()).map(|item| (item.input.clone(), item.signal)).collect()
+    }
 }
 
 /// (slots, the slot of each profile held, the slot in use).
@@ -99,8 +98,11 @@ pub(crate) enum Keymap {
     Keys,
 }
 
-fn read_record(control: &RazerControl, profile: u8, button: u8) -> Result<Record, Error> {
-    read_record_on(control, Keymap::Buttons, profile, button, false)
+impl Keymap {
+    /// How the Razer device with the product id `product_id` holds its buttons.
+    pub(crate) fn of(product_id: u16) -> Keymap {
+        if neuron_devices::razer::holds_keys(product_id) { Keymap::Keys } else { Keymap::Buttons }
+    }
 }
 
 /// The record of `button` in `profile`, on the Hypershift layer or the normal one.
@@ -203,28 +205,35 @@ pub(crate) fn write_dpi_stages(control: &RazerControl, profile: u8, mut table: V
     Ok(())
 }
 
-/// The profiles of the device, with the buttons it handles itself at the factory as the profile in
-/// use sets them. None for a device whose model knows none of its buttons.
-pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<OnboardStatus> {
+/// The profiles of the device, with its buttons as the profile in use sets them. None for a device
+/// whose model knows none of its buttons.
+pub(crate) fn status(control: &RazerControl, model: &DeviceModel, keymap: Keymap) -> Option<OnboardStatus> {
     if model.inputs.iter().all(|input| input.button.is_none()) {
         return None;
     }
     let (slots, profiles, active) = read_profiles(control).ok()?;
-    let items = items(model, |button| read_record(control, active, button).map_err(text));
+    let items = items(model, |button| read_record_on(control, keymap, active, button, false).map_err(text));
     Some(OnboardStatus { slots, profiles, active, items })
 }
 
-/// The buttons `model`'s device handles itself at the factory, as the profile in use sets them:
-/// `read` gives a button's record there, on the normal layer.
+/// The buttons `model` knows the device's number of, as the profile in use sets them: `read` gives
+/// a button's record there, on the normal layer.
 pub(crate) fn items(model: &DeviceModel, mut read: impl FnMut(u8) -> Result<Record, String>) -> Vec<SetupItem> {
-    (targets(model).into_iter())
-        .map(|target| match read(target.button) {
-            Ok(record) => {
-                let current = ButtonRecord::from_bytes(&record).action;
-                let ready = current == target.action;
-                SetupItem { input: target.input, ready, current: current.describe(), action: Some(current) }
-            }
-            Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into(), action: None },
+    let actions: Vec<(InputId, Option<Action>)> = (model.inputs.iter())
+        .filter_map(|input| {
+            Some((input.id.clone(), read(input.button?).ok().map(|r| ButtonRecord::from_bytes(&r).action)))
+        })
+        .collect();
+    let sends =
+        (actions.iter()).filter_map(|(input, action)| Some((input.clone(), action.as_ref()?.signal()))).collect();
+    let set = model.as_set(&sends);
+    (actions.into_iter())
+        .map(|(input, action)| {
+            let signal = set.input(&input).and_then(|def| def.signal);
+            let sent = action.as_ref().and_then(Action::signal);
+            let shares = sent.filter(|_| signal.is_none()).map(|sent| set.input_for(sent));
+            let current = action.as_ref().map_or_else(|| "unreadable".into(), Action::describe);
+            SetupItem { input, current, action, signal, shares }
         })
         .collect()
 }
@@ -286,5 +295,41 @@ mod tests {
         assert_eq!(other_profile(&[1, 3, 5], 5), Some(1));
         assert_eq!(other_profile(&[1, 3, 5], 1), Some(3));
         assert_eq!(other_profile(&[5], 5), None);
+    }
+
+    /// The maintainer's Basilisk V3 Pro over Bluetooth, profile 2, on 2026-12-11.
+    #[test]
+    fn each_button_is_told_by_what_it_sends_in_the_profile_in_use() {
+        let models = neuron_devices::models::builtin();
+        let model = &models.iter().find(|(id, _)| id.0 == "068e:00ac").unwrap().1;
+        let record = |text: &str| -> Record {
+            let bytes: Vec<u8> = text.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+            bytes.try_into().unwrap()
+        };
+        let items = items(model, |button| match button {
+            // The scroll mode button set to Q, the DPI button to mouse button 4, as the back button.
+            0x6a => Ok(record("02 6a 00 02 02 00 14 00 00 00")),
+            0x60 => Ok(record("02 60 00 01 01 04 00 00 00 00")),
+            // The left tilt scrolls sideways; the trigger did not answer.
+            0x34 => Ok(record("02 34 01 0e 03 68 00 14 00 00")),
+            0x0f => Err("no reply".into()),
+            // The others send what the model gives them.
+            0x09 | 0x0a | 1..=5 => Ok(record(&format!("02 {button:02x} 00 01 01 {button:02x} 00 00 00 00"))),
+            _ => Ok(record(&format!("02 {button:02x} 00 00 01 00 00 00 00 00"))),
+        });
+        let item = |input: &str| items.iter().find(|item| item.input == InputId::from(input)).unwrap();
+        let q = Signal::Key(neuron_core::Key::from_name("q").unwrap());
+        assert_eq!((item("scroll_mode").signal, &item("scroll_mode").shares), (Some(q), &None));
+        assert_eq!(item("back").signal, Some(Signal::Button(4)));
+        assert_eq!((item("dpi_cycle").signal, &item("dpi_cycle").shares), (None, &Some("back".into())));
+        assert_eq!((item("tilt_left").signal, &item("tilt_left").shares), (None, &None));
+        assert_eq!(item("tilt_left").current, "scroll_left");
+        assert_eq!(item("wheel_up").signal, Some(Signal::Wheel(neuron_core::Cardinal::Up)));
+        // Not read: the model's signal, which `sends` leaves out.
+        assert_eq!((item("trigger").current.as_str(), item("trigger").action.as_ref()), ("unreadable", None));
+        assert_eq!(items.len(), 13, "every button the model numbers");
+        let status = OnboardStatus { slots: 5, profiles: vec![1, 2], active: 2, items: items.clone() };
+        assert!(!status.sends().contains_key(&InputId::from("trigger")));
+        assert_eq!(model.as_set(&status.sends()).input_for(q), InputId::from("scroll_mode"));
     }
 }

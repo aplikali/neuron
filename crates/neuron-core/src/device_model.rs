@@ -57,6 +57,32 @@ impl DeviceModel {
             .map_or_else(|| InputId::from(signal), |input| input.id.clone())
     }
 
+    /// The model as the device is set now. `sends` gives, for inputs it lists, the signal each
+    /// sends where the device keeps its own settings, or none when it sends nothing Neuron can tell
+    /// it by; the other inputs send the model's. A signal several inputs send stays with the input
+    /// the model gives it to, or else with the first one: Neuron cannot tell the others apart from
+    /// it, and sees none of them.
+    pub fn as_set(&self, sends: &BTreeMap<InputId, Option<Signal>>) -> DeviceModel {
+        let mut model = self.clone();
+        for input in &mut model.inputs {
+            if let Some(&signal) = sends.get(&input.id) {
+                input.signal = signal;
+            }
+        }
+        let mut taken = BTreeMap::new();
+        // The inputs that send what the model gives them first, so that they keep it.
+        let order = (0..model.inputs.len()).filter(|&i| self.inputs[i].signal == model.inputs[i].signal);
+        let others = (0..model.inputs.len()).filter(|&i| self.inputs[i].signal != model.inputs[i].signal);
+        for i in order.chain(others).collect::<Vec<_>>() {
+            if let Some(signal) = model.inputs[i].signal
+                && taken.insert(signal, i).is_some()
+            {
+                model.inputs[i].signal = None;
+            }
+        }
+        model
+    }
+
     pub fn input(&self, id: &InputId) -> Option<&InputDef> {
         self.inputs.iter().find(|input| &input.id == id)
     }
@@ -113,6 +139,39 @@ mod tests {
         assert_eq!(model.input_for(Signal::Key(Key::A)), InputId::from("key:a"));
         assert_eq!(model.input(&"dpi_up".into()).map(|i| i.signal), Some(None));
         assert!(model.problems().is_empty());
+    }
+
+    #[test]
+    fn a_device_s_own_settings_say_what_each_input_sends() {
+        let model = naga();
+        let q = Signal::Key(Key::from_name("q").unwrap());
+        let sends = |list: &[(&str, Option<Signal>)]| list.iter().map(|(id, s)| (InputId::from(*id), *s)).collect();
+        // The button below the wheel set to Q: Q is that button, F18 no input of the model's.
+        let set = model.as_set(&sends(&[("below_wheel", Some(q))]));
+        assert_eq!(set.input_for(q), InputId::from("below_wheel"));
+        assert_eq!(set.input_for(Signal::Key(Key::F18)), InputId::from("key:f18"));
+        assert_eq!(set.input_for(Signal::Key(Key::F19)), InputId::from("ring_click"), "unchanged");
+        // Set to what the left click sends: the left click keeps it, and Neuron does not see the
+        // button below the wheel.
+        let set = model.as_set(&sends(&[("below_wheel", Some(Signal::Button(1)))]));
+        assert_eq!(set.input_for(Signal::Button(1)), InputId::from("left_click"));
+        assert_eq!(set.input(&"below_wheel".into()).unwrap().signal, None);
+        // Two buttons swapped: each is told by what it sends now.
+        let set = model.as_set(&sends(&[
+            ("ring_click", Some(Signal::Key(Key::F18))),
+            ("below_wheel", Some(Signal::Key(Key::F19))),
+        ]));
+        assert_eq!(set.input_for(Signal::Key(Key::F18)), InputId::from("ring_click"));
+        assert_eq!(set.input_for(Signal::Key(Key::F19)), InputId::from("below_wheel"));
+        // A button that sends nothing Neuron can tell it by, as one the device handles itself.
+        let set = model.as_set(&sends(&[("ring_click", None)]));
+        assert_eq!(set.input_for(Signal::Key(Key::F19)), InputId::from("key:f19"));
+        // Two buttons set to one signal the model gives neither: the first in the model keeps it.
+        let set = model.as_set(&sends(&[("ring_click", Some(q)), ("below_wheel", Some(q))]));
+        assert_eq!(set.input_for(q), InputId::from("ring_click"));
+        assert_eq!(set.input(&"below_wheel".into()).unwrap().signal, None);
+        assert!(set.problems().is_empty());
+        assert_eq!(set.as_set(&BTreeMap::new()), set, "applied once and for all");
     }
 
     #[test]

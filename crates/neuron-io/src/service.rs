@@ -8,7 +8,7 @@
 //! access: two scans can never talk to the same device at once.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -94,12 +94,17 @@ enum Request {
 /// the keys come through the system's event tap, the end of the macro through the serial port.
 const MACRO_ECHO: Duration = Duration::from_millis(100);
 
+/// Called with the id of a device Neuron changed (`DeviceService::watch`).
+type Watcher = Box<dyn Fn(&str) + Send>;
+
 /// Handle to the device thread. Cheap to clone; every clone talks to the same thread.
 #[derive(Clone)]
 pub struct DeviceService {
     requests: mpsc::Sender<Request>,
     /// Razer devices over Bluetooth, on a thread of their own (`razer_ble`).
     bluetooth: BluetoothService,
+    /// Told the id of each device whose profile in use or buttons Neuron changed (`watch`).
+    changes: Arc<Mutex<Option<Watcher>>>,
 }
 
 impl DeviceService {
@@ -256,7 +261,19 @@ impl DeviceService {
                 }
             })
             .expect("spawn the device thread");
-        DeviceService { requests, bluetooth: BluetoothService::start() }
+        DeviceService { requests, bluetooth: BluetoothService::start(), changes: Arc::default() }
+    }
+
+    /// Calls `changes` with the id of each device whose profile in use or buttons Neuron changes
+    /// from now on, once the change is asked of the device: a scan asked then comes after it.
+    pub fn watch(&self, changes: impl Fn(&str) + Send + 'static) {
+        *self.changes.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(changes));
+    }
+
+    fn changed(&self, device: &str) {
+        if let Some(changes) = &*self.changes.lock().unwrap_or_else(PoisonError::into_inner) {
+            changes(device);
+        }
     }
 
     /// Snapshot of every connected device, or only of the one `only` names (`1532:00e8`): none when
@@ -293,22 +310,37 @@ impl DeviceService {
         if razer_ble::is_bluetooth(device) {
             if !release {
                 let device = device.to_string();
+                let at = device.clone();
                 self.bluetooth.spawn(move |link| {
                     if let Err(e) = bluetooth_command(link, &device, command) {
                         eprintln!("[device] {device}: {e}");
                     }
                 });
+                if matches!(command, DeviceCommand::Profile { .. }) {
+                    self.changed(&at);
+                }
             }
             return;
         }
         let request =
             Request::Command { device: device.to_string(), command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
+        if matches!(command, DeviceCommand::Profile { .. }) && !release {
+            self.changed(device);
+        }
     }
 
     /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and
     /// answers how it went. A command that lasts while its input is held has no release here.
     pub fn run_command(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
+        let result = self.run_command_now(device, command);
+        if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
+            self.changed(device);
+        }
+        result
+    }
+
+    fn run_command_now(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
         if razer_ble::is_bluetooth(device) {
             let device = device.to_string();
             return self.bluetooth.run(move |link| bluetooth_command(link, &device, command))?;
@@ -324,6 +356,14 @@ impl DeviceService {
     /// profile `from`, if given. Returns the profile it used, or `None` when it used another one than
     /// `from`. Nothing is written to the device's memory.
     pub fn use_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
+        let result = self.use_profile_now(device, profile, from);
+        if matches!(result, Ok(Some(used)) if used != profile) {
+            self.changed(device);
+        }
+        result
+    }
+
+    fn use_profile_now(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
         if razer_ble::is_bluetooth(device) {
             let device = device.to_string();
             return self.bluetooth.run(move |link| razer_ble::use_profile(link, &device, profile, from))?;
@@ -368,7 +408,10 @@ impl DeviceService {
         config: Config,
         changes: Vec<ButtonChange>,
     ) -> Result<ProfileButtons, String> {
-        self.ask_buttons(device, profile, Some((config, changes)))
+        let result = self.ask_buttons(device, profile, Some((config, changes)));
+        // A save refused halfway may have written some buttons already.
+        self.changed(device);
+        result
     }
 
     fn ask_buttons(
@@ -399,6 +442,12 @@ impl DeviceService {
     /// something else than `action`, as the page read it. It writes to the device's memory: only on
     /// the user's request.
     pub fn reveal(&self, device: &str, config: Config, input: &str, profile: u8, action: Action) -> Result<(), String> {
+        let result = self.reveal_now(device, config, input, profile, action);
+        self.changed(device);
+        result
+    }
+
+    fn reveal_now(&self, device: &str, config: Config, input: &str, profile: u8, action: Action) -> Result<(), String> {
         if razer_ble::is_bluetooth(device) {
             let (device, input) = (device.to_string(), input.to_string());
             return self.bluetooth.run(move |link| {
@@ -417,6 +466,14 @@ impl DeviceService {
     /// in `delete`, after a backup in the configuration folder; returns the slot. It writes to the
     /// device's memory: only on the user's request.
     pub fn edit_profiles(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
+        let result = self.edit_profiles_now(device, delete);
+        if result.is_ok() {
+            self.changed(device);
+        }
+        result
+    }
+
+    fn edit_profiles_now(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
         if razer_ble::is_bluetooth(device) {
             return Err("over Bluetooth, Neuron does not create or delete a mouse's profiles".into());
         }

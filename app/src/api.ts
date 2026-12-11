@@ -10,11 +10,17 @@ export type OnboardStatus = {
   profiles: number[];
   /** The slot of the profile in use. */
   active: number;
-  /** The buttons the device handles itself at the factory (the model's `onboard` ones), as the
-   * profile in use sets them: `ready` when the button sends its signal, so that Neuron sees it;
-   * `current` is what it sends (`key:f18`) or what the device does itself (`scroll_left`), and
-   * `action` the action itself, null when unreadable. None on a keyboard. */
-  items: { input: string; ready: boolean; current: string; action: RazerAction | null }[];
+  /** The buttons the model knows the device's number of, as the profile in use sets them: `current`
+   * is what one sends (`key:f18`) or what the device does itself (`scroll_left`), `action` the
+   * action itself, null when unreadable. Neuron tells the button by `signal`, null when it does not
+   * see it; `shares` is the input Neuron takes it for, which sends the same. None on a keyboard. */
+  items: {
+    input: string;
+    current: string;
+    action: RazerAction | null;
+    signal: string | null;
+    shares: string | null;
+  }[];
 };
 
 export type DeviceStatus = {

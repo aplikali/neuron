@@ -1,14 +1,16 @@
 //! Keeps input routing in line with the configuration folder and the menu bar: which profile is
 //! active, whether Neuron is paused, and whether macOS lets Neuron see input at all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use neuron_core::{Action, DeviceId, DeviceModel, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts};
-use neuron_io::DeviceService;
+use neuron_core::{
+    Action, DeviceId, DeviceModel, InputId, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Shortcuts, Signal,
+};
 use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
+use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
 use serde::Serialize;
 
@@ -46,6 +48,16 @@ pub enum InputEvent {
     LayerChanged,
     /// A `profile` action asks for this profile.
     Profile(ProfileId),
+    /// A device whose buttons Neuron reads sent a signal none of its inputs sends, as Neuron knows
+    /// them (`Routing::learn`): it may use another profile now, chosen on the device.
+    Unexpected(DeviceId),
+}
+
+/// What a device's buttons send in the profile it uses, as last read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Setting {
+    active: u8,
+    sends: BTreeMap<InputId, Option<Signal>>,
 }
 
 /// A layer as the popover shows it: its name, and the inputs that engage it.
@@ -128,6 +140,8 @@ struct State {
     devices: DeviceService,
     /// The device models shipped with Neuron.
     models: Vec<(DeviceId, DeviceModel)>,
+    /// What each device's buttons send, where the device keeps its own settings (`Routing::learn`).
+    settings_of: BTreeMap<DeviceId, Setting>,
     /// The editor is recording a combination: shortcuts let every key through.
     shortcuts_suspended: bool,
 }
@@ -150,6 +164,17 @@ impl State {
     fn active_profile(&self) -> Option<(ProfileId, Profile)> {
         let id = self.settings.active_profile.as_ref()?;
         self.profiles.valid.get(id).map(|profile| (id.clone(), profile.clone()))
+    }
+
+    /// The device models as the devices are set now (`DeviceModel::as_set`), which routing tells
+    /// the inputs by.
+    fn models_as_set(&self) -> Vec<(DeviceId, DeviceModel)> {
+        (self.models.iter())
+            .map(|(id, model)| match self.settings_of.get(id) {
+                Some(setting) => (id.clone(), model.as_set(&setting.sends)),
+                None => (id.clone(), model.clone()),
+            })
+            .collect()
     }
 
     /// The shortcuts routing applies: none while the editor records a combination.
@@ -198,6 +223,7 @@ impl Routing {
             events,
             devices,
             models,
+            settings_of: BTreeMap::new(),
             shortcuts_suspended: false,
         };
         if state.fix_active() {
@@ -241,7 +267,13 @@ impl Routing {
             return;
         }
         let scripts: Arc<dyn ScriptRunner> = state.scripts.clone();
-        let models = state.models.clone();
+        let models = state.models_as_set();
+        // The devices whose buttons Neuron reads: a signal none of their inputs sends may come from
+        // a profile chosen on the device since. A modifier may be part of a combination.
+        let read: BTreeSet<DeviceId> = (state.models.iter())
+            .filter(|(_, model)| model.inputs.iter().any(|input| input.button.is_some()))
+            .map(|(id, _)| id.clone())
+            .collect();
         // The observer runs on the input thread, in the middle of an event, and so do the requests,
         // unless a profile switch or routing stopping releases something: what they ask for is
         // done elsewhere. Device commands go straight to the device thread, so that the releases of
@@ -250,6 +282,14 @@ impl Routing {
         let observer: Observer = Box::new(move |trace| {
             if trace.layer_changed {
                 let _ = events.send(InputEvent::LayerChanged);
+            }
+            if let Some(device) = &trace.device
+                && trace.pressed
+                && read.contains(device)
+                && trace.input == InputId::from(trace.signal)
+                && !matches!(trace.signal, Signal::Key(key) if key.is_modifier())
+            {
+                let _ = events.send(InputEvent::Unexpected(device.clone()));
             }
         });
         let (events, devices) = (state.events.clone(), state.devices.clone());
@@ -566,6 +606,31 @@ impl Routing {
     /// The device models.
     pub fn models(&self) -> Vec<(DeviceId, DeviceModel)> {
         self.state().models.clone()
+    }
+
+    /// Takes what the buttons of each device in `statuses` send in the profile it uses, as read
+    /// there: routing tells the buttons by it from now on (`DeviceModel::as_set`). A device read
+    /// without its buttons keeps what Neuron knew of them.
+    pub fn learn(&self, statuses: &[DeviceStatus]) {
+        let mut state = self.state();
+        let mut changed = false;
+        for status in statuses {
+            let Some(onboard) = status.onboard.as_ref().filter(|onboard| !onboard.items.is_empty()) else {
+                continue;
+            };
+            let setting = Setting { active: onboard.active, sends: onboard.sends() };
+            let device = DeviceId::new(status.id.clone());
+            changed |= state.settings_of.get(&device).is_none_or(|known| known.sends != setting.sends);
+            state.settings_of.insert(device, setting);
+        }
+        if changed && let Some(service) = &state.service {
+            service.set_models(state.models_as_set());
+        }
+    }
+
+    /// The profile `device` used when Neuron last read its buttons (`learn`).
+    pub fn learned_profile(&self, device: &str) -> Option<u8> {
+        self.state().settings_of.get(&DeviceId::from(device)).map(|setting| setting.active)
     }
 
     /// Whether a readable profile has the id `id`.

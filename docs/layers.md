@@ -23,9 +23,18 @@ finds the device behind each one and posts what the engine decides; device model
   in the device's neutral configuration. Neuron translates every signal it receives into the input that sent
   it, so profiles do not depend on what inputs send: changing the neutral configuration, or the platform,
   leaves them valid.
+- **Device settings:** a device that keeps settings of its own (the Razer mice and the Tartarus V2 Pro) may
+  make a button send something else than the model says. Neuron reads what each button sends in the profile
+  the device uses and tells the button by that (`DeviceModel::as_set`): a button set to Q there is still
+  that button. A button that does something itself there (a DPI step, a sideways scroll) or sends a
+  combination is not seen until it sends a signal of its own, which the app can write. Neuron reads the
+  buttons at start, after it changes a device's profile or buttons, and when a device sends a signal none
+  of its inputs sends, which happens after a profile is chosen on the device itself.
 
 Two inputs that send the same signal cannot be told apart (two Defy keys both set to A, for instance); the
 model reports them (`DeviceModel::problems`) so the app can offer to fix the device's neutral configuration.
+Where a device's own settings make two buttons send one signal, the input the model gives it to keeps it,
+or else the first one, and the app says that Neuron does not see the other.
 A device without a model still works: each signal stands for its own input, named after it (`key:a`), and
 the app can let the user name those inputs.
 

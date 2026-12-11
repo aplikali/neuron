@@ -192,8 +192,8 @@ fn keep(config: &Config, device: &str, profile: u8, before: &[(u8, [Record; 2])]
 /// The mouse changed since the page read it: the user decides again on what it holds now.
 const STALE: &str = "the device changed since the page read it";
 
-/// Makes `input` of `device`, a button the device handles itself at the factory
-/// (`InputDef::onboard`), send its signal on the normal layer of `profile`, so that Neuron sees it:
+/// Makes `input` of `device`, a button its model knows the device's number of (`InputDef::button`),
+/// send the model's signal on the normal layer of `profile`, so that Neuron sees it:
 /// a save of that one button, as the device page makes it, after a backup of the profile. The page
 /// read `profile` in use and the button doing `seen` there: a device on another profile since,
 /// before or during the backup, or a button that does something else, is not written to. Done
@@ -210,7 +210,7 @@ pub(crate) fn reveal(
     let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
     let def =
         model.and_then(|model| model.input(&input.into())).ok_or_else(|| format!("{device}: no input {input}"))?;
-    let (Some(button), Some(action)) = (def.onboard, def.signal.and_then(Action::sending)) else {
+    let (Some(button), Some(action)) = (def.button, def.signal.and_then(Action::sending)) else {
         return Err(format!("{input}: Neuron does not set this input on the device"));
     };
     let in_use = |memory: &mut dyn ProfileMemory| memory.profiles().map(|(_, active)| active == profile);
