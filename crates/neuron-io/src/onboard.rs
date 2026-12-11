@@ -29,6 +29,9 @@ pub struct SetupItem {
     /// (`scroll_left`, `scroll_mode`…), as `Action::describe` says; `unreadable` when the device
     /// did not answer.
     pub current: String,
+    /// The action itself, which the page hands back with a request to make Neuron see the button:
+    /// none when the device did not answer.
+    pub action: Option<Action>,
 }
 
 /// The profiles of a device whose model knows its buttons, or the layers of a Dygma keyboard
@@ -206,19 +209,24 @@ pub(crate) fn status(control: &RazerControl, model: &DeviceModel) -> Option<Onbo
     if model.inputs.iter().all(|input| input.button.is_none()) {
         return None;
     }
-    let targets = targets(model);
     let (slots, profiles, active) = read_profiles(control).ok()?;
-    let items = targets
-        .into_iter()
-        .map(|target| match read_record(control, active, target.button) {
+    let items = items(model, |button| read_record(control, active, button).map_err(text));
+    Some(OnboardStatus { slots, profiles, active, items })
+}
+
+/// The buttons `model`'s device handles itself at the factory, as the profile in use sets them:
+/// `read` gives a button's record there, on the normal layer.
+pub(crate) fn items(model: &DeviceModel, mut read: impl FnMut(u8) -> Result<Record, String>) -> Vec<SetupItem> {
+    (targets(model).into_iter())
+        .map(|target| match read(target.button) {
             Ok(record) => {
                 let current = ButtonRecord::from_bytes(&record).action;
-                SetupItem { input: target.input, ready: current == target.action, current: current.describe() }
+                let ready = current == target.action;
+                SetupItem { input: target.input, ready, current: current.describe(), action: Some(current) }
             }
-            Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into() },
+            Err(_) => SetupItem { input: target.input, ready: false, current: "unreadable".into(), action: None },
         })
-        .collect();
-    Some(OnboardStatus { slots, profiles, active, items })
+        .collect()
 }
 
 /// The USB vendor and product ids of `device` (`1532:00e8`).

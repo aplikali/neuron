@@ -12,9 +12,9 @@ export type OnboardStatus = {
   active: number;
   /** The buttons the device handles itself at the factory (the model's `onboard` ones), as the
    * profile in use sets them: `ready` when the button sends its signal, so that Neuron sees it;
-   * `current` is what it sends (`key:f18`) or what the device does itself (`scroll_left`). None on
-   * a keyboard. */
-  items: { input: string; ready: boolean; current: string }[];
+   * `current` is what it sends (`key:f18`) or what the device does itself (`scroll_left`), and
+   * `action` the action itself, null when unreadable. None on a keyboard. */
+  items: { input: string; ready: boolean; current: string; action: RazerAction | null }[];
 };
 
 export type DeviceStatus = {
@@ -42,7 +42,8 @@ export type DeviceStatus = {
   /** The device's profiles, for a device whose model sets buttons on the device itself. */
   onboard: OnboardStatus | null;
   asleep: boolean;
-  /** Connected over Bluetooth, where a Razer device gives its name and kind only. */
+  /** Connected over Bluetooth, where a Razer mouse answers through its own service: no DPI commands,
+   * and its profiles are neither created nor deleted there. */
   bluetooth: boolean;
   error: string | null;
 };
@@ -174,9 +175,9 @@ export const api = {
   /** Writes to the device's memory: only on the user's click. Makes `input`, a button the Razer
    * device handles itself, send its key in `profile`, the profile in use, so that Neuron sees it.
    * Nothing is written when the device is on another profile, or the button does something else
-   * than `current` (`OnboardStatus.items`), as the page showed them. */
-  revealInput: (id: string, input: string, profile: number, current: string) =>
-    invoke<void>("reveal_input", { id, input, profile, current }),
+   * than `action` (`OnboardStatus.items`), as the page read them. */
+  revealInput: (id: string, input: string, profile: number, action: RazerAction) =>
+    invoke<void>("reveal_input", { id, input, profile, action }),
   /** Writes to the device's memory: only on the user's click. Returns the new profile's slot. */
   createDeviceProfile: (id: string) => invoke<number>("create_device_profile", { id }),
   /** Writes to the device's memory: only on the user's click. */

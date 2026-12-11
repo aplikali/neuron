@@ -17,7 +17,7 @@ type DeviceAction = Extract<Action, { type: "device" }>;
 type Commands = { kind: "mouse"; profiles: number[]; dpi: boolean } | { kind: "keyboard"; layers: number };
 
 const RAZER = 0x1532;
-/** Razer's vendor id over Bluetooth, where Neuron only switches a mouse's profile. */
+/** Razer's vendor id over Bluetooth, where a `device` action only switches a mouse's profile. */
 const RAZER_BLUETOOTH = 0x068e;
 const DYGMA = 0x35ef;
 
@@ -210,7 +210,7 @@ export function DeviceChoice({
                 ? "Tant que l’entrée est maintenue, la souris passe à cette DPI, puis revient à celle d’avant au relâchement."
                 : commands.dpi
                   ? "Met ce profil de la souris en service, comme son bouton de profil."
-                  : "Met ce profil de la souris en service, comme son bouton de profil. En Bluetooth, Neuron ne change que le profil de la souris."}
+                  : "Met ce profil de la souris en service, comme son bouton de profil. En Bluetooth, cette action change le profil de la souris, pas ses DPI."}
           </p>
         </>
       ) : (

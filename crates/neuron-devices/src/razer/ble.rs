@@ -5,6 +5,8 @@
 //! maintainer's Basilisk V3 Pro on 2026-12-11. Its serial number and firmware there are those
 //! the USB protocol reads on its cable.
 
+use crate::razer::mapping::RECORD_LEN;
+
 /// The vendor service, next to the HID, Battery and Device Information services.
 pub const SERVICE: &str = "52401523-F97C-7F90-0E7F-6C6F4E36DB1C";
 /// Where requests are written.
@@ -14,6 +16,9 @@ pub const REPLIES: &str = "52401525-F97C-7F90-0E7F-6C6F4E36DB1C";
 
 /// The length of a request, and of a reply's first notification on the Basilisk V3 Pro.
 pub const HEADER_LEN: usize = 8;
+
+/// A button's record, as the USB protocol holds it (`mapping`).
+pub type Record = [u8; RECORD_LEN];
 
 /// What a request reads: its four key bytes.
 pub type Key = [u8; 4];
@@ -47,6 +52,17 @@ pub mod keys {
     /// USB protocol: 1 is the default profile, 2 to 5 the others, which the profile button cycles
     /// through. Nothing is written to the mouse's memory.
     pub const SET_ACTIVE_PROFILE: Key = [0x03, 0x02, 0x00, 0x00];
+
+    /// What `button` does in `profile`, on both layers (`decode::button_records`).
+    pub fn button(profile: u8, button: u8) -> Key {
+        [0x08, 0x84, profile, button]
+    }
+
+    /// Sets what `button` does in `profile` on one layer, with the record the USB protocol writes
+    /// as payload: `[profile, button, layer, action…]`. It writes to the mouse's memory.
+    pub fn set_button(profile: u8, button: u8) -> Key {
+        [0x08, 0x04, profile, button]
+    }
 }
 
 /// The header of a request for `key`, numbered `id`, whose payload of `len` bytes follows in
@@ -116,6 +132,7 @@ impl Reply {
 
 /// Decoders for the payloads of `keys`.
 pub mod decode {
+    use super::Record;
     /// The text up to the first zero.
     pub fn serial(payload: &[u8]) -> String {
         let end = payload.iter().position(|&b| b == 0).unwrap_or(payload.len());
@@ -159,6 +176,24 @@ pub mod decode {
         payload.first().copied()
     }
 
+    /// The records of a button in `profile`, on the normal layer and on the Hypershift one, as the
+    /// USB protocol reads them: `[profile, button, mode, action…]`. The payload holds the button,
+    /// the mode byte, then the two layers' 7 action bytes interleaved, the normal layer's first:
+    /// read on the maintainer's Basilisk V3 Pro on 2026-12-11, its Hypershift layer set with
+    /// Synapse (Ctrl and an arrow on the wheel and the tilts).
+    pub fn button_records(profile: u8, payload: &[u8]) -> Option<[Record; 2]> {
+        let (&button, &mode) = (payload.first()?, payload.get(1)?);
+        let layers = payload.get(2..16)?;
+        let mut records = [[0; super::RECORD_LEN]; 2];
+        for (layer, record) in records.iter_mut().enumerate() {
+            record[..3].copy_from_slice(&[profile, button, mode]);
+            for (i, byte) in record[3..].iter_mut().enumerate() {
+                *byte = layers[2 * i + layer];
+            }
+        }
+        Some(records)
+    }
+
     /// The vendor and product ids of a PnP ID (Device Information `2A50`): its source, then the
     /// vendor id, the product id and the version, in little endian.
     pub fn pnp_id(payload: &[u8]) -> Option<(u16, u16)> {
@@ -170,6 +205,8 @@ pub mod decode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::razer::mapping::{Action, ButtonRecord};
+    use neuron_core::Key;
 
     fn hex(s: &str) -> Vec<u8> {
         s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
@@ -218,6 +255,23 @@ mod tests {
         );
         assert_eq!(decode::dpi_stages(&stages), [400, 800, 1600, 3200, 6400]);
         assert_eq!(decode::dpi_stage(&read(0x34, &["34 01 00 00 00 00 00 02", "03"])), Some(3));
+        // Buttons of profile 2: the wheel, a click there and Ctrl+↑ under Hypershift; the left tilt,
+        // a sideways scroll and Ctrl+←; the DPI button, mute and the next track.
+        let layers = |payload: &str| {
+            decode::button_records(2, &hex(payload)).map(|records| records.map(|r| ButtonRecord::from_bytes(&r).action))
+        };
+        let up = Key::from_name("up").unwrap();
+        let ctrl = |key| Action::Key { modifiers: 0x01, key };
+        assert_eq!(
+            layers("03 01 01 02 01 02 03 01 00 52 00 00 00 00 00 00"),
+            Some([Action::MouseButton { button: 3 }, ctrl(up)])
+        );
+        let [tilt, shifted] = layers("34 01 0e 02 01 02 68 01 00 50 14 00 00 00 00 00").unwrap();
+        assert_eq!((tilt.describe(), shifted), ("scroll_left".into(), ctrl(Key::from_name("left").unwrap())));
+        let [dpi, shifted] = layers("60 01 0a 0a 02 02 00 00 e2 b5 00 00 00 00 00 00").unwrap();
+        assert_eq!((dpi.describe(), shifted.describe()), ("mute".into(), "next_track".into()));
+        assert_eq!(decode::button_records(2, &hex("03 01 01 02")), None, "a short payload");
+        assert_eq!(keys::button(2, 0x60), [0x08, 0x84, 2, 0x60]);
         // Its PnP ID, from Device Information.
         assert_eq!(decode::pnp_id(&hex("02 8e 06 ac 00 01 00")), Some((0x068e, 0x00ac)));
     }
