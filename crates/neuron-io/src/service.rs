@@ -27,13 +27,14 @@ use crate::{defy_layer, onboard, razer_buttons};
 enum Request {
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
     /// Carries out a `device` action, or ends a command that lasts while its input is held. Nobody
-    /// waits for it.
+    /// waits for it, unless another program asked for it (`reply`).
     Command {
         device: String,
         command: DeviceCommand,
         release: bool,
         /// When the input was pressed or released.
         at: Instant,
+        reply: Option<mpsc::Sender<Result<(), String>>>,
     },
     /// Puts a device on one of its profiles (a layer, on a keyboard), when routing starts or stops.
     Use {
@@ -119,7 +120,7 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
-                        Request::Command { device, command, release, at } => {
+                        Request::Command { device, command, release, at, reply } => {
                             let result = match command {
                                 DeviceCommand::Layer { layer, mode } if defy_layer::is_dygma(&device) => {
                                     defy_layer::command(&device, &mut layers, layer, mode, release)
@@ -131,8 +132,11 @@ impl DeviceService {
                                 DeviceCommand::Macro { .. } if release => Ok(()),
                                 // Pressed while the keyboard played a macro, or just after: the press
                                 // may be one of the keys the macro typed, and a macro typing a key
-                                // that plays it would never stop.
-                                DeviceCommand::Macro { .. } if playing.get(&device).is_some_and(|&end| at < end) => {
+                                // that plays it would never stop. Another program's request is no
+                                // key press.
+                                DeviceCommand::Macro { .. }
+                                    if reply.is_none() && playing.get(&device).is_some_and(|&end| at < end) =>
+                                {
                                     Ok(())
                                 }
                                 DeviceCommand::Macro { number } if defy_layer::is_dygma(&device) => {
@@ -153,8 +157,15 @@ impl DeviceService {
                                     .and_then(|api| onboard::use_profile(api, &device, profile, None))
                                     .map(drop),
                             };
-                            if let Err(e) = result {
-                                eprintln!("[device] {device}: {e}");
+                            match reply {
+                                Some(reply) => {
+                                    let _ = reply.send(result);
+                                }
+                                None => {
+                                    if let Err(e) = result {
+                                        eprintln!("[device] {device}: {e}");
+                                    }
+                                }
                             }
                         }
                         Request::Use { device, profile, from, reply } if defy_layer::is_dygma(&device) => {
@@ -254,8 +265,19 @@ impl DeviceService {
     /// thread does it after what it is busy with, in order. With `release`, ends a command that lasts
     /// while its input is held (`DeviceCommand::held`).
     pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
-        let request = Request::Command { device: device.to_string(), command, release, at: Instant::now() };
+        let request =
+            Request::Command { device: device.to_string(), command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
+    }
+
+    /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and
+    /// answers how it went. A command that lasts while its input is held has no release here.
+    pub fn run_command(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
+        let (reply, answer) = mpsc::channel();
+        let at = Instant::now();
+        let request = Request::Command { device: device.to_string(), command, release: false, at, reply: Some(reply) };
+        self.requests.send(request).map_err(|_| "the device thread stopped".to_string())?;
+        answer.recv().map_err(|_| "the device thread stopped".to_string())?
     }
 
     /// Puts `device` on its profile `profile` (a layer, on a keyboard), only while it uses the

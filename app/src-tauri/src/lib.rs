@@ -1,6 +1,7 @@
 mod editor;
 mod hud;
 mod popover;
+mod remote;
 mod routing;
 mod script_host;
 
@@ -712,6 +713,8 @@ pub fn run() {
                 .build(app)?;
             popover::create(app.handle())?;
             refresh_tray(app.handle());
+            // Other programs, such as a Stream Deck, command the devices and Neuron.
+            remote::start(app.handle().clone());
 
             // The permission is granted or taken away in System Settings while Neuron runs:
             // follow it.

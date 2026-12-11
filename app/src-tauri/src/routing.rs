@@ -568,6 +568,22 @@ impl Routing {
         self.state().models.clone()
     }
 
+    /// Whether a readable profile has the id `id`.
+    pub fn has_profile(&self, id: &str) -> bool {
+        self.state().profiles.valid.contains_key(id)
+    }
+
+    /// Whether the active profile has a layer `id`.
+    pub fn has_layer(&self, id: &str) -> bool {
+        let id = LayerId::from(id);
+        self.state().active_profile().is_some_and(|(_, profile)| profile.layers.iter().any(|layer| layer.id == id))
+    }
+
+    /// Whether the user paused Neuron.
+    pub fn paused(&self) -> bool {
+        self.state().settings.paused
+    }
+
     /// Whether routing runs: not paused, and allowed to see input.
     pub fn running(&self) -> bool {
         self.state().service.is_some()

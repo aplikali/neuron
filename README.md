@@ -41,6 +41,8 @@ Windows support, sharing the same configuration, is planned.
 - Dygma Focus protocol over the keyboard's serial port. The device page edits the Defy's own layers key by key
   (keys with modifiers, media keys, layer keys, the superkeys and macros it holds, transparent or nothing), and
   writes them when the user saves, after a backup of the keymap.
+- Other programs on the Mac, such as a Stream Deck, send the same device commands, and pause Neuron or switch its
+  profile, with a request to a local address (`http://127.0.0.1:47811/`, see `docs/remote.md`).
 - For each of these devices, the device page puts a profile (a layer, on the Defy) in use by hand, and sets the one
   Neuron puts it on when it starts, at launch or after a pause (any of them, or no change), and when it stops
   (back to the previous one, any other, or no change).
