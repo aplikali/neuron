@@ -26,16 +26,16 @@ Raycast, BetterTouchTool.
 
 ## Commands
 
-| Address                                | Command                                                           |
-| -------------------------------------- | ----------------------------------------------------------------- |
-| `/pause`, `/resume`, `/toggle-pause`   | Pauses Neuron, resumes it, or switches between the two            |
-| `/profile/<id>`                        | Puts a profile in use, named by its file name (see `layers.md`)   |
-| `/layer/<id>`                          | Puts a layer of the active profile in effect, as the popover does |
-| `/device/<id>/dpi/up`, `down`, `cycle` | Moves a Razer mouse through its DPI stages                        |
-| `/device/<id>/profile/<n>`             | Puts profile `n` (from 1) of a Razer device in use                |
-| `/device/<id>/layer/<n>`               | Moves a Dygma keyboard to its layer `n` (from 1)                  |
-| `/device/<id>/layer/<n>/toggle`        | Turns a Dygma keyboard's layer `n` on or off                      |
-| `/device/<id>/macro/<n>`               | Makes a Dygma keyboard play its macro `n` (from 1)                |
+| Address                                | Command                                                                |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| `/pause`, `/resume`, `/toggle-pause`   | Pauses Neuron, resumes it, or switches between the two                 |
+| `/profile/<id>`                        | Puts a profile in use, named by its file name (see `layers.md`)        |
+| `/layer/<id>`                          | Puts a layer of the active profile in effect, as the popover does      |
+| `/device/<id>/dpi/up`, `down`, `cycle` | Moves a Razer mouse through its DPI stages, over USB                   |
+| `/device/<id>/profile/<n>`             | Puts profile `n` (from 1) of a Razer device in use, over Bluetooth too |
+| `/device/<id>/layer/<n>`               | Moves a Dygma keyboard to its layer `n` (from 1)                       |
+| `/device/<id>/layer/<n>/toggle`        | Turns a Dygma keyboard's layer `n` on or off                           |
+| `/device/<id>/macro/<n>`               | Makes a Dygma keyboard play its macro `n` (from 1)                     |
 
 A device is named by its USB vendor and product ids (`1532:00e8`), as in `device` actions. Device commands are
 the `device` action's, except those that last while an input is held: a request is a press without a release.

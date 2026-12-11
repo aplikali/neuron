@@ -11,7 +11,7 @@ use crate::defy_layer::Layers;
 use crate::input::keycode::code_for_key;
 use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
-use crate::razer_ble::{self, BluetoothLink, razer_bluetooth};
+use crate::razer_ble::razer_bluetooth;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,10 +58,10 @@ pub struct DeviceStatus {
     pub error: Option<String>,
 }
 
-/// Queries every connected Razer and Dygma device, or only the one `only` names (`1532:00e8`), the
-/// Razer ones over Bluetooth through `bluetooth`. Only call it from the device thread
-/// (`DeviceService`): see the note there about hidapi and run loops.
-pub(crate) fn scan_with(api: &HidApi, only: Option<&str>, bluetooth: &mut dyn BluetoothLink) -> Vec<DeviceStatus> {
+/// Queries every connected Razer and Dygma device, or only the one `only` names (`1532:00e8`), but
+/// the Razer ones over Bluetooth, which `DeviceService::scan` asks on the Bluetooth thread. Only
+/// call it from the device thread (`DeviceService`): see the note there about hidapi and run loops.
+pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface).
     let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
@@ -80,7 +80,7 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>, bluetooth: &mut dyn Bl
             let model = models.iter().find(|(model, _)| model.0 == id).map(|(_, model)| model);
             match vid {
                 razer::VENDOR_ID => razer_status(api, pid, name, model),
-                razer::BLUETOOTH_VENDOR_ID => bluetooth_status(api, pid, name, model, bluetooth),
+                razer::BLUETOOTH_VENDOR_ID => bluetooth_status(api, pid, name, model),
                 _ => defy_status(pid, name),
             }
         })
@@ -88,29 +88,19 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>, bluetooth: &mut dyn Bl
 }
 
 /// A Razer device over Bluetooth, named as on its cable, its Bluetooth name `name` being short
-/// (`BSK V3 PRO`).
-fn bluetooth_status(
-    api: &HidApi,
-    pid: u16,
-    name: String,
-    model: Option<&DeviceModel>,
-    bluetooth: &mut dyn BluetoothLink,
-) -> DeviceStatus {
+/// (`BSK V3 PRO`). What it tells of itself comes from `razer_ble::read_status`.
+fn bluetooth_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {
     let pointer = (api.device_list())
         .any(|d| razer_bluetooth(d) && d.product_id() == pid && (d.usage_page(), d.usage()) == (1, 2));
-    let mut s = DeviceStatus {
+    DeviceStatus {
         id: format!("{:04x}:{pid:04x}", razer::BLUETOOTH_VENDOR_ID),
-        name: model.map_or_else(|| name.clone(), |model| model.name.clone()),
+        name: model.map_or(name, |model| model.name.clone()),
         kind: Some(if pointer { DeviceKind::Mouse } else { DeviceKind::Other }),
         vendor_id: razer::BLUETOOTH_VENDOR_ID,
         product_id: pid,
         bluetooth: true,
         ..Default::default()
-    };
-    if let Err(e) = razer_ble::read_status(bluetooth, &name, &mut s) {
-        s.error = Some(e);
     }
-    s
 }
 
 fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {

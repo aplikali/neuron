@@ -1,6 +1,6 @@
 /** The `device` action: a command for a device, any of them, not only the one the input belongs to.
- * A Razer mouse takes DPI steps, a held DPI and its profiles; a Dygma keyboard takes its layers and
- * its macros. */
+ * A Razer mouse takes DPI steps, a held DPI and its profiles, only its profiles over Bluetooth; a
+ * Dygma keyboard takes its layers and its macros. */
 
 import { useEffect, useState } from "react";
 import { api, type DeviceStatus, type KeymapKey } from "../api";
@@ -12,18 +12,21 @@ import type { Action, DeviceCommand } from "./profile";
 
 type DeviceAction = Extract<Action, { type: "device" }>;
 
-/** What Neuron can ask of a device: the profiles a mouse holds, or how many layers a keyboard has. */
-type Commands = { kind: "mouse"; profiles: number[] } | { kind: "keyboard"; layers: number };
+/** What Neuron can ask of a device: the profiles a mouse holds and whether it takes DPI commands,
+ * or how many layers a keyboard has. */
+type Commands = { kind: "mouse"; profiles: number[]; dpi: boolean } | { kind: "keyboard"; layers: number };
 
 const RAZER = 0x1532;
+/** Razer's vendor id over Bluetooth, where Neuron only switches a mouse's profile. */
+const RAZER_BLUETOOTH = 0x068e;
 const DYGMA = 0x35ef;
 
 /** The commands `device` takes, from its id and what it reports while connected. */
 export function commandsOf(device: string, status: DeviceStatus | undefined): Commands | null {
   const vendor = parseInt(device.split(":")[0], 16);
   if (vendor === DYGMA) return { kind: "keyboard", layers: status?.onboard?.slots ?? 10 };
-  if (vendor === RAZER && status?.kind === "mouse")
-    return { kind: "mouse", profiles: status.onboard?.profiles ?? numbers(5) };
+  if ((vendor === RAZER || vendor === RAZER_BLUETOOTH) && status?.kind === "mouse")
+    return { kind: "mouse", profiles: status.onboard?.profiles ?? numbers(5), dpi: vendor === RAZER };
   return null;
 }
 
@@ -35,16 +38,16 @@ function fit(command: DeviceCommand, commands: Commands, held: boolean): DeviceC
       ? command
       : firstCommand(commands, held);
   if (command.type === "layer" || command.type === "macro") return firstCommand(commands, held);
+  if (command.type !== "profile" && !commands.dpi) return firstCommand(commands, held);
   if (command.type !== "profile" || commands.profiles.includes(command.profile)) return command;
   return commands.profiles.length ? { type: "profile", profile: commands.profiles[0] } : firstCommand(commands, held);
 }
 
-/** A first command for a device: a DPI cycle, like a mouse's own DPI button, or the keyboard's second
- * layer, held when the input can be held. */
+/** A first command for a device: a DPI cycle, like a mouse's own DPI button, or its first profile
+ * when it takes no DPI command, or the keyboard's second layer, held when the input can be held. */
 function firstCommand(commands: Commands, held: boolean): DeviceCommand {
-  return commands.kind === "mouse"
-    ? { type: "dpi", step: "cycle" }
-    : { type: "layer", layer: 2, mode: held ? "hold" : "toggle" };
+  if (commands.kind === "keyboard") return { type: "layer", layer: 2, mode: held ? "hold" : "toggle" };
+  return commands.dpi ? { type: "dpi", step: "cycle" } : { type: "profile", profile: commands.profiles[0] ?? 1 };
 }
 
 /** A new `device` action: for the input's own device when it takes commands, else for the first
@@ -97,7 +100,7 @@ export function DeviceChoice({
     commandsOf(action.device, status) ??
     (action.command.type === "layer" || action.command.type === "macro"
       ? { kind: "keyboard", layers: 10 }
-      : { kind: "mouse", profiles: numbers(5) });
+      : { kind: "mouse", profiles: numbers(5), dpi: parseInt(action.device.split(":")[0], 16) !== RAZER_BLUETOOTH });
   // What the keyboard's macros type, read from it while it is connected, and again after each scan:
   // they may have changed in Bazecor while the window was in the background.
   const [read, setRead] = useState<{ device: string; macros?: KeymapKey[][]; error?: string } | null>(null);
@@ -154,33 +157,37 @@ export function DeviceChoice({
       </div>
       {commands.kind === "mouse" ? (
         <>
-          <div className="flabel">Palier DPI</div>
-          <div className="bgrid">
-            {DPI_STEPS.map(({ step, button, name }) => (
-              <button
-                key={step}
-                title={name}
-                className={command.type === "dpi" && command.step === step ? "on" : ""}
-                onClick={() => set({ type: "dpi", step })}
-              >
-                {button}
-              </button>
-            ))}
-          </div>
-          {(held || command.type === "dpi_hold") && (
+          {commands.dpi && (
             <>
-              <div className="flabel scroll">DPI maintenue</div>
-              <div className="bgrid dpihold">
-                <button
-                  className={command.type === "dpi_hold" ? "on" : ""}
-                  onClick={() => command.type !== "dpi_hold" && set({ type: "dpi_hold", dpi: 400 })}
-                >
-                  Précision
-                </button>
-                {command.type === "dpi_hold" && (
-                  <DpiField dpi={command.dpi} onChange={(dpi) => set({ type: "dpi_hold", dpi }, true)} />
-                )}
+              <div className="flabel">Palier DPI</div>
+              <div className="bgrid">
+                {DPI_STEPS.map(({ step, button, name }) => (
+                  <button
+                    key={step}
+                    title={name}
+                    className={command.type === "dpi" && command.step === step ? "on" : ""}
+                    onClick={() => set({ type: "dpi", step })}
+                  >
+                    {button}
+                  </button>
+                ))}
               </div>
+              {(held || command.type === "dpi_hold") && (
+                <>
+                  <div className="flabel scroll">DPI maintenue</div>
+                  <div className="bgrid dpihold">
+                    <button
+                      className={command.type === "dpi_hold" ? "on" : ""}
+                      onClick={() => command.type !== "dpi_hold" && set({ type: "dpi_hold", dpi: 400 })}
+                    >
+                      Précision
+                    </button>
+                    {command.type === "dpi_hold" && (
+                      <DpiField dpi={command.dpi} onChange={(dpi) => set({ type: "dpi_hold", dpi }, true)} />
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
           <div className="flabel scroll">Profil</div>
@@ -201,7 +208,9 @@ export function DeviceChoice({
               ? `${dpiShown(command.step).hint} Les paliers sont ceux du profil que la souris utilise.`
               : command.type === "dpi_hold"
                 ? "Tant que l’entrée est maintenue, la souris passe à cette DPI, puis revient à celle d’avant au relâchement."
-                : "Met ce profil de la souris en service, comme son bouton de profil."}
+                : commands.dpi
+                  ? "Met ce profil de la souris en service, comme son bouton de profil."
+                  : "Met ce profil de la souris en service, comme son bouton de profil. En Bluetooth, Neuron ne change que le profil de la souris."}
           </p>
         </>
       ) : (

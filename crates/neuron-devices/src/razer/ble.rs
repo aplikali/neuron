@@ -34,8 +34,14 @@ pub mod keys {
     pub const PROFILES: Key = [0x03, 0x80, 0x00, 0x00];
     /// The profile in use.
     pub const ACTIVE_PROFILE: Key = [0x03, 0x82, 0x00, 0x00];
-    /// The DPI stages in effect.
-    pub const DPI_STAGES: Key = [0x0B, 0x84, 0x01, 0x00];
+    /// The DPI in use, of profile 0, which mirrors the profile in use: x then y, in little
+    /// endian. `0B 84 01 00`, which OpenSnek reads, is profile 1's table, whichever profile is
+    /// in use (read on 2026-12-11 with profile 2 in use).
+    pub const DPI: Key = [0x0B, 0x81, 0x00, 0x00];
+    /// The DPI stages of the profile in use: x, y in little endian, then two bytes, for each.
+    pub const DPI_STAGES: Key = [0x0B, 0x82, 0x00, 0x00];
+    /// The DPI stage in use, from 1.
+    pub const DPI_STAGE: Key = [0x0B, 0x83, 0x00, 0x00];
     /// Puts a profile in use, the profile's number as payload; one the mouse does not hold is
     /// refused (OpenSnek, `docs/protocol/BLE_PROFILE_CRUD_SPEC.md`). Its numbers are those of the
     /// USB protocol: 1 is the default profile, 2 to 5 the others, which the profile button cycles
@@ -139,16 +145,25 @@ pub mod decode {
         payload.first().copied()
     }
 
-    /// (the active stage's position, from 1, the DPI of each stage), as the USB protocol gives
-    /// them. The payload names the active stage by its id. Each stage takes 7 bytes: its id, x and
-    /// y in little endian, then two bytes, of which the last stage's payload lacks the last one.
-    pub fn dpi_stages(payload: &[u8]) -> Option<(u8, Vec<u16>)> {
-        let (&active, &count) = (payload.first()?, payload.get(1)?);
-        let stages: Vec<&[u8]> =
-            payload[2..].chunks(7).take(usize::from(count)).filter(|stage| stage.len() >= 5).collect();
-        let position = stages.iter().position(|stage| stage[0] == active)?;
-        let dpi = stages.iter().map(|stage| u16::from_le_bytes([stage[1], stage[2]])).collect();
-        Some((position as u8 + 1, dpi))
+    /// The DPI in use, along x.
+    pub fn dpi(payload: &[u8]) -> Option<u16> {
+        Some(u16::from_le_bytes([*payload.first()?, *payload.get(1)?]))
+    }
+
+    /// The DPI of each stage, along x.
+    pub fn dpi_stages(payload: &[u8]) -> Vec<u16> {
+        payload.as_chunks::<6>().0.iter().map(|stage| u16::from_le_bytes([stage[0], stage[1]])).collect()
+    }
+
+    pub fn dpi_stage(payload: &[u8]) -> Option<u8> {
+        payload.first().copied()
+    }
+
+    /// The vendor and product ids of a PnP ID (Device Information `2A50`): its source, then the
+    /// vendor id, the product id and the version, in little endian.
+    pub fn pnp_id(payload: &[u8]) -> Option<(u16, u16)> {
+        let id = |at: usize| Some(u16::from_le_bytes([*payload.get(at)?, *payload.get(at + 1)?]));
+        Some((id(1)?, id(3)?))
     }
 }
 
@@ -191,15 +206,20 @@ mod tests {
         assert_eq!(decode::charging(&read(0x33, &["33 01 00 00 00 00 00 02", "00"])), Some(false));
         assert_eq!(decode::profiles(&read(0x34, &["34 02 00 00 00 00 00 02", "01 02"])), [1, 2]);
         assert_eq!(decode::active_profile(&read(0x35, &["35 01 00 00 00 00 00 02", "02"])), Some(2));
+        // Read in a later session, with profile 2 in use at its third stage.
+        assert_eq!(decode::dpi(&read(0x32, &["32 06 00 00 00 00 00 02", "40 06 40 06 00 00"])), Some(1600));
         let stages = read(
-            0x36,
+            0x33,
             &[
-                "36 24 00 00 00 00 00 02",
-                "02 05 01 90 01 90 01 00 00 02 40 06 40 06 00 00 03 60 09 60",
-                "09 00 00 04 80 0c 80 0c 00 00 05 00 19 00 19 00",
+                "33 1e 00 00 00 00 00 02",
+                "90 01 90 01 00 00 20 03 20 03 00 00 40 06 40 06 00 00 80 0c",
+                "80 0c 00 00 00 19 00 19 00 00",
             ],
         );
-        assert_eq!(decode::dpi_stages(&stages), Some((2, vec![400, 1600, 2400, 3200, 6400])));
+        assert_eq!(decode::dpi_stages(&stages), [400, 800, 1600, 3200, 6400]);
+        assert_eq!(decode::dpi_stage(&read(0x34, &["34 01 00 00 00 00 00 02", "03"])), Some(3));
+        // Its PnP ID, from Device Information.
+        assert_eq!(decode::pnp_id(&hex("02 8e 06 ac 00 01 00")), Some((0x068e, 0x00ac)));
     }
 
     #[test]
