@@ -31,6 +31,14 @@ const NAGA_V3_PRO: (&str, &str) = ("1532:00e8", include_str!("../models/razer-na
 /// left alone.
 const BASILISK_V3_PRO: (&str, &str) = ("1532:00ab", include_str!("../models/razer-basilisk-v3-pro.json"));
 
+/// The Basilisk V3 Pro on its cable, which gives it another product id than its receiver's: the
+/// same mouse, read the same way.
+const BASILISK_V3_PRO_WIRED: (&str, &str) = ("1532:00aa", BASILISK_V3_PRO.1);
+
+/// The Basilisk V3 Pro over Bluetooth, with another vendor id: the same buttons reach the Mac,
+/// a keyboard's included (2026-12-11).
+const BASILISK_V3_PRO_BLUETOOTH: (&str, &str) = ("068e:00ac", BASILISK_V3_PRO.1);
+
 /// Razer Tartarus Pro with its factory mapping, as Razer's guide gives it for this layout (keys 01
 /// to 19 from 1 to C, space bar on key 20, Alt on the thumb key, arrows on the thumbpad); checked
 /// key by key on 2026-12-07.
@@ -47,7 +55,8 @@ const TARTARUS_PRO: (&str, &str) = ("1532:0244", include_str!("../models/razer-t
 /// and nothing for the stick's click.
 const TARTARUS_V2_PRO: (&str, &str) = ("1532:02eb", include_str!("../models/razer-tartarus-v2-pro.json"));
 
-const MODELS: &[(&str, &str)] = &[NAGA_V3_PRO, BASILISK_V3_PRO, TARTARUS_PRO, TARTARUS_V2_PRO];
+const MODELS: &[(&str, &str)] =
+    &[NAGA_V3_PRO, BASILISK_V3_PRO, BASILISK_V3_PRO_WIRED, BASILISK_V3_PRO_BLUETOOTH, TARTARUS_PRO, TARTARUS_V2_PRO];
 
 /// Every built-in model, keyed by the id the I/O layer gives the device.
 pub fn builtin() -> Vec<(DeviceId, DeviceModel)> {
@@ -81,9 +90,10 @@ mod tests {
     #[test]
     fn basilisk_side_buttons_and_tartarus_keys() {
         let model = |id: &str| builtin().into_iter().find(|(d, _)| d == &DeviceId::from(id)).unwrap().1;
-        let basilisk = model("1532:00ab");
-        assert_eq!(basilisk.input_for(Signal::Button(4)), InputId::from("back"));
-        assert_eq!(basilisk.input_for(Signal::Button(5)), InputId::from("forward"));
+        for basilisk in ["1532:00ab", "1532:00aa", "068e:00ac"].map(model) {
+            assert_eq!(basilisk.input_for(Signal::Button(4)), InputId::from("back"));
+            assert_eq!(basilisk.input_for(Signal::Button(5)), InputId::from("forward"));
+        }
         let tartarus = model("1532:0244");
         assert_eq!(tartarus.input_for(Signal::Key(Key::SPACE)), InputId::from("key_20"));
         assert_eq!(tartarus.input_for(Signal::Key(Key::LEFT_ALT)), InputId::from("thumb_key"));

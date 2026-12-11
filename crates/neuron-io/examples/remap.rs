@@ -43,7 +43,7 @@ fn main() {
     };
     // Written by this version or an earlier one, as the app reads it.
     let profile = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| parse_profile(&text));
-    let profile = profile.unwrap_or_else(|e| {
+    let mut profile = profile.unwrap_or_else(|e| {
         eprintln!("{path}: {e}");
         std::process::exit(2);
     });
@@ -58,6 +58,8 @@ fn main() {
     let id = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or("profile").to_string();
 
     let models = neuron_devices::models::builtin();
+    // As the app does: an input bound by its signal before its device had a model is named.
+    profile.adopt_models(&models.iter().cloned().collect());
     let names: BTreeMap<DeviceId, String> = models.iter().map(|(id, model)| (id.clone(), model.name.clone())).collect();
     let seen = Mutex::new(BTreeSet::new());
     let describe = |output: &Output| match output {

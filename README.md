@@ -65,13 +65,13 @@ Windows support, sharing the same configuration, is planned.
 
 ## Devices
 
-| Device                      | Status                                                          |
-| --------------------------- | --------------------------------------------------------------- |
-| Razer Naga V3 Pro           | Status, onboard button mappings decoded, model and drawing      |
-| Razer Basilisk V3 Pro       | Status, model and drawing                                       |
-| Razer Tartarus V2 Pro       | Status, onboard profiles and keys, analog stick (prototype)     |
-| Razer Tartarus Pro          | Model and drawing (keeps no key settings of its own)            |
-| Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, drawn from keymap |
+| Device                      | Status                                                                      |
+| --------------------------- | --------------------------------------------------------------------------- |
+| Razer Naga V3 Pro           | Status, onboard button mappings decoded, model and drawing                  |
+| Razer Basilisk V3 Pro       | Status, onboard profiles and buttons, model and drawing (receiver or cable) |
+| Razer Tartarus V2 Pro       | Status, onboard profiles and keys, analog stick (prototype)                 |
+| Razer Tartarus Pro          | Model and drawing (keeps no key settings of its own)                        |
+| Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, drawn from keymap             |
 
 ## Repository layout
 

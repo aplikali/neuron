@@ -231,6 +231,9 @@ const tartarusV2Pro: Drawing = {
 export const DRAWINGS: Record<string, Drawing> = {
   "1532:00e8": naga,
   "1532:00ab": basilisk,
+  // The same mouse on its cable and over Bluetooth, which give it other ids.
+  "1532:00aa": { ...basilisk, short: "Basilisk V3 Pro (câble)" },
+  "068e:00ac": { ...basilisk, short: "Basilisk V3 Pro (Bluetooth)" },
   "1532:0244": tartarusPro,
   "1532:02eb": tartarusV2Pro,
 };
