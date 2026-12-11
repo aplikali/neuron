@@ -231,6 +231,7 @@ const tartarusV2Pro: Drawing = {
 export const DRAWINGS: Record<string, Drawing> = {
   "1532:00e8": naga,
   "1532:00ab": basilisk,
+  "1532:00aa": basilisk,
   "1532:0244": tartarusPro,
   "1532:02eb": tartarusV2Pro,
 };
