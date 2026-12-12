@@ -12,7 +12,7 @@ use neuron_devices::razer::{
     report::{commands, commands::LIVE, decode},
 };
 
-use crate::onboard::{ids, read_dpi_stages, write_dpi_stages};
+use crate::onboard::{self, ids, read_dpi_stages, write_dpi_stages};
 use crate::razer::RazerControl;
 
 /// What a `dpi` or `dpi_hold` command asks of a mouse.
@@ -132,7 +132,8 @@ pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     }
     // A mouse the press just woke up may still answer "asleep" for a moment: the calls that follow
     // ask again.
-    let (control, _) = RazerControl::open(api, vendor, product).map_err(|e| e.to_string())?;
+    let (control, _) =
+        RazerControl::open(api, vendor, product, onboard::location(device)).map_err(|e| e.to_string())?;
     Ok(control)
 }
 

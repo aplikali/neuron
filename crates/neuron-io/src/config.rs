@@ -36,6 +36,9 @@ pub struct Settings {
     /// creates on a Razer mouse have no name area.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layer_names: BTreeMap<String, BTreeMap<u8, String>>,
+    /// The names the user gave devices, by device id: two identical mice, for one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_names: BTreeMap<String, String>,
     /// Where Neuron has met each physical unit (`units`).
     #[serde(skip_serializing_if = "Units::is_empty")]
     pub units: Units,
@@ -51,6 +54,12 @@ impl Settings {
             && let Some(switching) = self.devices.remove(from)
         {
             self.devices.insert(to.to_string(), switching);
+            changed = true;
+        }
+        if !self.device_names.contains_key(to)
+            && let Some(name) = self.device_names.remove(from)
+        {
+            self.device_names.insert(to.to_string(), name);
             changed = true;
         }
         if let Some(mut names) = self.layer_names.remove(from) {
@@ -725,6 +734,7 @@ mod tests {
                 ("razer:PM2414H26300793".to_string(), [(2, "Bureau".to_string())].into()),
             ]
             .into(),
+            device_names: [("068e:00ac".to_string(), "Souris du salon".to_string())].into(),
             ..Settings::default()
         };
         settings.devices.insert("razer:PM2524H29500804".into(), keep);
@@ -733,6 +743,10 @@ mod tests {
         let names = &settings.layer_names["razer:PM2414H26300793"];
         assert_eq!((names[&2].as_str(), names[&3].as_str()), ("Bureau", "Jeux"));
         assert!(!settings.devices.contains_key("068e:00ac"));
+        assert_eq!(
+            settings.device_names,
+            [("razer:PM2414H26300793".to_string(), "Souris du salon".to_string())].into()
+        );
         // The name the unit had already stays, and the one in its place stays the connection's.
         assert_eq!(settings.layer_names["068e:00ac"], [(2, "Test".to_string())].into());
         assert!(!settings.rename_device("068e:00ac", "razer:PM2414H26300793"));
@@ -746,14 +760,21 @@ mod tests {
         let devices = [("1532:00e8".to_string(), switching)].into();
         let layer_names = [("35ef:0012".to_string(), [(3, "Games".to_string())].into())].into();
         let mut units = Units::default();
-        units.met("razer:PM2414H26300793", "068e:00ac");
-        let settings = Settings { active_profile: Some("desk".into()), paused: true, devices, layer_names, units };
+        units.met("razer:PM2414H26300793", "068e:00ac", None);
+        units.met("razer:PM2524H29500804", "1532:00ab", Some(0x0214_4140));
+        let device_names = [("razer:PM2524H29500804".to_string(), "Gauche".to_string())].into();
+        let settings =
+            Settings { active_profile: Some("desk".into()), paused: true, devices, layer_names, device_names, units };
         config.save_settings(&settings).unwrap();
         assert_eq!(config.load_settings(), settings);
         let file = fs::read_to_string(dir.0.join("settings.json")).unwrap();
         assert!(file.contains(r#""unit": "razer:PM2414H26300793""#), "{file}");
+        // Where a unit was plugged in, only for one told apart by it.
+        assert_eq!(file.matches(r#""location": 34881856"#).count(), 1, "{file}");
+        assert_eq!(file.matches(r#""location""#).count(), 1, "{file}");
         assert!(file.contains(r#""start": {"#) && file.contains(r#""profile": 2"#), "{file}");
         assert!(file.contains(r#""3": "Games""#), "{file}");
+        assert!(file.contains(r#""razer:PM2524H29500804": "Gauche""#), "{file}");
         assert!(file.contains(r#""stop": "keep""#), "{file}");
         // Written before devices had settings.
         fs::write(dir.0.join("settings.json"), r#"{ "paused": false }"#).unwrap();

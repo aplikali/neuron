@@ -418,11 +418,22 @@ fn index(app: &AppHandle) -> String {
     let read_from = Instant::now();
     let devices = app.state::<DeviceService>().scan(None);
     crate::learn(app, &routing, &devices, read_from);
-    for device in devices {
-        let lines = device_lines(&base, &device, names.get(&device.id));
-        if !lines.is_empty() {
-            sections.push((device.name.clone(), lines));
+    // Each by the name the user gave it, else its model's; two of one name, as two identical mice,
+    // with the end of their serial number, as the app shows them.
+    let given = routing.device_names();
+    let titles: Vec<String> =
+        (devices.iter()).map(|device| given.get(&device.id).cloned().unwrap_or_else(|| device.name.clone())).collect();
+    for (device, title) in devices.iter().zip(&titles) {
+        let lines = device_lines(&base, device, names.get(&device.id));
+        if lines.is_empty() {
+            continue;
         }
+        let serial = device.id.strip_prefix("razer:").filter(|_| titles.iter().filter(|t| *t == title).count() > 1);
+        let title = match serial {
+            Some(serial) => format!("{title} · {}", &serial[serial.len().saturating_sub(4)..]),
+            None => title.clone(),
+        };
+        sections.push((title, lines));
     }
     let width = sections.iter().flat_map(|(_, lines)| lines).map(|(url, _)| url.chars().count()).max().unwrap_or(0);
     let mut page = String::from(

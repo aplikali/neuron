@@ -60,7 +60,7 @@ enum Request {
     Buttons {
         device: String,
         profile: u8,
-        /// The buttons to write, and the unit that must be on the connection (`unit_there`).
+        /// The buttons to write, and the unit that must be at the address (`unit_there`).
         save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
         reply: mpsc::Sender<Result<ProfileButtons, String>>,
     },
@@ -68,7 +68,7 @@ enum Request {
     /// user's request.
     Reveal {
         device: String,
-        /// The unit that must be on the connection (`unit_there`).
+        /// The unit that must be at the address (`unit_there`).
         unit: Option<String>,
         input: String,
         /// The profile the page showed in use, and the button's action there, as the page read it.
@@ -80,7 +80,7 @@ enum Request {
     /// the user's request. Answers the new profile's slot.
     Profiles {
         device: String,
-        /// The unit that must be on the connection (`unit_there`).
+        /// The unit that must be at the address (`unit_there`).
         unit: Option<String>,
         delete: Option<(Config, u8)>,
         reply: mpsc::Sender<Result<u8, String>>,
@@ -95,7 +95,7 @@ enum Request {
         device: String,
         reply: mpsc::Sender<Result<u8, String>>,
     },
-    /// Reads the serial number a Razer device gives on its connection.
+    /// Reads the serial number a Razer device gives at its address.
     Serial {
         device: String,
         reply: mpsc::Sender<Result<String, String>>,
@@ -116,10 +116,10 @@ type Watcher = Box<dyn Fn(&str) + Send>;
 struct Identities {
     /// Where Neuron has met each unit.
     known: Units,
-    /// The connection each device connected now is on, by unit, as the scans found them: where
-    /// `units::once_each` lists it among `read`.
+    /// The address each device connected now is reached at (`units::address`), by unit, as the scans
+    /// found them: where `units::once_each` lists it among `read`.
     present: BTreeMap<String, String>,
-    /// What the scans last read on each connection, named by unit.
+    /// What the scans last read at each address, named by unit.
     read: BTreeMap<String, DeviceStatus>,
 }
 
@@ -326,20 +326,27 @@ impl DeviceService {
         self.identities.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The connection `device` is reached by: the one it names, or the one the unit it names is
-    /// on, as the last scan found it.
-    fn connection(&self, device: &str) -> Result<String, String> {
-        if units::is_connection(device) {
-            return Ok(device.to_ascii_lowercase());
+    /// The address `device` is reached at (`units::address`): where the last scan found the device
+    /// it names, a unit or a device named by its connection, else the address or connection it
+    /// names.
+    fn address(&self, device: &str) -> Result<String, String> {
+        let lowercase = device.to_ascii_lowercase();
+        let identities = self.identities();
+        if let Some(address) = identities.present.get(device).or_else(|| identities.present.get(&lowercase)) {
+            return Ok(address.clone());
         }
-        let present = self.identities().present.get(device).cloned();
-        present.ok_or_else(|| format!("{device}: not connected"))
+        match units::split_address(device) {
+            Some(_) => Ok(lowercase),
+            None => Err(format!("{device}: not connected")),
+        }
     }
 
-    /// The unit `device` names: itself, or the one on the connection it names.
+    /// The unit `device` names: itself, or the one at the address it names, else on the connection.
     fn unit(&self, device: &str) -> String {
         let identities = self.identities();
-        let on = (identities.present.iter()).find(|(_, connection)| connection.eq_ignore_ascii_case(device));
+        let mut present = identities.present.iter();
+        let at = present.clone().find(|(_, address)| address.eq_ignore_ascii_case(device));
+        let on = at.or_else(|| present.find(|(_, address)| units::names(device, address)));
         on.map_or_else(|| device.to_string(), |(unit, _)| unit.clone())
     }
 
@@ -357,12 +364,13 @@ impl DeviceService {
     }
 
     /// Snapshot of every connected device, or only of the one `only` names, a unit
-    /// (`razer:PM2414H26300793`) or a connection (`1532:00e8`): none when it is gone. Each is named by
-    /// its unit (`units::identify`). Blocks until the device thread answers, like the calls below,
-    /// and the Bluetooth thread for a Razer device over Bluetooth.
+    /// (`razer:PM2414H26300793`), an address (`units::address`) or a connection (`1532:00e8`, each
+    /// device on it): none when it is gone. Each is named by its unit (`units::identify`). Blocks
+    /// until the device thread answers, like the calls below, and the Bluetooth thread for a Razer
+    /// device over Bluetooth.
     pub fn scan(&self, only: Option<&str>) -> Vec<DeviceStatus> {
         let _scanning = self.scanning.lock().unwrap_or_else(PoisonError::into_inner);
-        let only = match only.map(|device| self.connection(device)).transpose() {
+        let only = match only.map(|device| self.address(device)).transpose() {
             Ok(only) => only,
             Err(_) => return Vec::new(),
         };
@@ -394,26 +402,35 @@ impl DeviceService {
             .collect();
         let mut identities = self.identities();
         let statuses = units::identify(statuses, &mut identities.known);
-        let read = statuses.iter().map(|status| (status.connection.clone(), status.clone()));
+        let read = statuses.iter().map(|status| (status.address(), status.clone()));
         match &only {
             None => identities.read = read.collect(),
             Some(only) => {
-                identities.read.remove(only);
+                identities.read.retain(|address, _| !units::names(only, address));
+                // A unit read somewhere is no longer elsewhere on the same connection, as a receiver
+                // moved to another port.
+                for status in statuses.iter().filter(|status| units::read_by_serial(status)) {
+                    let address = status.address();
+                    identities.read.retain(|at, read| {
+                        *at == address || read.id != status.id || read.connection != status.connection
+                    });
+                }
                 identities.read.extend(read);
             }
         }
         let listed = units::once_each(identities.read.values().cloned());
-        identities.present = listed.into_iter().map(|status| (status.id, status.connection)).collect();
+        identities.present = listed.into_iter().map(|status| (status.id.clone(), status.address())).collect();
         // A unit is where it is listed: a mouse also read over Bluetooth stays on its cable.
-        statuses.into_iter().filter(|status| identities.present.get(&status.id) == Some(&status.connection)).collect()
+        statuses.into_iter().filter(|status| identities.present.get(&status.id) == Some(&status.address())).collect()
     }
 
     /// What the last scans read of each device, without asking any, each unit where it is listed:
     /// shown while a scan runs. None before the first scan ends. In the order a scan lists them, by
-    /// connection, so that a window showing it keeps its first device when the scan's list comes.
+    /// connection and place, so that a window showing it keeps its first device when the scan's list
+    /// comes.
     pub fn last_read(&self) -> Vec<DeviceStatus> {
         let mut listed = units::once_each(self.identities().read.values().cloned());
-        listed.sort_by(|a, b| a.connection.cmp(&b.connection));
+        listed.sort_by(|a, b| (&a.connection, a.location).cmp(&(&b.connection, b.location)));
         listed
     }
 
@@ -421,7 +438,7 @@ impl DeviceService {
     /// the device thread does it after what it is busy with, in order. With `release`, ends a command
     /// that lasts while its input is held (`DeviceCommand::held`).
     pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
-        let at = match self.connection(device) {
+        let at = match self.address(device) {
             Ok(at) => at,
             Err(e) => return eprintln!("[device] {e}"),
         };
@@ -449,7 +466,7 @@ impl DeviceService {
     /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and
     /// answers how it went. A command that lasts while its input is held has no release here.
     pub fn run_command(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
-        let result = self.run_command_now(&self.connection(device)?, self.unit(device), command);
+        let result = self.run_command_now(&self.address(device)?, self.unit(device), command);
         if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
             self.changed(device);
         }
@@ -477,7 +494,7 @@ impl DeviceService {
     /// profile `from`, if given. Returns the profile it used, or `None` when it used another one than
     /// `from`. Nothing is written to the device's memory.
     pub fn use_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
-        let result = self.use_profile_now(&self.connection(device)?, profile, from);
+        let result = self.use_profile_now(&self.address(device)?, profile, from);
         if matches!(result, Ok(Some(used)) if used != profile) {
             self.changed(device);
         }
@@ -507,12 +524,12 @@ impl DeviceService {
 
     fn ask_keymap(&self, device: &str, save: Option<(Config, Vec<KeyChange>)>) -> Result<KeymapStatus, String> {
         let (reply, answer) = mpsc::channel();
-        self.ask(Request::Keymap { device: self.connection(device)?, save, reply }, answer)
+        self.ask(Request::Keymap { device: self.address(device)?, save, reply }, answer)
     }
 
     /// What each button of the Razer device `device` does in `profile`, on both layers.
     pub fn buttons(&self, device: &str, profile: u8) -> Result<ProfileButtons, String> {
-        self.ask_buttons(&self.connection(device)?, profile, None)
+        self.ask_buttons(&self.address(device)?, profile, None)
     }
 
     /// Writes the buttons the user changed in `profile`, after a backup of the profile in the
@@ -525,8 +542,8 @@ impl DeviceService {
         config: Config,
         changes: Vec<ButtonChange>,
     ) -> Result<ProfileButtons, String> {
-        let unit = (!units::is_connection(device)).then(|| device.to_string());
-        let result = self.ask_buttons(&self.connection(device)?, profile, Some((config, changes, unit)));
+        let unit = units::split_address(device).is_none().then(|| device.to_string());
+        let result = self.ask_buttons(&self.address(device)?, profile, Some((config, changes, unit)));
         // A save refused halfway may have written some buttons already.
         self.changed(device);
         result
@@ -558,8 +575,8 @@ impl DeviceService {
     /// something else than `action`, as the page read it. It writes to the device's memory: only on
     /// the user's request.
     pub fn reveal(&self, device: &str, config: Config, input: &str, profile: u8, action: Action) -> Result<(), String> {
-        let unit = (!units::is_connection(device)).then(|| device.to_string());
-        let result = self.reveal_now(&self.connection(device)?, unit, config, input, profile, action);
+        let unit = units::split_address(device).is_none().then(|| device.to_string());
+        let result = self.reveal_now(&self.address(device)?, unit, config, input, profile, action);
         self.changed(device);
         result
     }
@@ -591,8 +608,8 @@ impl DeviceService {
     /// in `delete`, after a backup in the configuration folder; returns the slot. It writes to the
     /// device's memory: only on the user's request.
     pub fn edit_profiles(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
-        let unit = (!units::is_connection(device)).then(|| device.to_string());
-        let result = self.edit_profiles_now(&self.connection(device)?, unit, delete);
+        let unit = units::split_address(device).is_none().then(|| device.to_string());
+        let result = self.edit_profiles_now(&self.address(device)?, unit, delete);
         if result.is_ok() {
             self.changed(device);
         }
@@ -617,12 +634,12 @@ impl DeviceService {
     /// What each macro of the Dygma keyboard `device` types, numbered from 1 in this order.
     pub fn macros(&self, device: &str) -> Result<Vec<Vec<KeymapKey>>, String> {
         let (reply, answer) = mpsc::channel();
-        self.ask(Request::Macros { device: self.connection(device)?, reply }, answer)
+        self.ask(Request::Macros { device: self.address(device)?, reply }, answer)
     }
 
     /// The profile `device` uses (the layer in effect, on a keyboard), numbered from 1.
     pub fn active_profile(&self, device: &str) -> Result<u8, String> {
-        let at = self.connection(device)?;
+        let at = self.address(device)?;
         if razer_ble::is_bluetooth(&at) {
             return self.bluetooth.run(move |link| razer_ble::active_profile(link, &at))?;
         }
@@ -630,12 +647,13 @@ impl DeviceService {
         self.ask(Request::Active { device: at, reply }, answer)
     }
 
-    /// Whether the Razer device on `connection` is a unit the last scan did not find there, as one
-    /// plugged in since: a scan then names it and reads it. Asks only its serial number, where a scan
-    /// reads every button. A device that gives none, as a wireless mouse asleep, is not one, nor one
-    /// the last scan found there but lists elsewhere, as a mouse on its cable and over Bluetooth.
-    pub fn is_new_unit(&self, connection: &str) -> bool {
-        let at = connection.to_ascii_lowercase();
+    /// Whether the Razer device at `address` (`units::address`) is a unit the last scan did not find
+    /// there, as one plugged in since: a scan then names it and reads it. Asks only its serial number,
+    /// where a scan reads every button. A device that gives none, as a wireless mouse asleep, is not
+    /// one, nor one the last scan found there but lists elsewhere, as a mouse on its cable and over
+    /// Bluetooth.
+    pub fn is_new_unit(&self, address: &str) -> bool {
+        let at = address.to_ascii_lowercase();
         let serial = if razer_ble::is_bluetooth(&at) {
             let device = at.clone();
             self.bluetooth.run(move |link| razer_ble::serial(link, &device)).and_then(|serial| serial)
@@ -677,8 +695,8 @@ fn bluetooth_command(
     }
 }
 
-/// Refuses a write to the device on the connection `at` unless it is `unit`, when the user edits a
-/// unit: another device of the same model may have taken its place there since the last scan.
+/// Refuses a write to the device at `at` unless it is `unit`, when the user edits a unit: another
+/// device of the same model may have taken its place there since the last scan.
 /// `serial` is the serial number the device there gives.
 fn unit_there(serial: Result<String, String>, at: &str, unit: Option<&str>) -> Result<(), String> {
     let Some(unit) = unit else { return Ok(()) };

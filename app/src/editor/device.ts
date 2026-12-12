@@ -41,6 +41,22 @@ export function deviceIcon(device: DeviceStatus | undefined): IconName {
   return device?.kind === "mouse" ? "mouse" : device?.kind === "keypad" ? "keypad" : "split";
 }
 
+/** `nameOf` for each of `devices`, where two of them share a name, as two identical mice, each with
+ * the end of its serial number, as printed under it (`Basilisk V3 Pro · 0804`). */
+export function namesApart(devices: string[], nameOf: (device: string) => string): (device: string) => string {
+  const named = new Map<string, Set<string>>();
+  for (const device of devices) {
+    const name = nameOf(device);
+    named.set(name, (named.get(name) ?? new Set()).add(device));
+  }
+  return (device) => {
+    const name = nameOf(device);
+    const serial = /^razer:(.+)$/.exec(device)?.[1];
+    const twin = [...(named.get(name) ?? [])].some((other) => other !== device);
+    return serial && twin ? `${name} · ${serial.slice(-4)}` : name;
+  };
+}
+
 /** A device's name without its maker, which the rail has no room for. */
 export function shortName(name: string): string {
   const short = name.replace(/^(Razer|Dygma|Logitech|Corsair|SteelSeries)\s+/, "");

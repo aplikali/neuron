@@ -16,6 +16,7 @@ use crate::onboard::{
     write_dpi_stages, write_record,
 };
 use crate::razer::RazerControl;
+use crate::units;
 
 /// One profile of the device, as the device page shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -96,7 +97,7 @@ fn holds_keys(device: &str) -> Result<bool, String> {
 fn buttons(control: &RazerControl, device: &str) -> Result<(Keymap, Vec<u8>), String> {
     let (keymap, buttons) = if holds_keys(device)? {
         let models = neuron_devices::models::builtin();
-        let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
+        let model = models.iter().find(|(id, _)| id.0 == units::connection(device)).map(|(_, model)| model);
         (Keymap::Keys, model.map_or_else(Vec::new, |model| model.inputs.iter().filter_map(|i| i.button).collect()))
     } else {
         let reply = control.call(&commands::buttons(), 1).map_err(|e| format!("buttons: {e}"))?;
@@ -186,7 +187,7 @@ pub(crate) fn save(
 
 /// Keeps `profile` of `device` as it holds it, `before`, in the configuration folder's backups.
 pub(crate) fn keep(config: &Config, device: &str, profile: u8, before: &[(u8, [Record; 2])]) -> Result<(), String> {
-    let name = format!("razer-{}-profile-{profile}", device.replace(':', "-"));
+    let name = format!("razer-{}-profile-{profile}", units::connection(device).replace(':', "-"));
     config.save_backup(&name, &backup(device, before)).map(drop).map_err(|e| format!("backup: {e}"))
 }
 
@@ -208,7 +209,7 @@ pub(crate) fn reveal(
     seen: &Action,
 ) -> Result<(), String> {
     let models = neuron_devices::models::builtin();
-    let model = models.iter().find(|(id, _)| id.0 == device).map(|(_, model)| model);
+    let model = models.iter().find(|(id, _)| id.0 == units::connection(device)).map(|(_, model)| model);
     let def =
         model.and_then(|model| model.input(&input.into())).ok_or_else(|| format!("{device}: no input {input}"))?;
     let Some((button, action)) = crate::onboard::revealing(def) else {

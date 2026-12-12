@@ -12,6 +12,7 @@ use crate::input::keycode::code_for_key;
 use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
 use crate::razer_ble::razer_bluetooth;
+use crate::units;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,6 +32,8 @@ pub struct DeviceStatus {
     pub id: String,
     /// What the device is connected by, `vendor:product` in hex (`1532:00aa`): its model goes by it.
     pub connection: String,
+    /// Where the device is plugged in, for a device told apart by it (`units::address`).
+    pub location: Option<u32>,
     /// The serial number the device gave, when Neuron read one.
     pub serial: Option<String>,
     pub name: String,
@@ -64,29 +67,41 @@ pub struct DeviceStatus {
     pub error: Option<String>,
 }
 
-/// Queries every connected Razer and Dygma device, or only the one on the connection `only`
-/// (`1532:00e8`), but the Razer ones over Bluetooth, which `DeviceService::scan` asks on the
-/// Bluetooth thread. Each is named by its connection: `DeviceService::scan` names the units. Only
-/// call it from the device thread (`DeviceService`): see the note there about hidapi and run loops.
+impl DeviceStatus {
+    /// Where the device is reached (`units::address`).
+    pub fn address(&self) -> String {
+        units::address(&self.connection, self.location)
+    }
+}
+
+/// Queries every connected Razer and Dygma device, or only those `only` names, an address
+/// (`1532:00ab@02144140`) or a connection (`1532:00e8`), but the Razer ones over Bluetooth, which
+/// `DeviceService::scan` asks on the Bluetooth thread. Each is named by its connection:
+/// `DeviceService::scan` names the units. Only call it from the device thread (`DeviceService`): see
+/// the note there about hidapi and run loops.
 pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
-    // One entry per physical device (hidapi lists one per HID interface).
-    let mut products: BTreeMap<(u16, u16), String> = BTreeMap::new();
+    // One entry per physical device (hidapi lists one per HID interface), two identical ones told
+    // apart by where they are plugged in.
+    let mut products: BTreeMap<(u16, u16, Option<u32>), String> = BTreeMap::new();
     for d in api.device_list() {
         if d.vendor_id() == razer::VENDOR_ID || d.vendor_id() == defy::VENDOR_ID || razer_bluetooth(d) {
+            let location = units::located(d.vendor_id()).then(|| crate::razer::location(d.path())).flatten();
             products
-                .entry((d.vendor_id(), d.product_id()))
+                .entry((d.vendor_id(), d.product_id(), location))
                 .or_insert_with(|| d.product_string().unwrap_or("?").to_string());
         }
     }
     products
         .into_iter()
-        .map(|((vid, pid), name)| (format!("{vid:04x}:{pid:04x}"), vid, pid, name))
-        .filter(|(id, ..)| only.is_none_or(|only| only == id))
-        .map(|(id, vid, pid, name)| {
-            let model = models.iter().find(|(model, _)| model.0 == id).map(|(_, model)| model);
+        .filter(|((vid, pid, location), _)| {
+            only.is_none_or(|only| units::names(only, &units::address_of(*vid, *pid, *location)))
+        })
+        .map(|((vid, pid, location), name)| {
+            let connection = format!("{vid:04x}:{pid:04x}");
+            let model = models.iter().find(|(model, _)| model.0 == connection).map(|(_, model)| model);
             match vid {
-                razer::VENDOR_ID => razer_status(api, pid, name, model),
+                razer::VENDOR_ID => razer_status(api, pid, location, name, model),
                 razer::BLUETOOTH_VENDOR_ID => bluetooth_status(api, pid, name, model),
                 _ => defy_status(pid, name),
             }
@@ -112,17 +127,24 @@ fn bluetooth_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceM
     }
 }
 
-fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {
+fn razer_status(
+    api: &HidApi,
+    pid: u16,
+    location: Option<u32>,
+    name: String,
+    model: Option<&DeviceModel>,
+) -> DeviceStatus {
     let id = format!("{:04x}:{pid:04x}", razer::VENDOR_ID);
     let mut s = DeviceStatus {
         connection: id.clone(),
         id,
+        location,
         name,
         vendor_id: razer::VENDOR_ID,
         product_id: pid,
         ..Default::default()
     };
-    let control = match RazerControl::open(api, razer::VENDOR_ID, pid) {
+    let control = match RazerControl::open(api, razer::VENDOR_ID, pid, location) {
         Ok((control, firmware)) => {
             s.firmware = firmware.map(|(major, minor)| format!("{major}.{minor:02}"));
             s.asleep = firmware.is_none();
@@ -172,8 +194,8 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     s
 }
 
-/// The serial number the Razer device on the connection `device` (`1532:00ab`) gives, which tells
-/// the unit there: one request, where `razer_status` makes dozens.
+/// The serial number the Razer device at the address `device` (`1532:00ab@02144140`) gives, which
+/// tells the unit there: one request, where `razer_status` makes dozens.
 pub(crate) fn razer_serial(api: &HidApi, device: &str) -> Result<String, String> {
     let control = crate::dpi::open(api, device)?;
     // A mouse the user is about to write to may have just woken up: one more try, as for the

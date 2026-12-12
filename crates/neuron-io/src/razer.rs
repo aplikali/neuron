@@ -46,6 +46,15 @@ thread_local! {
     static CONTROL_INTERFACES: RefCell<HashMap<(u16, u16), i32>> = RefCell::default();
 }
 
+/// Where the device hidapi lists at `path` is plugged in (`units::address`).
+#[cfg(target_os = "macos")]
+pub(crate) use crate::registry::location;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn location(_path: &std::ffi::CStr) -> Option<u32> {
+    None
+}
+
 /// Whether an interface with these collections (usage page, usage) is one whose feature reports
 /// time out, 5 s each on macOS: a keyboard's, or a vendor-defined one. Asked last.
 fn slow(collections: &[(u16, u16)]) -> bool {
@@ -63,15 +72,26 @@ impl RazerControl {
     /// version, the one known to answer first, and takes the first one that replies, even with
     /// "timeout" (a sleeping mouse). Other interfaces echo the request back, but one may now and
     /// then hand over a reply meant for the control interface: hence the known interfaces.
-    /// Returns the firmware version when it was read.
-    pub fn open(api: &HidApi, vendor_id: u16, product_id: u16) -> Result<(RazerControl, Option<(u8, u8)>), Error> {
+    /// Only the device plugged in at `location` (`units::address`), when given: another one of the
+    /// same model may be plugged in elsewhere. Returns the firmware version when it was read.
+    pub fn open(
+        api: &HidApi,
+        vendor_id: u16,
+        product_id: u16,
+        location: Option<u32>,
+    ) -> Result<(RazerControl, Option<(u8, u8)>), Error> {
         // Over Bluetooth, no interface answers: asking each would only take time.
         if vendor_id != neuron_devices::razer::VENDOR_ID {
             return Err(Error::NoControlInterface);
         }
         // hidapi lists one entry per top-level collection: gather them by interface.
         let mut interfaces: BTreeMap<CString, (i32, Vec<(u16, u16)>)> = BTreeMap::new();
-        for d in api.device_list().filter(|d| d.vendor_id() == vendor_id && d.product_id() == product_id) {
+        let device = |d: &&hidapi::DeviceInfo| {
+            d.vendor_id() == vendor_id
+                && d.product_id() == product_id
+                && location.is_none_or(|location| self::location(d.path()) == Some(location))
+        };
+        for d in api.device_list().filter(device) {
             let (_, collections) = interfaces.entry(d.path().to_owned()).or_insert((d.interface_number(), Vec::new()));
             collections.push((d.usage_page(), d.usage()));
         }

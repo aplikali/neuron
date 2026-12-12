@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type LayerInfo, type LayerMode, type PanelState } from "../api";
 import { Icon, Logo } from "../icons";
 import { layerColor as color, monogram, tile } from "../shared";
+import { namesApart } from "../editor/device";
 import { deviceLoader } from "../scanning";
 import { useWaking } from "../waking";
 import "./popover.css";
@@ -55,7 +56,7 @@ function Battery({ level, side, charging }: { level: number; side?: string; char
   );
 }
 
-function DeviceItem({ device }: { device: DeviceStatus }) {
+function DeviceItem({ device, name }: { device: DeviceStatus; name: string }) {
   const icon = device.kind === "mouse" ? "mouse" : device.kind === "keypad" ? "keypad" : "split";
   const meta = device.asleep ? "En veille" : device.dpi !== null ? `${device.dpi.toLocaleString("fr-FR")} DPI` : null;
   return (
@@ -63,7 +64,7 @@ function DeviceItem({ device }: { device: DeviceStatus }) {
       <span className="ico">
         <Icon name={icon} />
       </span>
-      <span className="nm">{device.name}</span>
+      <span className="nm">{name}</span>
       {device.error && <span className="wt">erreur</span>}
       <div className="r">
         {meta && <span className="meta">{meta}</span>}
@@ -211,6 +212,10 @@ export default function Popover() {
     : weakest && weakest[2] <= LOW
       ? "Batterie faible"
       : null;
+  const deviceName = namesApart(
+    (devices ?? []).map((d) => d.id),
+    (id) => panel?.deviceNames[id] || (devices?.find((d) => d.id === id)?.name ?? id),
+  );
   const devicesSummary =
     devices === null
       ? "Lecture…"
@@ -365,7 +370,7 @@ export default function Popover() {
             {devices === null && <p className="hint">Lecture des appareils…</p>}
             {devices?.length === 0 && <p className="hint">Aucun appareil Razer ou Dygma détecté.</p>}
             {devices?.map((d) => (
-              <DeviceItem key={d.id} device={d} />
+              <DeviceItem key={d.id} device={d} name={deviceName(d.id)} />
             ))}
           </div>
         )}

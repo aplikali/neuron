@@ -44,7 +44,7 @@ fn main() {
     let profile: u8 = args[1].parse().expect("profile");
     let (key, layer) = (hex(&args[2]), hex(&args[3]));
     let api = hidapi::HidApi::new().expect("hidapi");
-    let (control, _) = RazerControl::open(&api, vendor, product).expect("open");
+    let (control, _) = RazerControl::open(&api, vendor, product, None).expect("open");
     let (before, points) = read(&control, profile, key, layer);
     show("before", &before);
     let Some(kind) = args.get(4).map(|t| hex(t)) else { return };
