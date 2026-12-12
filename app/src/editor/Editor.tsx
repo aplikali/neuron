@@ -30,7 +30,16 @@ import {
   type DeviceModel,
   type Profile,
 } from "./profile";
-import { UnitConnections, connectionOf, deviceIcon, deviceId, isDefy, lowestBattery, shortName } from "./device";
+import {
+  UnitConnections,
+  connectionOf,
+  deviceIcon,
+  deviceId,
+  isDefy,
+  lowestBattery,
+  namedByConnection,
+  shortName,
+} from "./device";
 import { Rail, LOW, type Section } from "./Rail";
 import { ScriptsPanel } from "./ScriptsPanel";
 import { ShortcutsPanel } from "./ShortcutsPanel";
@@ -116,6 +125,7 @@ function DevicePanel({
   onSwitching,
   onRename,
   saveError,
+  fresh,
 }: {
   device: DeviceStatus | undefined;
   devices: DeviceStatus[];
@@ -132,6 +142,8 @@ function DevicePanel({
   onRename: (n: number, name: string) => void;
   /** Why the last save failed: a name, a setting. */
   saveError: string | null;
+  /** The window read the devices itself, rather than showing what Neuron read last. */
+  fresh: boolean;
 }) {
   if (!device) {
     return (
@@ -265,6 +277,7 @@ function DevicePanel({
         onRename={onRename}
         onChanged={onChanged}
         onRefresh={onRefresh}
+        stale={!fresh && namedByConnection(device)}
       />
     );
   }
@@ -336,8 +349,22 @@ export default function Editor() {
   const loadPanel = useCallback(() => {
     api.panelState().then(setPanel, () => {});
   }, []);
-  const loadDevices = useMemo(() => deviceLoader(setDevices), []);
+  /** Whether the window read the devices itself, rather than showing what Neuron read last. */
+  const [fresh, setFresh] = useState(false);
+  const loadDevices = useMemo(
+    () =>
+      deviceLoader((list, read) => {
+        setDevices(list);
+        if (read) setFresh(true);
+      }),
+    [],
+  );
   useWaking(devices, setDevices);
+  // The device page stays on the device it shows while the list changes around it, as when the
+  // window's own read lists the devices in another order, or one more: what the user edits stays.
+  useEffect(() => {
+    if (section === "devices" && deviceKey === null && devices.length > 0) setDeviceKey(deviceId(devices[0]));
+  }, [section, deviceKey, devices]);
 
   // Start on the active profile; fall back on it when the edited profile goes away.
   useEffect(() => {
@@ -650,6 +677,7 @@ export default function Editor() {
         onSwitching={(switching) => device && api.setDeviceSwitching(deviceId(device), switching).then(saved, failed)}
         onRename={(n, name) => device && api.setLayerName(deviceId(device), n, name).then(saved, failed)}
         saveError={error}
+        fresh={fresh}
       />
     );
   } else if (entry && profile && profile.layers.length > 0) {
@@ -1003,8 +1031,11 @@ export default function Editor() {
               model={modelAsSetOf(selection.device)}
               setup={(() => {
                 const { device, input } = selection;
-                const note = setupNote(input, connected(device), modelOf(device), drawingFor(device));
-                if (!note) return undefined;
+                const status = connected(device);
+                const note = setupNote(input, status, modelOf(device), drawingFor(device));
+                // Not on what Neuron read last of a device named by its connection: nothing could
+                // tell another one of its model in its place.
+                if (!note || (!fresh && status && namedByConnection(status))) return undefined;
                 // Written or refused (the device changed since), the devices are read again before
                 // the note can be clicked again.
                 const reveal = async () => {

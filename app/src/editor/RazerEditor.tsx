@@ -231,6 +231,7 @@ export function RazerEditor({
   onRename,
   onChanged,
   onRefresh,
+  stale,
 }: {
   device: DeviceStatus;
   model: DeviceModel;
@@ -249,6 +250,10 @@ export function RazerEditor({
   onChanged: () => void;
   /** Reads the device's status again, alone. */
   onRefresh: () => void;
+  /** The device is named by its connection and shown as Neuron last read it, before the window's
+   * own read: another one of its model may have taken its place, which nothing could tell before a
+   * write. Nothing is written until the read. */
+  stale: boolean;
 }) {
   const id = deviceId(device);
   const onboard = device.onboard;
@@ -289,35 +294,59 @@ export function RazerEditor({
   // A mouse is drawn small: grown to fill the page, as the Defy does.
   useFit(box, desk, `${id}/${profile !== null && read[profile] ? "ready" : ""}`, 1.6);
 
-  const show = useCallback((status: ProfileButtons) => {
-    if (!held.current.includes(status.profile)) return;
+  /** Takes profile `status.profile` as the device holds it. With `keep`, for a read that may come
+   * while the user edits (a scan, a profile read), the buttons the user changed keep their change
+   * and what was read before, so that a change on the device since still stops their save. A save's
+   * reply replaces everything: it is what the device holds now. */
+  const take = useCallback((status: ProfileButtons, keep: boolean) => {
+    const p = status.profile;
+    if (!held.current.includes(p)) return;
     setError(null);
     setUnread(null);
-    setRead((all) => ({ ...all, [status.profile]: layersOf(status) }));
-    setDrafts((all) => ({ ...all, [status.profile]: layersOf(status) }));
-  }, []);
-  // Each scan of the device reads the profile in use again: the page takes it, except the buttons
-  // the user changed, which keep what was read before, so that a change on the device since still
-  // stops their save.
-  useEffect(() => {
-    if (!onboard?.buttons.length || !held.current.includes(onboard.active)) return;
-    const p = onboard.active;
-    const now = layersOf({ profile: p, buttons: onboard.buttons });
+    const now = layersOf(status);
     const [before, draft] = [reads.current[p], edits.current[p]];
     const touched = (b: number, l: number) => {
       const [mine, was] = [draft?.[b]?.[l], before?.[b]?.[l]];
-      return !!mine && !!was && !same(mine, was);
+      return keep && !!mine && !!was && !same(mine, was);
     };
-    const merge = (take: (b: number, l: number) => RazerAction) =>
+    const merge = (kept: Layers | undefined) =>
       Object.fromEntries(
         Object.entries(now).map(([b, layers]) => [
           b,
-          layers.map((action, l) => (touched(+b, l) ? take(+b, l) : action)),
+          layers.map((action, l) => (kept && touched(+b, l) ? kept[+b][l] : action)),
         ]),
       ) as Layers;
-    setRead((all) => ({ ...all, [p]: merge((b, l) => before[b][l]) }));
-    setDrafts((all) => ({ ...all, [p]: merge((b, l) => draft[b][l]) }));
-  }, [onboard]);
+    const [nextRead, nextDraft] = [merge(before), merge(draft)];
+    // Seen at once by a read that comes before the next render.
+    reads.current = { ...reads.current, [p]: nextRead };
+    edits.current = { ...edits.current, [p]: nextDraft };
+    setRead((all) => ({ ...all, [p]: nextRead }));
+    setDrafts((all) => ({ ...all, [p]: nextDraft }));
+  }, []);
+  /** Whether the user changed a button of profile `p`. */
+  const edited = (p: number) =>
+    Object.entries(edits.current[p] ?? {}).some(([b, layers]) =>
+      layers.some((action, l) => {
+        const was = reads.current[p]?.[+b]?.[l];
+        return !!was && !same(action, was);
+      }),
+    );
+  // Each scan of the device reads the profile in use again. One that could not read every button
+  // leaves the page to read the profile itself, unless the user changed some of it.
+  useEffect(() => {
+    if (!onboard || !held.current.includes(onboard.active)) return;
+    const p = onboard.active;
+    if (onboard.buttons.length) {
+      take({ profile: p, buttons: onboard.buttons }, true);
+    } else if (reads.current[p] && !edited(p)) {
+      const { [p]: _, ...rest } = reads.current;
+      reads.current = rest;
+      const { [p]: _edit, ...left } = edits.current;
+      edits.current = left;
+      setRead(({ [p]: _read, ...others }) => others);
+      setDrafts(({ [p]: _draft, ...others }) => others);
+    }
+  }, [onboard, take]);
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
   /** Reads profile `n`. A read that fails reads the device's status again: a mouse found asleep is
@@ -325,14 +354,19 @@ export function RazerEditor({
   const readProfile = useCallback(
     (n: number) => {
       setUnread(null);
-      api.razerButtons(id, n).then(show, (e) => {
-        setUnread(String(e));
-        refresh.current();
-      });
+      api.razerButtons(id, n).then(
+        (status) => take(status, true),
+        (e) => {
+          setUnread(String(e));
+          refresh.current();
+        },
+      );
     },
-    [id, show],
+    [id, take],
   );
-  // Reads the profile shown once the device answers, and again after a scan could not reach it.
+  // Reads the profile shown once the device answers, and again after a scan could not reach it, or
+  // after "Annuler". Coming while the user edits, as when a mouse that woke up was also scanned,
+  // the read keeps what they changed.
   const reachable = !!onboard;
   const loaded = profile !== null && !!read[profile];
   useEffect(() => {
@@ -419,7 +453,7 @@ export function RazerEditor({
       for (const p of [...new Set(changes.map((change) => change.profile))]) {
         saving = p;
         const mine = changes.filter((change) => change.profile === p).map(({ profile: _, ...change }) => change);
-        show(await api.saveRazerButtons(id, p, mine));
+        take(await api.saveRazerButtons(id, p, mine), false);
       }
       onChanged();
     } catch (e) {
@@ -506,7 +540,7 @@ export function RazerEditor({
               {free && (
                 <button
                   className="opt"
-                  disabled={busy}
+                  disabled={busy || stale}
                   onClick={() => {
                     close();
                     edit(api.createDeviceProfile(id), setShown);
@@ -530,7 +564,7 @@ export function RazerEditor({
                   key={`${id}/${profile}`}
                   label={`Supprimer « ${name(profile)} »`}
                   confirm="Cliquer encore pour supprimer de la souris"
-                  disabled={kept ?? (busy ? "…" : undefined)}
+                  disabled={kept ?? (busy || stale ? "…" : undefined)}
                   onConfirm={() => {
                     close();
                     edit(api.deleteDeviceProfile(id, profile), () => {
@@ -734,7 +768,7 @@ export function RazerEditor({
               <button className="act-btn quiet" disabled={busy} onClick={cancel}>
                 Annuler
               </button>
-              <button className="act-btn" disabled={busy} onClick={save}>
+              <button className="act-btn" disabled={busy || stale} onClick={save}>
                 {busy ? "Écriture…" : `Enregistrer ${words.in}`}
               </button>
             </>

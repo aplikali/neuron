@@ -409,9 +409,12 @@ impl DeviceService {
     }
 
     /// What the last scans read of each device, without asking any, each unit where it is listed:
-    /// shown while a scan runs. None before the first scan ends.
+    /// shown while a scan runs. None before the first scan ends. In the order a scan lists them, by
+    /// connection, so that a window showing it keeps its first device when the scan's list comes.
     pub fn last_read(&self) -> Vec<DeviceStatus> {
-        units::once_each(self.identities().read.values().cloned())
+        let mut listed = units::once_each(self.identities().read.values().cloned());
+        listed.sort_by(|a, b| a.connection.cmp(&b.connection));
+        listed
     }
 
     /// Sends `command` to `device`, a unit or a connection, for a `device` action, without waiting:
