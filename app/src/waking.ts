@@ -10,8 +10,9 @@ type Update = (change: (all: DeviceStatus[]) => DeviceStatus[]) => void;
 const reading = new Set<string>();
 
 /** Reads the device `id` again, alone, unless a read of it runs already: its new status takes the
- * place of the old one. A device the read did not find, or a read that failed, leaves the list as
- * it is: the next scan of every device drops a device gone. */
+ * place of the old one, also under another id, as a receiver named by its connection whose mouse
+ * woke and gave its serial number. A device the read did not find, or a read that failed, leaves
+ * the list as it is: the next scan of every device drops a device gone. */
 export function readDevice(id: string, update: Update): void {
   if (reading.has(id)) return;
   reading.add(id);
@@ -19,7 +20,7 @@ export function readDevice(id: string, update: Update): void {
     .devices(id)
     .then(
       ([found]) => {
-        if (found?.id === id) update((all) => all.map((device) => (device.id === id ? found : device)));
+        if (found) update((all) => all.map((device) => (device.id === id ? found : device)));
       },
       () => {},
     )

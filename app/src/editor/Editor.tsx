@@ -29,7 +29,7 @@ import {
   type DeviceModel,
   type Profile,
 } from "./profile";
-import { connectionOf, deviceIcon, deviceId, isDefy, lowestBattery, shortName } from "./device";
+import { UnitConnections, connectionOf, deviceIcon, deviceId, isDefy, lowestBattery, shortName } from "./device";
 import { Rail, LOW, type Section } from "./Rail";
 import { ScriptsPanel } from "./ScriptsPanel";
 import { ShortcutsPanel } from "./ShortcutsPanel";
@@ -1103,7 +1103,9 @@ export default function Editor() {
           setRecording(false);
         }}
       />
-      <LayerNames.Provider value={data.layerNames}>{main}</LayerNames.Provider>
+      <LayerNames.Provider value={data.layerNames}>
+        <UnitConnections.Provider value={data.units}>{main}</UnitConnections.Provider>
+      </LayerNames.Provider>
     </div>
   );
 }

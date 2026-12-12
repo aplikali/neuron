@@ -12,7 +12,6 @@ use neuron_core::{
 };
 use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
-use neuron_io::units::razer_unit;
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
 use serde::Serialize;
@@ -154,6 +153,15 @@ impl Snapshot {
     }
 }
 
+/// What `Routing::learn` changed.
+#[derive(Default)]
+pub struct Learned {
+    /// The devices as the app shows them: it reads them again.
+    pub shown: bool,
+    /// Each connection whose configuration went to the unit on it, with that unit.
+    pub renamed: Vec<(String, String)>,
+}
+
 pub struct Routing {
     config: Config,
     state: Mutex<State>,
@@ -251,30 +259,44 @@ impl State {
     /// Gives what the configuration says of the device `from`, a connection, to `to`, the unit read
     /// on it (`units`): its bindings, its `device` actions and shortcuts, and its settings, where the
     /// unit has none yet. Returns whether anything changed. Profiles and shortcuts apply at once.
+    /// Each file changes once saved, and only if it did not change since Neuron read it: else the
+    /// next scan tries again, after the user reloads it.
     fn rename_device(&mut self, config: &Config, from: &str, to: &str) -> bool {
         let (from, to) = (DeviceId::from(from), DeviceId::from(to));
         let mut changed = false;
-        if self.settings.rename_device(&from.0, &to.0) {
-            let _ = config.save_settings(&self.settings);
-            changed = true;
+        let mut settings = self.settings.clone();
+        if settings.rename_device(&from.0, &to.0) {
+            match config.save_settings(&settings) {
+                Ok(()) => {
+                    self.settings = settings;
+                    changed = true;
+                }
+                Err(e) => eprintln!("[config] settings: {e}"),
+            }
         }
         for (id, profile) in &mut self.profiles.valid {
-            if profile.rename_device(&from, &to) {
-                if let Err(e) = config.save_profile(id, profile) {
-                    eprintln!("[config] profile {id}: {e}");
+            let mut renamed = profile.clone();
+            if !renamed.rename_device(&from, &to) || config.load_profile(id).as_ref() != Ok(profile) {
+                continue;
+            }
+            match config.save_profile(id, &renamed) {
+                Ok(()) => {
+                    *profile = renamed;
+                    changed = true;
                 }
-                changed = true;
+                Err(e) => eprintln!("[config] profile {id}: {e}"),
             }
         }
         if let Ok(shortcuts) = &self.shortcuts {
             let mut renamed = shortcuts.clone();
-            // Unless the file changed since it was read: reloading reads it again.
             if renamed.rename_device(&from, &to) && config.load_shortcuts().as_ref() == Ok(shortcuts) {
-                if let Err(e) = config.save_shortcuts(&renamed) {
-                    eprintln!("[config] shortcuts: {e}");
+                match config.save_shortcuts(&renamed) {
+                    Ok(()) => {
+                        self.shortcuts = Ok(renamed);
+                        changed = true;
+                    }
+                    Err(e) => eprintln!("[config] shortcuts: {e}"),
                 }
-                self.shortcuts = Ok(renamed);
-                changed = true;
             }
         }
         if changed && let Some(service) = &self.service {
@@ -746,25 +768,28 @@ impl Routing {
     /// and a button it did not answer about what it sent in the same profile. A read that started
     /// before the one Neuron knows is left out: the device may have changed in between.
     ///
-    /// Notes the units the scan met (`units`), and gives each one what the configuration says of the
-    /// connection it was read on, as a mouse named by its connection before Neuron read its serial
-    /// number. Returns whether that changed the devices as the app shows them.
-    pub fn learn(&self, statuses: &[DeviceStatus], read_from: Instant) -> bool {
+    /// Notes the units the scans met (`units`), and gives each one what the configuration says of a
+    /// connection it is the only unit met on (`Units::sole`), as a mouse named by its connection
+    /// before Neuron read its serial number: also one the scan listed on another connection, as a
+    /// mouse on its cable and over Bluetooth.
+    pub fn learn(&self, statuses: &[DeviceStatus], read_from: Instant) -> Learned {
         let mut state = self.state();
-        let mut shown = false;
+        let mut learned = Learned::default();
         let units = state.devices.units();
         if units != state.settings.units {
             state.settings.units = units;
             let _ = self.config.save_settings(&state.settings);
             state.apply_units();
-            shown = true;
+            learned.shown = true;
         }
-        // Read by its serial number, not taken for the unit last met on its connection.
-        let read = |status: &&DeviceStatus| {
-            status.serial.as_deref().and_then(razer_unit).is_some_and(|unit| unit == status.id)
-        };
-        for status in statuses.iter().filter(read) {
-            shown |= state.rename_device(&self.config, &status.connection, &status.id);
+        let sole: Vec<(String, String)> = (state.settings.units.sole().into_iter())
+            .map(|(connection, unit)| (connection.to_string(), unit.to_string()))
+            .collect();
+        for (connection, unit) in sole {
+            if state.rename_device(&self.config, &connection, &unit) {
+                learned.shown = true;
+                learned.renamed.push((connection, unit));
+            }
         }
         let mut changed = false;
         for status in statuses {
@@ -782,7 +807,7 @@ impl Routing {
         if changed && let Some(service) = &state.service {
             service.set_models(state.models_as_set());
         }
-        shown
+        learned
     }
 
     /// The profile `device` used when Neuron last read its buttons (`learn`).

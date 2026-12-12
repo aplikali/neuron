@@ -220,6 +220,22 @@ impl Router {
         Some((self.engine.current_layer_id()?.clone(), self.engine.layer_picked()))
     }
 
+    /// Takes what is held on the device `from` for the device `to`, now that events name the device
+    /// `to` (`LayerEngine::rename_device`).
+    pub(crate) fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) {
+        self.engine.rename_device(from, to);
+        let rename = |device: &DeviceId| if device == from { to.clone() } else { device.clone() };
+        self.held = std::mem::take(&mut self.held)
+            .into_iter()
+            .map(|((device, signal), input)| ((rename(&device), signal), input))
+            .collect();
+        self.physical = std::mem::take(&mut self.physical)
+            .into_iter()
+            .map(|(device, key)| (device.as_ref().map(rename), key))
+            .collect();
+        self.held_stand_ins = std::mem::take(&mut self.held_stand_ins).iter().map(rename).collect();
+    }
+
     /// Releases everything Neuron holds down and goes back to the base layer.
     pub(crate) fn reset(&mut self) -> Vec<(Output, u64)> {
         let outputs = self.engine.reset();

@@ -198,9 +198,22 @@ impl InputService {
         state.want_caps_lock();
     }
 
-    /// The unit on each connection, which events name from now on (`units`).
+    /// The unit on each connection, which events name from now on (`units`). An input held while a
+    /// connection's events change name, as when a mouse just plugged in turns out to be another
+    /// unit, is released under the new name: what its press did ends with it.
     pub fn set_units(&self, units: BTreeMap<DeviceId, DeviceId>) {
         let mut state = self.shared.state();
+        let connections: BTreeSet<&DeviceId> = state.units.keys().chain(units.keys()).collect();
+        let renamed: Vec<(DeviceId, DeviceId)> = (connections.into_iter())
+            .map(|connection| {
+                let name = |units: &BTreeMap<DeviceId, DeviceId>| units.get(connection).unwrap_or(connection).clone();
+                (name(&state.units), name(&units))
+            })
+            .filter(|(from, to)| from != to)
+            .collect();
+        for (from, to) in &renamed {
+            state.router.rename_device(from, to);
+        }
         state.units = units;
         state.want_caps_lock();
     }

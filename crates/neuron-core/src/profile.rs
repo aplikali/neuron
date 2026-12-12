@@ -1,5 +1,6 @@
 //! Profiles and layers: the configuration the layer engine runs. See `docs/layers.md`.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -191,16 +192,31 @@ impl Profile {
 
     /// Gives what this profile says of the device `from` to `to`, another name of the same device:
     /// its bindings, where `to` binds nothing yet, and the `device` actions aimed at it. What `to`
-    /// binds already stays. Returns whether anything changed.
+    /// binds already stays, and the binding `from` had in its place stays `from`'s. Returns whether
+    /// anything changed.
     pub fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) -> bool {
         let mut changed = false;
         for layer in &mut self.layers {
             if let Some(bindings) = layer.devices.remove(from) {
                 let kept = layer.devices.entry(to.clone()).or_default();
+                let mut left = BTreeMap::new();
                 for (input, action) in bindings {
-                    kept.entry(input).or_insert(action);
+                    match kept.entry(input) {
+                        Entry::Occupied(taken) => {
+                            left.insert(taken.key().clone(), action);
+                        }
+                        Entry::Vacant(free) => {
+                            free.insert(action);
+                            changed = true;
+                        }
+                    }
                 }
-                changed = true;
+                if kept.is_empty() {
+                    layer.devices.remove(to);
+                }
+                if !left.is_empty() {
+                    layer.devices.insert(from.clone(), left);
+                }
             }
             for action in layer.devices.values_mut().flat_map(|bindings| bindings.values_mut()) {
                 if let Action::Device { device, .. } = action
@@ -333,9 +349,11 @@ mod tests {
         };
         assert!(profile.rename_device(&CABLE.into(), &UNIT.into()));
         let base = &profile.layers[0].devices;
-        assert!(!base.contains_key(&DeviceId::from(CABLE)));
         assert_eq!(base[&DeviceId::from(UNIT)][&input("back")], Action::keys(&[key("a")]));
         assert_eq!(base[&DeviceId::from(UNIT)][&input("forward")], Action::keys(&[key("c")]), "the unit's own stays");
+        // The cable's binding in its place is not lost: it stays the cable's.
+        assert_eq!(base[&DeviceId::from(CABLE)].len(), 1);
+        assert_eq!(base[&DeviceId::from(CABLE)][&input("forward")], Action::keys(&[key("b")]));
         assert_eq!(base[&DeviceId::from(DEFY)][&input("thumb_1")], aim(UNIT));
         assert!(!profile.rename_device(&CABLE.into(), &UNIT.into()));
     }

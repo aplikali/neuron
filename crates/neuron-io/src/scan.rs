@@ -176,7 +176,9 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
 /// the unit there: one request, where `razer_status` makes dozens.
 pub(crate) fn razer_serial(api: &HidApi, device: &str) -> Result<String, String> {
     let control = crate::dpi::open(api, device)?;
-    let reply = control.call(&commands::serial(), 0).map_err(|e| e.to_string())?;
+    // A mouse the user is about to write to may have just woken up: one more try, as for the
+    // writes that follow.
+    let reply = control.call(&commands::serial(), 1).map_err(|e| e.to_string())?;
     Ok(decode::serial(&reply))
 }
 

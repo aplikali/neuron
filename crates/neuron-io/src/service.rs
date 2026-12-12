@@ -33,6 +33,9 @@ enum Request {
     /// waits for it, unless another program asked for it (`reply`).
     Command {
         device: String,
+        /// The unit the command is for, which DPI holds are kept by: a mouse held at a DPI on its
+        /// receiver and moved to its cable is put back there at the release.
+        unit: String,
         command: DeviceCommand,
         release: bool,
         /// When the input was pressed or released.
@@ -57,13 +60,16 @@ enum Request {
     Buttons {
         device: String,
         profile: u8,
-        save: Option<(Config, Vec<ButtonChange>)>,
+        /// The buttons to write, and the unit that must be on the connection (`unit_there`).
+        save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
         reply: mpsc::Sender<Result<ProfileButtons, String>>,
     },
     /// Makes a button a Razer device handles itself send its signal in the profile in use, at the
     /// user's request.
     Reveal {
         device: String,
+        /// The unit that must be on the connection (`unit_there`).
+        unit: Option<String>,
         input: String,
         /// The profile the page showed in use, and the button's action there, as the page read it.
         seen: (u8, Action),
@@ -74,6 +80,8 @@ enum Request {
     /// the user's request. Answers the new profile's slot.
     Profiles {
         device: String,
+        /// The unit that must be on the connection (`unit_there`).
+        unit: Option<String>,
         delete: Option<(Config, u8)>,
         reply: mpsc::Sender<Result<u8, String>>,
     },
@@ -108,8 +116,11 @@ type Watcher = Box<dyn Fn(&str) + Send>;
 struct Identities {
     /// Where Neuron has met each unit.
     known: Units,
-    /// The connection each device connected now is on, by unit, as the scans found them.
+    /// The connection each device connected now is on, by unit, as the scans found them: where
+    /// `units::once_each` lists it among `read`.
     present: BTreeMap<String, String>,
+    /// What the scans last read on each connection, named by unit.
+    read: BTreeMap<String, DeviceStatus>,
 }
 
 /// Handle to the device thread. Cheap to clone; every clone talks to the same thread.
@@ -121,6 +132,9 @@ pub struct DeviceService {
     /// Told the id of each device whose profile in use or buttons Neuron changed (`watch`).
     changes: Arc<Mutex<Option<Watcher>>>,
     identities: Arc<Mutex<Identities>>,
+    /// Held for a whole scan: one scan at a time, so that an older one, waiting on Bluetooth,
+    /// cannot name the units after a newer one did.
+    scanning: Arc<Mutex<()>>,
 }
 
 impl DeviceService {
@@ -145,7 +159,7 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
-                        Request::Command { device, command, release, at, reply } => {
+                        Request::Command { device, unit, command, release, at, reply } => {
                             let result = match command {
                                 DeviceCommand::Layer { layer, mode } if defy_layer::is_dygma(&device) => {
                                     defy_layer::command(&device, &mut layers, layer, mode, release)
@@ -171,12 +185,12 @@ impl DeviceService {
                                 }
                                 DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
                                 DeviceCommand::Dpi { step } => {
-                                    dpi::apply(ensure_api(&mut api), &mut holds, &device, DpiRequest::Step(step))
+                                    dpi::apply(ensure_api(&mut api), &mut holds, &unit, &device, DpiRequest::Step(step))
                                 }
                                 DeviceCommand::DpiHold { dpi } => {
                                     let request =
                                         if release { DpiRequest::Release(dpi) } else { DpiRequest::Hold(dpi) };
-                                    dpi::apply(ensure_api(&mut api), &mut holds, &device, request)
+                                    dpi::apply(ensure_api(&mut api), &mut holds, &unit, &device, request)
                                 }
                                 DeviceCommand::Profile { profile } => ensure_api(&mut api)
                                     .and_then(|api| onboard::use_profile(api, &device, profile, None))
@@ -223,9 +237,12 @@ impl DeviceService {
                         }
                         Request::Buttons { device, profile, save, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| match save {
-                                Some((config, changes)) => Usb::open(api, &device).and_then(|mut usb| {
-                                    razer_buttons::save(&mut usb, &device, &config, profile, &changes)
-                                }),
+                                Some((config, changes, unit)) => {
+                                    unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
+                                    Usb::open(api, &device).and_then(|mut usb| {
+                                        razer_buttons::save(&mut usb, &device, &config, profile, &changes)
+                                    })
+                                }
                                 None => {
                                     Usb::open(api, &device).and_then(|mut usb| razer_buttons::read(&mut usb, profile))
                                 }
@@ -235,8 +252,9 @@ impl DeviceService {
                         Request::Reveal { device, reply, .. } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
                         }
-                        Request::Reveal { device, input, seen: (profile, action), config, reply } => {
+                        Request::Reveal { device, unit, input, seen: (profile, action), config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
+                                unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
                                 Usb::open(api, &device).and_then(|mut usb| {
                                     razer_buttons::reveal(&mut usb, &device, &config, &input, profile, &action)
                                 })
@@ -246,8 +264,12 @@ impl DeviceService {
                         Request::Profiles { device, reply, .. } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
                         }
-                        Request::Profiles { device, delete, reply } => {
-                            let result = ensure_api(&mut api).and_then(|api| match delete {
+                        Request::Profiles { device, unit, delete, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| {
+                                unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
+                                Ok(api)
+                            });
+                            let result = result.and_then(|api| match delete {
                                 Some((config, slot)) => {
                                     razer_buttons::delete(api, &device, &config, slot).map(|()| slot)
                                 }
@@ -285,6 +307,7 @@ impl DeviceService {
             bluetooth: BluetoothService::start(),
             changes: Arc::default(),
             identities: Arc::default(),
+            scanning: Arc::default(),
         }
     }
 
@@ -338,6 +361,7 @@ impl DeviceService {
     /// its unit (`units::identify`). Blocks until the device thread answers, like the calls below,
     /// and the Bluetooth thread for a Razer device over Bluetooth.
     pub fn scan(&self, only: Option<&str>) -> Vec<DeviceStatus> {
+        let _scanning = self.scanning.lock().unwrap_or_else(PoisonError::into_inner);
         let only = match only.map(|device| self.connection(device)).transpose() {
             Ok(only) => only,
             Err(_) => return Vec::new(),
@@ -370,15 +394,18 @@ impl DeviceService {
             .collect();
         let mut identities = self.identities();
         let statuses = units::identify(statuses, &mut identities.known);
-        let found = statuses.iter().map(|status| (status.id.clone(), status.connection.clone()));
+        let read = statuses.iter().map(|status| (status.connection.clone(), status.clone()));
         match &only {
-            None => identities.present = found.collect(),
+            None => identities.read = read.collect(),
             Some(only) => {
-                identities.present.retain(|_, connection| connection != only);
-                identities.present.extend(found);
+                identities.read.remove(only);
+                identities.read.extend(read);
             }
         }
-        statuses
+        let listed = units::once_each(identities.read.values().cloned());
+        identities.present = listed.into_iter().map(|status| (status.id, status.connection)).collect();
+        // A unit is where it is listed: a mouse also read over Bluetooth stays on its cable.
+        statuses.into_iter().filter(|status| identities.present.get(&status.id) == Some(&status.connection)).collect()
     }
 
     /// Sends `command` to `device`, a unit or a connection, for a `device` action, without waiting:
@@ -402,7 +429,8 @@ impl DeviceService {
             }
             return;
         }
-        let request = Request::Command { device: at, command, release, at: Instant::now(), reply: None };
+        let unit = self.unit(device);
+        let request = Request::Command { device: at, unit, command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
         if matches!(command, DeviceCommand::Profile { .. }) && !release {
             self.changed(device);
@@ -412,14 +440,14 @@ impl DeviceService {
     /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and
     /// answers how it went. A command that lasts while its input is held has no release here.
     pub fn run_command(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
-        let result = self.run_command_now(&self.connection(device)?, command);
+        let result = self.run_command_now(&self.connection(device)?, self.unit(device), command);
         if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
             self.changed(device);
         }
         result
     }
 
-    fn run_command_now(&self, at: &str, command: DeviceCommand) -> Result<(), String> {
+    fn run_command_now(&self, at: &str, unit: String, command: DeviceCommand) -> Result<(), String> {
         if razer_ble::is_bluetooth(at) {
             let at = at.to_string();
             return self.bluetooth.run(move |link| bluetooth_command(link, &at, command))?;
@@ -427,6 +455,7 @@ impl DeviceService {
         let (reply, answer) = mpsc::channel();
         let request = Request::Command {
             device: at.to_string(),
+            unit,
             command,
             release: false,
             at: Instant::now(),
@@ -487,7 +516,8 @@ impl DeviceService {
         config: Config,
         changes: Vec<ButtonChange>,
     ) -> Result<ProfileButtons, String> {
-        let result = self.ask_buttons(&self.connection(device)?, profile, Some((config, changes)));
+        let unit = (!units::is_connection(device)).then(|| device.to_string());
+        let result = self.ask_buttons(&self.connection(device)?, profile, Some((config, changes, unit)));
         // A save refused halfway may have written some buttons already.
         self.changed(device);
         result
@@ -497,16 +527,16 @@ impl DeviceService {
         &self,
         at: &str,
         profile: u8,
-        save: Option<(Config, Vec<ButtonChange>)>,
+        save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
     ) -> Result<ProfileButtons, String> {
         if razer_ble::is_bluetooth(at) {
             let at = at.to_string();
-            return self.bluetooth.run(move |link| {
-                let mut memory = BluetoothMemory::new(link, &at)?;
-                match save {
-                    Some((config, changes)) => razer_buttons::save(&mut memory, &at, &config, profile, &changes),
-                    None => razer_buttons::read(&mut memory, profile),
+            return self.bluetooth.run(move |link| match save {
+                Some((config, changes, unit)) => {
+                    unit_there(razer_ble::serial(link, &at), &at, unit.as_deref())?;
+                    razer_buttons::save(&mut BluetoothMemory::new(link, &at)?, &at, &config, profile, &changes)
                 }
+                None => razer_buttons::read(&mut BluetoothMemory::new(link, &at)?, profile),
             })?;
         }
         let (reply, answer) = mpsc::channel();
@@ -519,45 +549,60 @@ impl DeviceService {
     /// something else than `action`, as the page read it. It writes to the device's memory: only on
     /// the user's request.
     pub fn reveal(&self, device: &str, config: Config, input: &str, profile: u8, action: Action) -> Result<(), String> {
-        let result = self.reveal_now(&self.connection(device)?, config, input, profile, action);
+        let unit = (!units::is_connection(device)).then(|| device.to_string());
+        let result = self.reveal_now(&self.connection(device)?, unit, config, input, profile, action);
         self.changed(device);
         result
     }
 
-    fn reveal_now(&self, at: &str, config: Config, input: &str, profile: u8, action: Action) -> Result<(), String> {
+    fn reveal_now(
+        &self,
+        at: &str,
+        unit: Option<String>,
+        config: Config,
+        input: &str,
+        profile: u8,
+        action: Action,
+    ) -> Result<(), String> {
         if razer_ble::is_bluetooth(at) {
             let (at, input) = (at.to_string(), input.to_string());
             return self.bluetooth.run(move |link| {
+                unit_there(razer_ble::serial(link, &at), &at, unit.as_deref())?;
                 let mut memory = BluetoothMemory::new(link, &at)?;
                 razer_buttons::reveal(&mut memory, &at, &config, &input, profile, &action)
             })?;
         }
         let (reply, answer) = mpsc::channel();
         let seen = (profile, action);
-        self.ask(Request::Reveal { device: at.to_string(), input: input.to_string(), seen, config, reply }, answer)
+        let input = input.to_string();
+        self.ask(Request::Reveal { device: at.to_string(), unit, input, seen, config, reply }, answer)
     }
 
     /// Creates a profile on the Razer device `device`, in its first empty slot, or deletes the one
     /// in `delete`, after a backup in the configuration folder; returns the slot. It writes to the
     /// device's memory: only on the user's request.
     pub fn edit_profiles(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
-        let result = self.edit_profiles_now(&self.connection(device)?, delete);
+        let unit = (!units::is_connection(device)).then(|| device.to_string());
+        let result = self.edit_profiles_now(&self.connection(device)?, unit, delete);
         if result.is_ok() {
             self.changed(device);
         }
         result
     }
 
-    fn edit_profiles_now(&self, at: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
+    fn edit_profiles_now(&self, at: &str, unit: Option<String>, delete: Option<(Config, u8)>) -> Result<u8, String> {
         if razer_ble::is_bluetooth(at) {
             let at = at.to_string();
-            return self.bluetooth.run(move |link| match delete {
-                Some((config, slot)) => razer_ble::delete_profile(link, &at, &config, slot).map(|()| slot),
-                None => razer_ble::create_profile(link, &at),
+            return self.bluetooth.run(move |link| {
+                unit_there(razer_ble::serial(link, &at), &at, unit.as_deref())?;
+                match delete {
+                    Some((config, slot)) => razer_ble::delete_profile(link, &at, &config, slot).map(|()| slot),
+                    None => razer_ble::create_profile(link, &at),
+                }
             })?;
         }
         let (reply, answer) = mpsc::channel();
-        self.ask(Request::Profiles { device: at.to_string(), delete, reply }, answer)
+        self.ask(Request::Profiles { device: at.to_string(), unit, delete, reply }, answer)
     }
 
     /// What each macro of the Dygma keyboard `device` types, numbered from 1 in this order.
@@ -578,7 +623,8 @@ impl DeviceService {
 
     /// Whether the Razer device on `connection` is a unit the last scan did not find there, as one
     /// plugged in since: a scan then names it and reads it. Asks only its serial number, where a scan
-    /// reads every button. A device that gives none, as a wireless mouse asleep, is not one.
+    /// reads every button. A device that gives none, as a wireless mouse asleep, is not one, nor one
+    /// the last scan found there but lists elsewhere, as a mouse on its cable and over Bluetooth.
     pub fn is_new_unit(&self, connection: &str) -> bool {
         let at = connection.to_ascii_lowercase();
         let serial = if razer_ble::is_bluetooth(&at) {
@@ -589,7 +635,7 @@ impl DeviceService {
             self.ask(Request::Serial { device: at.clone(), reply }, answer)
         };
         let unit = serial.ok().as_deref().and_then(units::razer_unit);
-        unit.is_some_and(|unit| self.identities().present.get(&unit) != Some(&at))
+        unit.is_some_and(|unit| self.identities().read.get(&at).is_none_or(|read| read.id != unit))
     }
 
     /// Sends `request` to the device thread and waits for its answer.
@@ -619,6 +665,18 @@ fn bluetooth_command(
     match command {
         DeviceCommand::Profile { profile } => razer_ble::use_profile(link, device, profile, None).map(drop),
         _ => Err("over Bluetooth, Neuron only switches a mouse's profile".into()),
+    }
+}
+
+/// Refuses a write to the device on the connection `at` unless it is `unit`, when the user edits a
+/// unit: another device of the same model may have taken its place there since the last scan.
+/// `serial` is the serial number the device there gives.
+fn unit_there(serial: Result<String, String>, at: &str, unit: Option<&str>) -> Result<(), String> {
+    let Some(unit) = unit else { return Ok(()) };
+    let there = serial.map_err(|e| format!("{at}: cannot tell which device is there ({e}), nothing written"))?;
+    match units::razer_unit(&there) {
+        Some(there) if there == unit => Ok(()),
+        _ => Err(format!("{unit} is no longer on {at}, nothing written: read the devices again")),
     }
 }
 

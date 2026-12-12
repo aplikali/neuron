@@ -43,19 +43,32 @@ pub struct Settings {
 
 impl Settings {
     /// Gives what the settings say of the device `from` to `to`, another name of the same device,
-    /// where they say nothing of `to` yet. Returns whether anything changed.
+    /// where they say nothing of `to` yet: what they say of `to` already stays, and what `from` had
+    /// in its place stays `from`'s. Returns whether anything changed.
     pub fn rename_device(&mut self, from: &str, to: &str) -> bool {
         let mut changed = false;
-        if let Some(switching) = self.devices.remove(from) {
-            self.devices.entry(to.to_string()).or_insert(switching);
+        if !self.devices.contains_key(to)
+            && let Some(switching) = self.devices.remove(from)
+        {
+            self.devices.insert(to.to_string(), switching);
             changed = true;
         }
-        if let Some(names) = self.layer_names.remove(from) {
+        if let Some(mut names) = self.layer_names.remove(from) {
             let kept = self.layer_names.entry(to.to_string()).or_default();
-            for (layer, name) in names {
-                kept.entry(layer).or_insert(name);
+            names.retain(|layer, name| {
+                let moves = !kept.contains_key(layer);
+                if moves {
+                    kept.insert(*layer, std::mem::take(name));
+                    changed = true;
+                }
+                !moves
+            });
+            if kept.is_empty() {
+                self.layer_names.remove(to);
             }
-            changed = true;
+            if !names.is_empty() {
+                self.layer_names.insert(from.to_string(), names);
+            }
         }
         changed
     }
@@ -200,6 +213,12 @@ impl Config {
         }
         profiles.errors.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(profiles)
+    }
+
+    /// Reads the profile `id` from its file, as it is now.
+    pub fn load_profile(&self, id: &str) -> Result<Profile, String> {
+        let path = self.profiles_dir().join(format!("{id}.json"));
+        fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| parse_profile(&text))
     }
 
     pub fn save_profile(&self, id: &str, profile: &Profile) -> io::Result<()> {
@@ -713,7 +732,9 @@ mod tests {
         assert_eq!(settings.devices["razer:PM2414H26300793"], second);
         let names = &settings.layer_names["razer:PM2414H26300793"];
         assert_eq!((names[&2].as_str(), names[&3].as_str()), ("Bureau", "Jeux"));
-        assert!(!settings.devices.contains_key("068e:00ac") && !settings.layer_names.contains_key("068e:00ac"));
+        assert!(!settings.devices.contains_key("068e:00ac"));
+        // The name the unit had already stays, and the one in its place stays the connection's.
+        assert_eq!(settings.layer_names["068e:00ac"], [(2, "Test".to_string())].into());
         assert!(!settings.rename_device("068e:00ac", "razer:PM2414H26300793"));
     }
 

@@ -414,7 +414,11 @@ fn index(app: &AppHandle) -> String {
             .collect();
         sections.push((format!("Layers de {name}"), layers));
     }
-    for device in app.state::<DeviceService>().scan(None) {
+    // Read as the app reads them: a unit met somewhere new is one for routing too.
+    let read_from = Instant::now();
+    let devices = app.state::<DeviceService>().scan(None);
+    crate::learn(app, &routing, &devices, read_from);
+    for device in devices {
         let lines = device_lines(&base, &device, names.get(&device.id));
         if !lines.is_empty() {
             sections.push((device.name.clone(), lines));

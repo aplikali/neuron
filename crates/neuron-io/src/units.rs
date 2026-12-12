@@ -30,11 +30,18 @@ pub fn gives_serial(connection: &str) -> bool {
 }
 
 /// The unit of the Razer device whose serial number is `serial`, unless that is no serial number
-/// (empty, zeros, or not letters and digits).
+/// (empty, zeros, or not letters and digits). In capitals, as Razer prints them and as the remote
+/// API reads them, whatever case the device gives.
 pub fn razer_unit(serial: &str) -> Option<String> {
     let valid =
         serial.len() >= 4 && serial.chars().all(|c| c.is_ascii_alphanumeric()) && serial.chars().any(|c| c != '0');
-    valid.then(|| format!("razer:{serial}"))
+    valid.then(|| format!("razer:{}", serial.to_ascii_uppercase()))
+}
+
+/// Whether `status` was named by the serial number it gave, not taken for the unit last met on its
+/// connection.
+pub fn read_by_serial(status: &DeviceStatus) -> bool {
+    status.serial.as_deref().and_then(razer_unit).is_some_and(|unit| unit == status.id)
 }
 
 /// A unit Neuron has met on a connection.
@@ -85,6 +92,23 @@ impl Units {
         units
     }
 
+    /// Each connection with the one unit Neuron ever met on it. What the configuration said of
+    /// such a connection, before Neuron told units apart, was said of that unit; of a connection
+    /// where it met two, it cannot tell.
+    pub fn sole(&self) -> Vec<(&str, &str)> {
+        let mut sole: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+        for met in &self.0 {
+            sole.entry(&met.connection)
+                .and_modify(|unit| {
+                    if *unit != Some(met.unit.as_str()) {
+                        *unit = None;
+                    }
+                })
+                .or_insert(Some(&met.unit));
+        }
+        sole.into_iter().filter_map(|(connection, unit)| Some((connection, unit?))).collect()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Met> {
         self.0.iter()
     }
@@ -92,30 +116,40 @@ impl Units {
 
 /// Names each device of `statuses` by its unit (`DeviceStatus::id`): the one its serial number
 /// names, else the one last met on its connection, as for a wireless mouse asleep, else its
-/// connection. Notes in `units` where each unit read is. A unit read on two connections at once, a
-/// mouse on its cable and over Bluetooth, is listed once, on the one that is not Bluetooth.
+/// connection. Notes in `units` where each unit read is. A unit may come out on two connections:
+/// `once_each` lists it once.
 pub fn identify(statuses: Vec<DeviceStatus>, units: &mut Units) -> Vec<DeviceStatus> {
     let mut named: Vec<DeviceStatus> = Vec::with_capacity(statuses.len());
     for mut status in statuses {
-        if !is_connection(&status.connection) {
-            named.push(status);
-            continue;
+        if is_connection(&status.connection) {
+            if let Some(unit) = status.serial.as_deref().and_then(razer_unit) {
+                units.met(&unit, &status.connection);
+                status.id = unit;
+            } else if let Some(unit) = units.on(&status.connection) {
+                status.id = unit.to_string();
+            } else {
+                status.id = status.connection.clone();
+            }
         }
-        if let Some(unit) = status.serial.as_deref().and_then(razer_unit) {
-            units.met(&unit, &status.connection);
-            status.id = unit;
-        } else if let Some(unit) = units.on(&status.connection) {
-            status.id = unit.to_string();
-        } else {
-            status.id = status.connection.clone();
-        }
-        match named.iter_mut().find(|other| other.id == status.id) {
-            Some(other) if other.bluetooth && !status.bluetooth => *other = status,
-            Some(_) => {}
-            None => named.push(status),
-        }
+        named.push(status);
     }
     named
+}
+
+/// `statuses` with each unit once, where it is: on a connection that gave its serial number rather
+/// than one only taken for it, as a receiver whose mouse is asleep or away; then on its cable or
+/// receiver rather than over Bluetooth, when a mouse is on both.
+pub fn once_each(statuses: impl IntoIterator<Item = DeviceStatus>) -> Vec<DeviceStatus> {
+    let rank = |status: &DeviceStatus| (read_by_serial(status), !status.bluetooth);
+    let mut listed: Vec<DeviceStatus> = Vec::new();
+    for status in statuses {
+        match listed.iter_mut().find(|other| other.id == status.id) {
+            Some(other) if rank(&status) > rank(other) => *other = status,
+            Some(_) => {}
+            None => listed.push(status),
+        }
+    }
+    listed
 }
 
 #[cfg(test)]
@@ -143,9 +177,22 @@ mod tests {
         assert_eq!(units.connection_of("razer:PM2414H26300793"), Some("068e:00ac"));
         // On its cable and over Bluetooth at once, it is shown once, on its cable.
         let both = vec![status("068e:00ac", Some("PM2414H26300793")), status("1532:00aa", Some("PM2414H26300793"))];
-        let read = identify(both, &mut units);
+        let read = once_each(identify(both, &mut units));
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].connection, "1532:00aa");
+    }
+
+    #[test]
+    fn a_mouse_is_listed_where_it_answers_not_on_a_receiver_taken_for_it() {
+        let mut units = Units::default();
+        identify(vec![status("1532:00ab", Some("PM2414H26300793"))], &mut units);
+        // Over Bluetooth now, its receiver still plugged in: the receiver gives no serial number.
+        let both = vec![status("068e:00ac", Some("PM2414H26300793")), status("1532:00ab", None)];
+        let named = identify(both, &mut units);
+        assert!(named.iter().all(|status| status.id == "razer:PM2414H26300793"));
+        let listed = once_each(named);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].connection, "068e:00ac");
     }
 
     #[test]
@@ -178,11 +225,14 @@ mod tests {
         assert!(units.met("razer:C3D4", "1532:00aa"));
         assert!(!units.met("razer:C3D4", "1532:00aa"));
         assert_eq!(units.iter().count(), 3);
+        // The receiver only ever had one unit; the cable had both.
+        assert_eq!(units.sole(), [("1532:00ab", "razer:A1B2")]);
     }
 
     #[test]
     fn only_a_real_serial_number_names_a_unit() {
         assert_eq!(razer_unit("PM2414H26300793").as_deref(), Some("razer:PM2414H26300793"));
+        assert_eq!(razer_unit("pm2414h26300793").as_deref(), Some("razer:PM2414H26300793"));
         assert_eq!(razer_unit(""), None);
         assert_eq!(razer_unit("000000000000"), None);
         assert_eq!(razer_unit("PM24 14"), None);

@@ -450,6 +450,19 @@ impl LayerEngine {
         }
     }
 
+    /// Takes the inputs held on the device `from` for inputs of `to`, now that events name the device
+    /// `to`: a press named `from` ends with a release named `to`, as when Neuron learns which unit is
+    /// on a connection while one of its inputs is down.
+    pub fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) {
+        let rename = |source: (DeviceId, InputId)| if source.0 == *from { (to.clone(), source.1) } else { source };
+        self.pressed =
+            std::mem::take(&mut self.pressed).into_iter().map(|(source, held)| (rename(source), held)).collect();
+        self.held = std::mem::take(&mut self.held).into_iter().map(|(source, layer)| (rename(source), layer)).collect();
+        if let Some(tap) = self.tap.as_mut().filter(|tap| tap.device == *from) {
+            tap.device = to.clone();
+        }
+    }
+
     /// Releases every output and device command the engine holds and goes back to the base layer,
     /// for instance when Neuron is disabled. Inputs still physically held are then ignored until released,
     /// except those that were passed through, whose release still reaches the system.
@@ -683,6 +696,19 @@ mod tests {
         assert_eq!(e.press(&naga(), &i("side_1")), pass());
         e.press(&naga(), &i("ring_click"));
         assert_eq!(e.release(&naga(), &i("side_1")), pass());
+    }
+
+    #[test]
+    fn a_press_ends_with_its_release_under_the_device_s_new_name() {
+        let mut e = engine();
+        let unit: DeviceId = "razer:PM2524H29500804".into();
+        e.press(&naga(), &i("ring_click"));
+        assert_eq!(e.press(&naga(), &i("side_1")), outputs(&[Output::KeyDown(key("f1"))]));
+        // Neuron learns which unit is on the connection while both are down.
+        e.rename_device(&naga(), &unit);
+        assert_eq!(e.release(&unit, &i("side_1")), outputs(&[Output::KeyUp(key("f1"))]));
+        assert_eq!(e.release(&unit, &i("ring_click")), layer_changed());
+        assert_eq!(e.current_layer(), 0);
     }
 
     #[test]

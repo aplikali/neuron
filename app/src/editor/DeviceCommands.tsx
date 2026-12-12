@@ -2,9 +2,9 @@
  * A Razer mouse takes DPI steps, a held DPI and its profiles, only its profiles over Bluetooth; a
  * Dygma keyboard takes its layers and its macros. */
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api, type DeviceStatus, type KeymapKey } from "../api";
-import { deviceId } from "./device";
+import { UnitConnections, connectionOf, deviceId } from "./device";
 import { DPI_RANGE, DPI_STEPS, KEYBOARD_MODES, dpiShown } from "./drawings";
 import { Caps } from "./keymapKeys";
 import { LayerChips } from "./layerNames";
@@ -93,14 +93,20 @@ export function DeviceChoice({
   /** `typing` saves a little later. */
   onChange: (action: Action, typing?: boolean) => void;
 }) {
+  const units = useContext(UnitConnections);
   const statusOf = (id: string) => devices.find((d) => deviceId(d) === id);
   const status = statusOf(action.device);
-  // A device that is not connected keeps the commands of its kind.
+  // A device that is not connected keeps the commands of its kind, and a mouse last met over
+  // Bluetooth no DPI.
   const commands: Commands =
     commandsOf(action.device, status) ??
     (action.command.type === "layer" || action.command.type === "macro"
       ? { kind: "keyboard", layers: 10 }
-      : { kind: "mouse", profiles: numbers(5), dpi: !action.device.startsWith("068e:") });
+      : {
+          kind: "mouse",
+          profiles: numbers(5),
+          dpi: !connectionOf(action.device, status, units).startsWith("068e:"),
+        });
   // What the keyboard's macros type, read from it while it is connected, and again after each scan:
   // they may have changed in Bazecor while the window was in the background.
   const [read, setRead] = useState<{ device: string; macros?: KeymapKey[][]; error?: string } | null>(null);

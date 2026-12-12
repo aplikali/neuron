@@ -72,6 +72,24 @@ struct Started {
 }
 
 impl PendingProfiles {
+    /// What waits for the device `from`, a connection, now waits for `to`, the unit on it, whose
+    /// setting it took (`Routing::learn`): a stop puts that unit back, and the user acting on it
+    /// leaves it to the user. Not what waits for `to` already.
+    fn rename(&self, from: &str, to: &str) {
+        if let Some(switched) = self.switched.lock().expect("pending profiles").as_mut() {
+            if !switched.waiting.contains_key(to)
+                && let Some(pending) = switched.waiting.remove(from)
+            {
+                switched.waiting.insert(to.to_string(), pending);
+            }
+            if !switched.started.contains_key(to)
+                && let Some(started) = switched.started.remove(from)
+            {
+                switched.started.insert(to.to_string(), started);
+            }
+        }
+    }
+
     /// The user acted on `device` in the app: Neuron leaves it to the user, with no switch waiting,
     /// and no profile from before a start to go back to at a stop, or at the start after a stop
     /// that did not reach it.
@@ -232,21 +250,29 @@ async fn devices(
     app: AppHandle,
     id: Option<String>,
     service: State<'_, DeviceService>,
-    routing: State<'_, Routing>,
 ) -> Result<Vec<DeviceStatus>, String> {
     let service = service.inner().clone();
     let read_from = Instant::now();
-    let statuses =
-        tauri::async_runtime::spawn_blocking(move || service.scan(id.as_deref())).await.map_err(|e| e.to_string())?;
-    learn(&app, &routing, &statuses, read_from);
-    Ok(statuses)
+    tauri::async_runtime::spawn_blocking(move || {
+        let statuses = service.scan(id.as_deref());
+        learn(&app, &app.state::<Routing>(), &statuses, read_from);
+        statuses
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Has routing learn what a scan that started at `read_from` found (`Routing::learn`). A unit met
 /// somewhere new, or given what the configuration said of its connection, changes the devices as
-/// the editor shows them: it reads them again.
+/// the editor shows them: it reads them again. May wait for a switch of the devices' profiles in
+/// progress: off the async runtime.
 fn learn(app: &AppHandle, routing: &Routing, statuses: &[DeviceStatus], read_from: Instant) {
-    if routing.learn(statuses, read_from) {
+    let learned = routing.learn(statuses, read_from);
+    let pending = app.state::<PendingProfiles>();
+    for (connection, unit) in &learned.renamed {
+        pending.rename(connection, unit);
+    }
+    if learned.shown {
         let _ = app.emit("devices-changed", ());
     }
 }

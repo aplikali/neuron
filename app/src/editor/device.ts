@@ -1,7 +1,12 @@
 /** Connected devices, as the editor names and shows them. */
 
+import { createContext } from "react";
 import type { DeviceStatus } from "../api";
 import type { IconName } from "../icons";
+
+/** The connection each unit Neuron has met was last seen on (`EditorState.units`), for a device
+ * not connected now. */
+export const UnitConnections = createContext<Record<string, string>>({});
 
 /** The id profiles give a connected device: its unit, by its serial number, or its connection, its
  * USB vendor and product ids, when Neuron reads no serial number. */
