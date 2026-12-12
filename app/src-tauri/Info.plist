@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSBluetoothAlwaysUsageDescription</key>
-  <string>Neuron lit l’état des souris Razer connectées en Bluetooth, change leur profil et règle leurs boutons.</string>
+  <string>Neuron lit l’état des souris Razer connectées en Bluetooth, gère leurs profils et règle leurs boutons.</string>
 </dict>
 </plist>

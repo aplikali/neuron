@@ -63,6 +63,88 @@ pub mod keys {
     pub fn set_button(profile: u8, button: u8) -> Key {
         [0x08, 0x04, profile, button]
     }
+
+    // A profile is created in an empty slot in five steps, in this order, as Synapse takes them
+    // (OpenSnek, `docs/protocol/BLE_PROFILE_CRUD_SPEC.md`, "createProfile"): `delete_profile`,
+    // `prepare_profile` with `00`, `profile_state` until it reads `01`, `apply_profile` with `00`,
+    // then `add_profile`. Its metadata follows (`set_profile_metadata`). Each writes to the
+    // mouse's memory.
+
+    /// Takes `profile` out of the profiles the mouse holds and cycles through. Its settings stay
+    /// readable, and a profile created there later may start from them.
+    pub fn delete_profile(profile: u8) -> Key {
+        [0x03, 0x06, profile, 0x00]
+    }
+
+    pub fn prepare_profile(profile: u8) -> Key {
+        [0x08, 0x05, profile, 0x00]
+    }
+
+    /// `01` once the slot is ready.
+    pub fn profile_state(profile: u8) -> Key {
+        [0x01, 0x8C, profile, 0x00]
+    }
+
+    pub fn apply_profile(profile: u8) -> Key {
+        [0x08, 0x07, profile, 0x00]
+    }
+
+    /// Adds `profile` to the profiles the mouse holds.
+    pub fn add_profile(profile: u8) -> Key {
+        [0x03, 0x05, profile, 0x00]
+    }
+
+    /// Writes a piece of the metadata of `profile`, one the mouse holds (`super::metadata_piece`).
+    pub fn set_profile_metadata(profile: u8) -> Key {
+        [0x03, 0x04, profile, 0x00]
+    }
+
+    /// Reads a piece of the metadata of `profile`, asked with `super::metadata_request`.
+    pub fn profile_metadata(profile: u8) -> Key {
+        [0x03, 0x84, profile, 0x00]
+    }
+}
+
+/// The length of a profile's metadata, which Synapse lists profiles by: a GUID at 0, a name in
+/// ASCII at 0x10, up to 100 bytes, and its owner's hash at 0x74, 64 hexadecimal digits.
+pub const METADATA_LEN: usize = 0xFA;
+/// The metadata goes in pieces of up to this many bytes, at `METADATA_OFFSETS`.
+pub const METADATA_PIECE: usize = 0x4C;
+pub const METADATA_OFFSETS: [usize; 4] = [0x00, 0x4C, 0x98, 0xE4];
+/// The owner OpenSnek gives a profile when no other profile of the mouse has one Synapse takes:
+/// Synapse lists a profile whose owner is not 64 hexadecimal digits as broken.
+pub const FALLBACK_OWNER: &str = "31933b5452df5708882d4fb55d0b2905f16d829500fe936c56f98d5cd0241a76";
+
+/// A profile's metadata: `uuid` in the Windows order of a GUID's bytes, `name` in printable ASCII,
+/// cut at 100 bytes, and `owner`.
+pub fn metadata(uuid: [u8; 16], name: &str, owner: &str) -> [u8; METADATA_LEN] {
+    let mut metadata = [0; METADATA_LEN];
+    let u = uuid;
+    let guid = [u[3], u[2], u[1], u[0], u[5], u[4], u[7], u[6], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]];
+    metadata[..16].copy_from_slice(&guid);
+    let name: Vec<u8> = name.bytes().filter(|b| (0x20..0x7F).contains(b)).take(0x74 - 0x10).collect();
+    metadata[0x10..0x10 + name.len()].copy_from_slice(&name);
+    let owner = &owner.as_bytes()[..owner.len().min(64)];
+    metadata[0x74..0x74 + owner.len()].copy_from_slice(owner);
+    metadata
+}
+
+/// The payload that writes the piece of `metadata` at `offset`: the metadata's length and the
+/// offset, in little endian, then the piece, padded with zeros to a whole one.
+pub fn metadata_piece(offset: usize, metadata: &[u8; METADATA_LEN]) -> Vec<u8> {
+    let mut payload = [METADATA_LEN as u16, offset as u16].map(u16::to_le_bytes).concat();
+    payload.extend_from_slice(&metadata[offset.min(METADATA_LEN)..(offset + METADATA_PIECE).min(METADATA_LEN)]);
+    payload.resize(4 + METADATA_PIECE, 0);
+    payload
+}
+
+/// The payload that asks for the piece of a profile's metadata at `offset`: the offset and the
+/// length, in little endian.
+pub fn metadata_request(offset: usize) -> [u8; 4] {
+    let len = METADATA_PIECE.min(METADATA_LEN.saturating_sub(offset));
+    let [a, b] = (offset as u16).to_le_bytes();
+    let [c, d] = (len as u16).to_le_bytes();
+    [a, b, c, d]
 }
 
 /// The header of a request for `key`, numbered `id`, whose payload of `len` bytes follows in
@@ -133,6 +215,19 @@ impl Reply {
 /// Decoders for the payloads of `keys`.
 pub mod decode {
     use super::Record;
+
+    /// The piece of metadata a reply to `metadata_request(offset)` holds, after the offset it
+    /// repeats: none for another offset.
+    pub fn metadata_piece(payload: &[u8], offset: usize) -> Option<&[u8]> {
+        let at = u16::from_le_bytes([*payload.first()?, *payload.get(1)?]);
+        (usize::from(at) == offset).then(|| &payload[2..])
+    }
+
+    /// The owner in a profile's metadata, when Synapse takes it: 64 hexadecimal digits.
+    pub fn owner(metadata: &[u8]) -> Option<String> {
+        let owner = metadata.get(0x74..0x74 + 64)?;
+        owner.iter().all(u8::is_ascii_hexdigit).then(|| String::from_utf8_lossy(owner).to_lowercase())
+    }
     /// The text up to the first zero.
     pub fn serial(payload: &[u8]) -> String {
         let end = payload.iter().position(|&b| b == 0).unwrap_or(payload.len());
@@ -274,6 +369,26 @@ mod tests {
         assert_eq!(keys::button(2, 0x60), [0x08, 0x84, 2, 0x60]);
         // Its PnP ID, from Device Information.
         assert_eq!(decode::pnp_id(&hex("02 8e 06 ac 00 01 00")), Some((0x068e, 0x00ac)));
+    }
+
+    #[test]
+    fn a_profile_s_metadata_goes_in_four_pieces() {
+        let uuid = core::array::from_fn(|i| i as u8);
+        let metadata = metadata(uuid, "Profile 2\u{e9}", FALLBACK_OWNER);
+        assert_eq!(metadata[..4], [3, 2, 1, 0], "the GUID's first field in little endian");
+        assert_eq!(&metadata[0x10..0x1A], b"Profile 2\0", "printable ASCII only");
+        assert_eq!(decode::owner(&metadata), Some(FALLBACK_OWNER.to_string()));
+        let pieces = METADATA_OFFSETS.map(|offset| metadata_piece(offset, &metadata));
+        assert!(pieces.iter().all(|piece| piece.len() == 80));
+        assert_eq!(pieces[0][..4], [0xFA, 0x00, 0x00, 0x00]);
+        assert_eq!(pieces[3][..4], [0xFA, 0x00, 0xE4, 0x00]);
+        assert_eq!(pieces[3][4 + 22..], [0; 54], "the last piece padded");
+        assert_eq!(metadata_request(0xE4), [0xE4, 0x00, 22, 0x00]);
+        // A reply repeats the offset, then the piece.
+        let reply = [&[0x98, 0x00][..], &metadata[0x98..0xE4]].concat();
+        assert_eq!(decode::metadata_piece(&reply, 0x98), Some(&metadata[0x98..0xE4]));
+        assert_eq!(decode::metadata_piece(&reply, 0x4C), None);
+        assert_eq!(decode::owner(&[0; METADATA_LEN]), None, "no owner Synapse takes");
     }
 
     #[test]

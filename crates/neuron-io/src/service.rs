@@ -475,7 +475,11 @@ impl DeviceService {
 
     fn edit_profiles_now(&self, device: &str, delete: Option<(Config, u8)>) -> Result<u8, String> {
         if razer_ble::is_bluetooth(device) {
-            return Err("over Bluetooth, Neuron does not create or delete a mouse's profiles".into());
+            let device = device.to_string();
+            return self.bluetooth.run(move |link| match delete {
+                Some((config, slot)) => razer_ble::delete_profile(link, &device, &config, slot).map(|()| slot),
+                None => razer_ble::create_profile(link, &device),
+            })?;
         }
         let (reply, answer) = mpsc::channel();
         let request = Request::Profiles { device: device.to_string(), delete, reply };

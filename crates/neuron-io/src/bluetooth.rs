@@ -236,12 +236,8 @@ impl BluetoothLink for Lazy {
         })
     }
 
-    fn read(&mut self, peripheral: &str, key: Key) -> Result<Vec<u8>, String> {
-        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(peripheral, key, &[]))
-    }
-
-    fn write(&mut self, peripheral: &str, key: Key, payload: &[u8]) -> Result<(), String> {
-        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(peripheral, key, payload).map(drop))
+    fn request(&mut self, peripheral: &str, key: Key, payload: &[u8]) -> Result<Vec<u8>, String> {
+        autoreleasepool(|_| self.0.get_or_insert_with(Bluetooth::start).ask(peripheral, key, payload))
     }
 }
 
