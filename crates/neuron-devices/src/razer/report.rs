@@ -235,6 +235,14 @@ pub mod decode {
     pub fn firmware(r: &Reply) -> (u8, u8) {
         (r.args[0], r.args[1])
     }
+    /// The serial number, ASCII padded with zeros (`PM2414H26300793`), the same one the device
+    /// gives over its cable, its receiver and Bluetooth.
+    pub fn serial(r: &Reply) -> String {
+        // The 0x16 bytes `commands::serial` asks for.
+        let args = &r.args[..0x16];
+        let end = args.iter().position(|&b| b == 0).unwrap_or(args.len());
+        String::from_utf8_lossy(&args[..end]).trim().to_string()
+    }
     pub fn dpi(r: &Reply) -> (u16, u16) {
         (u16::from_be_bytes([r.args[1], r.args[2]]), u16::from_be_bytes([r.args[3], r.args[4]]))
     }
@@ -302,6 +310,14 @@ mod tests {
         assert_eq!(decode::buttons(&reply), [1, 2, 3, 4, 5, 0x34, 0x35, 0x60, 0x0E, 0x0F, 0x6A, 9, 10]);
         let off = commands::set_button_mapping(&[5, 0x60, 1, 0, 1, 0, 0, 0, 0, 0]).to_report(TRANSACTION_ID);
         assert_eq!(&off[5..12], hex("03 02 0c 05 60 01 00").as_slice(), "three bytes for a button set to nothing");
+    }
+
+    /// The Tartarus V2 Pro's serial, read on 2026-12-12.
+    #[test]
+    fn decodes_a_serial_number() {
+        let reply =
+            Reply::parse(&padded("02 1f 00 00 00 16 00 82 50 4d 32 36 33 34 47 30 32 36 30 30 32 30 38")).unwrap();
+        assert_eq!(decode::serial(&reply), "PM2634G02600208");
     }
 
     /// The writes that set the Tartarus V2 Pro's keys on 2026-12-10, read back as written: key 2

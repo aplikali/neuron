@@ -12,6 +12,7 @@ use neuron_core::{
 };
 use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
+use neuron_io::units::razer_unit;
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
 use serde::Serialize;
@@ -54,6 +55,9 @@ pub enum InputEvent {
     /// device itself, which says nothing of it. At most every `USED_PAUSE` per device, or every
     /// `UNEXPECTED_PAUSE` when it sent a signal none of its inputs sends, as Neuron knows them.
     Used(DeviceId),
+    /// Neuron sees the events of a device on this connection for the first time: it was just
+    /// connected, or Neuron just started. It may be another unit than the one last met there.
+    Appeared(DeviceId),
 }
 
 /// How often a device in use is checked for another profile in use (`InputEvent::Used`).
@@ -166,8 +170,11 @@ struct State {
     events: mpsc::Sender<InputEvent>,
     /// Where `device` actions go.
     devices: DeviceService,
-    /// The device models shipped with Neuron.
+    /// The device models shipped with Neuron, by connection.
     models: Vec<(DeviceId, DeviceModel)>,
+    /// The devices whose buttons Neuron reads, as events name them: the observer of routing tells
+    /// the app when they are used.
+    read: Arc<Mutex<BTreeSet<DeviceId>>>,
     /// What each device's buttons send, where the device keeps its own settings (`Routing::learn`).
     settings_of: BTreeMap<DeviceId, Setting>,
     /// The editor is recording a combination: shortcuts let every key through.
@@ -194,15 +201,89 @@ impl State {
         self.profiles.valid.get(id).map(|profile| (id.clone(), profile.clone()))
     }
 
+    /// The device models, by connection and by each unit Neuron has met: the model of the
+    /// connection it was last seen on.
+    fn unit_models(&self) -> Vec<(DeviceId, DeviceModel)> {
+        let mut models = self.models.clone();
+        for met in self.settings.units.iter() {
+            let unit = DeviceId::new(met.unit.clone());
+            let model = self.models.iter().find(|(id, _)| id.0 == met.connection).map(|(_, model)| model);
+            if let Some(model) = model
+                && !models.iter().any(|(id, _)| id == &unit)
+            {
+                models.push((unit, model.clone()));
+            }
+        }
+        models
+    }
+
     /// The device models as the devices are set now (`DeviceModel::as_set`), which routing tells
     /// the inputs by.
     fn models_as_set(&self) -> Vec<(DeviceId, DeviceModel)> {
-        (self.models.iter())
-            .map(|(id, model)| match self.settings_of.get(id) {
-                Some(setting) => (id.clone(), model.as_set(&setting.sends)),
-                None => (id.clone(), model.clone()),
+        (self.unit_models().into_iter())
+            .map(|(id, model)| match self.settings_of.get(&id) {
+                Some(setting) => (id, model.as_set(&setting.sends)),
+                None => (id, model),
             })
             .collect()
+    }
+
+    /// The unit on each connection, which events name (`units`).
+    fn units(&self) -> BTreeMap<DeviceId, DeviceId> {
+        (self.settings.units.by_connection().into_iter())
+            .map(|(connection, unit)| (DeviceId::new(connection), DeviceId::new(unit)))
+            .collect()
+    }
+
+    /// Tells routing the units Neuron has met: events name them, and the devices whose buttons
+    /// Neuron reads include them.
+    fn apply_units(&mut self) {
+        *self.read.lock().unwrap_or_else(PoisonError::into_inner) = (self.unit_models().into_iter())
+            .filter(|(_, model)| model.inputs.iter().any(|input| input.button.is_some()))
+            .map(|(id, _)| id)
+            .collect();
+        if let Some(service) = &self.service {
+            service.set_units(self.units());
+            service.set_models(self.models_as_set());
+        }
+    }
+
+    /// Gives what the configuration says of the device `from`, a connection, to `to`, the unit read
+    /// on it (`units`): its bindings, its `device` actions and shortcuts, and its settings, where the
+    /// unit has none yet. Returns whether anything changed. Profiles and shortcuts apply at once.
+    fn rename_device(&mut self, config: &Config, from: &str, to: &str) -> bool {
+        let (from, to) = (DeviceId::from(from), DeviceId::from(to));
+        let mut changed = false;
+        if self.settings.rename_device(&from.0, &to.0) {
+            let _ = config.save_settings(&self.settings);
+            changed = true;
+        }
+        for (id, profile) in &mut self.profiles.valid {
+            if profile.rename_device(&from, &to) {
+                if let Err(e) = config.save_profile(id, profile) {
+                    eprintln!("[config] profile {id}: {e}");
+                }
+                changed = true;
+            }
+        }
+        if let Ok(shortcuts) = &self.shortcuts {
+            let mut renamed = shortcuts.clone();
+            // Unless the file changed since it was read: reloading reads it again.
+            if renamed.rename_device(&from, &to) && config.load_shortcuts().as_ref() == Ok(shortcuts) {
+                if let Err(e) = config.save_shortcuts(&renamed) {
+                    eprintln!("[config] shortcuts: {e}");
+                }
+                self.shortcuts = Ok(renamed);
+                changed = true;
+            }
+        }
+        if changed && let Some(service) = &self.service {
+            service.set_shortcuts(self.shortcuts());
+            if let Some((id, profile)) = self.active_profile() {
+                service.set_profile(id, profile);
+            }
+        }
+        changed
     }
 
     /// The shortcuts routing applies: none while the editor records a combination.
@@ -230,7 +311,6 @@ impl Routing {
         // A folder that cannot be read gives no profile, which the menu reports.
         let mut profiles = loaded.unwrap_or_default();
         let models = neuron_devices::models::builtin();
-        adopt_models(&mut profiles, &models);
         if first_launch {
             let default = Profile { name: "Par défaut".into(), layers: vec![Layer::new("base", "Base")] };
             let _ = config.save_profile("default", &default);
@@ -240,6 +320,7 @@ impl Routing {
             eprintln!("[config] Neuron's old profiles on the mice: {e}");
         }
         let settings = config.load_settings();
+        devices.set_units(settings.units.clone());
         let shortcuts = config.load_shortcuts();
         let mut state = State {
             profiles,
@@ -251,9 +332,13 @@ impl Routing {
             events,
             devices,
             models,
+            read: Arc::default(),
             settings_of: BTreeMap::new(),
             shortcuts_suspended: false,
         };
+        let models = state.unit_models();
+        adopt_models(&mut state.profiles, &models);
+        state.apply_units();
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
         }
@@ -300,10 +385,7 @@ impl Routing {
         // since, all the more when they send a signal none of their inputs sends. A modifier may be
         // part of a combination.
         let told: Mutex<HashMap<DeviceId, Instant>> = Mutex::default();
-        let read: BTreeSet<DeviceId> = (state.models.iter())
-            .filter(|(_, model)| model.inputs.iter().any(|input| input.button.is_some()))
-            .map(|(id, _)| id.clone())
-            .collect();
+        let read = state.read.clone();
         // The observer runs on the input thread, in the middle of an event, and so do the requests,
         // unless a profile switch or routing stopping releases something: what they ask for is
         // done elsewhere. Device commands go straight to the device thread, so that the releases of
@@ -313,9 +395,12 @@ impl Routing {
             if trace.layer_changed {
                 let _ = events.send(InputEvent::LayerChanged);
             }
+            if let Some(connection) = &trace.appeared {
+                let _ = events.send(InputEvent::Appeared(connection.clone()));
+            }
             if let Some(device) = &trace.device
                 && trace.pressed
-                && read.contains(device)
+                && read.lock().unwrap_or_else(PoisonError::into_inner).contains(device)
             {
                 let unexpected = trace.input == InputId::from(trace.signal)
                     && !matches!(trace.signal, Signal::Key(key) if key.is_modifier());
@@ -340,6 +425,8 @@ impl Routing {
             InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer), Some(requests));
         match service {
             Ok(service) => {
+                // Events name the units Neuron has met.
+                service.set_units(state.units());
                 state.service = Some(service);
                 state.status = Status::Active;
             }
@@ -409,7 +496,7 @@ impl Routing {
             state.scripts.reload();
         }
         if let Ok(mut profiles) = self.config.load_profiles() {
-            adopt_models(&mut profiles, &state.models);
+            adopt_models(&mut profiles, &state.unit_models());
             state.profiles = profiles;
         }
         state.shortcuts = self.config.load_shortcuts();
@@ -638,9 +725,19 @@ impl Routing {
         Ok(())
     }
 
-    /// The device models.
+    /// The device models, by connection and by unit (`State::unit_models`).
     pub fn models(&self) -> Vec<(DeviceId, DeviceModel)> {
-        self.state().models.clone()
+        self.state().unit_models()
+    }
+
+    /// The connection each unit Neuron has met was last seen on, which its model and drawing go by.
+    pub fn unit_connections(&self) -> BTreeMap<String, String> {
+        let state = self.state();
+        let mut connections = BTreeMap::new();
+        for met in state.settings.units.iter() {
+            connections.entry(met.unit.clone()).or_insert_with(|| met.connection.clone());
+        }
+        connections
     }
 
     /// Takes what the buttons of each device in `statuses` send in the profile it uses, as a read
@@ -648,8 +745,27 @@ impl Routing {
     /// (`DeviceModel::as_set`). A device read without its buttons keeps what Neuron knew of them,
     /// and a button it did not answer about what it sent in the same profile. A read that started
     /// before the one Neuron knows is left out: the device may have changed in between.
-    pub fn learn(&self, statuses: &[DeviceStatus], read_from: Instant) {
+    ///
+    /// Notes the units the scan met (`units`), and gives each one what the configuration says of the
+    /// connection it was read on, as a mouse named by its connection before Neuron read its serial
+    /// number. Returns whether that changed the devices as the app shows them.
+    pub fn learn(&self, statuses: &[DeviceStatus], read_from: Instant) -> bool {
         let mut state = self.state();
+        let mut shown = false;
+        let units = state.devices.units();
+        if units != state.settings.units {
+            state.settings.units = units;
+            let _ = self.config.save_settings(&state.settings);
+            state.apply_units();
+            shown = true;
+        }
+        // Read by its serial number, not taken for the unit last met on its connection.
+        let read = |status: &&DeviceStatus| {
+            status.serial.as_deref().and_then(razer_unit).is_some_and(|unit| unit == status.id)
+        };
+        for status in statuses.iter().filter(read) {
+            shown |= state.rename_device(&self.config, &status.connection, &status.id);
+        }
         let mut changed = false;
         for status in statuses {
             let Some(onboard) = status.onboard.as_ref().filter(|onboard| !onboard.items.is_empty()) else {
@@ -666,6 +782,7 @@ impl Routing {
         if changed && let Some(service) = &state.service {
             service.set_models(state.models_as_set());
         }
+        shown
     }
 
     /// The profile `device` used when Neuron last read its buttons (`learn`).
@@ -714,7 +831,9 @@ impl Routing {
                 .collect(),
             broken: profiles.errors.iter().map(|e| e.id.clone()).collect(),
             shortcuts_broken: state.shortcuts.is_err(),
-            layers: state.active_profile().map(|(_, profile)| layers_of(&profile, &state.models)).unwrap_or_default(),
+            layers: (state.active_profile())
+                .map(|(_, profile)| layers_of(&profile, &state.unit_models()))
+                .unwrap_or_default(),
             manual_layer: layer.as_ref().is_some_and(|(_, picked)| *picked),
             current_layer: layer.map(|(id, _)| id),
         }

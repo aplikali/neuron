@@ -103,6 +103,9 @@ pub struct Trace {
     pub outputs: Option<Vec<Output>>,
     pub layer: Option<LayerId>,
     pub layer_changed: bool,
+    /// The connection of a device whose events Neuron sees for the first time (`1532:00aa`): it was
+    /// just connected, or Neuron just started. Set by the input service.
+    pub appeared: Option<DeviceId>,
 }
 
 /// What Caps Lock sends on a device whose Caps Lock the profile gives an action
@@ -364,6 +367,7 @@ impl Router {
                 outputs: None,
                 layer: self.engine.current_layer_id().cloned(),
                 layer_changed: false,
+                appeared: None,
             };
             return (Verdict::Pass { flags }, Some(trace));
         };
@@ -416,6 +420,7 @@ impl Router {
             outputs: (!pass_through || !outputs.is_empty()).then_some(outputs),
             layer: self.engine.current_layer_id().cloned(),
             layer_changed,
+            appeared: None,
         };
         (verdict, Some(trace))
     }

@@ -3,10 +3,21 @@
 import type { DeviceStatus } from "../api";
 import type { IconName } from "../icons";
 
-/** The id profiles give a connected device: its USB vendor and product ids. */
+/** The id profiles give a connected device: its unit, by its serial number, or its connection, its
+ * USB vendor and product ids, when Neuron reads no serial number. */
 export function deviceId(device: DeviceStatus): string {
-  const hex = (n: number) => n.toString(16).padStart(4, "0");
-  return `${hex(device.vendorId)}:${hex(device.productId)}`;
+  return device.id;
+}
+
+/** The connection `device` is reached by (`1532:00aa`), which its model and drawing go by: the one
+ * it is connected by, else the one Neuron last met it on, else its id, for a device named by its
+ * connection. */
+export function connectionOf(
+  device: string,
+  status: DeviceStatus | undefined,
+  units: Record<string, string> | undefined,
+): string {
+  return status?.connection ?? units?.[device] ?? device;
 }
 
 /** Whether `device` is a Dygma Defy, wired or wireless, whose layers the device page edits. Other

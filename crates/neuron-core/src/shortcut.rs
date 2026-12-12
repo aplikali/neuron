@@ -176,6 +176,30 @@ fn overlap<T: PartialEq>(a: &Option<Vec<T>>, b: &Option<Vec<T>>) -> bool {
 }
 
 impl Shortcuts {
+    /// Gives the shortcuts limited to the device `from`, and the `device` actions aimed at it, to
+    /// `to`, another name of the same device. Returns whether anything changed.
+    pub fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) -> bool {
+        let mut changed = false;
+        for shortcut in &mut self.shortcuts {
+            if let Some(devices) = &mut shortcut.devices
+                && devices.contains(from)
+            {
+                devices.retain(|device| device != from);
+                if !devices.contains(to) {
+                    devices.push(to.clone());
+                }
+                changed = true;
+            }
+            if let Action::Device { device, .. } = &mut shortcut.action
+                && device == from
+            {
+                *device = to.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The shortcut that fires for `key` with `modifiers` in effect, in `profile`, for a key from
     /// `device`. On release and on double taps, modifiers are not looked at.
     pub fn find(
@@ -233,6 +257,21 @@ mod tests {
 
     fn shortcuts(json: &str) -> Shortcuts {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_device_renamed_keeps_its_shortcuts() {
+        let mut list = shortcuts(
+            r#"{ "shortcuts": [
+                { "key": "f17", "devices": ["1532:00ab", "35ef:0012"], "action": { "type": "text", "text": "(" } },
+                { "key": "f18", "action": { "type": "device", "device": "1532:00ab", "command": { "type": "profile", "profile": 2 } } }
+            ] }"#,
+        );
+        let unit = DeviceId::from("razer:PM2524H29500804");
+        assert!(list.rename_device(&"1532:00ab".into(), &unit));
+        assert_eq!(list.shortcuts[0].devices, Some(vec![DeviceId::from(DEFY), unit.clone()]));
+        assert!(matches!(&list.shortcuts[1].action, Action::Device { device, .. } if device == &unit));
+        assert!(!list.rename_device(&"1532:00ab".into(), &unit));
     }
 
     /// The maintainer's Hammerspoon bindings, rebuilt as shortcuts.

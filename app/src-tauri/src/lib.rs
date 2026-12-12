@@ -16,6 +16,7 @@ use hud::Hud;
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action as RazerAction;
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
+use neuron_io::units::gives_serial;
 use neuron_io::{ButtonChange, KeyChange, KeymapStatus, ProfileButtons};
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
@@ -228,6 +229,7 @@ fn stop_devices_on_quit(app: &AppHandle) {
 /// answer off the async runtime.
 #[tauri::command]
 async fn devices(
+    app: AppHandle,
     id: Option<String>,
     service: State<'_, DeviceService>,
     routing: State<'_, Routing>,
@@ -236,8 +238,17 @@ async fn devices(
     let read_from = Instant::now();
     let statuses =
         tauri::async_runtime::spawn_blocking(move || service.scan(id.as_deref())).await.map_err(|e| e.to_string())?;
-    routing.learn(&statuses, read_from);
+    learn(&app, &routing, &statuses, read_from);
     Ok(statuses)
+}
+
+/// Has routing learn what a scan that started at `read_from` found (`Routing::learn`). A unit met
+/// somewhere new, or given what the configuration said of its connection, changes the devices as
+/// the editor shows them: it reads them again.
+fn learn(app: &AppHandle, routing: &Routing, statuses: &[DeviceStatus], read_from: Instant) {
+    if routing.learn(statuses, read_from) {
+        let _ = app.emit("devices-changed", ());
+    }
 }
 
 /// Why Neuron reads a device's buttons again (`follow_buttons`).
@@ -246,6 +257,9 @@ enum Refresh {
     Changed(String),
     /// The device was used, and may use another profile, chosen on the device (`InputEvent::Used`).
     Used(String),
+    /// An input service of the device on this connection sent its first event to Neuron: it may be
+    /// another unit than the one found there, plugged in since (`InputEvent::Appeared`).
+    Appeared(String),
 }
 
 /// Keeps what routing knows of the devices' buttons in line with them (`Routing::learn`): every
@@ -256,14 +270,22 @@ fn follow_buttons(app: &AppHandle, refreshes: mpsc::Receiver<Refresh>) {
     let service = app.state::<DeviceService>().inner().clone();
     let routing = app.state::<Routing>();
     let read_from = Instant::now();
-    routing.learn(&service.scan(None), read_from);
+    learn(app, &routing, &service.scan(None), read_from);
     while let Ok(first) = refreshes.recv() {
-        let (mut changed, mut used) = (BTreeSet::new(), BTreeSet::new());
+        let (mut changed, mut used, mut appeared) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         for refresh in std::iter::once(first).chain(refreshes.try_iter()) {
             match refresh {
                 Refresh::Changed(device) => changed.insert(device),
                 Refresh::Used(device) => used.insert(device),
+                Refresh::Appeared(connection) => appeared.insert(connection),
             };
+        }
+        // Every device's services are new to Neuron when it starts: one request tells whether it is
+        // the unit found there, before reading everything again.
+        for connection in appeared.difference(&changed.clone()) {
+            if service.is_new_unit(connection) {
+                changed.insert(connection.clone());
+            }
         }
         for device in used.difference(&changed.clone()) {
             let known = routing.learned_profile(device);
@@ -274,7 +296,7 @@ fn follow_buttons(app: &AppHandle, refreshes: mpsc::Receiver<Refresh>) {
         for device in changed {
             let read_from = Instant::now();
             let statuses = service.scan(Some(&device));
-            routing.learn(&statuses, read_from);
+            learn(app, &routing, &statuses, read_from);
             let _ = app.emit("device-read", &statuses);
         }
     }
@@ -727,15 +749,25 @@ pub fn run() {
             let handle = app.handle().clone();
             thread::Builder::new().name("neuron-inputs".into()).spawn(move || {
                 for event in inputs {
-                    if let InputEvent::Used(device) = event {
-                        let _ = refresh.send(Refresh::Used(device.0));
-                        continue;
+                    match event {
+                        InputEvent::Used(device) => {
+                            let _ = refresh.send(Refresh::Used(device.0));
+                            continue;
+                        }
+                        // It may be another unit than the one last met on its connection.
+                        InputEvent::Appeared(connection) => {
+                            if gives_serial(&connection.0) {
+                                let _ = refresh.send(Refresh::Appeared(connection.0));
+                            }
+                            continue;
+                        }
+                        _ => {}
                     }
                     let main = handle.clone();
                     let _ = handle.run_on_main_thread(move || match event {
                         InputEvent::LayerChanged => changed(&main),
                         InputEvent::Profile(id) => act(&main, Request::Select(id)),
-                        InputEvent::Used(_) => {}
+                        InputEvent::Used(_) | InputEvent::Appeared(_) => {}
                     });
                 }
             })?;

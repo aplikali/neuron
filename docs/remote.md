@@ -37,8 +37,9 @@ Raycast, BetterTouchTool.
 | `/device/<id>/layer/<n>/toggle`        | Turns a Dygma keyboard's layer `n` on or off                           |
 | `/device/<id>/macro/<n>`               | Makes a Dygma keyboard play its macro `n` (from 1)                     |
 
-A device is named by its USB vendor and product ids (`1532:00e8`), as in `device` actions. Device commands are
-the `device` action's, except those that last while an input is held: a request is a press without a release.
+A device is named as in `device` actions: a Razer device by its serial number (`razer:PM2414H26300793`), which the
+page `/` shows, another one by its USB vendor and product ids (`35ef:0012`). A Razer device's ids name it too
+(`1532:00e8`): the request goes to the device connected by them. Device commands are the `device` action's, except those that last while an input is held: a request is a press without a release.
 They work while Neuron is paused; a layer of the active profile can only be put in effect while Neuron runs. A
 Dygma keyboard's layers are numbered as in Bazecor, and only while the keyboard uses its own layers alone
 (`keymap.onlyCustom`): with its built-in layers, the numbers would name others, so Neuron refuses.

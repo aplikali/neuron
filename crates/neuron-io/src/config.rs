@@ -16,6 +16,8 @@ use neuron_core::{Profile, Shortcuts};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::units::Units;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -25,7 +27,8 @@ pub struct Settings {
     /// Routing paused: every device behaves according to its neutral configuration.
     pub paused: bool,
     /// What Neuron does with each device's profiles when routing starts and stops, by device id
-    /// (`1532:00e8`). A device left out gets the default.
+    /// (`razer:PM2414H26300793`, or `1532:00e8` for a device with no serial number Neuron reads). A
+    /// device left out gets the default.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub devices: BTreeMap<String, Switching>,
     /// The names given to a keyboard's own layers or a mouse's own profiles, by device id and number
@@ -33,6 +36,29 @@ pub struct Settings {
     /// creates on a Razer mouse have no name area.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layer_names: BTreeMap<String, BTreeMap<u8, String>>,
+    /// Where Neuron has met each physical unit (`units`).
+    #[serde(skip_serializing_if = "Units::is_empty")]
+    pub units: Units,
+}
+
+impl Settings {
+    /// Gives what the settings say of the device `from` to `to`, another name of the same device,
+    /// where they say nothing of `to` yet. Returns whether anything changed.
+    pub fn rename_device(&mut self, from: &str, to: &str) -> bool {
+        let mut changed = false;
+        if let Some(switching) = self.devices.remove(from) {
+            self.devices.entry(to.to_string()).or_insert(switching);
+            changed = true;
+        }
+        if let Some(names) = self.layer_names.remove(from) {
+            let kept = self.layer_names.entry(to.to_string()).or_default();
+            for (layer, name) in names {
+                kept.entry(layer).or_insert(name);
+            }
+            changed = true;
+        }
+        changed
+    }
 }
 
 /// The profile Neuron puts a device on (a layer, on a keyboard) when routing starts, at launch or
@@ -667,6 +693,30 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "1 2 3");
     }
 
+    /// A mouse named by its connection before Neuron read its serial number keeps its settings
+    /// under its unit, where the unit has none yet.
+    #[test]
+    fn a_device_renamed_keeps_its_settings() {
+        let keep = Switching { start: OnStart::Keep, stop: OnStop::Keep };
+        let second = Switching { start: OnStart::Profile(2), stop: OnStop::Previous };
+        let mut settings = Settings {
+            devices: [("068e:00ac".to_string(), second)].into(),
+            layer_names: [
+                ("068e:00ac".to_string(), [(2, "Test".to_string()), (3, "Jeux".to_string())].into()),
+                ("razer:PM2414H26300793".to_string(), [(2, "Bureau".to_string())].into()),
+            ]
+            .into(),
+            ..Settings::default()
+        };
+        settings.devices.insert("razer:PM2524H29500804".into(), keep);
+        assert!(settings.rename_device("068e:00ac", "razer:PM2414H26300793"));
+        assert_eq!(settings.devices["razer:PM2414H26300793"], second);
+        let names = &settings.layer_names["razer:PM2414H26300793"];
+        assert_eq!((names[&2].as_str(), names[&3].as_str()), ("Bureau", "Jeux"));
+        assert!(!settings.devices.contains_key("068e:00ac") && !settings.layer_names.contains_key("068e:00ac"));
+        assert!(!settings.rename_device("068e:00ac", "razer:PM2414H26300793"));
+    }
+
     #[test]
     fn settings_round_trip_and_survive_a_broken_file() {
         let dir = TempDir::new("settings");
@@ -674,10 +724,13 @@ mod tests {
         let switching = Switching { start: OnStart::Profile(2), stop: OnStop::Keep };
         let devices = [("1532:00e8".to_string(), switching)].into();
         let layer_names = [("35ef:0012".to_string(), [(3, "Games".to_string())].into())].into();
-        let settings = Settings { active_profile: Some("desk".into()), paused: true, devices, layer_names };
+        let mut units = Units::default();
+        units.met("razer:PM2414H26300793", "068e:00ac");
+        let settings = Settings { active_profile: Some("desk".into()), paused: true, devices, layer_names, units };
         config.save_settings(&settings).unwrap();
         assert_eq!(config.load_settings(), settings);
         let file = fs::read_to_string(dir.0.join("settings.json")).unwrap();
+        assert!(file.contains(r#""unit": "razer:PM2414H26300793""#), "{file}");
         assert!(file.contains(r#""start": {"#) && file.contains(r#""profile": 2"#), "{file}");
         assert!(file.contains(r#""3": "Games""#), "{file}");
         assert!(file.contains(r#""stop": "keep""#), "{file}");

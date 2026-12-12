@@ -16,8 +16,10 @@ use crate::script_host::ScriptErrors;
 pub struct EditorState {
     /// Every readable profile, by name.
     profiles: Vec<ProfileEntry>,
-    /// The built-in device models.
+    /// The built-in device models, by connection and by each unit Neuron has met.
     models: Vec<ModelEntry>,
+    /// The connection each unit Neuron has met was last seen on, which its drawing goes by.
+    units: BTreeMap<String, String>,
     /// The shortcut list; `None` when `shortcuts.json` could not be read, as `shortcuts_error` says.
     shortcuts: Option<Shortcuts>,
     shortcuts_error: Option<String>,
@@ -55,6 +57,7 @@ pub fn editor_state(app: AppHandle) -> EditorState {
     EditorState {
         profiles: profiles.into_iter().map(|(id, profile)| ProfileEntry { id, profile }).collect(),
         models: (routing.models().into_iter()).map(|(id, model)| ModelEntry { id: id.to_string(), model }).collect(),
+        units: routing.unit_connections(),
         shortcuts: shortcuts.as_ref().ok().cloned(),
         shortcuts_error: shortcuts.err(),
         scripts: routing.scripts().into_iter().map(|(name, code)| ScriptEntry { name, code }).collect(),
