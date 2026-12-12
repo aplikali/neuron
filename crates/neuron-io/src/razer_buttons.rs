@@ -140,7 +140,8 @@ fn records(
     Ok(buttons.iter().zip(normal.into_iter().zip(shifted)).map(|(&b, (n, h))| (b, [n, h])).collect())
 }
 
-fn status(profile: u8, records: &[(u8, [Record; 2])]) -> ProfileButtons {
+/// The profile `profile` as the device page shows it, from each button's records.
+pub(crate) fn status(profile: u8, records: &[(u8, [Record; 2])]) -> ProfileButtons {
     let action = |record: &Record| ButtonRecord::from_bytes(record).action;
     ProfileButtons {
         profile,

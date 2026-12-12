@@ -154,11 +154,22 @@ pub(crate) fn read_status(link: &mut dyn BluetoothLink, status: &mut DeviceStatu
     status.dpi_stages = read(keys::DPI_STAGES).map(|payload| decode::dpi_stages(&payload)).unwrap_or_default();
     status.dpi_stage = read(keys::DPI_STAGE).ok().and_then(|payload| decode::dpi_stage(&payload));
     let (profiles, active) = profiles(&mut peripheral)?;
-    let items = match model_of(&device) {
-        Some(model) => onboard::items(&model, |button| button_records(&mut peripheral, active, button)),
+    // The model's buttons, which the device page reads too (`BluetoothMemory`).
+    let model = model_of(&device);
+    let mut records = Vec::new();
+    let items = match &model {
+        Some(model) => onboard::items(model, |button| {
+            let read = button_records(&mut peripheral, active, button);
+            if let Ok(both) = &read {
+                records.push((button, *both));
+            }
+            read
+        }),
         None => Vec::new(),
     };
-    status.onboard = Some(OnboardStatus { slots: SLOTS, profiles, active, items });
+    let known = model.map_or(0, |model| model.inputs.iter().filter(|input| input.button.is_some()).count());
+    let buttons = if records.len() == known { razer_buttons::status(active, &records).buttons } else { Vec::new() };
+    status.onboard = Some(OnboardStatus { slots: SLOTS, profiles, active, items, buttons });
     Ok(())
 }
 

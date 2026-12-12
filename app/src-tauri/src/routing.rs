@@ -884,7 +884,7 @@ mod tests {
             shares: None,
             revealable: true,
         };
-        OnboardStatus { slots: 5, profiles: vec![1, 2], active, items: vec![item] }
+        OnboardStatus { slots: 5, profiles: vec![1, 2], active, items: vec![item], buttons: Vec::new() }
     }
 
     #[test]

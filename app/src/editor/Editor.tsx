@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type EditorState, type PanelState, type Switching } from "../api";
 import { Icon } from "../icons";
 import { layerColor, monogram, tile } from "../shared";
+import { deviceLoader } from "../scanning";
 import { readDevice, useWaking } from "../waking";
 import { Board, CapButton, capState, type Selection } from "./Board";
 import { awaitsSetup, modelAsSet, setupNote } from "./onboard";
@@ -335,9 +336,7 @@ export default function Editor() {
   const loadPanel = useCallback(() => {
     api.panelState().then(setPanel, () => {});
   }, []);
-  const loadDevices = useCallback(() => {
-    api.devices().then(setDevices, () => {});
-  }, []);
+  const loadDevices = useMemo(() => deviceLoader(setDevices), []);
   useWaking(devices, setDevices);
 
   // Start on the active profile; fall back on it when the edited profile goes away.

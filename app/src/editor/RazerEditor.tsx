@@ -212,6 +212,14 @@ function layersOf(read: ProfileButtons): Layers {
   return Object.fromEntries(read.buttons.map((b) => [b.button, [b.normal, b.hypershift]]));
 }
 
+/** The profile in use as the last scan of `device` read it, by its number: the page starts from it
+ * rather than asking the device again. */
+function scanned(device: DeviceStatus): Record<number, Layers> {
+  const onboard = device.onboard;
+  if (!onboard?.buttons.length) return {};
+  return { [onboard.active]: layersOf({ profile: onboard.active, buttons: onboard.buttons }) };
+}
+
 export function RazerEditor({
   device,
   model,
@@ -250,8 +258,12 @@ export function RazerEditor({
   const [shown, setShown] = useState<number | null>(null);
   const [hypershift, setHypershift] = useState(false);
   /** Each profile as read from the device, and as the user changed it. */
-  const [read, setRead] = useState<Record<number, Layers>>({});
-  const [drafts, setDrafts] = useState<Record<number, Layers>>({});
+  const [read, setRead] = useState<Record<number, Layers>>(() => scanned(device));
+  const [drafts, setDrafts] = useState<Record<number, Layers>>(() => scanned(device));
+  const reads = useRef(read);
+  reads.current = read;
+  const edits = useRef(drafts);
+  edits.current = drafts;
   const [selected, setSelected] = useState<number | null>(null);
   const [picker, setPicker] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -284,6 +296,28 @@ export function RazerEditor({
     setRead((all) => ({ ...all, [status.profile]: layersOf(status) }));
     setDrafts((all) => ({ ...all, [status.profile]: layersOf(status) }));
   }, []);
+  // Each scan of the device reads the profile in use again: the page takes it, except the buttons
+  // the user changed, which keep what was read before, so that a change on the device since still
+  // stops their save.
+  useEffect(() => {
+    if (!onboard?.buttons.length || !held.current.includes(onboard.active)) return;
+    const p = onboard.active;
+    const now = layersOf({ profile: p, buttons: onboard.buttons });
+    const [before, draft] = [reads.current[p], edits.current[p]];
+    const touched = (b: number, l: number) => {
+      const [mine, was] = [draft?.[b]?.[l], before?.[b]?.[l]];
+      return !!mine && !!was && !same(mine, was);
+    };
+    const merge = (take: (b: number, l: number) => RazerAction) =>
+      Object.fromEntries(
+        Object.entries(now).map(([b, layers]) => [
+          b,
+          layers.map((action, l) => (touched(+b, l) ? take(+b, l) : action)),
+        ]),
+      ) as Layers;
+    setRead((all) => ({ ...all, [p]: merge((b, l) => before[b][l]) }));
+    setDrafts((all) => ({ ...all, [p]: merge((b, l) => draft[b][l]) }));
+  }, [onboard]);
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
   /** Reads profile `n`. A read that fails reads the device's status again: a mouse found asleep is
