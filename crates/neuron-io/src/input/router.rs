@@ -103,6 +103,9 @@ pub struct Trace {
     pub outputs: Option<Vec<Output>>,
     pub layer: Option<LayerId>,
     pub layer_changed: bool,
+    /// The connection of a device whose events Neuron sees for the first time (`1532:00aa`): it was
+    /// just connected, or Neuron just started. Set by the input service.
+    pub appeared: Option<DeviceId>,
 }
 
 /// What Caps Lock sends on a device whose Caps Lock the profile gives an action
@@ -215,6 +218,22 @@ impl Router {
     /// The layer in effect, and whether `move_to` picked it.
     pub(crate) fn current_layer(&self) -> Option<(LayerId, bool)> {
         Some((self.engine.current_layer_id()?.clone(), self.engine.layer_picked()))
+    }
+
+    /// Takes what is held on the device `from` for the device `to`, now that events name the device
+    /// `to` (`LayerEngine::rename_device`).
+    pub(crate) fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) {
+        self.engine.rename_device(from, to);
+        let rename = |device: &DeviceId| if device == from { to.clone() } else { device.clone() };
+        self.held = std::mem::take(&mut self.held)
+            .into_iter()
+            .map(|((device, signal), input)| ((rename(&device), signal), input))
+            .collect();
+        self.physical = std::mem::take(&mut self.physical)
+            .into_iter()
+            .map(|(device, key)| (device.as_ref().map(rename), key))
+            .collect();
+        self.held_stand_ins = std::mem::take(&mut self.held_stand_ins).iter().map(rename).collect();
     }
 
     /// Releases everything Neuron holds down and goes back to the base layer.
@@ -364,6 +383,7 @@ impl Router {
                 outputs: None,
                 layer: self.engine.current_layer_id().cloned(),
                 layer_changed: false,
+                appeared: None,
             };
             return (Verdict::Pass { flags }, Some(trace));
         };
@@ -416,6 +436,7 @@ impl Router {
             outputs: (!pass_through || !outputs.is_empty()).then_some(outputs),
             layer: self.engine.current_layer_id().cloned(),
             layer_changed,
+            appeared: None,
         };
         (verdict, Some(trace))
     }

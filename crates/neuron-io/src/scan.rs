@@ -26,7 +26,13 @@ pub enum DeviceKind {
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceStatus {
+    /// The physical unit (`razer:PM2414H26300793`), which profiles and settings name, else the
+    /// connection (`units`).
     pub id: String,
+    /// What the device is connected by, `vendor:product` in hex (`1532:00aa`): its model goes by it.
+    pub connection: String,
+    /// The serial number the device gave, when Neuron read one.
+    pub serial: Option<String>,
     pub name: String,
     pub kind: Option<DeviceKind>,
     pub vendor_id: u16,
@@ -58,8 +64,9 @@ pub struct DeviceStatus {
     pub error: Option<String>,
 }
 
-/// Queries every connected Razer and Dygma device, or only the one `only` names (`1532:00e8`), but
-/// the Razer ones over Bluetooth, which `DeviceService::scan` asks on the Bluetooth thread. Only
+/// Queries every connected Razer and Dygma device, or only the one on the connection `only`
+/// (`1532:00e8`), but the Razer ones over Bluetooth, which `DeviceService::scan` asks on the
+/// Bluetooth thread. Each is named by its connection: `DeviceService::scan` names the units. Only
 /// call it from the device thread (`DeviceService`): see the note there about hidapi and run loops.
 pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
@@ -92,8 +99,10 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
 fn bluetooth_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {
     let pointer = (api.device_list())
         .any(|d| razer_bluetooth(d) && d.product_id() == pid && (d.usage_page(), d.usage()) == (1, 2));
+    let id = format!("{:04x}:{pid:04x}", razer::BLUETOOTH_VENDOR_ID);
     DeviceStatus {
-        id: format!("{:04x}:{pid:04x}", razer::BLUETOOTH_VENDOR_ID),
+        connection: id.clone(),
+        id,
         name: model.map_or(name, |model| model.name.clone()),
         kind: Some(if pointer { DeviceKind::Mouse } else { DeviceKind::Other }),
         vendor_id: razer::BLUETOOTH_VENDOR_ID,
@@ -104,8 +113,10 @@ fn bluetooth_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceM
 }
 
 fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel>) -> DeviceStatus {
+    let id = format!("{:04x}:{pid:04x}", razer::VENDOR_ID);
     let mut s = DeviceStatus {
-        id: format!("{:04x}:{pid:04x}", razer::VENDOR_ID),
+        connection: id.clone(),
+        id,
         name,
         vendor_id: razer::VENDOR_ID,
         product_id: pid,
@@ -129,6 +140,7 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
         return s;
     }
     let ok = |cmd| control.call(&cmd, 1).ok();
+    s.serial = ok(commands::serial()).map(|r| decode::serial(&r)).filter(|serial| !serial.is_empty());
     if let Some(r) = ok(commands::battery()) {
         s.battery = Some(decode::battery(&r));
         s.charging = ok(commands::charging()).map(|r| decode::charging(&r));
@@ -160,9 +172,21 @@ fn razer_status(api: &HidApi, pid: u16, name: String, model: Option<&DeviceModel
     s
 }
 
+/// The serial number the Razer device on the connection `device` (`1532:00ab`) gives, which tells
+/// the unit there: one request, where `razer_status` makes dozens.
+pub(crate) fn razer_serial(api: &HidApi, device: &str) -> Result<String, String> {
+    let control = crate::dpi::open(api, device)?;
+    // A mouse the user is about to write to may have just woken up: one more try, as for the
+    // writes that follow.
+    let reply = control.call(&commands::serial(), 1).map_err(|e| e.to_string())?;
+    Ok(decode::serial(&reply))
+}
+
 fn defy_status(pid: u16, name: String) -> DeviceStatus {
+    let id = format!("{:04x}:{pid:04x}", defy::VENDOR_ID);
     let mut s = DeviceStatus {
-        id: format!("{:04x}:{pid:04x}", defy::VENDOR_ID),
+        connection: id.clone(),
+        id,
         name,
         kind: Some(DeviceKind::Keyboard),
         vendor_id: defy::VENDOR_ID,

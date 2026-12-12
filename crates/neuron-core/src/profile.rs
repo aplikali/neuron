@@ -1,5 +1,6 @@
 //! Profiles and layers: the configuration the layer engine runs. See `docs/layers.md`.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -188,6 +189,46 @@ impl Profile {
         }
         changed
     }
+
+    /// Gives what this profile says of the device `from` to `to`, another name of the same device:
+    /// its bindings, where `to` binds nothing yet, and the `device` actions aimed at it. What `to`
+    /// binds already stays, and the binding `from` had in its place stays `from`'s. Returns whether
+    /// anything changed.
+    pub fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) -> bool {
+        let mut changed = false;
+        for layer in &mut self.layers {
+            if let Some(bindings) = layer.devices.remove(from) {
+                let kept = layer.devices.entry(to.clone()).or_default();
+                let mut left = BTreeMap::new();
+                for (input, action) in bindings {
+                    match kept.entry(input) {
+                        Entry::Occupied(taken) => {
+                            left.insert(taken.key().clone(), action);
+                        }
+                        Entry::Vacant(free) => {
+                            free.insert(action);
+                            changed = true;
+                        }
+                    }
+                }
+                if kept.is_empty() {
+                    layer.devices.remove(to);
+                }
+                if !left.is_empty() {
+                    layer.devices.insert(from.clone(), left);
+                }
+            }
+            for action in layer.devices.values_mut().flat_map(|bindings| bindings.values_mut()) {
+                if let Action::Device { device, .. } = action
+                    && device == from
+                {
+                    *device = to.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
 }
 
 /// A configuration mistake the app should point out. The engine tolerates all of them.
@@ -286,6 +327,35 @@ mod tests {
 
     fn input(id: &str) -> InputId {
         id.into()
+    }
+
+    /// A mouse once named by its connection keeps its bindings and the actions aimed at it under
+    /// its unit, where the unit binds nothing yet.
+    #[test]
+    fn a_device_renamed_keeps_its_bindings() {
+        const CABLE: &str = "1532:00aa";
+        const UNIT: &str = "razer:PM2414H26300793";
+        let aim =
+            |device: &str| Action::Device { device: device.into(), command: DeviceCommand::Profile { profile: 2 } };
+        let mut profile = Profile {
+            name: "Desk".into(),
+            layers: vec![
+                Layer::new("base", "Base")
+                    .bind(CABLE, "back", Action::keys(&[key("a")]))
+                    .bind(CABLE, "forward", Action::keys(&[key("b")]))
+                    .bind(UNIT, "forward", Action::keys(&[key("c")]))
+                    .bind(DEFY, "thumb_1", aim(CABLE)),
+            ],
+        };
+        assert!(profile.rename_device(&CABLE.into(), &UNIT.into()));
+        let base = &profile.layers[0].devices;
+        assert_eq!(base[&DeviceId::from(UNIT)][&input("back")], Action::keys(&[key("a")]));
+        assert_eq!(base[&DeviceId::from(UNIT)][&input("forward")], Action::keys(&[key("c")]), "the unit's own stays");
+        // The cable's binding in its place is not lost: it stays the cable's.
+        assert_eq!(base[&DeviceId::from(CABLE)].len(), 1);
+        assert_eq!(base[&DeviceId::from(CABLE)][&input("forward")], Action::keys(&[key("b")]));
+        assert_eq!(base[&DeviceId::from(DEFY)][&input("thumb_1")], aim(UNIT));
+        assert!(!profile.rename_device(&CABLE.into(), &UNIT.into()));
     }
 
     fn sample() -> Profile {

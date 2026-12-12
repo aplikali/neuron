@@ -10,6 +10,7 @@
 //! - `defy_layer`: the Dygma Defy's layers, as the device page edits and switches them.
 //! - `dpi`: a mouse's DPI, for the `dpi` and `dpi_hold` commands of `device` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
+//! - `units`: which physical unit each device is, by its serial number.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
 //! - `config`: the configuration folder (profiles, settings, shortcuts, scripts, backups).
 
@@ -26,9 +27,11 @@ mod razer_ble;
 mod razer_buttons;
 pub mod scan;
 pub mod service;
+pub mod units;
 
 pub use defy_layer::{KeyChange, KeymapStatus, is_dygma};
 pub use onboard::{OnboardStatus, SetupItem};
 pub use razer_buttons::{ButtonActions, ButtonChange, ProfileButtons};
 pub use scan::{DeviceKind, DeviceStatus};
 pub use service::DeviceService;
+pub use units::Units;

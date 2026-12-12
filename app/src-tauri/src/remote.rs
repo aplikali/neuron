@@ -78,9 +78,15 @@ fn parse(target: &str) -> Option<Target> {
     }
 }
 
-/// A device id as Neuron writes it (`1532:00e8`), from one in either case.
+/// A device id as Neuron writes it, from one in either case: a unit, by its serial number
+/// (`razer:PM2414H26300793`), or a device Neuron names by its connection (`1532:00e8`), which the
+/// unit on that connection answers.
 fn device_id(id: &str) -> Option<String> {
     let (vendor, product) = id.split_once(':')?;
+    if vendor.eq_ignore_ascii_case("razer") {
+        let serial = !product.is_empty() && product.chars().all(|c| c.is_ascii_alphanumeric());
+        return serial.then(|| format!("razer:{}", product.to_ascii_uppercase()));
+    }
     let hex = |part: &str| part.len() == 4 && part.chars().all(|c| c.is_ascii_hexdigit());
     (hex(vendor) && hex(product)).then(|| id.to_ascii_lowercase())
 }
@@ -408,7 +414,11 @@ fn index(app: &AppHandle) -> String {
             .collect();
         sections.push((format!("Layers de {name}"), layers));
     }
-    for device in app.state::<DeviceService>().scan(None) {
+    // Read as the app reads them: a unit met somewhere new is one for routing too.
+    let read_from = Instant::now();
+    let devices = app.state::<DeviceService>().scan(None);
+    crate::learn(app, &routing, &devices, read_from);
+    for device in devices {
         let lines = device_lines(&base, &device, names.get(&device.id));
         if !lines.is_empty() {
             sections.push((device.name.clone(), lines));
@@ -438,7 +448,7 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
         None => format!("{what} {n}"),
     };
     let mut lines = Vec::new();
-    if is_dygma(&device.id) {
+    if is_dygma(&device.connection) {
         // Known only while the keyboard uses its own layers alone, whose numbers are Bazecor's.
         if let Some(onboard) = &device.onboard {
             for n in 1..=onboard.slots {
@@ -489,6 +499,10 @@ mod tests {
         assert_eq!(parse("/layer/base"), Some(Target::App(AppCommand::Layer("base".into()))));
         assert_eq!(parse("/device/1532:00E8/profile/2"), device("1532:00e8", DeviceCommand::Profile { profile: 2 }));
         assert_eq!(
+            parse("/device/razer:pm2414h26300793/profile/2"),
+            device("razer:PM2414H26300793", DeviceCommand::Profile { profile: 2 })
+        );
+        assert_eq!(
             parse("/device/1532:00e8/dpi/cycle"),
             device("1532:00e8", DeviceCommand::Dpi { step: DpiStep::Cycle })
         );
@@ -505,6 +519,8 @@ mod tests {
             "/profile",
             "/device/1532:00e8",
             "/device/1532-00e8/dpi/up",
+            "/device/razer:/dpi/up",
+            "/device/razer:PM24-14/dpi/up",
             "/device/1532:00e8/dpi/left",
             "/device/1532:00e8/profile/0",
             "/device/1532:00e8/profile/256",

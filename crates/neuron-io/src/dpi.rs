@@ -47,31 +47,33 @@ impl Held {
     }
 }
 
-/// The mice held at a DPI, by device id.
+/// The mice held at a DPI, by unit: a mouse moved to another connection keeps its holds.
 #[derive(Default)]
 pub(crate) struct Holds(HashMap<String, Held>);
 
-/// Carries out `request` on the mouse `device` (`1532:00e8`). Holds and releases are counted before
-/// talking to the mouse, so that one it cannot reach leaves no hold behind. A mouse that switched
-/// onboard profile since the first hold got that profile's own stages: the holds from before no
-/// longer apply, and their releases leave it alone. Only call it from the device thread.
+/// Carries out `request` on the mouse `unit`, on the connection `device` (`1532:00e8`). Holds and
+/// releases are counted before talking to the mouse, so that one it cannot reach leaves no hold
+/// behind. A mouse that switched onboard profile since the first hold got that profile's own stages:
+/// the holds from before no longer apply, and their releases leave it alone. Only call it from the
+/// device thread.
 pub(crate) fn apply(
     api: Result<&HidApi, String>,
     holds: &mut Holds,
+    unit: &str,
     device: &str,
     request: DpiRequest,
 ) -> Result<(), String> {
     match request {
         DpiRequest::Step(step) => {
-            if holds.0.get(device).is_some_and(|held| !held.dpis.is_empty()) {
+            if holds.0.get(unit).is_some_and(|held| !held.dpis.is_empty()) {
                 return Ok(());
             }
             let control = open(api?, device)?;
-            put_back(&control, holds, device)?;
+            put_back(&control, holds, unit)?;
             move_stage(&control, step)
         }
         DpiRequest::Hold(dpi) => {
-            let held = holds.0.entry(device.to_string()).or_default();
+            let held = holds.0.entry(unit.to_string()).or_default();
             held.dpis.push(dpi);
             let control = open(api?, device)?;
             let active = active_profile(&control)?;
@@ -85,15 +87,15 @@ pub(crate) fn apply(
             set_dpi(&control, dpi)
         }
         DpiRequest::Release(dpi) => {
-            let Some(held) = holds.0.get_mut(device) else { return Ok(()) };
+            let Some(held) = holds.0.get_mut(unit) else { return Ok(()) };
             let still = held.release(dpi);
             let before = held.before.as_ref().map(|(profile, _)| *profile);
             let control = open(api?, device)?;
             match still {
-                None => put_back(&control, holds, device),
+                None => put_back(&control, holds, unit),
                 Some(dpi) => {
                     if before.is_some() && before != Some(active_profile(&control)?) {
-                        holds.0.remove(device);
+                        holds.0.remove(unit);
                         return Ok(());
                     }
                     set_dpi(&control, dpi)
@@ -103,16 +105,16 @@ pub(crate) fn apply(
     }
 }
 
-/// Puts back the stages `device` had before its holds, once none is left. Not when the mouse
-/// changed onboard profile since: that put back the new profile's own stages.
-fn put_back(control: &RazerControl, holds: &mut Holds, device: &str) -> Result<(), String> {
-    let Some(held) = holds.0.get(device).filter(|held| held.dpis.is_empty()) else { return Ok(()) };
+/// Puts back the stages the mouse `unit` had before its holds, once none is left. Not when the
+/// mouse changed onboard profile since: that put back the new profile's own stages.
+fn put_back(control: &RazerControl, holds: &mut Holds, unit: &str) -> Result<(), String> {
+    let Some(held) = holds.0.get(unit).filter(|held| held.dpis.is_empty()) else { return Ok(()) };
     if let Some((profile, stages)) = &held.before
         && active_profile(control)? == *profile
     {
         write_dpi_stages(control, LIVE, stages.clone())?;
     }
-    holds.0.remove(device);
+    holds.0.remove(unit);
     Ok(())
 }
 

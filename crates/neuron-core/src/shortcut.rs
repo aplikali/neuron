@@ -142,6 +142,11 @@ impl Shortcut {
         u8::from(self.profiles.is_some()) * 2 + u8::from(self.devices.is_some())
     }
 
+    /// Whether `self` and `other` fire on the same event.
+    fn same_event(&self, other: &Shortcut) -> bool {
+        self.matches(other.on, other.key, other.modifiers)
+    }
+
     fn matches(&self, on: Trigger, key: Key, modifiers: Modifiers) -> bool {
         self.on == on && same_key(self.key, key) && (on != Trigger::Press || self.modifiers == modifiers)
     }
@@ -176,6 +181,37 @@ fn overlap<T: PartialEq>(a: &Option<Vec<T>>, b: &Option<Vec<T>>) -> bool {
 }
 
 impl Shortcuts {
+    /// Gives the shortcuts limited to the device `from`, and the `device` actions aimed at it, to
+    /// `to`, another name of the same device. A shortcut of `to` for the same key wins, wherever
+    /// it is in the list: the one of `from` stays `from`'s. Returns whether anything changed.
+    pub fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) -> bool {
+        let of_to =
+            |s: &Shortcut| s.devices.as_ref().is_some_and(|devices| devices.contains(to) && !devices.contains(from));
+        let taken: Vec<bool> = (self.shortcuts.iter())
+            .map(|a| (self.shortcuts.iter()).any(|b| of_to(b) && a.same_event(b) && overlap(&a.profiles, &b.profiles)))
+            .collect();
+        let mut changed = false;
+        for (shortcut, taken) in self.shortcuts.iter_mut().zip(taken) {
+            if let Some(devices) = &mut shortcut.devices
+                && devices.contains(from)
+                && !taken
+            {
+                devices.retain(|device| device != from);
+                if !devices.contains(to) {
+                    devices.push(to.clone());
+                }
+                changed = true;
+            }
+            if let Action::Device { device, .. } = &mut shortcut.action
+                && device == from
+            {
+                *device = to.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The shortcut that fires for `key` with `modifiers` in effect, in `profile`, for a key from
     /// `device`. On release and on double taps, modifiers are not looked at.
     pub fn find(
@@ -201,9 +237,7 @@ impl Shortcuts {
                 problems.push(ShortcutProblem::ModifiersOnRelease(i));
             }
             for (j, b) in self.shortcuts.iter().enumerate().skip(i + 1) {
-                let same_event =
-                    a.on == b.on && same_key(a.key, b.key) && (a.on != Trigger::Press || a.modifiers == b.modifiers);
-                if same_event
+                if a.same_event(b)
                     && a.rank() == b.rank()
                     && overlap(&a.profiles, &b.profiles)
                     && overlap(&a.devices, &b.devices)
@@ -233,6 +267,40 @@ mod tests {
 
     fn shortcuts(json: &str) -> Shortcuts {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_device_renamed_keeps_its_shortcuts() {
+        let mut list = shortcuts(
+            r#"{ "shortcuts": [
+                { "key": "f17", "devices": ["1532:00ab", "35ef:0012"], "action": { "type": "text", "text": "(" } },
+                { "key": "f18", "action": { "type": "device", "device": "1532:00ab", "command": { "type": "profile", "profile": 2 } } }
+            ] }"#,
+        );
+        let unit = DeviceId::from("razer:PM2524H29500804");
+        assert!(list.rename_device(&"1532:00ab".into(), &unit));
+        assert_eq!(list.shortcuts[0].devices, Some(vec![DeviceId::from(DEFY), unit.clone()]));
+        assert!(matches!(&list.shortcuts[1].action, Action::Device { device, .. } if device == &unit));
+        assert!(!list.rename_device(&"1532:00ab".into(), &unit));
+    }
+
+    #[test]
+    fn a_shortcut_renamed_does_not_take_the_place_of_the_unit_s_own() {
+        let mut list = shortcuts(
+            r#"{ "shortcuts": [
+                { "key": "f17", "devices": ["1532:00ab"], "action": { "type": "text", "text": "(" } },
+                { "key": "f18", "devices": ["1532:00ab"], "action": { "type": "text", "text": ")" } },
+                { "key": "f17", "devices": ["razer:PM2524H29500804"], "action": { "type": "text", "text": "[" } }
+            ] }"#,
+        );
+        let unit = DeviceId::from("razer:PM2524H29500804");
+        assert!(list.rename_device(&"1532:00ab".into(), &unit));
+        // F17 of the unit stays its own: the receiver's comes first and would win.
+        assert_eq!(list.shortcuts[0].devices, Some(vec![DeviceId::from("1532:00ab")]));
+        assert_eq!(list.shortcuts[1].devices, Some(vec![unit.clone()]));
+        let fired = list.find(Trigger::Press, key("f17"), Modifiers::NONE, None, &unit);
+        assert!(matches!(fired.map(|s| &s.action), Some(Action::Text { text }) if text == "["));
+        assert!(!list.rename_device(&"1532:00ab".into(), &unit));
     }
 
     /// The maintainer's Hammerspoon bindings, rebuilt as shortcuts.

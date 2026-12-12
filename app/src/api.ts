@@ -27,7 +27,12 @@ export type OnboardStatus = {
 };
 
 export type DeviceStatus = {
+  /** The physical unit (`razer:PM2414H26300793`), which profiles and settings name, or the
+   * connection for a device whose serial number Neuron does not read. */
   id: string;
+  /** What the device is connected by (`1532:00aa`): its model and drawing go by it. */
+  connection: string;
+  serial: string | null;
   name: string;
   kind: "mouse" | "keypad" | "keyboard" | "other" | null;
   vendorId: number;
@@ -149,7 +154,10 @@ export type Switching = {
 
 export type EditorState = {
   profiles: { id: string; profile: Profile }[];
+  /** By connection, and by each unit Neuron has met. */
   models: { id: string; model: DeviceModel }[];
+  /** The connection each unit Neuron has met was last seen on, which its drawing goes by. */
+  units: Record<string, string>;
   /** `null` when `shortcuts.json` could not be read, as `shortcutsError` says. */
   shortcuts: { shortcuts: Shortcut[] } | null;
   shortcutsError: string | null;

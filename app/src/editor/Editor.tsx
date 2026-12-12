@@ -29,7 +29,7 @@ import {
   type DeviceModel,
   type Profile,
 } from "./profile";
-import { deviceIcon, deviceId, isDefy, lowestBattery, shortName } from "./device";
+import { UnitConnections, connectionOf, deviceIcon, deviceId, isDefy, lowestBattery, shortName } from "./device";
 import { Rail, LOW, type Section } from "./Rail";
 import { ScriptsPanel } from "./ScriptsPanel";
 import { ShortcutsPanel } from "./ShortcutsPanel";
@@ -140,9 +140,9 @@ function DevicePanel({
       </section>
     );
   }
-  const name = (d: DeviceStatus) => drawingOf(deviceId(d), d)?.short ?? shortName(d.name);
+  const name = (d: DeviceStatus) => drawingOf(d.connection, d)?.short ?? shortName(d.name);
   const notice = saveError && <p className="save-error">Impossible d’enregistrer : {saveError}</p>;
-  const drawing = drawingOf(deviceId(device), device);
+  const drawing = drawingOf(device.connection, device);
   const rows: [string, string][] = [
     ["Identifiant", deviceId(device)],
     ...(device.firmware ? ([["Firmware", device.firmware]] as [string, string][]) : []),
@@ -502,7 +502,10 @@ export default function Editor() {
   }, [picker, recording]);
 
   const connected = (device: string) => devices.find((d) => deviceId(d) === device);
-  const modelOf = (device: string) => data?.models.find((m) => m.id === device)?.model;
+  /** The connection `device` is reached by, which its model and drawing go by. */
+  const connection = (device: string) => connectionOf(device, connected(device), data?.units);
+  const modelOf = (device: string) =>
+    (data?.models.find((m) => m.id === device) ?? data?.models.find((m) => m.id === connection(device)))?.model;
   /** The model of `device` as it is set: what its buttons send in the profile it uses. */
   const modelAsSetOf = (device: string) => modelAsSet(modelOf(device), connected(device));
   /** The layer of `device`, a keyboard, the profile editor draws, numbered from 1. */
@@ -511,7 +514,7 @@ export default function Editor() {
     if (!status?.layerKeys.length) return undefined;
     return keyboardLayers[device] ?? (status.activeLayer ?? 0) + 1;
   };
-  const drawingFor = (device: string) => drawingOf(device, connected(device), keyboardLayer(device));
+  const drawingFor = (device: string) => drawingOf(connection(device), connected(device), keyboardLayer(device));
   // The devices the profile can be edited on, one at a time: those it binds an input of, the
   // connected ones first, then the other connected devices Neuron can draw.
   const bound = profile ? boundDevices(profile) : [];
@@ -664,7 +667,7 @@ export default function Editor() {
     // key another layer of the keyboard sends is found on that layer's drawing.
     const status = shown ? connected(shown) : undefined;
     const drawings = status?.layerKeys.length
-      ? status.layerKeys.map((_, i) => drawingOf(shown!, status, i + 1))
+      ? status.layerKeys.map((_, i) => drawingOf(connection(shown!), status, i + 1))
       : [drawing];
     const capped = new Set(drawings.flatMap((d) => d?.caps.map((c) => c.id) ?? []));
     const loose = shown ? boundInputs(profile, shown).filter((input) => !capped.has(input)) : [];
@@ -1100,7 +1103,9 @@ export default function Editor() {
           setRecording(false);
         }}
       />
-      <LayerNames.Provider value={data.layerNames}>{main}</LayerNames.Provider>
+      <LayerNames.Provider value={data.layerNames}>
+        <UnitConnections.Provider value={data.units}>{main}</UnitConnections.Provider>
+      </LayerNames.Provider>
     </div>
   );
 }

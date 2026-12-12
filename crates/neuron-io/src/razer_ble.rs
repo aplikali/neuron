@@ -143,9 +143,10 @@ fn model_of(device: &str) -> Option<DeviceModel> {
 /// profiles, and the buttons it handles itself as the profile in use sets them.
 pub(crate) fn read_status(link: &mut dyn BluetoothLink, status: &mut DeviceStatus) -> Result<(), String> {
     use ble::{decode, keys};
-    let device = status.id.clone();
+    let device = status.connection.clone();
     let mut peripheral = Peripheral::find(link, &device)?;
     let mut read = |key| peripheral.read(key);
+    status.serial = read(keys::SERIAL).ok().map(|payload| decode::serial(&payload)).filter(|serial| !serial.is_empty());
     status.firmware = decode::firmware(&read(keys::FIRMWARE)?).map(|(major, minor)| format!("{major}.{minor:02}"));
     status.battery = decode::battery(&read(keys::BATTERY)?);
     status.charging = read(keys::CHARGING).ok().and_then(|payload| decode::charging(&payload));
@@ -159,6 +160,12 @@ pub(crate) fn read_status(link: &mut dyn BluetoothLink, status: &mut DeviceStatu
     };
     status.onboard = Some(OnboardStatus { slots: SLOTS, profiles, active, items });
     Ok(())
+}
+
+/// The serial number `device` gives, which tells the unit there: one request, where `read_status`
+/// makes dozens.
+pub(crate) fn serial(link: &mut dyn BluetoothLink, device: &str) -> Result<String, String> {
+    Peripheral::find(link, device)?.read(ble::keys::SERIAL).map(|payload| ble::decode::serial(&payload))
 }
 
 /// The records of `button` in `profile`, on the normal layer and on the Hypershift one.

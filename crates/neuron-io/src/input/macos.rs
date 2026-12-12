@@ -2,7 +2,7 @@
 //! event, finds the device that sent it, lets the router decide, and posts what the router asks for.
 //! Needs the Accessibility permission.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{c_char, c_void};
 use std::fmt;
 use std::ptr;
@@ -112,8 +112,11 @@ struct State {
     router: Router,
     /// Asks for the devices whose Caps Lock reaches Neuron to be remapped (`caps_lock`).
     caps_lock: Remapping,
-    /// Device behind each HID service seen so far (`None`: not a device Neuron can name).
+    /// The connection of each HID service seen so far (`None`: not a device Neuron can name).
     devices: HashMap<u64, Option<DeviceId>>,
+    /// The unit on each connection, which events name (`units`): a connection left out names
+    /// itself.
+    units: BTreeMap<DeviceId, DeviceId>,
     /// For each mouse button held, the button its press reached apps as (`None`: none, the press
     /// was taken or turned into something else), so that its drags follow: a left click turned
     /// into a right click drags as a right click, and one taken moves the pointer only.
@@ -161,10 +164,9 @@ impl InputService {
         // Dropped on an error below, it gives the devices their Caps Lock back.
         let remapper = Remapper::start();
         let caps_lock = remapper.remapping();
-        let devices = caps_lock_devices(&router);
-        router.set_stand_ins(devices.clone());
-        caps_lock.want(devices);
-        let state = State { router, caps_lock, devices: HashMap::new(), held_buttons: HashMap::new() };
+        let mut state =
+            State { router, caps_lock, devices: HashMap::new(), units: BTreeMap::new(), held_buttons: HashMap::new() };
+        state.want_caps_lock();
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
             observer,
@@ -193,9 +195,27 @@ impl InputService {
         let mut state = self.shared.state();
         state.router.set_models(models);
         // Caps Lock may be another input of a device now, or no longer one.
-        let devices = caps_lock_devices(&state.router);
-        state.router.set_stand_ins(devices.clone());
-        state.caps_lock.want(devices);
+        state.want_caps_lock();
+    }
+
+    /// The unit on each connection, which events name from now on (`units`). An input held while a
+    /// connection's events change name, as when a mouse just plugged in turns out to be another
+    /// unit, is released under the new name: what its press did ends with it.
+    pub fn set_units(&self, units: BTreeMap<DeviceId, DeviceId>) {
+        let mut state = self.shared.state();
+        let connections: BTreeSet<&DeviceId> = state.units.keys().chain(units.keys()).collect();
+        let renamed: Vec<(DeviceId, DeviceId)> = (connections.into_iter())
+            .map(|connection| {
+                let name = |units: &BTreeMap<DeviceId, DeviceId>| units.get(connection).unwrap_or(connection).clone();
+                (name(&state.units), name(&units))
+            })
+            .filter(|(from, to)| from != to)
+            .collect();
+        for (from, to) in &renamed {
+            state.router.rename_device(from, to);
+        }
+        state.units = units;
+        state.want_caps_lock();
     }
 
     /// Switches profile, releasing first what the previous one held down.
@@ -204,9 +224,7 @@ impl InputService {
         let mut state = self.shared.state();
         let outputs = state.router.set_profile(Some(profile_id), profile);
         self.shared.post(&outputs, Via::Hid);
-        let devices = caps_lock_devices(&state.router);
-        state.router.set_stand_ins(devices.clone());
-        state.caps_lock.want(devices);
+        state.want_caps_lock();
     }
 
     /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
@@ -247,10 +265,25 @@ impl Drop for InputService {
     }
 }
 
-/// The devices whose Caps Lock the router's profile gives an action, named as events name them:
-/// one named otherwise would be remapped without its events ever being read back.
-fn caps_lock_devices(router: &Router) -> BTreeSet<DeviceId> {
-    router.caps_lock_devices().into_iter().filter(caps_lock::remappable).collect()
+/// The devices whose Caps Lock the router's profile gives an action, as events name them, and the
+/// connections `hidutil` remaps for them. A device that events name otherwise is left out: it would
+/// be remapped without its events ever being read back.
+fn caps_lock_devices(
+    router: &Router,
+    units: &BTreeMap<DeviceId, DeviceId>,
+) -> (BTreeSet<DeviceId>, BTreeSet<DeviceId>) {
+    let (mut stand_ins, mut connections) = (BTreeSet::new(), BTreeSet::new());
+    for device in router.caps_lock_devices() {
+        let on = units.iter().filter(|(_, unit)| **unit == device).map(|(connection, _)| connection.clone());
+        // A device named by its connection, which no unit is on.
+        let itself = (!units.contains_key(&device)).then(|| device.clone());
+        let reached: Vec<DeviceId> = on.chain(itself).filter(caps_lock::remappable).collect();
+        if !reached.is_empty() {
+            stand_ins.insert(device);
+            connections.extend(reached);
+        }
+    }
+    (stand_ins, connections)
 }
 
 fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError>>) {
@@ -398,7 +431,12 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
         follow_drag(event, state.held_buttons.get(&button).copied());
         return CallbackResult::Keep;
     }
-    let device = source_service(event).map(|service| state.device(service));
+    if let Read::Other = read {
+        state.router.interrupt();
+        return CallbackResult::Keep;
+    }
+    // Looked up for the events traced only: the observer hears of a device new to Neuron.
+    let (device, appeared) = source_service(event).map(|service| state.device(service)).unzip();
     // The tap runs as events arrive: now is the event's time, closely enough for double taps.
     state.router.set_time(shared.started.elapsed());
     let (verdict, trace) = match read {
@@ -406,11 +444,7 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
         Read::Modifier(key) => state.router.modifier(device.as_ref(), key, flags),
         Read::Button { button, pressed } => state.router.button(device.as_ref(), button, pressed, flags),
         Read::Wheel(direction) => state.router.wheel(device.as_ref(), direction, flags),
-        Read::Drag { .. } => unreachable!("drags are handled above"),
-        Read::Other => {
-            state.router.interrupt();
-            return CallbackResult::Keep;
-        }
+        Read::Drag { .. } | Read::Other => unreachable!("handled above"),
     };
     if let Read::Button { button, pressed } = read {
         // What reached apps of this press: the button itself, another one, or nothing.
@@ -437,8 +471,9 @@ fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, even
             }
         }
     }
-    if let (Some(observer), Some(trace)) = (&shared.observer, &trace) {
-        observer(trace);
+    if let (Some(observer), Some(mut trace)) = (&shared.observer, trace) {
+        trace.appeared = appeared.flatten();
+        observer(&trace);
     }
     match verdict {
         Verdict::Pass { flags: new } => {
@@ -486,17 +521,26 @@ fn run_scripts(
 }
 
 impl State {
-    /// The device behind a HID service. A service without USB ids gets an id of its own, so that
+    /// The device behind a HID service, named by the unit on its connection, and its connection
+    /// when the service is new to Neuron. A service without USB ids gets an id of its own, so that
     /// shortcuts for every device still apply to its keys.
-    fn device(&mut self, service: u64) -> DeviceId {
+    fn device(&mut self, service: u64) -> (DeviceId, Option<DeviceId>) {
         let seen = self.devices.contains_key(&service);
-        let device = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
-        let device = device.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
+        let connection = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
+        let connection = connection.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
+        let device = self.units.get(&connection).cloned().unwrap_or_else(|| connection.clone());
         // A device plugged in again has new services, which may have forgotten its remapping.
         if !seen && self.router.stand_ins().contains(&device) {
-            self.caps_lock.plugged(device.clone());
+            self.caps_lock.plugged(connection.clone());
         }
-        device
+        (device, (!seen).then_some(connection))
+    }
+
+    /// Tells the router which devices send Caps Lock's stand-in, and has their connections remapped.
+    fn want_caps_lock(&mut self) {
+        let (stand_ins, connections) = caps_lock_devices(&self.router, &self.units);
+        self.router.set_stand_ins(stand_ins);
+        self.caps_lock.want(connections);
     }
 }
 

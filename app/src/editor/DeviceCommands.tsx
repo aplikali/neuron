@@ -2,9 +2,9 @@
  * A Razer mouse takes DPI steps, a held DPI and its profiles, only its profiles over Bluetooth; a
  * Dygma keyboard takes its layers and its macros. */
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api, type DeviceStatus, type KeymapKey } from "../api";
-import { deviceId } from "./device";
+import { UnitConnections, connectionOf, deviceId } from "./device";
 import { DPI_RANGE, DPI_STEPS, KEYBOARD_MODES, dpiShown } from "./drawings";
 import { Caps } from "./keymapKeys";
 import { LayerChips } from "./layerNames";
@@ -21,9 +21,9 @@ const RAZER = 0x1532;
 const RAZER_BLUETOOTH = 0x068e;
 const DYGMA = 0x35ef;
 
-/** The commands `device` takes, from its id and what it reports while connected. */
+/** The commands `device` takes, from what it reports while connected, else from its id. */
 export function commandsOf(device: string, status: DeviceStatus | undefined): Commands | null {
-  const vendor = parseInt(device.split(":")[0], 16);
+  const vendor = status?.vendorId ?? parseInt(device.split(":")[0], 16);
   if (vendor === DYGMA) return { kind: "keyboard", layers: status?.onboard?.slots ?? 10 };
   if ((vendor === RAZER || vendor === RAZER_BLUETOOTH) && status?.kind === "mouse")
     return { kind: "mouse", profiles: status.onboard?.profiles ?? numbers(5), dpi: vendor === RAZER };
@@ -93,14 +93,20 @@ export function DeviceChoice({
   /** `typing` saves a little later. */
   onChange: (action: Action, typing?: boolean) => void;
 }) {
+  const units = useContext(UnitConnections);
   const statusOf = (id: string) => devices.find((d) => deviceId(d) === id);
   const status = statusOf(action.device);
-  // A device that is not connected keeps the commands of its kind.
+  // A device that is not connected keeps the commands of its kind, and a mouse last met over
+  // Bluetooth no DPI.
   const commands: Commands =
     commandsOf(action.device, status) ??
     (action.command.type === "layer" || action.command.type === "macro"
       ? { kind: "keyboard", layers: 10 }
-      : { kind: "mouse", profiles: numbers(5), dpi: parseInt(action.device.split(":")[0], 16) !== RAZER_BLUETOOTH });
+      : {
+          kind: "mouse",
+          profiles: numbers(5),
+          dpi: !connectionOf(action.device, status, units).startsWith("068e:"),
+        });
   // What the keyboard's macros type, read from it while it is connected, and again after each scan:
   // they may have changed in Bazecor while the window was in the background.
   const [read, setRead] = useState<{ device: string; macros?: KeymapKey[][]; error?: string } | null>(null);
