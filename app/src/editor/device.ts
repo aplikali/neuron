@@ -25,6 +25,12 @@ export function connectionOf(
   return status?.connection ?? units?.[device] ?? device;
 }
 
+/** Whether `device` is named by its connection, giving no serial number Neuron reads: nothing tells
+ * it from another device of its model in its place. */
+export function namedByConnection(device: DeviceStatus): boolean {
+  return device.id === device.connection;
+}
+
 /** Whether `device` is a Dygma Defy, wired or wireless, whose layers the device page edits. Other
  * Dygma keyboards lay out their positions otherwise. */
 export function isDefy(device: DeviceStatus): boolean {

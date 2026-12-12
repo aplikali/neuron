@@ -214,6 +214,17 @@ mod tests {
     }
 
     #[test]
+    fn statuses_of_separate_scans_list_each_unit_once() {
+        let mut units = Units::default();
+        let cable = identify(vec![status("1532:00aa", Some("PM2414H26300793"))], &mut units);
+        let bluetooth = identify(vec![status("068e:00ac", Some("PM2414H26300793"))], &mut units);
+        let keypad = identify(vec![status("1532:0244", Some("PM2327F36300115"))], &mut units);
+        let listed = once_each(bluetooth.into_iter().chain(cable).chain(keypad));
+        let connections: Vec<&str> = listed.iter().map(|status| status.connection.as_str()).collect();
+        assert_eq!(connections, ["1532:00aa", "1532:0244"]);
+    }
+
+    #[test]
     fn a_unit_seen_again_where_it_was_is_no_news() {
         let mut units = Units::default();
         assert!(units.met("razer:A1B2", "1532:00ab"));

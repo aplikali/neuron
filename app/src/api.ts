@@ -24,6 +24,10 @@ export type OnboardStatus = {
     shares: string | null;
     revealable: boolean;
   }[];
+  /** What each button does in the profile in use, on both layers, as `api.razerButtons` reads a
+   * profile: the device page shows it without asking the device again. Empty when a button did not
+   * answer, and on a keyboard. */
+  buttons: ProfileButtons["buttons"];
 };
 
 export type DeviceStatus = {
@@ -171,6 +175,8 @@ export type EditorState = {
 export const api = {
   /** Every connected device, or only the one `id` names: none when it is gone. */
   devices: (id?: string) => invoke<DeviceStatus[]>("devices", { id: id ?? null }),
+  /** What Neuron last read of each device, without asking any: none before its first read ends. */
+  knownDevices: () => invoke<DeviceStatus[]>("known_devices"),
   /** Puts the device on its profile `profile` (a keyboard on its layer), numbered from 1. Writes
    * nothing to its memory. */
   setDeviceProfile: (id: string, profile: number) => invoke<void>("set_device_profile", { id, profile }),

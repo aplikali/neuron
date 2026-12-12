@@ -77,6 +77,7 @@ impl Layers {
             profiles: (1..=LAYERS as u8).collect(),
             active: self.in_effect() as u8 + 1,
             items: Vec::new(),
+            buttons: Vec::new(),
         }
     }
 }

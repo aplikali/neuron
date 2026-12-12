@@ -262,6 +262,12 @@ async fn devices(
     .map_err(|e| e.to_string())
 }
 
+/// What Neuron last read of each device, at once: the app shows it while `devices` reads them again.
+#[tauri::command]
+fn known_devices(service: State<'_, DeviceService>) -> Vec<DeviceStatus> {
+    service.last_read()
+}
+
 /// Has routing learn what a scan that started at `read_from` found (`Routing::learn`). A unit met
 /// somewhere new, or given what the configuration said of its connection, changes the devices as
 /// the editor shows them: it reads them again. May wait for a switch of the devices' profiles in
@@ -712,6 +718,7 @@ pub fn run() {
         .manage(PendingProfiles::default())
         .invoke_handler(tauri::generate_handler![
             devices,
+            known_devices,
             set_device_profile,
             razer_buttons,
             save_razer_buttons,

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type DeviceStatus, type LayerInfo, type LayerMode, type PanelState } from "../api";
 import { Icon, Logo } from "../icons";
 import { layerColor as color, monogram, tile } from "../shared";
+import { deviceLoader } from "../scanning";
 import { useWaking } from "../waking";
 import "./popover.css";
 
@@ -123,9 +124,7 @@ export default function Popover() {
   const loadPanel = useCallback(() => {
     api.panelState().then(setPanel, () => {});
   }, []);
-  const loadDevices = useCallback(() => {
-    api.devices().then(setDevices, () => {});
-  }, []);
+  const loadDevices = useMemo(() => deviceLoader(setDevices), []);
   const wake = useCallback(
     (change: (all: DeviceStatus[]) => DeviceStatus[]) => setDevices((all) => all && change(all)),
     [],
@@ -139,7 +138,7 @@ export default function Popover() {
       listen("routing-changed", loadPanel),
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
         if (focused) {
-          // Opening the popover shows fresh device data.
+          // Opening the popover reads the devices again, and shows what it read last meanwhile.
           loadPanel();
           loadDevices();
         } else {

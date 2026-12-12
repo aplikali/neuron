@@ -21,6 +21,7 @@ use neuron_devices::razer::report::{Status, commands, decode};
 use serde::Serialize;
 
 use crate::razer::{Error, RazerControl};
+use crate::razer_buttons::{self, ButtonActions};
 
 pub(crate) type Record = [u8; RECORD_LEN];
 
@@ -59,6 +60,10 @@ pub struct OnboardStatus {
     pub active: u8,
     /// The buttons the model knows the device's number of, as the profile in use sets them.
     pub items: Vec<SetupItem>,
+    /// What each button does in the profile in use, on both layers, as the device page reads a
+    /// profile (`razer_buttons::read`): the page shows it without asking the device again. Empty
+    /// when a button did not answer, and on a keyboard.
+    pub buttons: Vec<ButtonActions>,
 }
 
 impl OnboardStatus {
@@ -214,11 +219,21 @@ pub(crate) fn write_dpi_stages(control: &RazerControl, profile: u8, mut table: V
 /// The profiles of the device, with its buttons as the profile in use sets them. None for a device
 /// whose model knows none of its buttons.
 pub(crate) fn status(control: &RazerControl, model: &DeviceModel, keymap: Keymap) -> Option<OnboardStatus> {
-    let buttons: Vec<u8> = model.inputs.iter().filter_map(|input| input.button).collect();
-    if buttons.is_empty() {
+    let known: Vec<u8> = model.inputs.iter().filter_map(|input| input.button).collect();
+    if known.is_empty() {
         return None;
     }
     let (slots, profiles, active) = read_profiles(control).ok()?;
+    // The buttons the device page reads (`razer_buttons::buttons`): those a mouse lists, a keypad's
+    // its model's. Read along with the model's, which are usually the same.
+    let listed = match keymap {
+        Keymap::Keys => known.clone(),
+        Keymap::Buttons => {
+            control.call(&commands::buttons(), 1).map(|reply| decode::buttons(&reply)).unwrap_or_default()
+        }
+    };
+    let mut buttons = known.clone();
+    buttons.extend(listed.iter().filter(|button| !known.contains(button)));
     // Every button of one layer before the other's: a late reply about a button on one layer looks
     // the same as on the other (`razer_buttons::records`).
     let layer = |hypershift| -> BTreeMap<u8, Result<Record, String>> {
@@ -230,7 +245,16 @@ pub(crate) fn status(control: &RazerControl, model: &DeviceModel, keymap: Keymap
         let normal = normal[&button].clone()?;
         Ok([normal, hypershift[&button].clone().unwrap_or(normal)])
     });
-    Some(OnboardStatus { slots, profiles, active, items })
+    // As `razer_buttons::records` reads them, which needs two buttons to tell the layers apart.
+    let records: Option<Vec<(u8, [Record; 2])>> = (listed.len() >= 2)
+        .then(|| {
+            (listed.iter())
+                .map(|button| Some((*button, [normal[button].clone().ok()?, hypershift[button].clone().ok()?])))
+                .collect()
+        })
+        .flatten();
+    let buttons = records.map(|records| razer_buttons::status(active, &records).buttons).unwrap_or_default();
+    Some(OnboardStatus { slots, profiles, active, items, buttons })
 }
 
 /// The buttons `model` knows the device's number of, as the profile in use sets them: `read` gives
@@ -394,7 +418,8 @@ mod tests {
         // Not read: the model's signal, which `sends` leaves out.
         assert_eq!((item("trigger").current.as_str(), item("trigger").action), ("unreadable", None));
         assert_eq!(items.len(), 13, "every button the model numbers");
-        let status = OnboardStatus { slots: 5, profiles: vec![1, 2], active: 2, items: items.clone() };
+        let status =
+            OnboardStatus { slots: 5, profiles: vec![1, 2], active: 2, items: items.clone(), buttons: Vec::new() };
         assert!(!status.sends().contains_key(&InputId::from("trigger")));
         assert_eq!(model.as_set(&status.sends()).input_for(q), InputId::from("scroll_mode"));
         // "Faire voir" writes the model's signal, but never on the left click, nor a wheel notch.
