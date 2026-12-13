@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use neuron_core::DeviceId;
 
 use super::router::CAPS_LOCK_STAND_IN;
+use crate::units;
 
 /// The HID usage of Caps Lock, page 7 (keyboard) in the high bits, as `UserKeyMapping` names keys.
 const CAPS_LOCK_USAGE: u64 = 0x7_0000_0039;
@@ -143,26 +144,34 @@ fn with_stand_in(mapping: &[Pair]) -> Vec<Pair> {
     pairs
 }
 
-/// The USB vendor and product ids of `device` (`1532:0244`): the ones events are attributed to.
-fn usb_ids(device: &DeviceId) -> Option<(u16, u16)> {
-    let (vendor, product) = device.0.split_once(':')?;
+/// The USB vendor and product ids of `device` (`1532:0244`), and where it is plugged in when it is
+/// an address (`units::address`): what events are attributed to.
+fn usb_ids(device: &DeviceId) -> Option<(u16, u16, Option<u32>)> {
+    let (connection, location) = units::split_address(&device.0)?;
+    let (vendor, product) = connection.split_once(':')?;
     let hex = |part: &str| {
-        (part.len() == 4 && part.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
+        (part.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
             .then(|| u16::from_str_radix(part, 16).ok())
             .flatten()
     };
-    Some((hex(vendor)?, hex(product)?))
+    Some((hex(vendor)?, hex(product)?, location))
 }
 
-/// Whether `device` is named as events name it, by lowercase USB ids: one with another name would
-/// be remapped without its events ever being read back.
+/// Whether `device` is named as events name it, by lowercase USB ids, and where it is plugged in
+/// for a device told apart by it: one with another name would be remapped without its events ever
+/// being read back.
 pub(crate) fn remappable(device: &DeviceId) -> bool {
     usb_ids(device).is_some()
 }
 
 fn hidutil(device: &DeviceId, args: &[&str]) -> Result<String, String> {
-    let (vendor, product) = usb_ids(device).ok_or("not a USB device id")?;
-    let matching = format!(r#"{{"VendorID":{vendor},"ProductID":{product}}}"#);
+    let (vendor, product, location) = usb_ids(device).ok_or("not a USB device id")?;
+    // Checked on macOS 27 with two identical receivers (2026-12-13): `LocationID` matches only the
+    // services of the one plugged in there.
+    let matching = match location {
+        Some(location) => format!(r#"{{"VendorID":{vendor},"ProductID":{product},"LocationID":{location}}}"#),
+        None => format!(r#"{{"VendorID":{vendor},"ProductID":{product}}}"#),
+    };
     let output = Command::new("/usr/bin/hidutil")
         .args(["property", "--matching", &matching])
         .args(args)
@@ -302,5 +311,7 @@ mod tests {
         assert!(!remappable(&"05AC:0342".into()));
         assert!(!remappable(&"service:1a2b".into()));
         assert!(!remappable(&"1532:244".into()));
+        assert_eq!(usb_ids(&"1532:00ab@02144140".into()), Some((0x1532, 0x00ab, Some(0x0214_4140))));
+        assert!(!remappable(&"1532:00ab@port".into()));
     }
 }

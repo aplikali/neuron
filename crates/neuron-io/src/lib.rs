@@ -10,6 +10,7 @@
 //! - `defy_layer`: the Dygma Defy's layers, as the device page edits and switches them.
 //! - `dpi`: a mouse's DPI, for the `dpi` and `dpi_hold` commands of `device` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
+//! - `registry`: what macOS says of a device, as where it is plugged in.
 //! - `units`: which physical unit each device is, by its serial number.
 //! - `input`: input routing, from intercepted events through the layer engine to posted events.
 //! - `config`: the configuration folder (profiles, settings, shortcuts, scripts, backups).
@@ -25,6 +26,8 @@ pub mod onboard;
 pub mod razer;
 mod razer_ble;
 mod razer_buttons;
+#[cfg(target_os = "macos")]
+mod registry;
 pub mod scan;
 pub mod service;
 pub mod units;

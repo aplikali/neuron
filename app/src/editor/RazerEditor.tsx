@@ -11,7 +11,7 @@ import { api, type DeviceStatus, type ProfileButtons, type RazerAction } from ".
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { CapButton, type CapState } from "./Board";
-import { deviceIcon, deviceId, shortName } from "./device";
+import { deviceIcon, deviceId } from "./device";
 import type { Drawing } from "./drawings";
 import { useFit } from "./fit";
 import { toggleModifier } from "./Inspector";
@@ -222,6 +222,7 @@ function scanned(device: DeviceStatus): Record<number, Layers> {
 
 export function RazerEditor({
   device,
+  deviceName,
   model,
   drawing,
   switcher,
@@ -234,6 +235,8 @@ export function RazerEditor({
   stale,
 }: {
   device: DeviceStatus;
+  /** The device's name, as the switcher shows it. */
+  deviceName: string;
   model: DeviceModel;
   drawing: Drawing | undefined;
   /** The device switcher, first in the header. */
@@ -970,7 +973,7 @@ export function RazerEditor({
 
   const inspector = (
     <>
-      <div className="ey">{shortName(device.name)}</div>
+      <div className="ey">{deviceName}</div>
       <div className="ih">{buttonName(selected)}</div>
       <div className="well" style={{ "--c": color } as CSSProperties}>
         <span
@@ -1052,7 +1055,7 @@ export function RazerEditor({
         <KeyPicker
           action={keys}
           color={color}
-          subtitle={`${device.name} · ${buttonName(selected)} · ${where}`}
+          subtitle={`${deviceName} · ${buttonName(selected)} · ${where}`}
           onPick={(k) => {
             set(pickFor(action, k));
             setPicker(false);

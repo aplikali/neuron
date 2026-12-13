@@ -3,7 +3,7 @@
 //! Needs the Accessibility permission.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::fmt;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -33,6 +33,7 @@ use objc2_foundation::NSPoint;
 use super::caps_lock::{self, Remapper, Remapping};
 use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
 use super::router::{Router, Trace, Verdict};
+use crate::{registry, units};
 
 /// Called with every key and button event, from the tap thread: keep it quick.
 pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
@@ -112,11 +113,16 @@ struct State {
     router: Router,
     /// Asks for the devices whose Caps Lock reaches Neuron to be remapped (`caps_lock`).
     caps_lock: Remapping,
-    /// The connection of each HID service seen so far (`None`: not a device Neuron can name).
+    /// The address of each HID service seen so far (`units::address`; `None`: not a device Neuron
+    /// can name).
     devices: HashMap<u64, Option<DeviceId>>,
-    /// The unit on each connection, which events name (`units`): a connection left out names
-    /// itself.
+    /// The unit at each address and on each connection, which events name (`named`).
     units: BTreeMap<DeviceId, DeviceId>,
+    /// The name events from an address keep while an input is down under it, after `units` changed
+    /// it: a press ends with its release under the same name. Another device under that name may be
+    /// the one holding it, as two identical mice taken for one until Neuron reads their serial
+    /// numbers: what is held stays where it is.
+    pinned: HashMap<DeviceId, DeviceId>,
     /// For each mouse button held, the button its press reached apps as (`None`: none, the press
     /// was taken or turned into something else), so that its drags follow: a left click turned
     /// into a right click drags as a right click, and one taken moves the pointer only.
@@ -164,8 +170,14 @@ impl InputService {
         // Dropped on an error below, it gives the devices their Caps Lock back.
         let remapper = Remapper::start();
         let caps_lock = remapper.remapping();
-        let mut state =
-            State { router, caps_lock, devices: HashMap::new(), units: BTreeMap::new(), held_buttons: HashMap::new() };
+        let mut state = State {
+            router,
+            caps_lock,
+            devices: HashMap::new(),
+            units: BTreeMap::new(),
+            pinned: HashMap::new(),
+            held_buttons: HashMap::new(),
+        };
         state.want_caps_lock();
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -198,21 +210,20 @@ impl InputService {
         state.want_caps_lock();
     }
 
-    /// The unit on each connection, which events name from now on (`units`). An input held while a
-    /// connection's events change name, as when a mouse just plugged in turns out to be another
-    /// unit, is released under the new name: what its press did ends with it.
+    /// The unit at each address and on each connection, which events name from now on (`named`). A
+    /// device whose events change name while an input is down under the old one, as when a mouse just
+    /// plugged in turns out to be another unit, keeps it until nothing is down under it (`pinned`):
+    /// what a press did ends with its release.
     pub fn set_units(&self, units: BTreeMap<DeviceId, DeviceId>) {
         let mut state = self.shared.state();
-        let connections: BTreeSet<&DeviceId> = state.units.keys().chain(units.keys()).collect();
-        let renamed: Vec<(DeviceId, DeviceId)> = (connections.into_iter())
-            .map(|connection| {
-                let name = |units: &BTreeMap<DeviceId, DeviceId>| units.get(connection).unwrap_or(connection).clone();
-                (name(&state.units), name(&units))
-            })
-            .filter(|(from, to)| from != to)
-            .collect();
-        for (from, to) in &renamed {
-            state.router.rename_device(from, to);
+        let addresses: Vec<DeviceId> = state.devices.values().flatten().cloned().collect();
+        for address in addresses {
+            let before = (state.pinned.get(&address).cloned()).unwrap_or_else(|| named(&state.units, &address));
+            if before != named(&units, &address) && state.router.holds(&before) {
+                state.pinned.insert(address, before);
+            } else {
+                state.pinned.remove(&address);
+            }
         }
         state.units = units;
         state.want_caps_lock();
@@ -265,25 +276,46 @@ impl Drop for InputService {
     }
 }
 
+/// What events from the device at `address` (`units::address`) name: the unit last met there, else
+/// the one last met on its connection, else its connection.
+fn named(units: &BTreeMap<DeviceId, DeviceId>, address: &DeviceId) -> DeviceId {
+    let connection = DeviceId::new(units::connection(&address.0));
+    units.get(address).or_else(|| units.get(&connection)).cloned().unwrap_or(connection)
+}
+
+/// What `caps_lock_devices` remaps the device at `address` as: its address when `units` names a
+/// unit there, else its connection.
+fn remapped_as(units: &BTreeMap<DeviceId, DeviceId>, address: &DeviceId) -> DeviceId {
+    match units.contains_key(address) {
+        true => address.clone(),
+        false => DeviceId::new(units::connection(&address.0)),
+    }
+}
+
 /// The devices whose Caps Lock the router's profile gives an action, as events name them, and the
-/// connections `hidutil` remaps for them. A device that events name otherwise is left out: it would
-/// be remapped without its events ever being read back.
+/// addresses and connections `hidutil` remaps for them. A device that events name otherwise is left
+/// out: it would be remapped without its events ever being read back. A connection where `units`
+/// tells devices apart by their addresses is remapped at those addresses only: the other devices on
+/// it may be other units.
 fn caps_lock_devices(
     router: &Router,
     units: &BTreeMap<DeviceId, DeviceId>,
 ) -> (BTreeSet<DeviceId>, BTreeSet<DeviceId>) {
-    let (mut stand_ins, mut connections) = (BTreeSet::new(), BTreeSet::new());
+    let apart = |connection: &DeviceId| {
+        (units.keys()).any(|at| at != connection && units::connection(&at.0) == connection.0.as_str())
+    };
+    let (mut stand_ins, mut places) = (BTreeSet::new(), BTreeSet::new());
     for device in router.caps_lock_devices() {
-        let on = units.iter().filter(|(_, unit)| **unit == device).map(|(connection, _)| connection.clone());
+        let on = (units.iter()).filter(|(at, unit)| **unit == device && !apart(at)).map(|(at, _)| at.clone());
         // A device named by its connection, which no unit is on.
         let itself = (!units.contains_key(&device)).then(|| device.clone());
         let reached: Vec<DeviceId> = on.chain(itself).filter(caps_lock::remappable).collect();
         if !reached.is_empty() {
             stand_ins.insert(device);
-            connections.extend(reached);
+            places.extend(reached);
         }
     }
-    (stand_ins, connections)
+    (stand_ins, places)
 }
 
 fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError>>) {
@@ -521,26 +553,30 @@ fn run_scripts(
 }
 
 impl State {
-    /// The device behind a HID service, named by the unit on its connection, and its connection
+    /// The device behind a HID service, named by the unit at its address (`named`), and its address
     /// when the service is new to Neuron. A service without USB ids gets an id of its own, so that
     /// shortcuts for every device still apply to its keys.
     fn device(&mut self, service: u64) -> (DeviceId, Option<DeviceId>) {
         let seen = self.devices.contains_key(&service);
-        let connection = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
-        let connection = connection.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
-        let device = self.units.get(&connection).cloned().unwrap_or_else(|| connection.clone());
+        let address = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
+        let address = address.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
+        let pinned = self.pinned.get(&address).filter(|before| self.router.holds(before)).cloned();
+        if pinned.is_none() {
+            self.pinned.remove(&address);
+        }
+        let device = pinned.unwrap_or_else(|| named(&self.units, &address));
         // A device plugged in again has new services, which may have forgotten its remapping.
         if !seen && self.router.stand_ins().contains(&device) {
-            self.caps_lock.plugged(connection.clone());
+            self.caps_lock.plugged(remapped_as(&self.units, &address));
         }
-        (device, (!seen).then_some(connection))
+        (device, (!seen).then_some(address))
     }
 
-    /// Tells the router which devices send Caps Lock's stand-in, and has their connections remapped.
+    /// Tells the router which devices send Caps Lock's stand-in, and has their places remapped.
     fn want_caps_lock(&mut self) {
-        let (stand_ins, connections) = caps_lock_devices(&self.router, &self.units);
+        let (stand_ins, places) = caps_lock_devices(&self.router, &self.units);
         self.router.set_stand_ins(stand_ins);
-        self.caps_lock.want(connections);
+        self.caps_lock.want(places);
     }
 }
 
@@ -561,66 +597,10 @@ fn source_service(event: &CGEvent) -> Option<u64> {
     u64::try_from(id).ok().filter(|id| *id != 0)
 }
 
-type IoObject = u32;
-
-#[link(name = "IOKit", kind = "framework")]
-unsafe extern "C" {
-    fn IORegistryEntryIDMatching(entry_id: u64) -> *mut c_void;
-    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> IoObject;
-    fn IORegistryEntrySearchCFProperty(
-        entry: IoObject,
-        plane: *const c_char,
-        key: CFStringRef,
-        allocator: *const c_void,
-        options: u32,
-    ) -> CFTypeRef;
-    fn IOObjectRelease(object: IoObject) -> i32;
-}
-
-/// The device behind a HID service, named by USB vendor and product ids as the device scan does.
+/// The address of the device behind a HID service (`units::address`), as the device scan names it.
 fn device_of_service(service_id: u64) -> Option<DeviceId> {
-    // SAFETY: plain IOKit calls; the matching dictionary is consumed by IOServiceGetMatchingService
-    // and the service is released once read.
-    unsafe {
-        let matching = IORegistryEntryIDMatching(service_id);
-        if matching.is_null() {
-            return None;
-        }
-        let service = IOServiceGetMatchingService(0, matching);
-        if service == 0 {
-            return None;
-        }
-        let vendor = number_property(service, "VendorID");
-        let product = number_property(service, "ProductID");
-        IOObjectRelease(service);
-        Some(DeviceId::new(format!("{:04x}:{:04x}", vendor?, product?)))
-    }
-}
-
-/// A numeric property of `service` or of the first of its ancestors that has it.
-///
-/// # Safety
-/// `service` must be a valid IOKit object.
-unsafe fn number_property(service: IoObject, name: &str) -> Option<u16> {
-    const ITERATE_RECURSIVELY: u32 = 1;
-    const ITERATE_PARENTS: u32 = 2;
-    let key = CFString::new(name);
-    // SAFETY: valid object, NUL-terminated plane name, live CFString key.
-    let value = unsafe {
-        IORegistryEntrySearchCFProperty(
-            service,
-            c"IOService".as_ptr(),
-            key.as_concrete_TypeRef(),
-            ptr::null(),
-            ITERATE_RECURSIVELY | ITERATE_PARENTS,
-        )
-    };
-    if value.is_null() {
-        return None;
-    }
-    // SAFETY: the search returns a retained object that we now own.
-    let value = unsafe { CFType::wrap_under_create_rule(value) };
-    value.downcast::<CFNumber>()?.to_i64().and_then(|v| u16::try_from(v).ok())
+    let entry = registry::entry(service_id)?;
+    Some(DeviceId::new(units::address_of(entry.vendor?, entry.product?, entry.location)))
 }
 
 // --- Permission ------------------------------------------------------------------------------

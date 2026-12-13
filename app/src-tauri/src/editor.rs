@@ -29,6 +29,8 @@ pub struct EditorState {
     switching: BTreeMap<String, Switching>,
     /// The names given to each keyboard's own layers, by device id and layer number from 1.
     layer_names: BTreeMap<String, BTreeMap<u8, String>>,
+    /// The names the user gave devices, by device id.
+    device_names: BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +65,7 @@ pub fn editor_state(app: AppHandle) -> EditorState {
         scripts: routing.scripts().into_iter().map(|(name, code)| ScriptEntry { name, code }).collect(),
         switching: routing.device_switching(),
         layer_names: routing.layer_names(),
+        device_names: routing.device_names(),
     }
 }
 

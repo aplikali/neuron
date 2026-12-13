@@ -38,6 +38,7 @@ import {
   isDefy,
   lowestBattery,
   namedByConnection,
+  namesApart,
   shortName,
 } from "./device";
 import { Rail, LOW, type Section } from "./Rail";
@@ -124,6 +125,8 @@ function DevicePanel({
   switching,
   onSwitching,
   onRename,
+  names,
+  onName,
   saveError,
   fresh,
 }: {
@@ -140,11 +143,19 @@ function DevicePanel({
   onSwitching: (switching: Switching) => void;
   /** Names layer `n` (from 1) of a keyboard, or profile `n` of a mouse; an empty name removes it. */
   onRename: (n: number, name: string) => void;
+  /** The names the user gave devices, by device id. */
+  names: Record<string, string>;
+  /** Names a device; an empty name gives it back its model's. */
+  onName: (device: string, name: string) => void;
   /** Why the last save failed: a name, a setting. */
   saveError: string | null;
   /** The window read the devices itself, rather than showing what Neuron read last. */
   fresh: boolean;
 }) {
+  // The name being typed, while the device is renamed.
+  const [draft, setDraft] = useState<string | null>(null);
+  const shownId = device && deviceId(device);
+  useEffect(() => setDraft(null), [shownId]);
   if (!device) {
     return (
       <section className="dp">
@@ -153,7 +164,12 @@ function DevicePanel({
       </section>
     );
   }
-  const name = (d: DeviceStatus) => drawingOf(d.connection, d)?.short ?? shortName(d.name);
+  const modelName = (d: DeviceStatus) => drawingOf(d.connection, d)?.short ?? shortName(d.name);
+  const nameApart = namesApart(devices.map(deviceId), (id) => {
+    const d = devices.find((d) => deviceId(d) === id);
+    return names[id] || (d ? modelName(d) : id);
+  });
+  const name = (d: DeviceStatus) => nameApart(deviceId(d));
   const notice = saveError && <p className="save-error">Impossible d’enregistrer : {saveError}</p>;
   const drawing = drawingOf(device.connection, device);
   const rows: [string, string][] = [
@@ -170,50 +186,73 @@ function DevicePanel({
       ? ([["Layer actif", String(device.activeLayer + 1)]] as [string, string][])
       : []),
   ];
-  const switcher = (
-    <Switcher
-      lead={
-        <span className="lead dev">
-          <Icon name={deviceIcon(device)} />
-        </span>
-      }
-      title={name(device)}
-    >
-      {(close) =>
-        devices.map((d) => {
-          const level = lowestBattery(d);
-          const on = deviceId(d) === deviceId(device);
-          return (
+  const lead = (
+    <span className="lead dev">
+      <Icon name={deviceIcon(device)} />
+    </span>
+  );
+  const switcher =
+    draft !== null ? (
+      <Rename
+        lead={lead}
+        value={draft}
+        onChange={setDraft}
+        onDone={() => {
+          setDraft(null);
+          // The model's name is no name of its own.
+          const given = draft.trim() === modelName(device) ? "" : draft.trim();
+          if (given !== (names[deviceId(device)] ?? "")) onName(deviceId(device), given);
+        }}
+      />
+    ) : (
+      <Switcher lead={lead} title={name(device)}>
+        {(close) => (
+          <>
+            {devices.map((d) => {
+              const level = lowestBattery(d);
+              const on = deviceId(d) === deviceId(device);
+              return (
+                <button
+                  key={d.id}
+                  className={`opt ${on ? "on" : ""}`}
+                  onClick={() => {
+                    onSelect(deviceId(d));
+                    close();
+                  }}
+                >
+                  <span className="mini dev">
+                    <Icon name={deviceIcon(d)} />
+                  </span>
+                  <span className="nm">{name(d)}</span>
+                  {d.error ? (
+                    <span className="lvl warn">erreur</span>
+                  ) : (
+                    level !== null && (
+                      <span className={`lvl ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>{level} %</span>
+                    )
+                  )}
+                  {on && (
+                    <span className="ck">
+                      <Icon name="check" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <div className="msep" />
             <button
-              key={d.id}
-              className={`opt ${on ? "on" : ""}`}
+              className="opt"
               onClick={() => {
-                onSelect(deviceId(d));
                 close();
+                setDraft(names[deviceId(device)] || modelName(device));
               }}
             >
-              <span className="mini dev">
-                <Icon name={deviceIcon(d)} />
-              </span>
-              <span className="nm">{name(d)}</span>
-              {d.error ? (
-                <span className="lvl warn">erreur</span>
-              ) : (
-                level !== null && (
-                  <span className={`lvl ${level <= LOW ? "low" : level < 35 ? "mid" : ""}`}>{level} %</span>
-                )
-              )}
-              {on && (
-                <span className="ck">
-                  <Icon name="check" />
-                </span>
-              )}
+              <span className="nm">Renommer « {name(device)} »</span>
             </button>
-          );
-        })
-      }
-    </Switcher>
-  );
+          </>
+        )}
+      </Switcher>
+    );
   const chips = (
     <span className="chips">
       {device.battery !== null && <Battery level={device.battery} charging={device.charging} />}
@@ -253,6 +292,7 @@ function DevicePanel({
       <KeymapEditor
         key={deviceId(device)}
         device={device}
+        deviceName={name(device)}
         switcher={switcher}
         chips={chips}
         info={cards}
@@ -268,6 +308,7 @@ function DevicePanel({
       <RazerEditor
         key={deviceId(device)}
         device={device}
+        deviceName={name(device)}
         model={model}
         drawing={drawing}
         switcher={switcher}
@@ -572,8 +613,12 @@ export default function Editor() {
 
   profileNames.clear();
   data.profiles.forEach(({ id, profile: p }) => profileNames.set(id, p.name || id));
-  const deviceName = (device: string) =>
-    drawingFor(device)?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device);
+  const deviceName = namesApart(
+    [...devices.map(deviceId), ...Object.keys(data.units)],
+    (device) =>
+      data.deviceNames[device] ||
+      (drawingFor(device)?.short ?? shortName(connected(device)?.name ?? modelOf(device)?.name ?? device)),
+  );
 
   const editProfile = (id: string) => {
     setProfileId(id);
@@ -676,6 +721,8 @@ export default function Editor() {
         switching={device && data?.switching[deviceId(device)]}
         onSwitching={(switching) => device && api.setDeviceSwitching(deviceId(device), switching).then(saved, failed)}
         onRename={(n, name) => device && api.setLayerName(deviceId(device), n, name).then(saved, failed)}
+        names={data?.deviceNames ?? {}}
+        onName={(id, name) => api.setDeviceName(id, name).then(saved, failed)}
         saveError={error}
         fresh={fresh}
       />

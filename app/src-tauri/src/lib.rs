@@ -289,7 +289,7 @@ enum Refresh {
     Changed(String),
     /// The device was used, and may use another profile, chosen on the device (`InputEvent::Used`).
     Used(String),
-    /// An input service of the device on this connection sent its first event to Neuron: it may be
+    /// An input service of the device at this address sent its first event to Neuron: it may be
     /// another unit than the one found there, plugged in since (`InputEvent::Appeared`).
     Appeared(String),
 }
@@ -309,17 +309,22 @@ fn follow_buttons(app: &AppHandle, refreshes: mpsc::Receiver<Refresh>) {
             match refresh {
                 Refresh::Changed(device) => changed.insert(device),
                 Refresh::Used(device) => used.insert(device),
-                Refresh::Appeared(connection) => appeared.insert(connection),
+                Refresh::Appeared(address) => appeared.insert(address),
             };
         }
         // Every device's services are new to Neuron when it starts: one request tells whether it is
         // the unit found there, before reading everything again.
-        for connection in appeared.difference(&changed.clone()) {
-            if service.is_new_unit(connection) {
-                changed.insert(connection.clone());
+        for address in appeared.difference(&changed.clone()) {
+            if service.is_new_unit(address) {
+                changed.insert(address.clone());
             }
         }
         for device in used.difference(&changed.clone()) {
+            // Named before Neuron read which unit it is, as during the first scan: its first event
+            // asked already (`Appeared`), and a connection may have two devices to read.
+            if !service.listed(device) {
+                continue;
+            }
             let known = routing.learned_profile(device);
             if known.is_none_or(|known| service.active_profile(device) != Ok(known)) {
                 changed.insert(device.clone());
@@ -459,6 +464,14 @@ fn set_device_switching(id: String, switching: Switching, routing: State<'_, Rou
 #[tauri::command]
 fn set_layer_name(id: String, layer: u8, name: String, routing: State<'_, Routing>) -> Result<(), String> {
     routing.set_layer_name(&id, layer, &name)
+}
+
+/// Names a device; an empty name gives it back its model's.
+#[tauri::command]
+fn set_device_name(app: AppHandle, id: String, name: String, routing: State<'_, Routing>) -> Result<(), String> {
+    routing.set_device_name(&id, &name)?;
+    let _ = app.emit("routing-changed", ());
+    Ok(())
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -626,6 +639,8 @@ struct PanelState {
     layers: Vec<LayerInfo>,
     current_layer: Option<String>,
     manual_layer: bool,
+    /// The names the user gave devices, by device id.
+    device_names: BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -656,6 +671,7 @@ fn panel_state(app: AppHandle) -> PanelState {
         layers: snapshot.layers,
         current_layer: snapshot.current_layer.map(|layer| layer.to_string()),
         manual_layer: snapshot.manual_layer,
+        device_names: app.state::<Routing>().device_names(),
     }
 }
 
@@ -727,6 +743,7 @@ pub fn run() {
             delete_device_profile,
             set_device_switching,
             set_layer_name,
+            set_device_name,
             keymap,
             keyboard_macros,
             save_keymap,
@@ -787,10 +804,10 @@ pub fn run() {
                             let _ = refresh.send(Refresh::Used(device.0));
                             continue;
                         }
-                        // It may be another unit than the one last met on its connection.
-                        InputEvent::Appeared(connection) => {
-                            if gives_serial(&connection.0) {
-                                let _ = refresh.send(Refresh::Appeared(connection.0));
+                        // It may be another unit than the one last met at its address.
+                        InputEvent::Appeared(address) => {
+                            if gives_serial(&address.0) {
+                                let _ = refresh.send(Refresh::Appeared(address.0));
                             }
                             continue;
                         }

@@ -103,8 +103,9 @@ pub struct Trace {
     pub outputs: Option<Vec<Output>>,
     pub layer: Option<LayerId>,
     pub layer_changed: bool,
-    /// The connection of a device whose events Neuron sees for the first time (`1532:00aa`): it was
-    /// just connected, or Neuron just started. Set by the input service.
+    /// The address of a device whose events Neuron sees for the first time (`units::address`,
+    /// `1532:00ab@02144140`): it was just connected, or Neuron just started. Set by the input
+    /// service.
     pub appeared: Option<DeviceId>,
 }
 
@@ -220,20 +221,12 @@ impl Router {
         Some((self.engine.current_layer_id()?.clone(), self.engine.layer_picked()))
     }
 
-    /// Takes what is held on the device `from` for the device `to`, now that events name the device
-    /// `to` (`LayerEngine::rename_device`).
-    pub(crate) fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) {
-        self.engine.rename_device(from, to);
-        let rename = |device: &DeviceId| if device == from { to.clone() } else { device.clone() };
-        self.held = std::mem::take(&mut self.held)
-            .into_iter()
-            .map(|((device, signal), input)| ((rename(&device), signal), input))
-            .collect();
-        self.physical = std::mem::take(&mut self.physical)
-            .into_iter()
-            .map(|(device, key)| (device.as_ref().map(rename), key))
-            .collect();
-        self.held_stand_ins = std::mem::take(&mut self.held_stand_ins).iter().map(rename).collect();
+    /// Whether an input of `device` is down: its release is still to come.
+    pub(crate) fn holds(&self, device: &DeviceId) -> bool {
+        self.engine.holds(device)
+            || self.held.keys().any(|(held_on, _)| held_on == device)
+            || self.physical.iter().any(|(held_on, _)| held_on.as_ref() == Some(device))
+            || self.held_stand_ins.contains(device)
     }
 
     /// Releases everything Neuron holds down and goes back to the base layer.

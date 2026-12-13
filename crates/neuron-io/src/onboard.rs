@@ -22,6 +22,7 @@ use serde::Serialize;
 
 use crate::razer::{Error, RazerControl};
 use crate::razer_buttons::{self, ButtonActions};
+use crate::units;
 
 pub(crate) type Record = [u8; RECORD_LEN];
 
@@ -312,17 +313,25 @@ pub(crate) fn revealing(input: &InputDef) -> Option<(u8, Action)> {
 }
 
 /// The USB vendor and product ids of `device` (`1532:00e8`).
+/// The vendor and product ids of the device at `device`, an address or a connection
+/// (`units::address`).
 pub(crate) fn ids(device: &str) -> Result<(u16, u16), String> {
-    let ids = device.split_once(':').and_then(|(vendor, product)| {
+    let ids = units::split_address(device).and_then(|(connection, _)| {
+        let (vendor, product) = connection.split_once(':')?;
         Some((u16::from_str_radix(vendor, 16).ok()?, u16::from_str_radix(product, 16).ok()?))
     });
     ids.ok_or_else(|| format!("{device}: not a device id"))
 }
 
-/// Opens the control channel of the Razer device `device` (`1532:00e8`).
+/// Where the device at `device` is plugged in, when its address says (`units::address`).
+pub(crate) fn location(device: &str) -> Option<u32> {
+    units::split_address(device).and_then(|(_, location)| location)
+}
+
+/// Opens the control channel of the Razer device at `device` (`1532:00ab@02144140`).
 pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     let (vendor, product) = ids(device)?;
-    match RazerControl::open(api, vendor, product) {
+    match RazerControl::open(api, vendor, product, location(device)) {
         Ok((_, None)) => Err(Error::Asleep.to_string()),
         Ok((control, Some(_))) => Ok(control),
         Err(e) => Err(e.to_string()),

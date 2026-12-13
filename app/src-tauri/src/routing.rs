@@ -54,8 +54,9 @@ pub enum InputEvent {
     /// device itself, which says nothing of it. At most every `USED_PAUSE` per device, or every
     /// `UNEXPECTED_PAUSE` when it sent a signal none of its inputs sends, as Neuron knows them.
     Used(DeviceId),
-    /// Neuron sees the events of a device on this connection for the first time: it was just
-    /// connected, or Neuron just started. It may be another unit than the one last met there.
+    /// Neuron sees the events of the device at this address for the first time (`units::address`):
+    /// it was just connected, or Neuron just started. It may be another unit than the one last met
+    /// there.
     Appeared(DeviceId),
 }
 
@@ -236,10 +237,10 @@ impl State {
             .collect()
     }
 
-    /// The unit on each connection, which events name (`units`).
+    /// The unit at each address and on each connection, which events name (`Units::by_address`).
     fn units(&self) -> BTreeMap<DeviceId, DeviceId> {
-        (self.settings.units.by_connection().into_iter())
-            .map(|(connection, unit)| (DeviceId::new(connection), DeviceId::new(unit)))
+        (self.settings.units.by_address().into_iter())
+            .map(|(address, unit)| (DeviceId::new(address), DeviceId::new(unit)))
             .collect()
     }
 
@@ -742,6 +743,24 @@ impl Routing {
         if names.is_empty() {
             settings.layer_names.remove(device);
         }
+        self.config.save_settings(&settings).map_err(|e| e.to_string())?;
+        state.settings = settings;
+        Ok(())
+    }
+
+    /// The names the user gave devices, by device id.
+    pub fn device_names(&self) -> BTreeMap<String, String> {
+        self.state().settings.device_names.clone()
+    }
+
+    /// Names the device `device`; an empty name gives it back its model's. Kept only once saved.
+    pub fn set_device_name(&self, device: &str, name: &str) -> Result<(), String> {
+        let mut state = self.state();
+        let mut settings = state.settings.clone();
+        match name.trim() {
+            "" => settings.device_names.remove(device),
+            name => settings.device_names.insert(device.to_string(), name.to_string()),
+        };
         self.config.save_settings(&settings).map_err(|e| e.to_string())?;
         state.settings = settings;
         Ok(())

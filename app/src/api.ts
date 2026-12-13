@@ -146,6 +146,8 @@ export type PanelState = {
   currentLayer: string | null;
   /** The layer in effect was picked in the popover. */
   manualLayer: boolean;
+  /** The names the user gave devices, by device id. */
+  deviceNames: Record<string, string>;
 };
 
 /** Mirrors `editor::EditorState`. */
@@ -170,6 +172,8 @@ export type EditorState = {
   switching: Record<string, Switching>;
   /** The names given to a keyboard's own layers, by device id, then layer number from 1. */
   layerNames: Record<string, Record<string, string>>;
+  /** The names the user gave devices, by device id. */
+  deviceNames: Record<string, string>;
 };
 
 export const api = {
@@ -183,6 +187,8 @@ export const api = {
   setDeviceSwitching: (id: string, switching: Switching) => invoke<void>("set_device_switching", { id, switching }),
   /** Names layer `layer` (from 1) of a keyboard, or profile `layer` of a mouse; an empty name removes it. */
   setLayerName: (id: string, layer: number, name: string) => invoke<void>("set_layer_name", { id, layer, name }),
+  /** Names a device; an empty name gives it back its model's. */
+  setDeviceName: (id: string, name: string) => invoke<void>("set_device_name", { id, name }),
   keymap: (id: string) => invoke<KeymapStatus>("keymap", { id }),
   /** What each macro of a Dygma keyboard types, numbered from 1 in this order. */
   keyboardMacros: (id: string) => invoke<KeymapKey[][]>("keyboard_macros", { id }),

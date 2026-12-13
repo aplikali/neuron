@@ -16,8 +16,11 @@ finds the device behind each one and posts what the engine decides; device model
   number (`razer:PM2414H26300793`), so that a mouse keeps its bindings whether it is on its cable, its receiver
   or Bluetooth, and two identical mice each have their own. Another device, or a Razer one Neuron has not read a
   serial number from yet, is named by its connection, its USB vendor and product ids (`1532:00e8`); once Neuron
-  reads the serial number, what the configuration said of the connection goes to the unit. A wireless mouse
-  asleep is taken for the one last seen on its receiver (`units` in `settings.json`).
+  reads the serial number, what the configuration said of the connection goes to the unit. Two identical
+  Razer devices over USB share a connection: Neuron reaches each at its address, the connection and the USB
+  port it is plugged into (`1532:00ab@02144140`, from macOS's `LocationID`), and takes its events for the unit
+  last met there. A wireless mouse asleep is taken for the one last seen on its receiver, at that port first
+  (`units` in `settings.json`).
 - **Input:** one physical control of a device: a key, a button, a wheel notch or tilt, a stick direction.
   Profiles always refer to inputs, by the id the device model gives them (`ring_click`, `side_1`, `r2c4`).
 - **Signal:** what the system receives when an input is used, written `key:<name>`, `button:<n>`,

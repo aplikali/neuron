@@ -418,11 +418,25 @@ fn index(app: &AppHandle) -> String {
     let read_from = Instant::now();
     let devices = app.state::<DeviceService>().scan(None);
     crate::learn(app, &routing, &devices, read_from);
-    for device in devices {
-        let lines = device_lines(&base, &device, names.get(&device.id));
-        if !lines.is_empty() {
-            sections.push((device.name.clone(), lines));
+    // Each by the name the user gave it, else its model's; two of one name, as two identical mice,
+    // with the end of their serial number, as the app shows them.
+    let given = routing.device_names();
+    let titles: Vec<String> =
+        (devices.iter()).map(|device| given.get(&device.id).cloned().unwrap_or_else(|| device.name.clone())).collect();
+    for (device, title) in devices.iter().zip(&titles) {
+        let lines = device_lines(&base, device, names.get(&device.id));
+        if lines.is_empty() {
+            continue;
         }
+        let twins: Vec<&str> = (devices.iter().zip(&titles))
+            .filter(|(other, other_title)| *other_title == title && other.id != device.id)
+            .map(|(other, _)| other.id.strip_prefix("razer:").unwrap_or(&other.id))
+            .collect();
+        let title = match device.id.strip_prefix("razer:").filter(|_| !twins.is_empty()) {
+            Some(serial) => format!("{title} · {}", serial_end(serial, &twins)),
+            None => title.clone(),
+        };
+        sections.push((title, lines));
     }
     let width = sections.iter().flat_map(|(_, lines)| lines).map(|(url, _)| url.chars().count()).max().unwrap_or(0);
     let mut page = String::from(
@@ -436,6 +450,19 @@ fn index(app: &AppHandle) -> String {
         }
     }
     page
+}
+
+/// The end of `serial` that tells it from `others`: its last four characters, more when another one
+/// ends the same. Serial numbers are letters and digits (`units::razer_unit`).
+fn serial_end<'a>(serial: &'a str, others: &[&str]) -> &'a str {
+    fn end(s: &str, n: usize) -> &str {
+        &s[s.len().saturating_sub(n)..]
+    }
+    let mut n = serial.len().min(4);
+    while n < serial.len() && others.iter().any(|other| end(other, n) == end(serial, n)) {
+        n += 1;
+    }
+    end(serial, n)
 }
 
 /// The commands `device` takes: a Razer mouse its DPI stages and its profiles, only its profiles
@@ -510,6 +537,13 @@ mod tests {
         assert_eq!(parse("/device/35ef:0012/layer/3"), device("35ef:0012", layer(3, LayerMode::MoveTo)));
         assert_eq!(parse("/device/35ef:0012/layer/3/toggle"), device("35ef:0012", layer(3, LayerMode::Toggle)));
         assert_eq!(parse("/device/35ef:0012/macro/1"), device("35ef:0012", DeviceCommand::Macro { number: 1 }));
+    }
+
+    #[test]
+    fn two_devices_of_one_name_are_told_apart_by_the_end_of_their_serial_numbers() {
+        assert_eq!(serial_end("PM2524H29500804", &["PM2414H26300793"]), "0804");
+        assert_eq!(serial_end("PM2524H29500804", &["PM2414H26310804"]), "00804");
+        assert_eq!(serial_end("AB1", &["CD1"]), "AB1");
     }
 
     #[test]
