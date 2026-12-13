@@ -118,6 +118,11 @@ struct State {
     devices: HashMap<u64, Option<DeviceId>>,
     /// The unit at each address and on each connection, which events name (`named`).
     units: BTreeMap<DeviceId, DeviceId>,
+    /// The name events from an address keep while an input is down under it, after `units` changed
+    /// it: a press ends with its release under the same name. Another device under that name may be
+    /// the one holding it, as two identical mice taken for one until Neuron reads their serial
+    /// numbers: what is held stays where it is.
+    pinned: HashMap<DeviceId, DeviceId>,
     /// For each mouse button held, the button its press reached apps as (`None`: none, the press
     /// was taken or turned into something else), so that its drags follow: a left click turned
     /// into a right click drags as a right click, and one taken moves the pointer only.
@@ -165,8 +170,14 @@ impl InputService {
         // Dropped on an error below, it gives the devices their Caps Lock back.
         let remapper = Remapper::start();
         let caps_lock = remapper.remapping();
-        let mut state =
-            State { router, caps_lock, devices: HashMap::new(), units: BTreeMap::new(), held_buttons: HashMap::new() };
+        let mut state = State {
+            router,
+            caps_lock,
+            devices: HashMap::new(),
+            units: BTreeMap::new(),
+            pinned: HashMap::new(),
+            held_buttons: HashMap::new(),
+        };
         state.want_caps_lock();
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -199,17 +210,20 @@ impl InputService {
         state.want_caps_lock();
     }
 
-    /// The unit at each address and on each connection, which events name from now on (`named`). An
-    /// input held while a device's events change name, as when a mouse just plugged in turns out to
-    /// be another unit, is released under the new name: what its press did ends with it.
+    /// The unit at each address and on each connection, which events name from now on (`named`). A
+    /// device whose events change name while an input is down under the old one, as when a mouse just
+    /// plugged in turns out to be another unit, keeps it until nothing is down under it (`pinned`):
+    /// what a press did ends with its release.
     pub fn set_units(&self, units: BTreeMap<DeviceId, DeviceId>) {
         let mut state = self.shared.state();
-        let renamed: BTreeSet<(DeviceId, DeviceId)> = (state.devices.values().flatten())
-            .map(|address| (named(&state.units, address), named(&units, address)))
-            .filter(|(from, to)| from != to)
-            .collect();
-        for (from, to) in &renamed {
-            state.router.rename_device(from, to);
+        let addresses: Vec<DeviceId> = state.devices.values().flatten().cloned().collect();
+        for address in addresses {
+            let before = (state.pinned.get(&address).cloned()).unwrap_or_else(|| named(&state.units, &address));
+            if before != named(&units, &address) && state.router.holds(&before) {
+                state.pinned.insert(address, before);
+            } else {
+                state.pinned.remove(&address);
+            }
         }
         state.units = units;
         state.want_caps_lock();
@@ -546,7 +560,11 @@ impl State {
         let seen = self.devices.contains_key(&service);
         let address = self.devices.entry(service).or_insert_with(|| device_of_service(service)).clone();
         let address = address.unwrap_or_else(|| DeviceId::new(format!("service:{service:x}")));
-        let device = named(&self.units, &address);
+        let pinned = self.pinned.get(&address).filter(|before| self.router.holds(before)).cloned();
+        if pinned.is_none() {
+            self.pinned.remove(&address);
+        }
+        let device = pinned.unwrap_or_else(|| named(&self.units, &address));
         // A device plugged in again has new services, which may have forgotten its remapping.
         if !seen && self.router.stand_ins().contains(&device) {
             self.caps_lock.plugged(remapped_as(&self.units, &address));

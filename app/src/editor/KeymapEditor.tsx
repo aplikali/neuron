@@ -9,7 +9,7 @@ import { api, type DeviceStatus, type KeymapKey, type KeymapStatus } from "../ap
 import { Icon, type IconName } from "../icons";
 import { layerColor } from "../shared";
 import { CapButton, type CapState } from "./Board";
-import { deviceId, shortName } from "./device";
+import { deviceId } from "./device";
 import { KEYBOARD_MODES, defyDrawing } from "./drawings";
 import { useFit } from "./fit";
 import { toggleModifier } from "./Inspector";
@@ -83,6 +83,7 @@ function Stored({ count, number, onPick }: { count: number; number: number; onPi
 
 export function KeymapEditor({
   device,
+  deviceName,
   switcher,
   chips,
   info,
@@ -91,6 +92,8 @@ export function KeymapEditor({
   onSaved,
 }: {
   device: DeviceStatus;
+  /** The device's name, as the switcher shows it. */
+  deviceName: string;
   /** The device switcher, first in the header. */
   switcher: ReactNode;
   /** The device's battery, last in the header. */
@@ -445,7 +448,7 @@ export function KeymapEditor({
 
   const inspector = (
     <>
-      <div className="ey">{shortName(device.name)}</div>
+      <div className="ey">{deviceName}</div>
       <div className="ih">{words(keymap.layers[base][selected])}</div>
       <div className="well" style={{ "--c": color } as CSSProperties}>
         <span
@@ -515,7 +518,7 @@ export function KeymapEditor({
         <KeyPicker
           action={action}
           color={color}
-          subtitle={`${device.name} · ${title}`}
+          subtitle={`${deviceName} · ${title}`}
           onPick={(k) => {
             set(pickFor(key, k));
             setPicker(false);

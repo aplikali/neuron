@@ -326,7 +326,10 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
     let (keymap, buttons) = buttons(&control, device)?;
     let before = records(&control, keymap, slot, &buttons)?;
     config
-        .save_backup(&format!("razer-{}-profile-{slot}", device.replace(':', "-")), &backup(device, &before))
+        .save_backup(
+            &format!("razer-{}-profile-{slot}", units::connection(device).replace(':', "-")),
+            &backup(device, &before),
+        )
         .map_err(|e| format!("backup: {e}"))?;
     if active == slot {
         let other = other_profile(&profiles, slot).ok_or("the device keeps one profile at least")?;

@@ -450,17 +450,10 @@ impl LayerEngine {
         }
     }
 
-    /// Takes the inputs held on the device `from` for inputs of `to`, now that events name the device
-    /// `to`: a press named `from` ends with a release named `to`, as when Neuron learns which unit is
-    /// on a connection while one of its inputs is down.
-    pub fn rename_device(&mut self, from: &DeviceId, to: &DeviceId) {
-        let rename = |source: (DeviceId, InputId)| if source.0 == *from { (to.clone(), source.1) } else { source };
-        self.pressed =
-            std::mem::take(&mut self.pressed).into_iter().map(|(source, held)| (rename(source), held)).collect();
-        self.held = std::mem::take(&mut self.held).into_iter().map(|(source, layer)| (rename(source), layer)).collect();
-        if let Some(tap) = self.tap.as_mut().filter(|tap| tap.device == *from) {
-            tap.device = to.clone();
-        }
+    /// Whether an input of `device` is down, as the engine knows: its release is still to come.
+    pub fn holds(&self, device: &DeviceId) -> bool {
+        self.pressed.keys().chain(self.held.keys()).any(|(held_on, _)| held_on == device)
+            || self.tap.as_ref().is_some_and(|tap| tap.device == *device)
     }
 
     /// Releases every output and device command the engine holds and goes back to the base layer,
@@ -699,16 +692,15 @@ mod tests {
     }
 
     #[test]
-    fn a_press_ends_with_its_release_under_the_device_s_new_name() {
+    fn a_device_holds_its_inputs_until_they_are_released() {
         let mut e = engine();
-        let unit: DeviceId = "razer:PM2524H29500804".into();
         e.press(&naga(), &i("ring_click"));
         assert_eq!(e.press(&naga(), &i("side_1")), outputs(&[Output::KeyDown(key("f1"))]));
-        // Neuron learns which unit is on the connection while both are down.
-        e.rename_device(&naga(), &unit);
-        assert_eq!(e.release(&unit, &i("side_1")), outputs(&[Output::KeyUp(key("f1"))]));
-        assert_eq!(e.release(&unit, &i("ring_click")), layer_changed());
-        assert_eq!(e.current_layer(), 0);
+        assert!(e.holds(&naga()) && !e.holds(&defy()));
+        e.release(&naga(), &i("side_1"));
+        assert!(e.holds(&naga()));
+        e.release(&naga(), &i("ring_click"));
+        assert!(!e.holds(&naga()));
     }
 
     #[test]

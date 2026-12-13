@@ -27,7 +27,7 @@ function layerColor(index: number): React.CSSProperties {
 }
 
 /** The lowest battery among the devices: the device, the side of a split keyboard, the level. */
-function weakestBattery(devices: DeviceStatus[]): [string, string, number] | null {
+function weakestBattery(devices: DeviceStatus[], name: (id: string) => string): [string, string, number] | null {
   const levels = devices.flatMap((d) =>
     (
       [
@@ -35,7 +35,7 @@ function weakestBattery(devices: DeviceStatus[]): [string, string, number] | nul
         ["G", d.batteryLeft],
         ["D", d.batteryRight],
       ] as const
-    ).flatMap(([side, level]) => (level === null ? [] : [[d.name, side, level] as [string, string, number]])),
+    ).flatMap(([side, level]) => (level === null ? [] : [[name(d.id), side, level] as [string, string, number]])),
   );
   return levels.reduce<[string, string, number] | null>((low, b) => (!low || b[2] < low[2] ? b : low), null);
 }
@@ -205,17 +205,17 @@ export default function Popover() {
   const layer = panel.layers[layerIndex];
   const layerLit = running && layerIndex > 0;
 
-  const weakest = devices && weakestBattery(devices);
+  const deviceName = namesApart(
+    (devices ?? []).map((d) => d.id),
+    (id) => panel.deviceNames[id] || (devices?.find((d) => d.id === id)?.name ?? id),
+  );
+  const weakest = devices && weakestBattery(devices, deviceName);
   const deviceError = devices?.some((d) => d.error) ?? false;
   const deviceWarning = deviceError
     ? "Un appareil ne répond pas"
     : weakest && weakest[2] <= LOW
       ? "Batterie faible"
       : null;
-  const deviceName = namesApart(
-    (devices ?? []).map((d) => d.id),
-    (id) => panel?.deviceNames[id] || (devices?.find((d) => d.id === id)?.name ?? id),
-  );
   const devicesSummary =
     devices === null
       ? "Lecture…"

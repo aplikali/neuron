@@ -292,6 +292,7 @@ function DevicePanel({
       <KeymapEditor
         key={deviceId(device)}
         device={device}
+        deviceName={name(device)}
         switcher={switcher}
         chips={chips}
         info={cards}
@@ -307,6 +308,7 @@ function DevicePanel({
       <RazerEditor
         key={deviceId(device)}
         device={device}
+        deviceName={name(device)}
         model={model}
         drawing={drawing}
         switcher={switcher}

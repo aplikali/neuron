@@ -326,28 +326,46 @@ impl DeviceService {
         self.identities.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The address `device` is reached at (`units::address`): where the last scan found the device
-    /// it names, a unit or a device named by its connection, else the address or connection it
-    /// names.
-    fn address(&self, device: &str) -> Result<String, String> {
-        let lowercase = device.to_ascii_lowercase();
+    /// Where `device` is reached (`units::address`), and the unit there: for a unit, where the last
+    /// scan listed it; for an address, the device the scans read there; for a connection, the one
+    /// device the scans read on it. Refused for a connection they read several devices on, as two
+    /// identical mice on their receivers: either could get what was meant for the other.
+    fn reach(&self, device: &str) -> Result<(String, String), String> {
         let identities = self.identities();
-        if let Some(address) = identities.present.get(device).or_else(|| identities.present.get(&lowercase)) {
-            return Ok(address.clone());
+        let Some((connection, location)) = units::split_address(device) else {
+            let address = identities.present.get(device).ok_or_else(|| format!("{device}: not connected"))?;
+            return Ok((address.clone(), device.to_string()));
+        };
+        let device = device.to_ascii_lowercase();
+        let unit_at =
+            |address: &str| identities.read.get(address).map_or_else(|| device.clone(), |read| read.id.clone());
+        if location.is_some() {
+            return Ok((device.clone(), unit_at(&device)));
         }
-        match units::split_address(device) {
-            Some(_) => Ok(lowercase),
-            None => Err(format!("{device}: not connected")),
+        let mut on =
+            (identities.read.keys()).filter(|address| units::connection(address).eq_ignore_ascii_case(connection));
+        match (on.next(), on.next()) {
+            (Some(address), None) => Ok((address.clone(), unit_at(address))),
+            (None, _) => Ok((device.clone(), device.clone())),
+            (Some(_), Some(_)) => Err(format!("{device}: several devices are on this connection, nothing done")),
         }
     }
 
-    /// The unit `device` names: itself, or the one at the address it names, else on the connection.
+    /// The address `device` is reached at (`reach`).
+    fn address(&self, device: &str) -> Result<String, String> {
+        self.reach(device).map(|(address, _)| address)
+    }
+
+    /// The unit `device` names: itself, or the one at the address or on the connection it names
+    /// (`reach`).
     fn unit(&self, device: &str) -> String {
-        let identities = self.identities();
-        let mut present = identities.present.iter();
-        let at = present.clone().find(|(_, address)| address.eq_ignore_ascii_case(device));
-        let on = at.or_else(|| present.find(|(_, address)| units::names(device, address)));
-        on.map_or_else(|| device.to_string(), |(unit, _)| unit.clone())
+        self.reach(device).map_or_else(|_| device.to_string(), |(_, unit)| unit)
+    }
+
+    /// Whether the last scan listed `device` (`units::once_each`): a device named by a connection
+    /// whose unit Neuron has read since is not.
+    pub fn listed(&self, device: &str) -> bool {
+        self.identities().present.contains_key(device)
     }
 
     /// Calls `changes` with the id of each device whose profile in use or buttons Neuron changes
@@ -370,9 +388,14 @@ impl DeviceService {
     /// device over Bluetooth.
     pub fn scan(&self, only: Option<&str>) -> Vec<DeviceStatus> {
         let _scanning = self.scanning.lock().unwrap_or_else(PoisonError::into_inner);
-        let only = match only.map(|device| self.address(device)).transpose() {
-            Ok(only) => only,
-            Err(_) => return Vec::new(),
+        // A connection names every device on it.
+        let only = match only {
+            Some(device) if units::split_address(device).is_some() => Some(device.to_ascii_lowercase()),
+            Some(device) => match self.identities().present.get(device) {
+                Some(address) => Some(address.clone()),
+                None => return Vec::new(),
+            },
+            None => None,
         };
         let (reply, answer) = mpsc::channel();
         if self.requests.send(Request::Scan(only.clone(), reply)).is_err() {
@@ -648,7 +671,8 @@ impl DeviceService {
     }
 
     /// Whether the Razer device at `address` (`units::address`) is a unit the last scan did not find
-    /// there, as one plugged in since: a scan then names it and reads it. Asks only its serial number,
+    /// there, as one plugged in since, or only took for the unit last met there, as a mouse asleep
+    /// then: a scan then names it, notes where it is, and reads it. Asks only its serial number,
     /// where a scan reads every button. A device that gives none, as a wireless mouse asleep, is not
     /// one, nor one the last scan found there but lists elsewhere, as a mouse on its cable and over
     /// Bluetooth.
@@ -661,8 +685,10 @@ impl DeviceService {
             let (reply, answer) = mpsc::channel();
             self.ask(Request::Serial { device: at.clone(), reply }, answer)
         };
-        let unit = serial.ok().as_deref().and_then(units::razer_unit);
-        unit.is_some_and(|unit| self.identities().read.get(&at).is_none_or(|read| read.id != unit))
+        let Some(unit) = serial.ok().as_deref().and_then(units::razer_unit) else { return false };
+        // Found there by its serial number, not only taken for it.
+        let found = |read: &DeviceStatus| read.id == unit && units::read_by_serial(read);
+        !self.identities().read.get(&at).is_some_and(found)
     }
 
     /// Sends `request` to the device thread and waits for its answer.

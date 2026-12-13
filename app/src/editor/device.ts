@@ -49,11 +49,16 @@ export function namesApart(devices: string[], nameOf: (device: string) => string
     const name = nameOf(device);
     named.set(name, (named.get(name) ?? new Set()).add(device));
   }
+  const serialOf = (device: string) => /^razer:(.+)$/.exec(device)?.[1];
   return (device) => {
     const name = nameOf(device);
-    const serial = /^razer:(.+)$/.exec(device)?.[1];
-    const twin = [...(named.get(name) ?? [])].some((other) => other !== device);
-    return serial && twin ? `${name} · ${serial.slice(-4)}` : name;
+    const serial = serialOf(device);
+    const twins = [...(named.get(name) ?? [])].filter((other) => other !== device).map((d) => serialOf(d) ?? d);
+    if (!serial || twins.length === 0) return name;
+    // Longer when another one ends the same.
+    let end = Math.min(4, serial.length);
+    while (end < serial.length && twins.some((twin) => twin.slice(-end) === serial.slice(-end))) end++;
+    return `${name} · ${serial.slice(-end)}`;
   };
 }
 

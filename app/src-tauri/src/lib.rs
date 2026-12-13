@@ -320,6 +320,11 @@ fn follow_buttons(app: &AppHandle, refreshes: mpsc::Receiver<Refresh>) {
             }
         }
         for device in used.difference(&changed.clone()) {
+            // Named before Neuron read which unit it is, as during the first scan: its first event
+            // asked already (`Appeared`), and a connection may have two devices to read.
+            if !service.listed(device) {
+                continue;
+            }
             let known = routing.learned_profile(device);
             if known.is_none_or(|known| service.active_profile(device) != Ok(known)) {
                 changed.insert(device.clone());
