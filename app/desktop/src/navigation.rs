@@ -1,0 +1,657 @@
+//! Keep daily switches one click away, regardless of library size.
+use super::*;
+use gpui_kit::component::input::Input;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Library {
+    Devices,
+    NativeProfiles,
+    NativeLayers,
+    DeviceSettings,
+    Profiles,
+    Layers,
+}
+use Library::*;
+
+pub struct Switcher {
+    library: Library,
+    cursor: Option<usize>,
+    scroll: ScrollHandle,
+}
+
+impl Switcher {
+    fn position(&self, s: &Session, query: &str) -> usize {
+        // Keep the list in its natural order. Return alone confirms the current item.
+        self.cursor.unwrap_or_else(|| if query.trim().is_empty() { self.library.active(s) } else { 0 })
+    }
+    pub fn reset(&mut self, s: &Session, query: &str) {
+        self.cursor = None;
+        self.scroll.scroll_to_item(self.position(s, query));
+    }
+}
+
+impl Library {
+    fn show_search(self, s: &Session) -> bool {
+        self != DeviceSettings || self.count(s) > 7
+    }
+    fn count(self, s: &Session) -> usize {
+        match self {
+            Devices => s.units.len(),
+            DeviceSettings => {
+                s.unit().reading.as_ref().filter(|r| r.active_name().is_some()).map_or(0, |r| r.choices().len())
+            }
+            NativeProfiles => s.native_profiles().map_or(0, |p| p.slots.len()),
+            Profiles => s.profiles.len(),
+            Layers => s.neuron_layers().len(),
+            NativeLayers => s.native_layers().len(),
+        }
+    }
+    fn active(self, s: &Session) -> usize {
+        match self {
+            Devices => s.slot,
+            DeviceSettings => {
+                let r = s.unit().reading.as_ref().unwrap();
+                r.choices().iter().position(|(n, _)| Some(*n) == r.active).unwrap_or_default()
+            }
+            NativeProfiles => s.native_profiles().unwrap().selected,
+            Profiles => s.profile,
+            Layers => s.layer,
+            NativeLayers => s.unit().native_layer,
+        }
+    }
+    fn item(self, s: &Session, i: usize) -> (&str, &'static str) {
+        match self {
+            Devices => (
+                &s.units[i].name,
+                match s.units[i].kind {
+                    Device::Mouse | Device::Naga => "mouse",
+                    _ => "keyboard",
+                },
+            ),
+            DeviceSettings => (s.unit().reading.as_ref().unwrap().choices()[i].1, "cpu"),
+            NativeProfiles => (&s.native_profiles().unwrap().slots[i].name, "cpu"),
+            Profiles => (&s.profiles[i].name, profile_icon(&s.profiles[i].name)),
+            Layers => (&s.neuron_layers()[i].name, "layers"),
+            NativeLayers => (&s.native_layers()[i].0, "cpu"),
+        }
+    }
+    fn results(self, s: &Session, query: &str) -> Vec<usize> {
+        let query = searchable(query);
+        let items = 0..self.count(s);
+        if query.trim().is_empty() {
+            return items.collect();
+        }
+        items
+            .filter(|&i| {
+                let (name, _) = self.item(s, i);
+                let mut terms = searchable(name);
+                if self == NativeProfiles {
+                    let p = s.native_profiles().unwrap();
+                    let n = p.slots[i].number;
+                    terms.push_str(&format!(" profil {n}"));
+                    if n == p.active {
+                        terms.push_str(" actif");
+                    }
+                }
+                if self == Devices {
+                    terms.push(' ');
+                    terms.push_str(&searchable(manufacturer(s.units[i].kind)));
+                    if let Some(r) = &s.units[i].reading {
+                        terms.push_str(&searchable(&format!(" {} {}", r.model, r.connection)));
+                    }
+                }
+                query.split_whitespace().all(|word| terms.contains(word))
+            })
+            .collect()
+    }
+}
+
+fn manufacturer(kind: Device) -> &'static str {
+    match kind {
+        Device::Mouse | Device::Naga | Device::Tartarus | Device::TartarusV2 | Device::Other => "Razer",
+        Device::Keyboard => "Dygma",
+    }
+}
+
+fn profile_icon(name: &str) -> &'static str {
+    match name {
+        "Bureau" => "monitor",
+        "Gaming" => "gamepad-2",
+        "Création" => "pen-tool",
+        "Photo" => "image",
+        "Montage" => "film",
+        "Musique" => "music-2",
+        "Dessin" => "brush",
+        "Développement" => "code-xml",
+        "Écriture" => "pen-line",
+        "Streaming" => "radio",
+        "Lecture" => "book-open",
+        "Tableur" => "table",
+        "Navigation" => "compass",
+        "Présentation" => "presentation",
+        "Voyage" => "plane",
+        _ => "layers",
+    }
+}
+
+fn searchable(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|ch| match ch {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' | 'ä' => 'a',
+            'ç' => 'c',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
+impl Studio {
+    pub fn open_library(&mut self, library: Library, w: &mut Window, cx: &mut Context<Self>) {
+        if library != DeviceSettings && library.count(&self.session) == 0 {
+            return;
+        }
+        self.popup = None;
+        let search = library.show_search(&self.session);
+        self.filter.update(cx, |field, cx| {
+            field.set_value("", w, cx);
+            if search {
+                field.focus(w, cx);
+            }
+        });
+        if !search {
+            w.focus(&self.focus, cx);
+        }
+        let mut switcher = Switcher { library, cursor: None, scroll: ScrollHandle::new() };
+        switcher.reset(&self.session, "");
+        self.switcher = Some(switcher);
+        self.hovered = None;
+        cx.notify();
+    }
+    pub fn close_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.switcher = None;
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
+    pub(super) fn choose(&mut self, library: Library, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        match library {
+            Devices => {
+                self.reset_device_view();
+                self.session.select_slot(i);
+                self.device_scroll.scroll_to_item(i);
+                self.load_preview(cx);
+            }
+            Profiles => {
+                self.session.select_profile(i);
+            }
+            Layers => self.change_layer(i),
+            NativeLayers => self.session.preview_layer(i),
+            DeviceSettings => self.activate(self.session.unit().reading.as_ref().unwrap().choices()[i].0, cx),
+            NativeProfiles => self.select_native_profile(i, cx),
+        }
+        self.close_library(w, cx);
+    }
+    pub fn navigate(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.switcher else { return };
+        let library = p.library;
+        let query = self.filter.read(cx).value();
+        let results = library.results(&self.session, &query);
+        let cursor = p.position(&self.session, &query);
+        match key {
+            "escape" => self.close_library(w, cx),
+            "enter" => {
+                if let Some(&i) = results.get(cursor) {
+                    self.choose(library, i, w, cx);
+                }
+            }
+            _ if !results.is_empty() => {
+                let n = results.len();
+                let next = (cursor + if key == "up" { n - 1 } else { 1 }) % n;
+                p.cursor = Some(next);
+                p.scroll.scroll_to_item(next);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn set_workspace(&mut self, native: bool, cx: &mut Context<Self>) {
+        self.session.native = native;
+        self.hovered = None;
+        self.popup = None;
+        self.load_preview(cx);
+        cx.notify();
+    }
+
+    pub fn profile_selectors(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let mut bar = row().gap(px(8.)).pl(px(14.)).child(text("Profil Neuron", 12., t.sub));
+        let Some(p) = s.profiles.get(s.profile) else {
+            return bar.child(
+                button("new-profile", "Créer un profil Neuron", cx, |s, w, cx| {
+                    s.open_op(editor::Op::AddProfile, w, cx)
+                })
+                .px(px(12.))
+                .h(px(32.))
+                .bg(rgb(t.raised))
+                .child(icon("plus", 14., t.sub))
+                .child(bold("Créer un profil", 13., t.text)),
+            );
+        };
+        for (lib, id, glyph, name) in [
+            (Profiles, "profiles", profile_icon(&p.name), &p.name),
+            (Layers, "layers", "layers", &p.layers[s.layer].name),
+        ] {
+            if lib == Layers {
+                bar = bar.child(text("/", 15., t.dim));
+            }
+            let hint =
+                format!("{} · {}", if lib == Profiles { "Profil partagé   ⌘P" } else { "Couche partagée   ⌘L" }, name);
+            bar = bar.child(
+                button(id, hint.clone(), cx, move |s, w, cx| s.open_library(lib, w, cx))
+                    .h(px(33.))
+                    .max_w(px(137.))
+                    .px(px(9.))
+                    .gap(px(6.))
+                    .bg(rgb(t.raised))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                    .child(icon(glyph, 15., t.sub))
+                    .child(bold(name.clone(), 13., t.text).truncate())
+                    .when(lib == Profiles && self.dirty(s.profile), |d| d.child(dot(t.accent).flex_shrink_0()))
+                    .child(icon("chevron-down", 14., t.dim)),
+            );
+        }
+        bar
+    }
+
+    pub fn sidebar(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut sidebar = col()
+            .w(px(NAV))
+            .flex_shrink_0()
+            .h_full()
+            .border_r_1()
+            .border_color(rgb(t.stroke))
+            .bg(rgb(t.panel))
+            .px(px(12.))
+            .pt(px(16.))
+            .gap(px(10.));
+        sidebar = self.device_sidebar(sidebar, cx);
+        let mut bottom = row().gap(px(6.)).pb(px(12.)).px(px(4.));
+        if self.live.is_some() {
+            sidebar = sidebar.child(self.routing_button(cx));
+            bottom = bottom.child(self.live_header(cx));
+        } else {
+            bottom = bottom
+                .child(
+                    button("code-xml", "Scripts de démonstration", cx, |s, w, cx| s.switch(Page::Scripts, w, cx))
+                        .size(px(32.))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("code-xml", 16., t.sub)),
+                )
+                .child(text("Mode démo", 12., t.sub));
+        }
+        sidebar.child(line(t)).child(bottom.child(gap()).child(tool(
+            if self.light { "moon" } else { "sun" },
+            "Changer de thème",
+            t,
+            cx,
+            |s, w, cx| {
+                s.light = !s.light;
+                s.theme = if s.light { LIGHT } else { DARK };
+                Theme::change(if s.light { ThemeMode::Light } else { ThemeMode::Dark }, Some(w), cx);
+            },
+        )))
+    }
+
+    fn device_sidebar(&self, sidebar: Div, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let mut list = col()
+            .id("device-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.device_scroll)
+            .gap(px(4.))
+            .pb(px(10.));
+        for (i, u) in s.units.iter().enumerate() {
+            let on = i == s.slot;
+            let color = if on { t.accent } else { t.sub };
+            let glyph =
+                if u.kind.is_mouse() || u.reading.as_ref().is_some_and(|r| r.mouse) { "mouse" } else { "keyboard" };
+            let name = u.name.trim_start_matches("Razer ").trim_start_matches("Dygma ");
+            let (title, suffix) =
+                name.rsplit_once(" · ").filter(|(_, end)| u.id.0.ends_with(end)).unwrap_or((name, ""));
+            let (detail, available) = match &u.reading {
+                Some(r) if r.status == live::State::Ready => {
+                    let info = match (r.active_name(), r.dpi) {
+                        (Some(active), Some(dpi)) => format!("{active} · {dpi} DPI"),
+                        (Some(active), None) => format!("{active} · {}", r.connection),
+                        _ => r.connection.to_owned(),
+                    };
+                    (info, true)
+                }
+                Some(r) => (r.status.label().to_owned(), false),
+                None => (manufacturer(u.kind).to_owned(), true),
+            };
+            let modified = s.drafts.iter().any(|((id, _), draft)| *id == u.id && draft.count() > 0);
+            let tooltip = format!("{} · {detail}", u.name);
+            list =
+                list.child(
+                    button(("unit", i), u.name.clone(), cx, move |s, w, cx| s.choose(Devices, i, w, cx))
+                        .aria_selected(on)
+                        .w_full()
+                        .h(px(55.))
+                        .justify_start()
+                        .px(px(10.))
+                        .gap(px(10.))
+                        .when(on, |d| d.bg(rgb(t.tint)))
+                        .when(!on, |d| d.hover(move |d| d.bg(rgb(t.raised))))
+                        .child(row().relative().flex_shrink_0().child(icon(glyph, 18., color)).when(modified, |d| {
+                            d.child(
+                                dot(t.accent).absolute().top(px(-3.)).right(px(-3.)).id(("unit-draft", i)).tooltip(
+                                    |w, cx| Tooltip::new("Modifications à écrire sur l’appareil").build(w, cx),
+                                ),
+                            )
+                        }))
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(3.))
+                                .child(
+                                    row()
+                                        .gap(px(5.))
+                                        .child(bold(title.to_owned(), 13., if on { color } else { t.text }).truncate())
+                                        .when(!suffix.is_empty(), |d| {
+                                            d.child(text(suffix.to_owned(), 11., t.sub).flex_shrink_0())
+                                        }),
+                                )
+                                .child(
+                                    row()
+                                        .gap(px(5.))
+                                        .child(dot(if available { t.green } else { t.dim }).flex_shrink_0())
+                                        .child(text(detail, 11., t.sub).truncate()),
+                                ),
+                        )
+                        .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
+                );
+        }
+        sidebar
+            .child(
+                row()
+                    .pl(px(10.))
+                    .gap(px(7.))
+                    .child(section("Mes appareils", t))
+                    .child(text(s.units.len().to_string(), 11., t.dim))
+                    .child(gap())
+                    .child(
+                        button("devices", "Rechercher un appareil", cx, |s, w, cx| s.open_library(Devices, w, cx))
+                            .size(px(30.))
+                            .hover(move |d| d.bg(rgb(t.hover)))
+                            .tooltip(|w, cx| Tooltip::new("Rechercher un appareil   ⌘D").build(w, cx))
+                            .child(icon("search", 16., t.dim)),
+                    ),
+            )
+            .child(list)
+    }
+
+    pub fn library_dialog(&self, p: &Switcher, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let library = p.library;
+        let query = self.filter.read(cx).value();
+        let results = library.results(s, &query);
+        let cursor = p.position(s, &query);
+        let (title, shortcut, left, top) = match library {
+            NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
+            NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
+            DeviceSettings => (
+                if s.native_profiles().is_some() { "Profil actif" } else { "Couche active" },
+                "",
+                NAV + INSET,
+                BAR + 69.,
+            ),
+            Profiles => ("Profils Neuron", "⌘P", NAV + 92., BAR - 3.),
+            Devices => ("Appareils", "⌘D", 12., BAR + 50.),
+            Layers => ("Couches Neuron", "⌘L", NAV + 214., BAR - 3.),
+        };
+        let settings = library == DeviceSettings;
+        let count = if settings {
+            String::new()
+        } else if library == NativeProfiles && query.trim().is_empty() {
+            let p = s.native_profiles().unwrap();
+            format!("{} / {} emplacements", p.slots.len(), p.capacity)
+        } else {
+            format!("{} / {}", results.len(), library.count(s))
+        };
+        let height = (library.count(s).min(7) * 42) as f32;
+        let mut list = col().id("options").max_h(px(height)).track_scroll(&p.scroll).overflow_y_scroll().gap(px(2.));
+        if results.is_empty() {
+            list = list.child(text("Aucun résultat", 14., t.dim).p(px(16.)));
+        }
+        for (rank, &i) in results.iter().enumerate() {
+            let (name, glyph) = library.item(s, i);
+            let active = library.active(s) == i;
+            let ready =
+                s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);
+            let detail = match library {
+                Devices => s.units[i].reading.as_ref().map_or_else(
+                    || manufacturer(s.units[i].kind).to_owned(),
+                    |r| {
+                        if r.status == live::State::Ready { r.connection.into() } else { r.status.label().into() }
+                    },
+                ),
+                NativeProfiles => {
+                    let p = s.native_profiles().unwrap();
+                    let n = p.slots[i].number;
+                    if n != p.active {
+                        String::new()
+                    } else if ready {
+                        "Actif".into()
+                    } else {
+                        "Dernière lecture".into()
+                    }
+                }
+                Profiles if self.live.as_ref().map_or(self.demo_active == i, |l| l.docs.active(i)) => {
+                    if self.live.as_ref().is_some_and(|l| l.host != neuron_runtime::changes::HostStatus::Active) {
+                        "Sélectionné".into()
+                    } else {
+                        "Actif".into()
+                    }
+                }
+                Profiles => format!("{} couches", s.profiles[i].layers.len()),
+                DeviceSettings if active => if s.native_profiles().is_some() { "Actif" } else { "Active" }.into(),
+                NativeLayers if ready && s.unit().reading.as_ref().unwrap().active == Some(i as u8 + 1) => {
+                    "Active".into()
+                }
+                DeviceSettings if Some(s.unit().reading.as_ref().unwrap().choices()[i].0) == s.native_number() => {
+                    "Aperçu".into()
+                }
+                NativeLayers | DeviceSettings | Layers => String::new(),
+            };
+            let modified = match library {
+                Devices => s.drafts.iter().any(|((id, _), draft)| *id == s.units[i].id && draft.count() > 0),
+                NativeProfiles => {
+                    let slot = s.native_profiles().unwrap().slots[i].number;
+                    s.drafts.get(&(s.unit().id.clone(), slot)).is_some_and(|d| d.count() > 0)
+                }
+                Profiles => self.dirty(i),
+                NativeLayers => s.draft().is_some_and(|d| d.touches_layer(i)),
+                _ => false,
+            };
+            list = list.child(
+                button(("option", i), name.to_owned(), cx, move |s, w, cx| s.choose(library, i, w, cx))
+                    .aria_selected(active)
+                    .w_full()
+                    .h(px(40.))
+                    .px(px(10.))
+                    .gap(px(10.))
+                    .when(rank == cursor, |d| d.bg(rgb(t.raised)))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .when_else(
+                        library == NativeProfiles,
+                        |d| {
+                            d.child(
+                                row()
+                                    .justify_center()
+                                    .w(px(23.))
+                                    .h(px(23.))
+                                    .rounded(px(6.))
+                                    .bg(rgb(t.hover))
+                                    .flex_shrink_0()
+                                    .child(bold(s.native_profiles().unwrap().slots[i].number.to_string(), 12., t.sub)),
+                            )
+                        },
+                        |d| d.child(icon(glyph, 16., if active { t.accent } else { t.dim })),
+                    )
+                    .child(bold(name.to_owned(), 13., if active { t.accent } else { t.text }).truncate())
+                    .child(gap())
+                    .when(modified, |d| d.child(dot(t.accent).flex_shrink_0()))
+                    .when(!detail.is_empty(), |d| {
+                        d.child(
+                            text(
+                                detail,
+                                12.,
+                                if (library == NativeProfiles || settings && active) && ready {
+                                    t.green
+                                } else {
+                                    t.dim
+                                },
+                            )
+                            .flex_shrink_0(),
+                        )
+                    })
+                    .when(active, |d| d.child(icon("check", 15., t.accent))),
+            );
+        }
+        let panel = col()
+            .absolute()
+            .when_else(matches!(library, NativeProfiles | NativeLayers), |d| d.right(px(left)), |d| d.left(px(left)))
+            .top(px(top))
+            .w(px(if library == Devices { 350. } else { 312. }))
+            .bg(rgb(t.panel))
+            .rounded(px(12.))
+            .shadow_xl()
+            .occlude()
+            .border_1()
+            .border_color(rgb(t.stroke))
+            .p(px(10.))
+            .gap(px(9.))
+            .when(settings, |d| {
+                let r = s.unit().reading.as_ref().unwrap();
+                d.child(
+                    row()
+                        .gap(px(7.))
+                        .px(px(5.))
+                        .pt(px(3.))
+                        .child(icon("settings", 15., t.sub))
+                        .child(bold("Réglages", 13., t.text))
+                        .child(gap())
+                        .child(text(r.stats.join(" · "), 12., t.sub)),
+                )
+                .when_some(r.adjustable_dpi(), |d, dpi| d.child(self.dpi_controls(dpi, cx)))
+                .when(library.count(s) > 0, |d| d.child(line(t)))
+            })
+            .when(library.count(s) > 0, |d| {
+                d.child(
+                    row()
+                        .px(px(5.))
+                        .pt(px(3.))
+                        .gap(px(8.))
+                        .child(bold(title, 13., t.sub))
+                        .child(text(count, 11., t.dim))
+                        .child(gap())
+                        .child(text(shortcut, 11., t.dim)),
+                )
+                .when(library.show_search(s), |d| d.child(Input::new(&self.filter).aria_label(title)))
+                .child(list)
+            })
+            .when(s.connected && self.page == Page::Configure && matches!(library, Profiles | Layers), |d| {
+                let profile = library == Profiles;
+                let (new, manage, add_op, manage_op, title, more) = if profile {
+                    (
+                        "new-profile",
+                        "manage-profile",
+                        editor::Op::AddProfile,
+                        editor::Op::Profiles,
+                        "Nouveau profil",
+                        "Gérer le profil",
+                    )
+                } else {
+                    (
+                        "new-layer",
+                        "manage-layers",
+                        editor::Op::AddLayer,
+                        editor::Op::Layers,
+                        "Nouvelle couche",
+                        "Gérer la couche",
+                    )
+                };
+                d.child(line(t)).child(
+                    row()
+                        .gap(px(6.))
+                        .child(
+                            button(new, title, cx, move |s, w, cx| s.open_op(add_op.clone(), w, cx))
+                                .h(px(33.))
+                                .px(px(9.))
+                                .bg(rgb(t.raised))
+                                .hover(move |d| d.bg(rgb(t.hover)))
+                                .child(icon("plus", 14., t.sub))
+                                .child(bold(title, 12., t.text)),
+                        )
+                        .child(gap())
+                        .child(
+                            button(manage, more, cx, move |s, w, cx| s.open_op(manage_op.clone(), w, cx))
+                                .h(px(33.))
+                                .px(px(9.))
+                                .hover(move |d| d.bg(rgb(t.hover)))
+                                .child(bold(more, 12., t.sub))
+                                .child(icon("ellipsis", 14., t.sub)),
+                        ),
+                )
+            })
+            .when(library == DeviceSettings, |d| {
+                d.child(line(t)).child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.)))
+            })
+            .when(
+                library == NativeProfiles && s.connected && s.can_create_slot() && self.page == Page::Configure,
+                |d| {
+                    d.child(
+                        button("add-slot", "Nouveau profil natif", cx, |s, w, cx| {
+                            s.open_op(editor::Op::CreateNative, w, cx)
+                        })
+                        .h(px(34.))
+                        .bg(rgb(t.raised))
+                        .child(icon("plus", 14., t.sub))
+                        .child(bold("Nouveau profil natif", 13., t.text)),
+                    )
+                },
+            )
+            .when(library == NativeProfiles, |d| {
+                d.child(line(t)).child(
+                    text("La sélection ne change pas le profil actif sur l’appareil.", 12., t.dim)
+                        .px(px(6.))
+                        .pb(px(3.)),
+                )
+            });
+        div()
+            .absolute()
+            .size_full()
+            .child(
+                div()
+                    .id("backdrop")
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .on_click(cx.listener(|s, _, w, cx| s.close_library(w, cx))),
+            )
+            .child(panel)
+    }
+}

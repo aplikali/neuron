@@ -1,0 +1,274 @@
+//! Live controls target the physical device. Choosing a slot for editing is
+//! independent of switching the slot in use. Only explicit actions call run.
+use super::*;
+use editor::Op;
+use neuron_core::{DeviceId, DpiStep};
+use neuron_runtime::{HardwareCommand as Cmd, Inventory};
+
+impl live::Reading {
+    pub fn choices(&self) -> Vec<(u8, &str)> {
+        if let Some(p) = &self.razer {
+            p.slots.iter().map(|slot| (slot.number, slot.name.as_str())).collect()
+        } else {
+            self.layers.iter().enumerate().map(|(i, l)| (i as u8 + 1, l.0.as_str())).collect()
+        }
+    }
+    pub fn active_name(&self) -> Option<&str> {
+        let n = self.active?;
+        if let Some(p) = &self.razer {
+            p.slots.iter().find(|slot| slot.number == n).map(|slot| slot.name.as_str())
+        } else {
+            self.layers.get(usize::from(n.checked_sub(1)?)).map(|l| l.0.as_str())
+        }
+    }
+    pub fn status_parts(&self) -> Vec<String> {
+        if self.status != live::State::Ready {
+            return self.stats.clone();
+        }
+        let mut parts = Vec::new();
+        if let Some(active) = self.active_name() {
+            let state = if self.razer.is_some() { "Actif" } else { "Active" };
+            parts.push(format!("{state} · {active}"));
+        }
+        if let Some(dpi) = self.dpi {
+            parts.push(format!("{dpi} DPI"));
+        }
+        parts.extend_from_slice(&self.stats);
+        parts
+    }
+    pub fn adjustable_dpi(&self) -> Option<u16> {
+        self.dpi.filter(|_| self.can_step(DpiStep::Up) || self.can_step(DpiStep::Down))
+    }
+    pub fn can_step(&self, step: DpiStep) -> bool {
+        if self.bluetooth || !self.mouse || self.status != live::State::Ready {
+            return false;
+        }
+        self.stage.is_some_and(|n| match step {
+            DpiStep::Up => n > 0 && (n as usize) < self.stages.len(),
+            DpiStep::Down => n > 1 && (n as usize) <= self.stages.len(),
+            DpiStep::Cycle => false,
+        })
+    }
+}
+
+impl Session {
+    pub fn can_create_slot(&self) -> bool {
+        self.device_ready()
+            && self
+                .unit()
+                .reading
+                .as_ref()
+                .is_some_and(|r| r.mouse && r.razer.as_ref().is_some_and(|p| p.slots.len() < p.capacity as usize))
+    }
+    pub fn can_delete_slot(&self) -> bool {
+        self.device_ready()
+            && self.native_count() == 0
+            && self.unit().reading.as_ref().is_some_and(|r| {
+                r.mouse
+                    && r.razer.as_ref().is_some_and(|p| {
+                        p.shown().number != p.active && p.slots.len() > 1 && (!r.bluetooth || p.shown().number != 1)
+                    })
+            })
+    }
+}
+
+impl Studio {
+    pub fn activate(&mut self, to: u8, cx: &mut Context<Self>) {
+        let Some(from) = self.session.unit().reading.as_ref().and_then(|r| r.active) else { return };
+        if from != to {
+            self.run(Cmd::Activate { from, to }, cx);
+        }
+    }
+    pub fn run(&mut self, command: Cmd, cx: &mut Context<Self>) {
+        if self.page != Page::Configure || self.is_saving() || !self.session.device_ready() {
+            return;
+        }
+        if self.live.is_none() {
+            let slot = self.session.slot;
+            let r = self.session.units[slot].reading.as_mut().unwrap();
+            match command {
+                Cmd::Activate { to, .. } => {
+                    r.active = Some(to);
+                    if let Some(p) = &mut r.razer {
+                        p.active = to;
+                    }
+                }
+                Cmd::Dpi(step) if r.can_step(step) => {
+                    let stage = r.stage.unwrap();
+                    let n = if step == DpiStep::Up { stage + 1 } else { stage - 1 };
+                    r.stage = Some(n);
+                    r.dpi = Some(r.stages[n as usize - 1]);
+                }
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
+        let s = &self.session;
+        let id = s.unit().id.clone();
+        let address = s.unit().reading.as_ref().unwrap().address.clone();
+        let Some(live) = &mut self.live else { return };
+        let text = match command {
+            Cmd::Activate { .. } => "Activation sur l’appareil…",
+            Cmd::Dpi(_) => "Changement de palier DPI…",
+            Cmd::Create => "Création du profil sur l’appareil…",
+            Cmd::Delete(_) => "Sauvegarde et suppression du profil…",
+            Cmd::Rename { .. } => "Enregistrement du nom…",
+            Cmd::Buttons { .. } | Cmd::Keys(_) => "Écriture sur l’appareil… Ne le débranche pas.",
+        };
+        #[cfg(test)]
+        if live.reader.is_none() {
+            live.test_command = Some(command);
+            cx.notify();
+            return;
+        }
+        let Some(reader) = live.reader.clone() else { return };
+        live.docs.epoch += 1;
+        live.pending = Some(text);
+        let task = cx.background_spawn(async move {
+            let result = reader.run_hardware(&id.0, &address, command.clone());
+            // A failed write can be partial. Always read back the device, including
+            // on error, retaining the original patches so retry remains checked.
+            let inventory = reader.refresh_device(Some(&id.0));
+            (id, command, result, inventory)
+        });
+        cx.spawn(async move |view, cx| {
+            let (id, command, result, inventory) = task.await;
+            let _ = view.update(cx, |studio, cx| {
+                studio.complete_command(id, command, result, inventory, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    pub fn complete_command(
+        &mut self,
+        id: DeviceId,
+        command: Cmd,
+        result: Result<Option<u8>, String>,
+        inventory: Inventory,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live else { return };
+        live.pending = None;
+        let s = &mut self.session;
+        let previous = s.slot;
+        live.update(s, inventory);
+        if let Some(tx) = &self.menu {
+            let _ = tx.try_send(background::Event::Inventory);
+        }
+        if matches!(command, Cmd::Dpi(_)) && (result.is_err() || !s.device_ready() || s.unit().id != id) {
+            self.switcher = None;
+        }
+        if previous != s.slot {
+            self.device_scroll.scroll_to_item(s.slot);
+        }
+        if result.is_ok() {
+            match command {
+                Cmd::Keys(_) => {
+                    s.drafts.remove(&(id.clone(), 0));
+                }
+                Cmd::Delete(slot) | Cmd::Buttons { slot, .. } => {
+                    s.drafts.remove(&(id.clone(), slot));
+                    if let Some(unit) = s.units.iter_mut().find(|u| u.id == id)
+                        && let Some(p) = unit.reading.as_mut().and_then(|r| r.razer.as_mut())
+                        && slot != p.active
+                        && let Some(slot) = p.slots.iter_mut().find(|p| p.number == slot)
+                    {
+                        for (_, layer) in &mut slot.layers {
+                            layer.clear();
+                        }
+                        slot.mappings.clear();
+                        slot.state = razer::Load::Unread;
+                    }
+                }
+                _ => {}
+            }
+        }
+        match result {
+            Err(e) => self.modal = Some(Op::Error(e)),
+            Ok(Some(number)) => {
+                if let Some(index) = s.native_profiles().and_then(|p| p.slots.iter().position(|v| v.number == number)) {
+                    s.units[s.slot].native_layer = 0;
+                    self.select_native_profile(index, cx);
+                } else {
+                    self.modal = Some(Op::Error(format!("Le profil {number} a été créé. Actualise pour le relire.")));
+                }
+            }
+            Ok(None) => {}
+        }
+        self.load_preview(cx);
+        cx.notify();
+    }
+
+    pub fn device_title(&self, width: f32, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let unit = s.unit();
+        let name = unit.name.trim_start_matches("Razer ").trim_start_matches("Dygma ");
+        let mut title =
+            row().gap(px(6.)).child(bold(name.to_owned(), if width < 920. { 18. } else { 21. }, t.text).truncate());
+        let block = col().min_w_0().flex_1().gap(px(3.));
+        let Some(r) = &unit.reading else { return block.child(title) };
+        if self.page == Page::Configure
+            && s.device_ready()
+            && (r.active_name().is_some() || r.adjustable_dpi().is_some())
+        {
+            title = title.child(
+                button("device-settings", "Réglages de l’appareil", cx, |studio, w, cx| {
+                    studio.open_library(Library::DeviceSettings, w, cx)
+                })
+                .size(px(28.))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .tooltip(|w, cx| Tooltip::new("Réglages de l’appareil").build(w, cx))
+                .child(icon("settings", 16., t.sub)),
+            );
+        }
+        let parts = r.status_parts();
+        let detail = parts.join(" · ");
+        // Keep only whole readings on the first line. The tooltip retains the full status.
+        let mut status = row().min_w_0().flex_wrap().h(px(17.)).overflow_hidden();
+        for (index, part) in parts.into_iter().enumerate() {
+            status = status.child(if index == 0 {
+                text(part, 12., t.sub).truncate().max_w_full()
+            } else {
+                text(format!(" · {part}"), 12., t.sub).whitespace_nowrap().flex_shrink_0()
+            });
+        }
+        block.child(title).child(
+            row()
+                .gap(px(6.))
+                .child(dot(if r.status == live::State::Ready { t.green } else { t.dim }).flex_shrink_0())
+                .child(status)
+                .id("device-summary")
+                .tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx)),
+        )
+    }
+
+    pub fn dpi_controls(&self, dpi: u16, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let r = self.session.unit().reading.as_ref().unwrap();
+        let step = |id, icon_name, desc, step| {
+            let enabled = r.can_step(step);
+            button(id, desc, cx, move |s, _, cx| {
+                if enabled {
+                    s.run(Cmd::Dpi(step), cx)
+                }
+            })
+            .size(px(30.))
+            .when(enabled, |d| d.hover(move |h| h.bg(rgb(t.hover))))
+            .when(!enabled, |d| d.opacity(0.35).cursor_default())
+            .tooltip(move |w, cx| Tooltip::new(desc).build(w, cx))
+            .child(icon(icon_name, 15., t.sub))
+        };
+        row().px(px(5.)).child(bold("Sensibilité", 13., t.sub)).child(gap()).child(
+            row()
+                .gap(px(6.))
+                .bg(rgb(t.raised))
+                .rounded(px(8.))
+                .child(step("dpi-down", "minus", "Palier DPI précédent", DpiStep::Down))
+                .child(bold(format!("{dpi} DPI"), 13., t.text))
+                .child(step("dpi-up", "plus", "Palier DPI suivant", DpiStep::Up)),
+        )
+    }
+}

@@ -1,0 +1,498 @@
+//! Commands for the current Neuron profile. Only Save and confirmed Delete touch disk.
+use super::*;
+use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::input::Input;
+use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Op {
+    ManageNative,
+    CreateNative,
+    DeleteNative,
+    RenameNative,
+    SaveNative,
+    DiscardNative,
+    Profiles,
+    Layers,
+    AddProfile,
+    CopyProfile,
+    RenameProfile,
+    DeleteProfile,
+    Discard,
+    AddLayer,
+    CopyLayer,
+    RenameLayer,
+    DeleteLayer,
+    Quit,
+    Error(String),
+    SyncFailed(String),
+}
+use Op::*;
+
+impl Op {
+    pub fn needs_name(&self) -> bool {
+        matches!(self, RenameNative | AddProfile | CopyProfile | RenameProfile | AddLayer | CopyLayer | RenameLayer)
+    }
+    fn title(&self) -> &'static str {
+        match self {
+            ManageNative => "Mémoire de l’appareil",
+            CreateNative => "Nouveau profil natif",
+            DeleteNative => "Supprimer le profil natif",
+            RenameNative => "Renommer dans Neuron",
+            SaveNative => "Écrire sur l’appareil ?",
+            DiscardNative => "Abandonner le brouillon natif",
+            Profiles => "Gérer le profil",
+            Layers => "Gérer les couches",
+            AddProfile => "Nouveau profil",
+            CopyProfile => "Dupliquer le profil",
+            RenameProfile => "Renommer le profil",
+            DeleteProfile => "Supprimer le profil",
+            Discard => "Abandonner les modifications",
+            AddLayer => "Nouvelle couche",
+            CopyLayer => "Dupliquer la couche",
+            RenameLayer => "Renommer la couche",
+            DeleteLayer => "Supprimer la couche",
+            Quit => "Quitter Neuron ?",
+            Error(_) => "Opération impossible",
+            SyncFailed(_) => "Profil enregistré sur le Mac",
+        }
+    }
+}
+
+impl Studio {
+    pub fn is_saving(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.docs.saving || l.pending.is_some())
+    }
+    pub fn allow_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_saving() {
+            return false;
+        }
+        if self.live.as_ref().is_some_and(|l| self.session.native_dirty() || l.docs.unsaved(&self.session)) {
+            self.open_op(Quit, w, cx);
+            return false;
+        }
+        true
+    }
+    pub fn open_op(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
+        self.popup = None;
+        self.switcher = None;
+        self.picker = None;
+        self.hovered = None;
+        if op.needs_name() {
+            let s = &self.session;
+            let name = match op {
+                RenameNative => s.native_name(),
+                RenameProfile => s.profile().name.clone(),
+                CopyProfile => format!("{} — copie", s.profile().name),
+                RenameLayer => s.profile().layers[s.layer].name.clone(),
+                CopyLayer => format!("{} — copie", s.profile().layers[s.layer].name),
+                _ => String::new(),
+            };
+            self.draft_name.update(cx, |field, cx| {
+                field.set_value(name, w, cx);
+                field.focus(w, cx);
+            });
+        } else {
+            w.focus(&self.focus, cx);
+        }
+        self.modal = Some(op);
+        cx.notify();
+    }
+    pub fn close_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.modal = None;
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
+    fn name_error(&self, op: &Op, name: &str) -> Option<&'static str> {
+        if !op.needs_name() {
+            return None;
+        }
+        if name.is_empty() {
+            return Some("Saisis un nom pour continuer.");
+        }
+        let s = &self.session;
+        let same = |other: &str| other.trim().to_lowercase() == name.to_lowercase();
+        let taken = match op {
+            RenameNative => s
+                .unit()
+                .reading
+                .as_ref()
+                .unwrap()
+                .choices()
+                .into_iter()
+                .any(|(slot, n)| Some(slot) != s.native_number() && same(n)),
+            AddProfile | RenameProfile | CopyProfile => {
+                s.profiles.iter().enumerate().any(|(i, p)| (*op != RenameProfile || i != s.profile) && same(&p.name))
+            }
+            _ => s
+                .profile()
+                .layers
+                .iter()
+                .enumerate()
+                .any(|(i, l)| (*op != RenameLayer || i != s.layer) && same(&l.name)),
+        };
+        taken.then_some("Ce nom est déjà utilisé.")
+    }
+    pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(op) = self.modal.clone() else { return };
+        let name = self.draft_name.read(cx).value().trim().to_owned();
+        if self.name_error(&op, &name).is_some() {
+            return;
+        }
+        self.close_op(w, cx);
+        let Some(live) = &mut self.live else { return };
+        let s = &mut self.session;
+        match op {
+            AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
+            DeleteProfile => self.persist(true, cx),
+            ManageNative => (),
+            CreateNative => {
+                if s.can_create_slot() {
+                    self.run(Cmd::Create, cx)
+                }
+            }
+            RenameNative => {
+                let slot = s.native_number().unwrap();
+                self.run(Cmd::Rename { slot, name }, cx);
+            }
+            DeleteNative => {
+                if s.can_delete_slot() {
+                    let n = s.native_number().unwrap();
+                    self.run(Cmd::Delete(n), cx)
+                }
+            }
+            SaveNative => {
+                if let Some(cmd) = s.native_save() {
+                    self.run(cmd, cx)
+                }
+            }
+            DiscardNative => {
+                if let Some(target) = s.target() {
+                    s.drafts.remove(&target);
+                }
+                self.refresh(cx);
+            }
+            Discard => {
+                live.docs.discard(s);
+                self.refresh(cx);
+            }
+            Quit => cx.quit(),
+            Error(_) | SyncFailed(_) | Layers | Profiles => (),
+            _ => {
+                if let Err(e) = live.docs.edit_layer(s, op, name) {
+                    self.modal = Some(Error(e));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn activation_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = self.theme;
+        let retry = self.live.as_ref().is_some_and(|l| l.docs.sync_failed(self.session.profile));
+        let hint = if retry {
+            "Relire le profil enregistré sans changer de profil actif"
+        } else if self.live.is_some() {
+            "Charger et activer le profil enregistré dans Neuron"
+        } else {
+            "Simuler l’activation de ce profil Neuron"
+        };
+        button("activate-profile", hint, cx, |s, _, cx| s.activate_profile(cx))
+            .h(px(33.))
+            .px(px(13.))
+            .bg(rgb(t.raised))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+            .child(bold(if retry { "Réessayer" } else { "Activer" }, 13., t.text))
+    }
+    pub fn editor_bar(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let i = self.session.profile;
+        let live = self.live.as_ref().unwrap();
+        let docs = &live.docs;
+        if self.session.native {
+            return self.native_bar(cx);
+        }
+        if self.session.profiles.is_empty() {
+            return row();
+        }
+        let dirty = self.dirty(i);
+        let mut bar = row().gap(px(4.));
+        for (id, name, redo) in [("undo-2", "Annuler   ⌘Z", false), ("redo-2", "Rétablir   ⇧⌘Z", true)] {
+            bar = bar.child(if docs.can_undo(i, redo) {
+                tool(id, name, t, cx, move |s, _, cx| s.undo(redo, cx)).into_any_element()
+            } else {
+                row().justify_center().size(px(32.)).opacity(0.38).child(icon(id, 16., t.dim)).into_any_element()
+            });
+        }
+        let retry = docs.sync_failed(i);
+        let state = if live.host == HostStatus::NeedsAccess {
+            button("routing-access", "Autoriser Neuron dans Accessibilité", cx, |_, _, cx| {
+                cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+            })
+            .h(px(32.))
+            .px(px(6.))
+            .gap(px(5.))
+            .bg(rgb(t.raised))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .child(icon("lock", 14., t.text))
+            .child(bold("Accès requis", 12., t.text))
+            .tooltip(|w, cx| {
+                Tooltip::new("Les assignations sont inactives. Autorise Neuron dans Accessibilité.").build(w, cx)
+            })
+            .into_any_element()
+        } else {
+            let (status, hint) = match live.host {
+                HostStatus::Interrupted => {
+                    ("Pause de sécurité", "Vérifie les accès de Neuron et relance le test en bas à gauche.")
+                }
+                HostStatus::Paused => ("En pause", "Reprends le routage en bas à gauche."),
+                HostStatus::Unavailable => ("Hors ligne", "Le moteur est indisponible. Relance Neuron."),
+                HostStatus::Failed => ("Erreur", "Le routage a échoué. Vérifie le menu de Neuron."),
+                _ if dirty => ("Brouillon", "Enregistre le profil pour appliquer tes modifications.   ⌘S"),
+                _ if retry || live.host == HostStatus::Unknown => {
+                    ("À vérifier", "État du moteur inconnu. Actualise avec ⌘R.")
+                }
+                _ if docs.active(i) => ("Profil actif", "Enregistrer met à jour le profil actif dans Neuron."),
+                _ => ("Aperçu", "Active ce profil pour utiliser ses assignations dans Neuron."),
+            };
+            let running = live.host == HostStatus::Active && docs.active(i) && !dirty && !retry;
+            row()
+                .w(px(89.))
+                .gap(px(7.))
+                .id("profile-state")
+                .test_support()
+                .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                .child(dot(if running {
+                    t.green
+                } else if dirty || retry {
+                    t.accent
+                } else {
+                    t.dim
+                }))
+                .child(text(status, 12., t.sub))
+                .into_any_element()
+        };
+        let save = button("save", "Enregistrer le profil", cx, |s, _, cx| s.persist(false, cx))
+            .tooltip(|w, cx| Tooltip::new("Enregistrer ce profil   ⌘S").build(w, cx))
+            .px(px(14.))
+            .h(px(33.))
+            .bg(rgb(if dirty { t.text } else { t.raised }))
+            .when(!dirty, |d| d.cursor_default())
+            .when(dirty, |d| d.hover(|h| h.opacity(0.88)))
+            .child(bold("Enregistrer", 13., if dirty { t.bg } else { t.dim }));
+        bar.child(div().mx(px(10.)).w(px(1.)).h(px(16.)).bg(rgb(t.stroke))).child(state).when_else(
+            !dirty && (retry || !docs.active(i)),
+            |d| d.child(self.activation_button(cx)),
+            |d| d.child(save),
+        )
+    }
+    pub fn editor_dialog(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let mut shade = div().id("edit-shade").absolute().size_full().occlude().bg(rgba(0x040608a8));
+        if !self.is_saving() {
+            shade = shade.on_click(cx.listener(|s, _, w, cx| s.close_op(w, cx)));
+        }
+        let frame = row().absolute().size_full().justify_center().child(shade);
+        let mut panel = col()
+            .occlude()
+            .w(px(414.))
+            .bg(rgb(t.panel))
+            .border_1()
+            .border_color(rgb(t.stroke))
+            .rounded(px(15.))
+            .p(px(22.))
+            .gap(px(14.))
+            .shadow_lg();
+        let Some(op) = &self.modal else {
+            return frame.child(panel.child(bold(
+                self.live.as_ref().and_then(|l| l.pending).unwrap_or("Écriture du profil…"),
+                15.,
+                t.text,
+            )));
+        };
+        panel = panel.child(row().child(bold(op.title(), 18., t.text)).child(gap()).child(tool(
+            "x",
+            "Fermer",
+            t,
+            cx,
+            Self::close_op,
+        )));
+        if matches!(op, ManageNative | Profiles | Layers) {
+            let mut items = vec![];
+            let label = if *op == ManageNative {
+                if s.can_create_slot() {
+                    items.push(("plus", CreateNative));
+                }
+                items.push(("pen-line", RenameNative));
+                if s.native_count() > 0 {
+                    items.push(("undo-2", DiscardNative));
+                }
+                if s.can_delete_slot() {
+                    items.push(("trash-2", DeleteNative));
+                }
+                if let Some(p) = s.native_profiles() {
+                    format!("{}   ·   {} / {} profils", s.native_name(), p.slots.len(), p.capacity)
+                } else {
+                    format!("{}   ·   {}", s.unit().name, s.native_name())
+                }
+            } else if *op == Profiles {
+                items.extend([("pen-line", RenameProfile), ("copy", CopyProfile)]);
+                if self.dirty(s.profile) {
+                    items.push(("undo-2", Discard));
+                }
+                if !self.live.as_ref().unwrap().docs.active(s.profile) {
+                    items.push(("trash-2", DeleteProfile));
+                }
+                s.profile().name.clone()
+            } else {
+                items.extend([("plus", AddLayer), ("pen-line", RenameLayer), ("copy", CopyLayer)]);
+                if s.layer != 0 {
+                    items.push(("trash-2", DeleteLayer));
+                }
+                format!("{}   /   {}", s.profile().name, s.profile().layers[s.layer].name)
+            };
+            panel = panel.child(text(label, 13., t.sub).truncate()).child(line(t));
+            let mut actions = col().gap(px(3.));
+            for (id, action) in items {
+                let color = if matches!(action, DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Discard) {
+                    t.accent
+                } else {
+                    t.text
+                };
+                let title = action.title();
+                actions = actions.child(
+                    button(format!("op-{id}"), title, cx, move |s, w, cx| s.open_op(action.clone(), w, cx))
+                        .justify_start()
+                        .gap(px(12.))
+                        .px(px(10.))
+                        .h(px(39.))
+                        .hover(move |d| d.bg(rgb(t.raised)))
+                        .child(icon(id, 16., color))
+                        .child(bold(title, 13., color)),
+                );
+            }
+            panel = panel.child(actions);
+            if *op == ManageNative
+                && let Some(p) = s.native_profiles()
+            {
+                let help = if !s.unit().reading.as_ref().unwrap().mouse {
+                    "Ce pavé conserve ses profils fixes."
+                } else if s.native_count() > 0 {
+                    "Écris ou abandonne le brouillon avant de supprimer ce profil."
+                } else if p.active == p.shown().number {
+                    "Active un autre profil avant de supprimer celui-ci."
+                } else if !s.can_create_slot() {
+                    "Tous les emplacements sont occupés."
+                } else {
+                    "Les profils sont stockés sur la souris. Seul leur nom est local."
+                };
+                panel = panel.child(text(help, 12., t.dim));
+            }
+            return frame.child(panel);
+        }
+        let name = self.draft_name.read(cx).value();
+        let error = self.name_error(op, name.trim());
+        let enabled = error.is_none();
+        let (confirm, detail) = match op {
+            CreateNative => (
+                "Créer sur l’appareil",
+                format!(
+                    "Créer un profil sur {} ? Tu pourras le configurer dans le premier emplacement libre avant de l’activer.",
+                    s.unit().name
+                ),
+            ),
+            DeleteNative => (
+                "Supprimer",
+                format!(
+                    "Supprimer définitivement « {} » de {} ? Une copie des boutons sera conservée sur ce Mac.",
+                    s.native_name(),
+                    s.unit().name
+                ),
+            ),
+            SaveNative => {
+                let target = if s.native_profiles().is_some() {
+                    format!("{} · {}", s.unit().name, s.native_name())
+                } else {
+                    format!("{} · Toutes les couches modifiées", s.unit().name)
+                };
+                if s.draft().is_some_and(|d| d.removes_click()) && s.unit().reading.as_ref().unwrap().mouse {
+                    panel = panel.child(bold(
+                        "Le bouton gauche ne fera plus de clic principal. Vérifie que tu peux encore cliquer.",
+                        13.,
+                        t.accent,
+                    ));
+                }
+                panel = panel.child(bold(target, 14., t.text));
+                let count = s.native_count();
+                let noun = if count == 1 { "modification" } else { "modifications" };
+                (
+                    "Écrire",
+                    format!(
+                        "Écrire {count} {noun} ? Les affectations actuelles seront sauvegardées sur ce Mac avant l’écriture."
+                    ),
+                )
+            }
+            DiscardNative => ("Abandonner", "Les modifications non écrites de cette mémoire seront perdues.".into()),
+            DeleteProfile => ("Supprimer", format!("Supprimer définitivement le profil « {} » ?", s.profile().name)),
+            DeleteLayer => (
+                "Supprimer",
+                format!(
+                    "Retirer « {} » et ses actions du profil « {} » ?",
+                    s.profile().layers[s.layer].name,
+                    s.profile().name
+                ),
+            ),
+            Discard => (
+                "Abandonner",
+                format!("Abandonner le brouillon de « {} » ? Les modifications seront perdues.", s.profile().name),
+            ),
+            Quit => ("Quitter sans enregistrer", "Tous les brouillons non enregistrés seront perdus.".into()),
+            Error(e) => ("Fermer", e.clone()),
+            SyncFailed(e) => {
+                ("Fermer", format!("{e} Clique ensuite sur « Réessayer » pour vérifier la synchronisation."))
+            }
+            _ => {
+                panel = panel.child(Input::new(&self.draft_name).aria_label("Nom"));
+                let label = match op {
+                    CopyLayer | CopyProfile => "Dupliquer",
+                    RenameNative | RenameLayer | RenameProfile => "Renommer",
+                    _ => "Créer",
+                };
+                let help = if *op == RenameNative {
+                    "Ce nom est enregistré sur ce Mac."
+                } else {
+                    "Les modifications restent en brouillon jusqu’à l’enregistrement du profil."
+                };
+                (label, error.unwrap_or(help).into())
+            }
+        };
+        panel = panel
+            .child(text(detail, 13., if !enabled && !name.is_empty() { t.accent } else { t.sub }).line_height(px(19.)));
+        let mut footer = row().justify_end().gap(px(8.));
+        if !matches!(op, Error(_) | SyncFailed(_)) {
+            footer = footer.child(
+                button("cancel-op", "Annuler", cx, Self::close_op)
+                    .h(px(35.))
+                    .px(px(13.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(bold("Annuler", 13., t.sub)),
+            );
+        }
+        let destructive = matches!(op, DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Quit | Discard);
+        frame.child(
+            panel.child(
+                footer.child(
+                    button("confirm-op", confirm, cx, Self::confirm_op)
+                        .h(px(35.))
+                        .px(px(14.))
+                        .bg(rgb(if destructive { t.accent } else { t.text }))
+                        .when(!enabled, |d| d.opacity(0.4).cursor_default())
+                        .when(enabled, |d| d.hover(|h| h.opacity(0.88)))
+                        .child(bold(confirm, 13., t.bg)),
+                ),
+            ),
+        )
+    }
+}

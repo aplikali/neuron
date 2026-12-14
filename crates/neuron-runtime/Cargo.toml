@@ -1,0 +1,15 @@
+[package]
+name = "neuron-runtime"
+description = "Shared application state and device inventory for Neuron"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neuron-core.workspace = true
+neuron-devices.workspace = true
+neuron-io.workspace = true
+neuron-script.workspace = true
+serde.workspace = true

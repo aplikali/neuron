@@ -1,0 +1,215 @@
+//! One optional reader per input service, using the existing layer engine.
+//! No USB configuration writes or polling. The transport retries transient failures.
+use super::super::router::Verdict;
+use super::{Shared, Via, named, run_scripts};
+use crate::units;
+use neuron_core::{Cardinal, DeviceId, Direction, Profile, Signal, StickMapper};
+use neuron_devices::razer::analog;
+use std::{
+    collections::HashMap,
+    ffi::c_void,
+    sync::{Arc, atomic::Ordering},
+};
+
+pub(super) fn needed(profile: &Profile) -> bool {
+    profile
+        .layers
+        .iter()
+        .flat_map(|l| l.devices.values())
+        .any(|bindings| bindings.keys().any(|id| id.0.starts_with("stick:") || id.0.starts_with("stick_")))
+}
+
+const AXES: [(Direction, Cardinal); 4] = [
+    (Direction::UP, Cardinal::Up),
+    (Direction::DOWN, Cardinal::Down),
+    (Direction::LEFT, Cardinal::Left),
+    (Direction::RIGHT, Cardinal::Right),
+];
+
+#[derive(Default)]
+struct Stick {
+    // An idle report on one interface must not cancel the other interface.
+    channels: [StickMapper; 2],
+    click: bool,
+    held_by: Option<DeviceId>,
+}
+
+impl Stick {
+    fn update(&mut self, source: u8, bytes: &[u8]) -> Vec<(Signal, bool)> {
+        let direction = |s: &Self| s.channels[0].direction() | s.channels[1].direction();
+        let before = direction(self);
+        let clicked = self.click;
+        let (x, y) = match source {
+            0 => analog::stick(&analog::parse(bytes)),
+            1 if bytes.is_empty() => {
+                self.click = false;
+                (0, 0)
+            }
+            1 if bytes.len() >= 14 && bytes.starts_with(&[0, 0x14]) => {
+                self.click = bytes[2] & 0x80 != 0;
+                (i16::from_le_bytes([bytes[10], bytes[11]]), i16::from_le_bytes([bytes[12], bytes[13]]))
+            }
+            _ => return vec![],
+        };
+        // On this keypad +X is forward and -Y is right, on both interfaces.
+        let mapper = &mut self.channels[source as usize];
+        mapper.config.rotation = 90.;
+        mapper.update_raw(x, y);
+        let after = direction(self);
+        let mut changes = Vec::new();
+        for down in [false, true] {
+            for (mask, axis) in AXES {
+                if before.contains(mask) != down && after.contains(mask) == down {
+                    changes.push((Signal::Stick(axis), down));
+                }
+            }
+            if self.click != clicked && self.click == down {
+                changes.push((Signal::StickClick, down));
+            }
+        }
+        changes
+    }
+
+    fn release(&mut self) -> Vec<(Signal, bool)> {
+        let mut changes = self.update(0, &[]);
+        changes.extend(self.update(1, &[]));
+        changes
+    }
+}
+
+struct Context {
+    shared: Arc<Shared>,
+    sticks: HashMap<u32, Stick>,
+}
+type Receive = unsafe extern "C" fn(*mut c_void, u32, u8, *const u8, usize);
+unsafe extern "C" {
+    fn neuron_stick_start(context: *mut c_void, receive: Receive) -> *mut c_void;
+    fn neuron_stick_stop(handle: *mut c_void);
+}
+
+pub(super) struct Reader {
+    handle: *mut c_void,
+    context: *mut Context,
+}
+// SAFETY: stick.m owns a serial queue and synchronously detaches the Rust
+// context before drop returns. No other thread accesses the stick map.
+unsafe impl Send for Reader {}
+
+impl Reader {
+    pub(super) fn open(shared: &Arc<Shared>) -> Option<Self> {
+        if !super::input_monitoring_granted() {
+            return None;
+        }
+        let context = Box::into_raw(Box::new(Context { shared: shared.clone(), sticks: HashMap::new() }));
+        // SAFETY: stable address until stop. A null result has no pending callbacks.
+        let handle = unsafe { neuron_stick_start(context.cast(), receive) };
+        (!handle.is_null()).then_some(Self { handle, context })
+    }
+}
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // SAFETY: the retained handle belongs to this reader only.
+        if !self.handle.is_null() {
+            unsafe { neuron_stick_stop(self.handle) }
+        }
+        // SAFETY: stop drained the serial queue and detached the pointer.
+        unsafe { drop(Box::from_raw(self.context)) }
+    }
+}
+
+unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: *const u8, len: usize) {
+    // SAFETY: stick.m serializes callbacks and keeps report bytes alive until return.
+    let Context { shared, sticks } = unsafe { &mut *ctx.cast::<Context>() };
+    if !shared.running.load(Ordering::Acquire) {
+        return;
+    }
+    let bytes = if data.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
+    let stick = sticks.entry(location).or_default();
+    let changes = if source == 2 { stick.release() } else { stick.update(source, bytes) };
+    if !changes.is_empty() {
+        let mut state = shared.state();
+        let device = stick.held_by.get_or_insert_with(|| {
+            let address = DeviceId::new(units::address("1532:02eb", Some(location)));
+            named(&state.units, &address)
+        });
+        state.router.set_time(shared.started.elapsed());
+        for (signal, down) in changes {
+            let (verdict, trace) = state.router.stick(device, signal, down);
+            if let (Some(observer), Some(trace)) = (&shared.observer, trace) {
+                observer(&trace);
+            }
+            if let Verdict::Replace(outputs) | Verdict::PassAndPost { outputs, .. } = verdict {
+                let outputs = run_scripts(&mut state, shared.scripts.as_deref(), outputs);
+                shared.post(&outputs, Via::Hid);
+            }
+        }
+        if !stick.click && stick.channels.iter().all(|m| m.direction().is_empty()) {
+            stick.held_by = None;
+        }
+    }
+    if source == 2 {
+        sticks.remove(&location);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Router;
+    use super::*;
+    use neuron_core::{Action, Key, Layer, Output};
+    #[test]
+    fn both_channels_agree_on_orientation_without_double_press_or_premature_release() {
+        let mut stick = Stick::default();
+        let up = Signal::Stick(Cardinal::Up);
+        let right = Signal::Stick(Cardinal::Right);
+        let hid = [11, 0xfb, 0x7f, 0xff, 0];
+        let mut usb = [0u8; 20];
+        usb[1] = 0x14;
+        usb[10..12].copy_from_slice(&i16::MAX.to_le_bytes());
+        assert_eq!(stick.update(0, &hid), [(up, true)]);
+        assert!(stick.update(0, &hid).is_empty());
+        assert!(stick.update(1, &usb).is_empty());
+        assert!(stick.update(0, &[11, 0]).is_empty());
+        usb[12..14].copy_from_slice(&i16::MIN.to_le_bytes());
+        usb[2] = 0x80;
+        assert_eq!(stick.update(1, &usb), [(right, true), (Signal::StickClick, true)]);
+        assert!(stick.update(1, &usb[..6]).is_empty());
+        assert_eq!(stick.release(), [(up, false), (right, false), (Signal::StickClick, false)]);
+        assert!(stick.release().is_empty());
+        assert_eq!(stick.update(0, &[11, 0xfc, 0x80, 0, 0]), [(right, true)]);
+        assert_eq!(stick.update(0, &[11, 0]), [(right, false)]);
+    }
+    #[test]
+    fn failed_xinput_read_releases_only_that_channel_and_accepts_reconnection() {
+        let mut stick = Stick::default();
+        let up = Signal::Stick(Cardinal::Up);
+        let mut usb = [0u8; 20];
+        usb[1] = 0x14;
+        usb[2] = 0x80;
+        usb[10..12].copy_from_slice(&i16::MAX.to_le_bytes());
+        assert_eq!(stick.update(0, &[11, 0xfb, 0x7f, 0xff, 0]), [(up, true)]);
+        assert_eq!(stick.update(1, &usb), [(Signal::StickClick, true)]);
+        assert_eq!(stick.update(1, &[]), [(Signal::StickClick, false)]);
+        assert!(stick.update(1, &[]).is_empty());
+        assert_eq!(stick.update(1, &usb), [(Signal::StickClick, true)]);
+        assert_eq!(stick.release(), [(up, false), (Signal::StickClick, false)]);
+    }
+
+    #[test]
+    fn stick_uses_the_same_bindings_and_releases_on_profile_change() {
+        let device = "razer:TEST";
+        let target = DeviceId::from(device);
+        let empty = Profile { name: "Empty".into(), layers: vec![Layer::new("base", "Base")] };
+        assert!(!needed(&empty));
+        let profile = Profile {
+            name: "Test".into(),
+            layers: vec![Layer::new("base", "Base").bind(device, "stick:up", Action::keys(&[Key::W]))],
+        };
+        assert!(needed(&profile));
+        let mut router = Router::new(profile, []);
+        let up = Signal::Stick(Cardinal::Up);
+        assert_eq!(router.stick(&target, up, true).0, Verdict::Replace(vec![(Output::KeyDown(Key::W), 0)]));
+        assert_eq!(router.set_profile(None, empty), vec![(Output::KeyUp(Key::W), 0)]);
+        assert!(router.reset().is_empty());
+    }
+}

@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::input::{Cardinal, DeviceId, InputId, Signal};
-use crate::{DeviceModel, Key, MediaKey};
+use crate::{Key, MediaKey};
 
 /// Stable id of a layer. Actions refer to layers by id, so reordering layers keeps them valid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -258,29 +258,24 @@ impl Profile {
         (0..=top).rev().find_map(|i| self.layers[i].devices.get(device)?.get(input).map(|action| (i, action)))
     }
 
-    /// Bindings written while a device had no model name its inputs after their signal
-    /// (`key:w`). Once the device has a model, each goes to the input that sends that signal,
-    /// unless the layer already binds that input. Returns whether anything moved.
-    pub fn adopt_models(&mut self, models: &BTreeMap<DeviceId, DeviceModel>) -> bool {
-        let mut moved = false;
-        for layer in &mut self.layers {
-            for (device, bindings) in &mut layer.devices {
-                let Some(model) = models.get(device) else { continue };
-                let renames: Vec<(InputId, InputId)> = (bindings.keys())
-                    .filter_map(|id| {
-                        let input = model.input_for(id.0.parse::<Signal>().ok()?);
-                        (&input != id && !bindings.contains_key(&input)).then(|| (id.clone(), input))
-                    })
-                    .collect();
-                for (from, to) in renames {
-                    if let Some(action) = bindings.remove(&from) {
-                        bindings.insert(to, action);
-                        moved = true;
-                    }
+    /// Choose the binding for an observed signal, including legacy physical IDs.
+    /// The closest layer wins. Within a layer the explicit signal takes precedence.
+    /// The legacy ID comes from the current device model, never a previewed slot.
+    pub fn binding_input(&self, layer: usize, device: &DeviceId, signal: Signal, legacy: Option<&InputId>) -> InputId {
+        let raw = InputId::from(signal);
+        let Some(old) = legacy.filter(|id| **id != raw) else { return raw };
+        for l in self.layers.iter().take(layer.saturating_add(1)).rev() {
+            if let Some(bindings) = l.devices.get(device) {
+                if bindings.contains_key(&raw) {
+                    return raw;
+                }
+                if bindings.contains_key(old) {
+                    return old.clone();
                 }
             }
         }
-        moved
+        // Preserve the model's label for unbound inputs in diagnostics.
+        old.clone()
     }
 
     pub fn problems(&self) -> Vec<Problem> {
@@ -396,36 +391,26 @@ mod tests {
     }
 
     #[test]
-    fn bindings_named_after_a_signal_follow_a_new_model() {
-        let tartarus: DeviceModel = serde_json::from_str(
-            r#"{ "name": "Tartarus", "inputs": [
-                { "id": "key_08", "label": "Key 08", "signal": "key:w" },
-                { "id": "key_09", "label": "Key 09", "signal": "key:e" }
-            ] }"#,
-        )
-        .unwrap();
-        let models = BTreeMap::from([(DeviceId::from("1532:0244"), tartarus)]);
-        let mut p = Profile {
-            name: "Old".into(),
+    fn signals_and_old_physical_ids_resolve_per_layer() {
+        let d = DeviceId::from(NAGA);
+        let old = input("back");
+        let p = Profile {
+            name: "Mixed".into(),
             layers: vec![
-                Layer::new("base", "Base")
-                    .bind("1532:0244", "key:w", Action::keys(&[key("up")]))
-                    // Already bound under the model's id: that binding wins.
-                    .bind("1532:0244", "key:e", Action::Disabled)
-                    .bind("1532:0244", "key_09", Action::keys(&[key("f1")]))
-                    // Not in the model, or on a device without one: left alone.
-                    .bind("1532:0244", "key:q", Action::Disabled)
-                    .bind(NAGA, "key:w", Action::Disabled),
+                Layer::new("base", "Base").bind(NAGA, "back", Action::Disabled),
+                Layer::new("shift", "Shift").bind(NAGA, "back", Action::Disabled).bind(
+                    NAGA,
+                    "button:4",
+                    Action::keys(&[key("a")]),
+                ),
+                Layer::new("more", "More").bind(NAGA, "back", Action::keys(&[key("b")])),
             ],
         };
-        assert!(p.adopt_models(&models));
-        let tartarus = &p.layers[0].devices[&DeviceId::from("1532:0244")];
-        assert_eq!(tartarus.get(&input("key_08")), Some(&Action::keys(&[key("up")])));
-        assert_eq!(tartarus.get(&input("key_09")), Some(&Action::keys(&[key("f1")])));
-        assert!(tartarus.contains_key(&input("key:e")) && tartarus.contains_key(&input("key:q")));
-        assert!(!tartarus.contains_key(&input("key:w")));
-        assert!(p.layers[0].devices[&DeviceId::from(NAGA)].contains_key(&input("key:w")));
-        assert!(!p.adopt_models(&models));
+        let resolve = |l| p.binding_input(l, &d, Signal::Button(4), Some(&old));
+        assert_eq!(resolve(0), old);
+        assert_eq!(resolve(1), input("button:4"));
+        assert_eq!(resolve(2), old);
+        assert_eq!(p.binding_input(2, &d, Signal::Button(4), None), input("button:4"));
     }
 
     #[test]

@@ -447,6 +447,12 @@ impl DeviceService {
         statuses.into_iter().filter(|status| identities.present.get(&status.id) == Some(&status.address())).collect()
     }
 
+    /// One reading per physical address, including receivers whose unit is still unknown.
+    /// For read-only inventories only. Routing and commands must use the resolved unit list.
+    pub fn last_read_by_address(&self) -> Vec<DeviceStatus> {
+        self.identities().read.values().cloned().collect()
+    }
+
     /// What the last scans read of each device, without asking any, each unit where it is listed:
     /// shown while a scan runs. None before the first scan ends. In the order a scan lists them, by
     /// connection and place, so that a window showing it keeps its first device when the scan's list

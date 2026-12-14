@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="710" viewBox="0 0 540 710">
+  <defs>
+    <linearGradient id="shell" x1="0" x2="1" y1="0" y2=".46">
+      <stop stop-color="#686b76"/><stop offset=".32" stop-color="#40434d"/><stop offset=".7" stop-color="#24252c"/><stop offset="1" stop-color="#14151a"/>
+    </linearGradient>
+    <linearGradient id="thumb">
+      <stop stop-color="#16171c"/><stop offset=".27" stop-color="#555863"/><stop offset=".4" stop-color="#363944"/><stop offset=".5" stop-color="#484b56"/><stop offset=".8" stop-color="#252730"/><stop offset="1" stop-color="#121319"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".1" x2=".92" y1="0" y2=".73">
+      <stop stop-color="#aeb2c0"/><stop offset=".52" stop-color="#4c4e59"/><stop offset="1" stop-color="#17181f"/>
+    </linearGradient>
+    <radialGradient id="rest" cx=".69" cy=".79" r=".83">
+      <stop stop-color="#17181e"/><stop offset=".59" stop-color="#2a2c34"/><stop offset=".88" stop-color="#474a55"/><stop offset="1" stop-color="#6e727f"/>
+    </radialGradient>
+    <linearGradient id="rubber" x2=".1" y2="1">
+      <stop stop-color="#14151b"/><stop offset=".21" stop-color="#30323b"/><stop offset=".7" stop-color="#21232b"/><stop offset=".96" stop-color="#16181e"/><stop offset="1" stop-color="#363840"/>
+    </linearGradient>
+    <pattern id="grain" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx=".8" cy=".8" r=".7" fill="#ffffff" opacity=".12"/><circle cx="2.8" cy="2.8" r=".9" fill="#000000" opacity=".27"/>
+    </pattern>
+    <path id="base" d="M12 61Q10 48 24 46C126 28 287 15 377 15Q393 15 393 32L392 226L408 251L449 437L361 509L111 429L52 348Z"/>
+    <path id="palm" d="M44 585L82 443Q93 397 119 383C186 335 271 324 335 347Q376 359 377 399L383 613Q383 674 329 685C255 700 126 703 81 672Q38 646 44 585Z"/>
+    <path id="pad" d="M63 551Q66 531 83 537Q198 578 352 541Q373 536 373 559L374 621Q371 666 322 676C260 688 138 690 86 665Q39 642 52 585Z"/>
+    <!--key-defs-->
+  <g id="aux">
+    <ellipse rx="27" ry="17" fill="#08090d"/>
+    <use href="#thumb-face" transform="translate(0 5)" fill="url(#shell)" stroke="#888b97" stroke-width="1.6"/>
+  </g>
+  <g id="space">
+    <rect x="-60" y="-41" width="120" height="82" rx="12" fill="#101116" stroke="#08090e" stroke-width="5"/>
+    <rect x="-58" y="-42" width="116" height="78" rx="11" fill="url(#shell)" stroke="#7b7f8c" stroke-width="2"/>
+    <use href="#space-face" fill="url(#key)" stroke="#525561"/>
+  </g>
+  </defs>
+  <path d="M434 0V168" stroke="#101116" stroke-width="17"/><path d="M431 0V168" stroke="#383b44" stroke-width="4"/>
+  <use href="#base" stroke="#06070a" stroke-width="8" fill="#0c0d10"/>
+  <use href="#base" stroke="url(#rim)" stroke-width="3" fill="url(#shell)"/>
+  <use href="#base" fill="url(#grain)" opacity=".5"/>
+  <path d="M42 89Q40 77 48 75L99 70Q98 57 112 55Q265 37 368 37Q381 37 381 52L382 221Q382 232 368 232H315L314 296L142 308Q135 309 135 327L74 333Z" fill="#08090c" stroke="#121319" stroke-width="5"/>
+  <path d="M321 237L381 232L377 363L318 349Z" fill="url(#shell)"/>
+  <g transform="translate(349 288) rotate(4) translate(-22 -49)">
+    <!--roller-->
+  </g>
+  <path d="M380 246H428L470 423L377 501Z" fill="#121318" stroke="#07080b" stroke-width="7"/>
+  <path d="M406 152Q410 126 438 136L487 177Q504 191 506 265L508 349L466 424L408 408Q399 388 404 328Z" fill="url(#thumb)" stroke="#0a0b0f" stroke-width="4"/>
+  <path d="M445 144V278M409 316Q426 277 451 289L492 306Q504 312 506 325" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <path d="M451 205l9 9m-9 13l9 9m-9 13l9 9" stroke="#090a0e" stroke-width="4"/>
+  <!--aux-->
+  <g transform="translate(462 369) rotate(-54)">
+    <ellipse rx="57" ry="33" fill="#0c0d12" stroke="#555864" stroke-width="3"/>
+    <path d="M-54 -12H-17V-28H18V-12H54V12H18V28H-17V12H-54Z" fill="url(#shell)" stroke="#101116" stroke-width="4"/>
+    <ellipse cy="11" rx="39" ry="22" fill="#16181f" stroke="#545762" stroke-width="3"/>
+    <ellipse cy="18" rx="36" ry="21" fill="url(#shell)" stroke="#747886" stroke-width="2"/>
+    <ellipse cy="18" rx="35" ry="20" fill="url(#grain)"/>
+  </g>
+  <!--keys-->
+  <use href="#palm" transform="translate(0 4)" fill="#0e0f14" stroke="#08090e" stroke-width="9"/>
+  <use href="#palm" fill="url(#rest)" stroke="url(#rim)" stroke-width="3"/>
+  <use href="#palm" fill="url(#grain)" opacity=".32"/>
+  <use href="#pad" fill="url(#rubber)" stroke="#15161b" stroke-width="3"/>
+  <use href="#pad" fill="url(#grain)"/>
+</svg>

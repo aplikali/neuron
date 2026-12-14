@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="460" viewBox="0 0 180 460">
+  <defs>
+    <linearGradient id="frame" x1="0" x2="1" y1=".15" y2=".43">
+      <stop stop-color="#1b1d22"/><stop offset=".39" stop-color="#555862"/><stop offset=".7" stop-color="#30313a"/><stop offset=".93" stop-color="#545762"/><stop offset="1" stop-color="#21232d"/>
+    </linearGradient>
+    <linearGradient id="case" x1=".05" x2=".95" y1=".4" y2=".67">
+      <stop stop-color="#22242c"/><stop offset=".48" stop-color="#3d404b"/><stop offset=".95" stop-color="#22232b"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2=".83" y2=".66">
+      <stop stop-color="#575965"/><stop offset=".63" stop-color="#30323b"/><stop offset="1" stop-color="#202129"/>
+    </linearGradient>
+    <linearGradient id="edge" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#aeafbf"/><stop offset=".54" stop-color="#676976"/><stop offset="1" stop-color="#27282e"/>
+    </linearGradient>
+    <pattern id="grain" width="3" height="3" patternUnits="userSpaceOnUse">
+      <circle cx=".45" cy=".45" r=".55" fill="#ffffff" opacity=".082"/><circle cx="2" cy="2" r=".7" fill="#000000" opacity=".21"/>
+    </pattern>
+    <pattern id="rubber" width="6" height="5" patternUnits="userSpaceOnUse">
+      <path d="M1 1L3 4L5 1Z" fill="#08090e" stroke="#484b54" stroke-width=".55"/>
+    </pattern>
+    <path id="profile" d="M12 414V56Q12 48 22 42L66 10Q71 5 78 14L110 77C152 160 173 212 166 294C162 346 116 419 67 447Q38 441 12 414Z"/>
+    <path id="grip2" d="M42 162Q43 150 51 155L81 168Q87 173 96 204Q108 247 100 292L63 313Q53 320 45 299Z"/>
+    <path id="grip6" d="M43 166Q44 153 53 160Q94 209 89 269Q82 318 58 343Q47 354 46 337Z"/>
+    <path id="well2" d="M94 186Q90 173 102 177L123 187Q130 190 135 202C149 233 149 274 136 304Q133 313 125 308L110 295Q106 292 108 282Q116 235 94 186Z"/>
+    <path id="well6" d="M88 192C93 175 122 168 132 186Q154 234 138 290C131 313 92 305 93 282Q98 246 88 212Q85 201 88 192Z"/>
+    <path id="well12" stroke-opacity=".38" stroke-width=".9" d="
+      M23 190Q23 187 29 185L112 164Q118 162 121 169L127 187Q129 193 123 195L33 216Q24 218 24 211Z
+      M27 228Q27 224 33 222L122 199Q129 197 131 204L135 220Q136 226 130 228L37 251Q30 253 29 246Z
+      M31 262Q31 258 37 256L128 231Q135 229 136 236L137 252Q137 258 131 260L41 284Q34 286 33 279Z
+      M35 295Q35 291 41 289L129 265Q138 263 137 271L134 287Q133 292 127 294L45 317Q38 319 37 312Z"/>
+    <linearGradient id="rim12" x1="0" y1="0" x2=".22" y2="1">
+      <stop stop-color="#b8becb"/><stop offset=".24" stop-color="#5a5e6a"/>
+      <stop offset=".65" stop-color="#1b1c22"/><stop offset="1" stop-color="#6f7480"/>
+    </linearGradient>
+    <linearGradient id="facet12" x1=".42" y1=".15" x2=".58" y2=".88">
+      <stop stop-color="#bbc2d2" stop-opacity=".32"/><stop offset=".12" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset=".78" stop-color="#0b0c12" stop-opacity="0"/><stop offset=".93" stop-color="#101117" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#b5bbcc" stop-opacity=".26"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0" y1=".5" x2="1" y2=".38">
+      <stop stop-color="#24262d"/><stop offset=".22" stop-color="#393b47"/>
+      <stop offset=".88" stop-color="#454956"/><stop offset="1" stop-color="#737886"/>
+    </linearGradient>
+    <linearGradient id="middle" x1=".4" y1="0" x2=".6" y2="1">
+      <stop stop-color="#686d79"/><stop offset=".13" stop-color="#3d404a"/>
+      <stop offset=".76" stop-color="#2a2c35"/><stop offset="1" stop-color="#545763"/>
+    </linearGradient>
+    <linearGradient id="outer" x1="0" y1=".72" x2="1" y2=".34">
+      <stop stop-color="#292b33"/><stop offset=".64" stop-color="#525663"/>
+      <stop offset=".87" stop-color="#626774"/><stop offset="1" stop-color="#393d47"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(121 105) rotate(-23)">
+    <ellipse rx="15" ry="32" fill="#1e1f26" stroke="#0a0b0f" stroke-width="4"/>
+    <path d="M8 -24l5 4M8 -17l6 4M9 -10l6 4M9 -3l6 4M8 4l6 4M6 11l6 4" stroke="#797b84" stroke-width="2"/>
+  </g>
+  <use href="#profile" fill="#101116" stroke="#06070a" stroke-width="7"/>
+  <use href="#profile" fill="url(#frame)" stroke="url(#edge)" stroke-width="2"/>
+  <path d="M17 53L64 17Q109 85 143 185C174 275 125 336 65 441Q38 435 16 411Z" fill="url(#case)" stroke="#0c0d11" stroke-width="3"/>
+  <path d="M18 77L73 41L105 122Q163 218 141 289Q126 335 67 438L18 411Z" fill="url(#grain)"/>
+  <path d="M18 76Q43 68 75 40L103 122M64 442Q94 390 120 344Q178 239 122 149" fill="none" stroke="#7d808f" stroke-width="1.7"/>
+  <path d="M106 119L126 106L89 36L74 43Z" fill="#111217" stroke="#0b0c0f" stroke-width="3"/>
+  <path d="M78 42L88 38L101 64L91 70ZM94 74L104 69L120 103L108 110Z" fill="url(#key)" stroke="#9194a2"/>
+  <path d="M14 54L62 19L67 29Q49 50 14 67Z" fill="#454750" stroke="#101116" stroke-width="3"/>
+  <path d="M11 68V412" stroke="#797c89" stroke-width="1.5"/>
+  <!--plate-->
+</svg>

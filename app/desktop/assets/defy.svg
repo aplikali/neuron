@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1684" height="1064" viewBox="0 0 1684 1064">
+  <defs>
+    <linearGradient id="frame" x1="0" x2="1" y1=".1" y2=".64">
+      <stop stop-color="#656872"/><stop offset=".29" stop-color="#40434d"/>
+      <stop offset=".57" stop-color="#2b2d36"/><stop offset=".86" stop-color="#454751"/><stop offset="1" stop-color="#24262e"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".1" x2=".95" y1="0" y2=".78">
+      <stop stop-color="#b3b6c1"/><stop offset=".24" stop-color="#60636f"/><stop offset=".5" stop-color="#41444f"/>
+      <stop offset=".76" stop-color="#8d909e"/><stop offset="1" stop-color="#30323b"/>
+    </linearGradient>
+    <linearGradient id="cushion" x1=".46" y1="0" x2=".52" y2="1">
+      <stop stop-color="#6b6e79"/><stop offset=".045" stop-color="#525560"/>
+      <stop offset=".18" stop-color="#40434e"/><stop offset=".53" stop-color="#2c2e37"/>
+      <stop offset=".86" stop-color="#22242c"/><stop offset=".97" stop-color="#191a21"/><stop offset="1" stop-color="#0e0f14"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2=".18" y2="1">
+      <stop stop-color="#8a8e9b"/><stop offset=".23" stop-color="#494c57"/>
+      <stop offset=".75" stop-color="#23252d"/><stop offset="1" stop-color="#0a0b0f"/>
+    </linearGradient>
+    <linearGradient id="rounding">
+      <stop stop-color="#08090e" stop-opacity=".68"/><stop offset=".065" stop-color="#15161c" stop-opacity=".12"/>
+      <stop offset=".34" stop-color="#111217" stop-opacity="0"/><stop offset=".78" stop-color="#111217" stop-opacity="0"/>
+      <stop offset=".95" stop-color="#b1b5c3" stop-opacity=".12"/><stop offset="1" stop-color="#111217" stop-opacity=".35"/>
+    </linearGradient>
+    <pattern id="grain" width="5" height="5" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".85" fill="#ffffff" opacity=".1"/><circle cx="3.5" cy="3.5" r="1" fill="#000000" opacity=".22"/>
+    </pattern>
+    <pattern id="brush" width="103" height="13" patternUnits="userSpaceOnUse">
+      <path d="M0 1H72M12 5H103M47 10H92" stroke="#fff" opacity=".035"/>
+      <path d="M35 3H103M0 7H83M19 12H56" stroke="#08090d" opacity=".09"/>
+    </pattern>
+    <path id="shell" d="M56 116Q56 68 101 68H221Q241 68 255 52Q267 37 287 37H323
+      Q340 37 351 24Q363 11 383 11H431Q454 11 467 24Q479 37 498 37H616
+      Q641 37 655 59Q669 81 708 86Q758 91 758 137V404C758 469 799 510 799 603
+      Q799 650 763 675L701 714Q678 728 671 760L624 986Q613 1046 549 1046
+      H111Q47 1046 43 985L14 551C11 500 56 456 56 376Z"/>
+    <path id="rest" d="M32 711Q29 641 99 641H515C554 641 574 646 595 670L643 726
+      Q665 751 654 797L615 979Q605 1032 548 1032H111Q55 1032 52 979Z"/>
+    <g id="half" stroke-linejoin="round">
+      <use href="#shell" transform="translate(0 5)" fill="#08090d" stroke="#06070a" stroke-width="9"/>
+      <use href="#shell" fill="#181a20" stroke="#06070a" stroke-width="8"/>
+      <use href="#shell" fill="url(#frame)" stroke="url(#rim)" stroke-width="3.5"/>
+      <use href="#shell" fill="url(#grain)" opacity=".42"/>
+      <use href="#shell" fill="url(#brush)"/>
+      <!-- Recesses under the staggered columns and the two thumb arcs. -->
+      <path d="M66 96Q66 76 86 76H244Q260 76 260 61Q260 43 278 43H339Q357 43 357 32Q357 19 374 19
+        H440Q456 19 456 32Q456 44 470 44H632Q650 44 650 62V82Q650 97 667 97H728Q749 97 749 117V376
+        Q749 389 736 389H664Q651 389 651 403V417Q651 435 634 435H476Q455 435 455 424Q455 411 441 411H375
+        Q359 411 359 424Q359 435 344 435H276Q260 435 260 450Q260 464 244 464H84Q66 464 66 446Z" fill="#101116"/>
+      <path d="M362 451Q364 438 377 438H583Q721 438 783 548Q804 628 755 663L673 718Q664 725 657 713L613 650
+        Q583 608 534 608H404Q394 608 389 598L358 535Q354 527 355 516Z" fill="#111217"/>
+      <use href="#rest" transform="translate(0 4)" fill="#08090d" stroke="#111218" stroke-width="10"/>
+      <use href="#rest" fill="url(#cushion)" stroke="url(#lip)" stroke-width="3"/>
+      <use href="#rest" fill="url(#rounding)"/>
+      <use href="#rest" fill="url(#grain)" opacity=".87"/>
+      <path d="M40 710Q39 649 101 649H505Q560 648 580 668" fill="none" stroke="#b6bac9" stroke-width="2.5" opacity=".16"/>
+    </g>
+  </defs>
+  <use href="#half"/>
+  <use href="#half" transform="translate(1684 0) scale(-1 1)"/>
+</svg>

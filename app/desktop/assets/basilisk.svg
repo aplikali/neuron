@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="270" height="440" viewBox="0 0 270 440">
+  <defs>
+    <linearGradient id="frame" x2=".95" y2=".84">
+      <stop stop-color="#898d9a"/><stop offset=".24" stop-color="#292b33"/><stop offset=".52" stop-color="#0d0e14"/>
+      <stop offset=".7" stop-color="#535661"/><stop offset="1" stop-color="#101117"/>
+    </linearGradient>
+    <linearGradient id="edge" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#b2b6c3"/><stop offset=".42" stop-color="#545865"/><stop offset=".84" stop-color="#24252e"/><stop offset="1" stop-color="#747884"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" x2="1" y1=".53" y2=".47">
+      <stop stop-color="#777b88"/><stop offset=".08" stop-color="#484b56"/><stop offset=".34" stop-color="#2a2c35"/>
+      <stop offset=".75" stop-color="#41444e"/><stop offset=".96" stop-color="#595c68"/><stop offset="1" stop-color="#393b46"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" x2="1" y1=".6" y2=".42">
+      <stop stop-color="#454854"/><stop offset=".2" stop-color="#525561"/><stop offset=".68" stop-color="#30323b"/>
+      <stop offset=".93" stop-color="#444651"/><stop offset="1" stop-color="#666a77"/>
+    </linearGradient>
+    <radialGradient id="palm" cx=".62" cy=".87" r=".89">
+      <stop stop-color="#424550"/><stop offset=".48" stop-color="#32343d"/><stop offset=".86" stop-color="#24262e"/><stop offset="1" stop-color="#191a21"/>
+    </radialGradient>
+    <linearGradient id="flank">
+      <stop stop-color="#484b56"/><stop offset=".45" stop-color="#2a2d37"/><stop offset=".78" stop-color="#181a20"/><stop offset="1" stop-color="#393b46"/>
+    </linearGradient>
+    <linearGradient id="spine">
+      <stop stop-color="#15161c"/><stop offset=".45" stop-color="#373a44"/><stop offset=".57" stop-color="#22242c"/><stop offset="1" stop-color="#0d0e14"/>
+    </linearGradient>
+    <linearGradient id="wheel">
+      <stop stop-color="#101116"/><stop offset=".15" stop-color="#d0d4df"/><stop offset=".33" stop-color="#484b57"/>
+      <stop offset=".66" stop-color="#24262e"/><stop offset=".87" stop-color="#d0d4df"/><stop offset="1" stop-color="#121319"/>
+    </linearGradient>
+    <pattern id="tread" width="22" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 1h22" stroke="#08090d" stroke-width="2.4"/><path d="M0 3h22" stroke="#9397a5" stroke-width="1.1"/>
+    </pattern>
+    <pattern id="grip" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 2L2 0L4 2L2 4Z" fill="#06070a" opacity=".43"/>
+      <path d="M0 2L2 0L4 2" fill="none" stroke="#868a97" stroke-width=".75" opacity=".45"/>
+    </pattern>
+    <pattern id="grain" width="3" height="3" patternUnits="userSpaceOnUse">
+      <circle cx=".6" cy=".6" r=".55" fill="#fff" opacity=".075"/><circle cx="2" cy="2" r=".6" fill="#000" opacity=".17"/>
+    </pattern>
+    <path id="body" d="M55 75L126 32Q142 29 164 35L229 53Q243 94 244 148C241 194 252 265 248 319C241 380 205 429 145 429Q92 428 54 373L15 316Q6 305 7 284L11 225Q12 208 20 198L45 167Z"/>
+    <path id="shelf" d="M46 166Q44 226 60 290Q71 341 55 371L15 314Q7 304 8 280L12 226Q12 209 23 196Z"/>
+    <path id="rubber" d="M243 155Q239 185 247 277Q252 343 230 379Q210 340 212 307L224 179Z"/>
+    <path id="back" d="M72 282Q137 251 209 202Q215 198 214 206L203 304Q201 334 222 384C187 442 103 440 65 383Q81 356 79 333Z"/>
+    <path id="primary" d="M53 76Q89 40 122 17Q129 12 129 20V231L58 268Q32 163 53 76Z"/>
+    <path id="secondary" d="M161 13Q161 5 168 9L224 47Q231 51 233 63Q243 107 244 147Q210 177 161 209Z"/>
+    <path id="buttons" d="M134 174Q134 170 139 170H151Q156 170 156 175V188Q156 192 152 192H138Q134 192 134 188Z M134 201Q134 197 138 197H152Q156 197 156 201V210Q156 213 153 215L139 222Q134 224 134 219Z"/>
+  </defs>
+  <use href="#body" stroke="#05060a" stroke-width="7" fill="#0c0d12"/>
+  <use href="#body" fill="url(#frame)" stroke="#676a76" stroke-width="1.4"/>
+  <path d="M10 300Q16 317 55 371C96 430 177 462 229 383Q246 354 248 312" fill="none" stroke="#989ca9" stroke-width="2.1"/>
+  <use href="#shelf" fill="url(#flank)"/><use href="#shelf" fill="url(#grip)"/>
+  <use href="#rubber" fill="url(#flank)"/><use href="#rubber" fill="url(#grip)"/>
+  <path d="M53 262L240 144L220 180L208 307Q206 340 230 381L218 394L67 387Q76 356 72 334Z" fill="url(#frame)"/>
+  <use href="#back" fill="url(#palm)" stroke="url(#edge)" stroke-width="1"/>
+  <use href="#back" fill="url(#grain)"/>
+  <path d="M46 136L37 142Q34 145 34 154V168L45 164Z M44 174L39 183L40 224L50 221Z M41 230L49 276L59 281L51 227Z" fill="url(#left)" stroke="#07080c" stroke-width="2.2"/>
+  <path d="M37 148V162M42 188L44 216M45 235L51 270" stroke="#969aa7" stroke-width="1.4"/>
+  <path d="M125 33Q143 29 164 35V212L135 234Q126 238 126 230Z" fill="url(#spine)" stroke="#07080c" stroke-width="2"/>
+  <g stroke="#08090d" stroke-width="3.5">
+    <use href="#primary"/><use href="#secondary"/>
+  </g>
+  <use href="#primary" fill="url(#left)" stroke="url(#edge)" stroke-width="1.2"/>
+  <use href="#secondary" fill="url(#right)" stroke="url(#edge)" stroke-width="1.2"/>
+  <use href="#primary" fill="url(#grain)"/><use href="#secondary" fill="url(#grain)"/>
+  <path d="M56 77C39 145 51 219 61 260M230 61Q239 103 241 145" fill="none" stroke="#bfc3cf" stroke-width="1.5" opacity=".33"/>
+  <rect x="129" y="74" width="32" height="94" rx="8" fill="#08090c" stroke="#373a45"/>
+  <rect x="131" y="78" width="28" height="86" rx="8" fill="url(#wheel)"/>
+  <rect x="135" y="77" width="20" height="88" rx="6" fill="#333640"/>
+  <rect x="135" y="77" width="20" height="88" rx="6" fill="url(#tread)"/>
+  <use href="#buttons" fill="#08090d" stroke="#08090d" stroke-width="4"/>
+  <use href="#buttons" fill="url(#right)" stroke="url(#edge)" stroke-width="1.3"/>
+</svg>

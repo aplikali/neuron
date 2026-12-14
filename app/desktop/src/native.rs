@@ -1,0 +1,230 @@
+//! Separate undo logs per physical unit and onboard slot. Each patch retains the
+//! original firmware assignment even when an inventory scan replaces the view.
+use super::*;
+use neuron_core::{DeviceId, LayerMode};
+use neuron_devices::{defy::KeymapKey as K, razer::mapping::Action as R};
+use neuron_runtime::{ButtonChange, HardwareCommand, KeyChange};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Button(R),
+    Key(K),
+}
+
+impl Value {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Button(b) => live::action_name(b),
+            Self::Key(k) => match k {
+                K::Keys { keys } => keys.iter().copied().map(model::key_label).collect::<Vec<_>>().join(" "),
+                K::Layer { layer, mode } => format!(
+                    "{} · {layer}",
+                    match mode {
+                        LayerMode::Hold => "Maintenir",
+                        LayerMode::Toggle => "Basculer",
+                        LayerMode::MoveTo => "Aller à",
+                        LayerMode::OneShot => "Une fois",
+                    }
+                ),
+                K::Media { media } => model::media_label(*media).into(),
+                K::Transparent => "Transparent".into(),
+                K::Disabled => "Désactivé".into(),
+                K::Macro { number } => format!("Macro {number}"),
+                K::Superkey { number } => format!("Superkey {number}"),
+                K::Special { code, .. } => format!("Spécial · {code}"),
+            },
+        }
+    }
+    pub fn combo(keys: Vec<Key>, defy: bool) -> Result<Self, String> {
+        if defy {
+            let key = K::Keys { keys };
+            key.code().map_err(|_| "Le Defy ne peut pas enregistrer cette combinaison.")?;
+            Ok(Self::Key(key))
+        } else {
+            let (&key, held) = keys.split_last().ok_or("Choisis une touche.")?;
+            let modifiers = held.iter().try_fold(0u8, |bits, k| {
+                if !k.is_modifier() {
+                    return Err("Choisis une seule touche avec ses modificateurs.");
+                }
+                Ok(bits | 1 << (k.usage() - 0xe0))
+            })?;
+            let b = R::Key { modifiers, key };
+            b.check().map_err(|_| "Touche incompatible avec cet appareil.")?;
+            Ok(Self::Button(b.as_held()))
+        }
+    }
+}
+
+// Slot zero denotes the Defy keymap, saved as a single unit across all layers.
+pub type Target = (DeviceId, u8);
+type Location = (usize, usize); // layer index, physical position or Razer button number
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Patch {
+    was: Value,
+    now: Value,
+}
+type Changes = BTreeMap<Location, Patch>;
+#[derive(Default)]
+pub struct Draft {
+    current: Changes,
+    undo: Vec<Changes>,
+    redo: Vec<Changes>,
+}
+pub type Drafts = BTreeMap<Target, Draft>;
+
+impl Draft {
+    pub fn count(&self) -> usize {
+        self.current.len()
+    }
+    pub fn touches_layer(&self, layer: usize) -> bool {
+        self.current.keys().any(|(l, _)| *l == layer)
+    }
+    pub fn can_undo(&self, redo: bool) -> bool {
+        if redo { !self.redo.is_empty() } else { !self.undo.is_empty() }
+    }
+    fn change(&mut self, location: Location, read: Value, value: Value) {
+        // Restoring a key accepts the latest device reading, even after an
+        // external change. A different edit still checks the original value.
+        let restore = read == value;
+        match self.current.get(&location) {
+            None if restore => return,
+            Some(p) if !restore && p.now == value => return,
+            _ => {}
+        }
+        if self.undo.len() >= 80 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.current.clone());
+        self.redo.clear();
+        let was = self.current.remove(&location).map_or(read, |p| p.was);
+        if !restore && was != value {
+            self.current.insert(location, Patch { was, now: value });
+        }
+    }
+    pub fn removes_click(&self) -> bool {
+        self.current.get(&(0, 1)).is_some_and(|p| matches!(&p.now,Value::Button(a) if *a!=R::MouseButton{button:1}))
+    }
+    fn command(&self, slot: u8) -> Option<HardwareCommand> {
+        if self.current.is_empty() {
+            return None;
+        }
+        let mut keys = vec![];
+        let mut buttons = vec![];
+        for (&(layer, pos), p) in &self.current {
+            match (&p.was, &p.now) {
+                (Value::Key(was), Value::Key(key)) if slot == 0 => {
+                    keys.push(KeyChange { layer: layer as u8 + 1, position: pos, was: was.clone(), key: key.clone() })
+                }
+                (Value::Button(was), Value::Button(action)) if slot > 0 => buttons.push(ButtonChange {
+                    button: pos as u8,
+                    hypershift: layer == 1,
+                    was: was.clone(),
+                    action: action.clone(),
+                }),
+                _ => return None,
+            }
+        }
+        Some(if slot == 0 { HardwareCommand::Keys(keys) } else { HardwareCommand::Buttons { slot, changes: buttons } })
+    }
+}
+impl Session {
+    pub fn target(&self) -> Option<Target> {
+        let unit = self.units.get(self.slot)?;
+        let r = unit.reading.as_ref()?;
+        let n = if unit.kind == Device::Keyboard { 0 } else { r.razer.as_ref()?.shown().number };
+        Some((unit.id.clone(), n))
+    }
+    pub fn draft(&self) -> Option<&Draft> {
+        self.drafts.get(&self.target()?)
+    }
+    pub fn native_dirty(&self) -> bool {
+        self.drafts.values().any(|d| d.count() > 0)
+    }
+    pub fn native_count(&self) -> usize {
+        self.draft().map_or(0, Draft::count)
+    }
+    pub fn undo_native(&mut self, redo: bool) {
+        let Some(target) = self.target() else { return };
+        if let Some(d) = self.drafts.get_mut(&target) {
+            let (from, to) = if redo { (&mut d.redo, &mut d.undo) } else { (&mut d.undo, &mut d.redo) };
+            if let Some(c) = from.pop() {
+                to.push(std::mem::replace(&mut d.current, c));
+            }
+        }
+    }
+    pub fn device_ready(&self) -> bool {
+        self.units.get(self.slot).is_some_and(|u| {
+            !u.id.0.contains('@') && u.reading.as_ref().is_some_and(|r| r.status == live::State::Ready)
+        })
+    }
+    pub fn native_number(&self) -> Option<u8> {
+        if self.units.get(self.slot)?.kind == Device::Keyboard {
+            Some(self.unit().native_layer as u8 + 1)
+        } else {
+            Some(self.native_profiles()?.shown().number)
+        }
+    }
+    pub fn native_name(&self) -> String {
+        if let Some(p) = self.native_profiles() {
+            p.shown().name.clone()
+        } else {
+            self.unit()
+                .reading
+                .as_ref()
+                .and_then(|r| r.layers.get(self.unit().native_layer))
+                .map_or_else(String::new, |l| l.0.clone())
+        }
+    }
+    fn location(&self, i: usize) -> Option<Location> {
+        let control = self.controls().get(i)?;
+        let position =
+            if let Some(p) = self.native_profiles() { *p.buttons.get(&control.id)? as usize } else { control.position };
+        Some((self.unit().native_layer, position))
+    }
+    pub fn original(&self, i: usize) -> Option<Value> {
+        let (layer, pos) = self.location(i)?;
+        let read = self.unit().reading.as_ref()?;
+        if let Some(p) = &read.razer {
+            let b = p.shown().mappings.iter().find(|b| b.button as usize == pos)?;
+            Some(Value::Button(if layer == 0 { b.normal.clone() } else { b.hypershift.clone() }))
+        } else {
+            Some(Value::Key(K::from_code(*read.codes.get(layer)?.get(pos)?)))
+        }
+    }
+    pub fn native_change(&self, i: usize) -> Option<&Value> {
+        self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
+    }
+    pub fn native_editable(&self) -> bool {
+        self.native
+            && self.device_ready()
+            && self.native_profiles().is_none_or(|p| p.shown().state == razer::Load::Ready)
+            && self.original(self.selected).is_some()
+    }
+    pub fn stage(&mut self, value: Value) {
+        if !self.native_editable() {
+            return;
+        }
+        let target = self.target().unwrap();
+        let at = self.location(self.selected).unwrap();
+        let was = self.original(self.selected).unwrap();
+        // A live profile change must never move the user away from an edit in progress.
+        if let Some(p) = self.units[self.slot].reading.as_mut().and_then(|r| r.razer.as_mut()) {
+            p.explicit = true;
+        }
+        self.drafts.entry(target).or_default().change(at, was, value);
+    }
+    pub fn can_save_native(&self) -> bool {
+        self.native
+            && self.device_ready()
+            && self.has_native()
+            && self.native_count() > 0
+            && self.native_profiles().is_none_or(|p| p.shown().state == razer::Load::Ready)
+    }
+    pub fn native_save(&self) -> Option<HardwareCommand> {
+        if !self.can_save_native() {
+            return None;
+        }
+        self.draft()?.command(self.target()?.1)
+    }
+}

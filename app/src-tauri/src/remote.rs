@@ -17,7 +17,7 @@ use neuron_core::{DeviceCommand, DpiStep, LayerMode};
 use neuron_io::{DeviceKind, DeviceService, DeviceStatus, is_dygma};
 use tauri::{AppHandle, Manager};
 
-use crate::routing::Routing;
+use neuron_runtime::routing::Routing;
 use crate::{Request, act};
 
 /// The port Neuron listens on, on this Mac only.

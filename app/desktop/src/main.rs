@@ -1,0 +1,592 @@
+mod background;
+mod basilisk;
+mod board;
+mod defy;
+mod demo;
+mod documents;
+mod editor;
+mod face;
+mod hardware;
+mod hud;
+mod inspector;
+mod keypad;
+mod layers;
+mod live;
+mod login;
+mod model;
+mod naga;
+mod native;
+mod native_ui;
+mod navigation;
+mod razer;
+mod startup;
+use navigation::{Library, Switcher};
+mod ui;
+
+use gpui_kit::{
+    component::{
+        Theme, ThemeMode,
+        input::{Editor, EditorState, InputEvent, InputState},
+    },
+    prelude::*,
+    *,
+};
+use model::{Device, Session};
+use neuron_core::{Action as Binding, Key};
+use std::{cell::Cell, rc::Rc, sync::Arc};
+use ui::*;
+
+const NAV: f32 = 214.;
+const SIDE: f32 = 300.;
+const BAR: f32 = 58.;
+const INSET: f32 = 28.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Configure,
+    Test,
+    Scripts,
+}
+
+// Render the device bodies and their hit masks together, away from the UI thread.
+// The device list, profiles and list view remain usable while this is in flight.
+struct DeviceArt {
+    mouse: Arc<RenderImage>,
+    basilisk_side: basilisk::Side,
+    naga: Arc<RenderImage>,
+    sides: [naga::Side; 3],
+    tartarus: keypad::Keypad,
+    tartarus_v2: keypad::Keypad,
+    stick: Arc<RenderImage>,
+    roller: Arc<RenderImage>,
+}
+
+impl DeviceArt {
+    fn new() -> Self {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        Self {
+            basilisk_side: basilisk::Side::new(&renderer),
+            sides: [2, 6, 12].map(|n| naga::Side::new(n, &renderer)),
+            naga: renderer.render_single_frame(include_bytes!("../assets/naga.svg"), 1.5).unwrap(),
+            tartarus: keypad::Keypad::new(false, &renderer),
+            tartarus_v2: keypad::Keypad::new(true, &renderer),
+            stick: renderer.render_single_frame(include_bytes!("../assets/thumbstick.svg"), 1.).unwrap(),
+            roller: renderer.render_single_frame(include_bytes!("../assets/roller.svg"), 1.).unwrap(),
+            mouse: renderer.render_single_frame(include_bytes!("../assets/basilisk.svg"), 1.5).unwrap(),
+        }
+    }
+}
+
+struct Studio {
+    menu: Option<async_channel::Sender<background::Event>>,
+    startup: Option<startup::Startup>,
+    modal: Option<editor::Op>,
+    draft_name: Entity<InputState>,
+    live: Option<live::Live>,
+    session: Session,
+    page: Page,
+    theme: Palette,
+    light: bool,
+    list: bool,
+    zoom: i32,
+    hovered: Option<usize>,
+    popup: Option<Point<Pixels>>,
+    before_test: bool,
+    key_focus: bool,
+    demo_active: usize,
+    art: Option<DeviceArt>,
+    show_thumb: bool,
+    grid: Arc<RenderImage>,
+    logo: Arc<RenderImage>,
+    filter: Entity<InputState>,
+    switcher: Option<Switcher>,
+    device_scroll: ScrollHandle,
+    input_scroll: ScrollHandle,
+    control_center: Rc<Cell<Option<Point<Pixels>>>>,
+    defy: defy::Defy,
+    focus: FocusHandle,
+    search: Entity<InputState>,
+    editor: Option<Entity<EditorState>>,
+    picker: Option<inspector::Picker>,
+}
+
+impl Studio {
+    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let draft_name = cx.new(|cx| InputState::new(w, cx).placeholder("Nom…"));
+        cx.subscribe(&draft_name, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        let view = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            view.update(cx, |studio, cx| studio.close_window(w, cx)).unwrap_or(true)
+        });
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher une touche…"));
+        cx.subscribe(&search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        let filter = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher…"));
+        cx.subscribe(&filter, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(p) = &mut this.switcher
+            {
+                p.reset(&this.session, &this.filter.read(cx).value());
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_window_activation(w, |this, w, cx| {
+            if !w.is_window_active() {
+                this.popup = None;
+            }
+            if !w.is_window_active() && this.switcher.is_some() {
+                this.close_library(w, cx);
+            }
+            if !w.is_window_active() && this.picker.is_some() {
+                this.close_picker(w, cx);
+            }
+        })
+        .detach();
+        let art = cx.background_spawn(async { DeviceArt::new() });
+        cx.spawn_in(w, async move |view, cx| {
+            let art = art.await;
+            let _ = view.update_in(cx, |studio, _w, cx| {
+                studio.art = Some(art);
+                cx.notify();
+                #[cfg(feature = "snapshots")]
+                snapshots::capture(_w, cx);
+            });
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        w.focus(&focus, cx);
+        let session = Session::new();
+        let defy = defy::Defy::new(&model::keyboard(), cx);
+        Self {
+            menu: None,
+            startup: None,
+            modal: None,
+            draft_name,
+            live: None,
+            session,
+            page: Page::Configure,
+            theme: DARK,
+            light: false,
+            list: false,
+            zoom: 100,
+            hovered: None,
+            popup: None,
+            before_test: false,
+            key_focus: false,
+            demo_active: 1,
+            logo: renderer.render_single_frame(include_bytes!("../assets/mark.svg"), 1.).unwrap(),
+            filter,
+            switcher: None,
+            device_scroll: ScrollHandle::new(),
+            input_scroll: ScrollHandle::new(),
+            control_center: Rc::default(),
+            art: None,
+            show_thumb: false,
+            defy,
+            grid: renderer.render_single_frame(include_bytes!("../assets/grid.svg"), 0.6).unwrap(),
+            focus,
+            search,
+            editor: None,
+            picker: None,
+        }
+    }
+    fn switch(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        if page == Page::Scripts && self.editor.is_none() {
+            self.editor = Some(cx.new(|cx| {
+                EditorState::new(w, cx).language("javascript").default_value(include_str!("../assets/precision.js"))
+            }));
+        }
+        self.hovered = None;
+        self.popup = None;
+        if page == Page::Test && self.page != Page::Test {
+            self.before_test = self.session.native;
+        }
+        if self.page == Page::Test && page != Page::Test {
+            self.session.native = self.before_test;
+        }
+        self.key_focus = false;
+        self.page = page;
+        self.session.test_mode(page == Page::Test);
+        self.picker = None;
+        w.focus(&self.focus, cx);
+    }
+    fn change_layer(&mut self, l: usize) {
+        self.session.layer = l;
+        self.session.test_mode(self.page == Page::Test);
+    }
+    fn reset_device_view(&mut self) {
+        self.key_focus = false;
+        self.show_thumb = false;
+        self.input_scroll = ScrollHandle::new();
+        self.zoom = 100;
+        self.hovered = None;
+    }
+    fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        self.popup = None;
+        if self.page != Page::Configure {
+            return;
+        }
+        if self.session.native {
+            self.session.undo_native(redo);
+            return;
+        }
+        let slot = self.session.slot;
+        if let Some(live) = &mut self.live {
+            live.docs.undo(&mut self.session, redo);
+        } else {
+            self.session.undo(redo);
+        }
+        if self.session.slot != slot {
+            self.reset_device_view();
+        }
+        self.device_scroll.scroll_to_item(self.session.slot);
+        self.load_preview(cx);
+    }
+    fn key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let key = &ev.keystroke;
+        if self.startup.is_some() {
+            if key.key == "enter" && !ev.is_held && !matches!(self.startup, Some(startup::Startup::Confirm(_))) {
+                self.continue_startup(w, cx);
+            }
+            if key.modifiers.platform && matches!(key.key.as_str(), "q" | "w") {
+                cx.quit();
+            }
+            return;
+        }
+        if self.is_saving() {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if !self.recording() && key.modifiers.platform && matches!(key.key.as_str(), "q" | "w") {
+            if (key.key == "w" && self.close_window(w, cx)) || (key.key == "q" && self.allow_close(w, cx)) {
+                cx.quit();
+            }
+        } else if let Some(op) = &self.modal {
+            if key.key == "escape" {
+                self.close_op(w, cx);
+            } else if key.key == "enter" && !ev.is_held && op.needs_name() {
+                self.confirm_op(w, cx);
+            } else {
+                return;
+            }
+        } else if self.switcher.is_some() {
+            if !matches!(key.key.as_str(), "escape" | "enter" | "down" | "up") {
+                return;
+            }
+            self.navigate(&key.key, w, cx);
+        } else if self.picker.is_some() {
+            if key.key == "escape" {
+                self.close_picker(w, cx);
+            } else if self.recording() {
+                self.capture(key, w, cx);
+            } else if key.key == "enter" && !ev.is_held {
+                if self.focus.is_focused(w) {
+                    self.apply(w, cx);
+                } else {
+                    self.accept_first(w, cx);
+                }
+            } else {
+                return;
+            }
+        } else if self.popup.is_some() && key.key == "escape" {
+            self.popup = None;
+        } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
+            self.refresh(cx);
+        } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {
+            self.switch(
+                match key.key.as_str() {
+                    "1" => Page::Configure,
+                    "2" => Page::Test,
+                    _ => Page::Scripts,
+                },
+                w,
+                cx,
+            );
+        } else if self.page == Page::Scripts {
+            return;
+        } else if key.modifiers.platform && matches!(key.key.as_str(), "d" | "p" | "l") {
+            self.open_library(
+                match key.key.as_str() {
+                    "d" => Library::Devices,
+                    "p" if key.modifiers.shift => Library::NativeProfiles,
+                    "p" => Library::Profiles,
+                    "l" if key.modifiers.shift => Library::NativeLayers,
+                    _ => Library::Layers,
+                },
+                w,
+                cx,
+            );
+        } else if key.modifiers.platform && key.key == "z" {
+            self.undo(key.modifiers.shift, cx);
+        } else if self.page == Page::Configure && self.live.is_some() && key.modifiers.platform && key.key == "s" {
+            if self.session.native {
+                if self.session.can_save_native() {
+                    self.open_op(editor::Op::SaveNative, w, cx);
+                }
+            } else {
+                self.persist(false, cx);
+            }
+        } else if self.page == Page::Configure && self.live.is_some() && key.modifiers.platform && key.key == "n" {
+            if self.session.native && self.session.can_create_slot() {
+                self.open_op(editor::Op::CreateNative, w, cx);
+            } else if !self.session.native {
+                self.open_op(editor::Op::AddProfile, w, cx);
+            }
+        } else if key.key == "escape" && self.page == Page::Test {
+            self.switch(Page::Configure, w, cx);
+        } else if self.session.controls().is_empty() {
+            return;
+        } else if key.modifiers.platform && key.key == "k" && self.page == Page::Configure {
+            self.open_keys(w, cx);
+        } else if key.key == "escape" {
+            self.switch(Page::Configure, w, cx);
+        } else if self.page == Page::Test && !key.modifiers.platform && !ev.is_held {
+            if let Some(key) = Key::from_name(&key.key)
+                && let Some(i) = (0..self.session.controls().len())
+                    .find(|&i| self.session.signal(i) == Some(neuron_core::Signal::Key(key)))
+            {
+                self.session.select(i);
+            }
+        } else if self.page == Page::Configure && matches!(key.key.as_str(), "left" | "right" | "up" | "down") {
+            self.step_control(matches!(key.key.as_str(), "left" | "up"));
+        } else if self.page == Page::Configure && key.key == "enter" {
+            self.pick_control(self.session.selected, w, cx);
+            if let Some(center) = self.control_center.get() {
+                self.popup = Some(center);
+            }
+        } else {
+            return;
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn header(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut header = row()
+            .h(px(BAR))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(rgb(t.stroke))
+            .bg(rgb(t.panel))
+            .pr(px(16.))
+            .child(
+                row()
+                    .w(px(NAV))
+                    .flex_shrink_0()
+                    .h_full()
+                    .pl(px(83.))
+                    .gap(px(6.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(img(self.logo.clone()).size(px(24.)))
+                    .child(bold("Neuron", 15., t.text)),
+            );
+        if self.startup.is_some() {
+            return header;
+        }
+        if self.page == Page::Scripts {
+            return header.child(gap()).child(
+                button("sliders-horizontal", "Retour", cx, |s, w, cx| s.switch(Page::Configure, w, cx))
+                    .h(px(34.))
+                    .px(px(13.))
+                    .bg(rgb(t.raised))
+                    .child(bold("Retour au studio", 13., t.text)),
+            );
+        }
+        header =
+            header.child(self.profile_selectors(cx)).child(gap().h_full().window_control_area(WindowControlArea::Drag));
+        if self.page == Page::Configure {
+            if self.live.is_some() {
+                header = header.child(self.editor_bar(cx));
+            } else {
+                if self.demo_active != self.session.profile {
+                    header = header.child(self.activation_button(cx));
+                }
+                for (id, name, redo) in [("undo-2", "Annuler", false), ("redo-2", "Rétablir", true)] {
+                    if if self.session.native {
+                        self.session.draft().is_some_and(|d| d.can_undo(redo))
+                    } else {
+                        self.session.can_undo(redo)
+                    } {
+                        header = header.child(tool(id, name, t, cx, move |s, _, cx| s.undo(redo, cx)));
+                    }
+                }
+            }
+        }
+        if !self.session.profiles.is_empty() && !self.session.units.is_empty() {
+            let testing = self.page == Page::Test;
+            let name = if testing { "Fin du test" } else { "Tester" };
+            header = header.child(
+                button(if testing { "done" } else { "activity" }, name, cx, move |s, w, cx| {
+                    s.switch(if testing { Page::Configure } else { Page::Test }, w, cx)
+                })
+                .ml(px(10.))
+                .h(px(33.))
+                .px(px(10.))
+                .border_1()
+                .border_color(rgb(t.stroke))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(icon(if testing { "x" } else { "play" }, 14., t.sub))
+                .child(bold(name, 13., t.text)),
+            );
+        }
+        header
+    }
+
+    fn scripts(&self) -> Div {
+        let t = self.theme;
+        col()
+            .flex_1()
+            .p(px(28.))
+            .gap(px(18.))
+            .child(bold("Scripts", 24., t.text))
+            .child(row().gap(px(10.)).child(icon("file-code", 18., t.accent)).child(bold("precision.js", 15., t.text)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(Editor::new(self.editor.as_ref().unwrap()).h(relative(1.)).aria_label("JavaScript")),
+            )
+            .child(row().gap(px(8.)).child(icon("shield-check", 16., t.accent)).child(text(
+                "Brouillon temporaire · Le code n’est ni exécuté ni enregistré sur le Mac.",
+                13.,
+                t.sub,
+            )))
+    }
+}
+
+impl Render for Studio {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let mut root = col()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(rgb(t.bg))
+            .text_color(rgb(t.text))
+            .text_size(px(13.))
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::key))
+            .when(
+                self.page == Page::Configure
+                    && self.startup.is_none()
+                    && self.modal.is_none()
+                    && self.switcher.is_none()
+                    && self.picker.is_none()
+                    && self.popup.is_none()
+                    && !self.is_saving()
+                    && !self.session.controls().is_empty(),
+                |root| {
+                    root.key_context("DeviceBoard")
+                        .on_action(cx.listener(|s, _: &NextControl, _, cx| {
+                            s.step_control(false);
+                            cx.notify();
+                        }))
+                        .on_action(cx.listener(|s, _: &PreviousControl, _, cx| {
+                            s.step_control(true);
+                            cx.notify();
+                        }))
+                },
+            )
+            .child(self.header(cx));
+        if let Some(state) = &self.startup {
+            return root.child(self.startup_panel(state, cx));
+        }
+        if self.page == Page::Scripts {
+            root = root.child(self.scripts());
+        } else {
+            root = root.child(row().flex_1().min_h_0().items_stretch().child(self.sidebar(cx)).when_else(
+                self.session.units.is_empty(),
+                |r| r.child(self.empty_inventory(cx)),
+                |r| r.child(self.board(w, cx)),
+            ));
+        }
+        if let Some(pos) = self.popup
+            && self.session.controls().get(self.session.selected).is_some()
+        {
+            root = root.child(self.inspector(pos, w, cx));
+        }
+        if let Some(p) = &self.switcher {
+            root = root.child(self.library_dialog(p, cx));
+        }
+        if let Some(p) = &self.picker {
+            root = root.child(self.dialog(p, cx));
+        }
+        if self.modal.is_some() || self.is_saving() {
+            root = root.child(self.editor_dialog(cx));
+        }
+        root
+    }
+}
+
+gpui_kit::actions!(neuron, [NextControl, PreviousControl]);
+
+fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    cx.bind_keys([
+        KeyBinding::new("tab", NextControl, Some("DeviceBoard")),
+        KeyBinding::new("shift-tab", PreviousControl, Some("DeviceBoard")),
+    ]);
+}
+
+fn main() {
+    let app = application().with_assets(assets::AllAssets);
+    app.on_reopen(|cx| background::show(cx));
+    app.run(|cx| {
+        init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let bounds = Bounds::centered(None, size(px(1260.), px(800.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(1060.), px(680.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Neuron".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(18.), px(22.))),
+            }),
+            ..Default::default()
+        };
+        let collection = std::env::args_os().skip(1).any(|arg| arg == "--collection");
+        let show_defy = std::env::args_os().skip(1).any(|arg| arg == "--defy");
+        let demo = collection
+            || show_defy
+            || std::env::args_os().skip(1).any(|arg| arg == "--demo" || arg == "--check-menu")
+            || cfg!(feature = "snapshots") && std::env::var_os("NEURON_SNAPSHOTS").is_some();
+        gpui_kit::open_window(options, cx, move |w, cx| {
+            cx.new(|cx| {
+                let mut studio = Studio::new(w, cx);
+                #[cfg(feature = "snapshots")]
+                if std::env::args_os().any(|a| a == "--check-menu") {
+                    studio.check_menu(w, cx);
+                    return studio;
+                }
+                if !demo {
+                    studio.start_background(false, w, cx);
+                }
+                if collection {
+                    studio.session.expand_demo();
+                }
+                if show_defy {
+                    studio.session.select_slot(1);
+                }
+                studio
+            })
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+#[cfg(feature = "snapshots")]
+mod snapshots;
+
+#[cfg(all(test, feature = "snapshots"))]
+mod interactions;

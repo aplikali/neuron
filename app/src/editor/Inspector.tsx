@@ -174,9 +174,9 @@ export function InputInspector({
     );
   }
 
-  const action = own(profile, layer, device, input);
+  const action = own(profile, layer, device, input, signal);
   const state = capState(profile, device, input, signal, layer, false);
-  const below = layer > 0 ? resolve(profile, device, input, layer - 1) : null;
+  const below = layer > 0 ? resolve(profile, device, input, layer - 1, signal) : null;
   const tile: Tile = !action
     ? "inherit"
     : action.type === "media"
@@ -266,7 +266,7 @@ export function InputInspector({
     );
   }
 
-  const effective = resolve(profile, device, input, layer);
+  const effective = resolve(profile, device, input, layer, signal);
   const media = !recording && state.action?.type === "media" ? state.action.media : null;
   const bigLabel = recording ? "…" : state.label || "—";
   return (
@@ -332,7 +332,7 @@ export function InputInspector({
       <div className="sh">À travers les layers</div>
       <div className="tlx">
         {[...profile.layers.keys()].reverse().map((i) => {
-          const a = own(profile, i, device, input);
+          const a = own(profile, i, device, input, signal);
           return (
             <div
               key={profile.layers[i].id}

@@ -8,8 +8,8 @@ use neuron_io::config::Switching;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use crate::routing::Routing;
 use crate::script_host::ScriptErrors;
+use neuron_runtime::routing::Routing;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

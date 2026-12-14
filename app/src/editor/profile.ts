@@ -52,8 +52,16 @@ export type DeviceModel = {
 export const profileNames = new Map<string, string>();
 
 /** What `layer` itself binds `input` of `device` to. */
-export function own(profile: Profile, layer: number, device: string, input: string): Action | undefined {
-  return profile.layers[layer]?.devices?.[device]?.[input];
+export function own(
+  profile: Profile,
+  layer: number,
+  device: string,
+  input: string,
+  signal?: string,
+): Action | undefined {
+  // Same precedence as Profile::binding_input, including profiles with legacy button IDs.
+  const bindings = profile.layers[layer]?.devices?.[device];
+  return bindings?.[signal ?? input] ?? bindings?.[input];
 }
 
 /** What `input` does on `layer`: its own action, or the closest one below. */
@@ -62,9 +70,10 @@ export function resolve(
   device: string,
   input: string,
   layer: number,
+  signal?: string,
 ): { action: Action; from: number } | null {
   for (let i = Math.min(layer, profile.layers.length - 1); i >= 0; i--) {
-    const action = own(profile, i, device, input);
+    const action = own(profile, i, device, input, signal);
     if (action) return { action, from: i };
   }
   return null;
@@ -77,13 +86,16 @@ export function withAction(
   device: string,
   input: string,
   action: Action | null,
+  signal?: string,
 ): Profile {
   const layers = profile.layers.map((l, i) => {
     if (i !== layer) return l;
     const devices: Devices = { ...l.devices };
     const inputs = { ...devices[device] };
-    if (action) inputs[input] = action;
-    else delete inputs[input];
+    const key = signal ?? input;
+    if (key !== input && (!action || !inputs[key])) delete inputs[input];
+    if (action) inputs[key] = action;
+    else delete inputs[key];
     if (Object.keys(inputs).length) devices[device] = inputs;
     else delete devices[device];
     return { ...l, devices };

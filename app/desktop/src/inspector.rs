@@ -1,0 +1,698 @@
+use super::*;
+use gpui_kit::component::input::Input;
+use neuron_core::{LayerMode, MediaKey};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Keys,
+    Mouse,
+    Media,
+    Layer,
+    Off,
+    Inherit,
+    Other,
+}
+
+const KINDS: [(Kind, &str, &str); 6] = [
+    (Kind::Keys, "keyboard", "Touches"),
+    (Kind::Mouse, "mouse", "Souris"),
+    (Kind::Media, "music-2", "Média"),
+    (Kind::Layer, "layers", "Couche"),
+    (Kind::Off, "circle-slash", "Désactiver"),
+    (Kind::Inherit, "rotate-ccw", "Origine"),
+];
+const MODS: [Key; 4] = [Key(0xe0), Key(0xe1), Key(0xe2), Key(0xe3)];
+// End suspension on capture, cancellation, focus loss or replacement of the picker.
+struct ShortcutSuspension(Arc<neuron_runtime::Engine>);
+impl Drop for ShortcutSuspension {
+    fn drop(&mut self) {
+        self.0.routing.suspend_shortcuts(false);
+    }
+}
+
+pub struct Picker {
+    pub(super) kind: Kind,
+    pub(super) native: Option<native::Value>,
+    pub(super) stored: Option<Result<(usize, usize), String>>,
+    loading: Option<Task<()>>,
+    modifiers: [bool; 4],
+    key: Option<Key>,
+    pub(super) recording: bool,
+    suspension: Option<ShortcutSuspension>,
+    unsupported: bool,
+    choice: Option<Binding>,
+    pub(super) layer_mode: LayerMode,
+}
+impl Picker {
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            native: None,
+            stored: None,
+            loading: None,
+            modifiers: [false; 4],
+            key: None,
+            recording: false,
+            suspension: None,
+            unsupported: false,
+            choice: None,
+            layer_mode: LayerMode::MoveTo,
+        }
+    }
+    pub(super) fn binding(&self) -> Option<Binding> {
+        if self.kind == Kind::Keys {
+            let key = self.key?;
+            let mut keys: Vec<_> =
+                MODS.iter().zip(self.modifiers).filter_map(|(&k, on)| (on && k != key).then_some(k)).collect();
+            keys.push(key);
+            Some(Binding::Keys { keys })
+        } else {
+            self.choice.clone()
+        }
+    }
+}
+fn kind(a: Option<&Binding>) -> Kind {
+    match a {
+        Some(Binding::Keys { .. }) => Kind::Keys,
+        Some(Binding::Button { .. } | Binding::Scroll { .. }) => Kind::Mouse,
+        Some(Binding::Media { .. }) => Kind::Media,
+        Some(Binding::Layer { .. }) => Kind::Layer,
+        Some(Binding::Disabled) => Kind::Off,
+        None => Kind::Inherit,
+        Some(_) => Kind::Other,
+    }
+}
+fn matching_keys(query: &str) -> Vec<Key> {
+    let query = query.trim().to_lowercase();
+    (4..=0xe7)
+        .map(Key)
+        .filter(|k| {
+            let Some(name) = k.name() else { return false };
+            let alias = match name {
+                "enter" => "entrée retour",
+                "space" => "espace",
+                "escape" => "échap echap",
+                "left" => "gauche",
+                "right" => "droite",
+                "up" => "haut",
+                "down" => "bas",
+                "backspace" => "effacer",
+                "delete" => "supprimer",
+                "left_shift" | "right_shift" => "maj",
+                "left_gui" | "right_gui" => "cmd commande",
+                "left_alt" | "right_alt" => "option",
+                _ => "",
+            };
+            name.contains(&query) || model::key_label(*k).to_lowercase().contains(&query) || alias.contains(&query)
+        })
+        .collect()
+}
+
+impl Studio {
+    pub(super) fn open_picker(&mut self, kind: Kind, w: &mut Window, cx: &mut Context<Self>) {
+        let s = &self.session;
+        if !s.can_edit() && !s.native_editable() {
+            return;
+        }
+        let mut picker = Picker::new(kind);
+        if !s.native
+            && let Some((_, a)) = s.resolve(s.selected, s.layer)
+            && self::kind(Some(a)) == kind
+        {
+            if let Binding::Layer { mode, .. } = a {
+                picker.layer_mode = *mode;
+            }
+            picker.choice = Some(a.clone());
+        }
+        if kind == Kind::Keys {
+            if !s.native
+                && let Some((_, Binding::Keys { keys })) = s.resolve(s.selected, s.layer)
+            {
+                picker.key = keys.last().copied();
+                picker.modifiers = MODS.map(|m| keys.contains(&m));
+            }
+            self.search.update(cx, |field, cx| {
+                field.set_value("", w, cx);
+                field.focus(w, cx);
+            });
+        } else {
+            w.focus(&self.focus, cx);
+        }
+        if s.native && kind == Kind::Other && s.unit().kind == Device::Keyboard {
+            if let Some(reader) = self.live.as_ref().and_then(|l| l.reader.clone()) {
+                let id = s.unit().id.clone();
+                let address = s.unit().reading.as_ref().unwrap().address.clone();
+                let task = cx.background_spawn(async move { reader.stored_actions(&id.0, &address) });
+                // Dropping this picker cancels the waiter, so a late reply cannot reach another unit.
+                picker.loading = Some(cx.spawn(async move |view, cx| {
+                    let result = task.await;
+                    let _ = view.update(cx, |studio, cx| {
+                        if let Some(p) = studio.picker.as_mut() {
+                            p.stored = Some(result);
+                            cx.notify();
+                        }
+                    });
+                }));
+            } else if self.live.is_none() {
+                picker.stored = Some(Ok((2, 2)));
+            } else {
+                picker.stored = Some(Err("Clavier indisponible.".into()));
+            }
+        }
+        self.popup = None;
+        self.picker = Some(picker);
+    }
+    pub fn open_keys(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker(Kind::Keys, w, cx);
+    }
+    pub fn close_picker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.picker = None;
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
+    pub fn recording(&self) -> bool {
+        self.picker.as_ref().is_some_and(|p| p.recording)
+    }
+    pub fn capture(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let name = match k.key.as_str() {
+            "[" => "left_bracket",
+            "]" => "right_bracket",
+            "-" => "minus",
+            "=" => "equal",
+            "/" => "slash",
+            "," => "comma",
+            "." => "period",
+            ";" => "semicolon",
+            "'" => "quote",
+            "\\" => "backslash",
+            "`" => "grave",
+            key => key,
+        };
+        let Some(key) = Key::from_name(name) else {
+            if let Some(p) = &mut self.picker {
+                p.unsupported = true;
+            }
+            return;
+        };
+        let m = k.modifiers;
+        if let Some(p) = &mut self.picker {
+            p.modifiers = [m.control, m.shift, m.alt, m.platform];
+            p.key = Some(key);
+            p.recording = false;
+            p.suspension = None;
+            w.focus(&self.focus, cx);
+        }
+    }
+    pub fn accept_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value();
+        if let Some(p) = &mut self.picker
+            && p.kind == Kind::Keys
+            && !query.trim().is_empty()
+            && let Some(key) = matching_keys(&query).first()
+        {
+            p.key = Some(*key);
+            w.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+    pub fn apply(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &self.picker else { return };
+        if p.recording {
+            return;
+        }
+        if self.session.native {
+            if let Ok(Some(value)) = self.native_value(p) {
+                self.session.stage(value);
+                self.close_picker(w, cx);
+            }
+            return;
+        }
+        let binding = match p.kind {
+            Kind::Off => Some(Binding::Disabled),
+            Kind::Inherit => None,
+            _ => {
+                let Some(b) = p.binding() else { return };
+                Some(b)
+            }
+        };
+        if !self.session.can_edit() {
+            return;
+        }
+        if let Some(live) = &mut self.live {
+            live.docs.change(&mut self.session, |s| s.write(binding));
+        } else {
+            self.session.edit(binding);
+        }
+        self.close_picker(w, cx);
+    }
+    pub fn pick_control(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.session.controls().len() {
+            return;
+        }
+        self.key_focus = false;
+        self.session.select(i);
+        if self.page == Page::Configure {
+            self.popup = Some(w.mouse_position());
+            self.hovered = None;
+            w.focus(&self.focus, cx);
+        }
+    }
+    pub fn inspector(&self, pos: Point<Pixels>, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let s = &self.session;
+        let c = s.control();
+        let size = w.viewport_size();
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        let x = f32::from(pos.x);
+        // Open beside the callout, keeping its action and label visible.
+        let margin =
+            if self.session.unit().kind.is_mouse() && (x - NAV < 235. || width - x < 235.) { 110. } else { 40. };
+        let x = if self.list {
+            width - SIDE - 28.
+        } else if x > (width + NAV) / 2. {
+            x - SIDE - margin
+        } else {
+            x + margin
+        };
+        let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - 410.).max(BAR + 80.));
+        let title = if s.unit().kind == Device::Keyboard && s.native {
+            format!("Touche {}", c.position + 1)
+        } else {
+            c.name.clone()
+        };
+        let mut pane = col()
+            .id("inspector")
+            .absolute()
+            .occlude()
+            .left(px(x.clamp(NAV + 8., width - SIDE - 8.)))
+            .top(px(top))
+            .w(px(SIDE))
+            .max_h(px(height - top - 12.))
+            .overflow_y_scroll()
+            .bg(rgb(t.panel))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(rgb(t.stroke))
+            .shadow_xl()
+            .p(px(12.))
+            .gap(px(3.))
+            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                s.popup = None;
+                cx.notify();
+            }))
+            .child(row().pl(px(6.)).child(bold(title, 15., t.text).truncate()).child(gap()).child(tool(
+                "x",
+                "Fermer",
+                t,
+                cx,
+                |s, _, _| s.popup = None,
+            )));
+        let resolved = s.resolve(s.selected, s.layer);
+        let scope = if s.native {
+            if s.native_profiles().is_some() {
+                format!("{} · {}", s.native_name(), s.layer_name(s.active_layer()))
+            } else {
+                s.native_name()
+            }
+        } else if let Some(p) = s.profiles.get(s.profile) {
+            format!("{} · {}", p.name, p.layers[s.layer].name)
+        } else {
+            "Neuron".into()
+        };
+        let shown = if !s.native && s.signal(s.selected).is_none() {
+            "Géré par l’appareil".into()
+        } else {
+            s.visible_label(s.selected)
+        };
+        pane = pane.child(
+            col()
+                .p(px(11.))
+                .gap(px(4.))
+                .mb(px(5.))
+                .rounded(px(9.))
+                .bg(rgb(t.bg))
+                .child(text(scope, 12., t.dim).truncate())
+                .child(bold(shown, 16., t.text).truncate())
+                .when(!s.native, |d| {
+                    d.when_some(resolved.filter(|(l, _)| *l != s.layer), |d, (l, _)| {
+                        d.child(text(format!("Hérité de {}", s.neuron_layers()[l].name), 12., t.dim).truncate())
+                    })
+                }),
+        );
+        if !s.can_edit() && !s.native_editable() {
+            return self.live_inspector(pane, cx);
+        }
+        let mut choices = KINDS.to_vec();
+        let mut active = Some(kind(resolved.filter(|(l, _)| *l == s.layer).map(|(_, a)| a)));
+        if s.native {
+            active = None;
+            choices = vec![(Kind::Keys, "keyboard", "Touches")];
+            if s.unit().kind == Device::Keyboard {
+                choices.extend([
+                    (Kind::Layer, "layer-action", "Couche du clavier"),
+                    (Kind::Media, "music-2", "Média"),
+                    (Kind::Other, "cpu", "Superkeys et macros"),
+                    (Kind::Inherit, "rotate-ccw", "Transparent"),
+                ]);
+            } else {
+                if s.unit().reading.as_ref().unwrap().mouse {
+                    choices.push((Kind::Mouse, "mouse", "Souris"));
+                }
+                choices.push((Kind::Media, "music-2", "Média"));
+                choices.push((Kind::Other, "cpu", "Fonction de l’appareil"));
+            }
+            choices.push((Kind::Off, "circle-slash", "Désactiver"));
+        }
+        pane = pane.child(
+            button(if s.native { "record-native" } else { "record" }, "Capturer un raccourci", cx, |s, w, cx| {
+                s.open_keys(w, cx);
+                if let Some(p) = s.picker.as_mut() {
+                    if let Some(reader) = s.live.as_ref().and_then(|l| l.reader.as_ref()) {
+                        reader.engine.routing.suspend_shortcuts(true);
+                        p.suspension = Some(ShortcutSuspension(reader.engine.clone()));
+                    }
+                    p.recording = true;
+                    w.focus(&s.focus, cx);
+                }
+            })
+            .h(px(34.))
+            .bg(rgb(t.raised))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .child(icon("circle-dot", 15., t.text))
+            .child(bold("Capturer un raccourci", 13., t.text)),
+        );
+        for (k, glyph, title) in choices {
+            let title = match k {
+                Kind::Keys => "Raccourci clavier",
+                Kind::Layer if !s.native => "Couche Neuron",
+                Kind::Inherit if !s.native && s.layer != 0 => "Hériter de la couche précédente",
+                Kind::Inherit if !s.native => "Rétablir la commande native",
+                _ => title,
+            };
+            let glyph_icon = if k == Kind::Layer { "layers" } else { glyph };
+            let id = format!("{}-{glyph}", if s.native { "native" } else { "kind" });
+            pane = pane.child(
+                button(id, title, cx, move |s, w, cx| s.open_picker(k, w, cx))
+                    .h(px(33.))
+                    .px(px(9.))
+                    .justify_start()
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(icon(glyph_icon, 15., t.sub))
+                    .child(text(title, 13., t.text))
+                    .child(gap())
+                    .child(icon(if active == Some(k) { "check" } else { "chevron-right" }, 14., t.dim)),
+            );
+        }
+        if s.native
+            && s.native_change(s.selected).is_some()
+            && let Some(original) = s.original(s.selected)
+        {
+            pane = pane.child(
+                button("restore-control", "Rétablir cette affectation", cx, move |s, _, _| {
+                    s.session.stage(original.clone());
+                    s.popup = None;
+                })
+                .h(px(32.))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(icon("rotate-ccw", 14., t.dim))
+                .child(text("Rétablir cette affectation", 12., t.sub)),
+            );
+        }
+        pane
+    }
+
+    pub(super) fn keys_panel(&self, p: &Picker, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        if p.recording {
+            return col()
+                .h(px(175.))
+                .items_center()
+                .justify_center()
+                .gap(px(14.))
+                .child(icon("keyboard", 35., t.accent))
+                .child(bold("Appuie sur une touche ou une combinaison", 16., t.text))
+                .child(text(
+                    if p.unsupported {
+                        "Touche non reconnue. Réessaie ou appuie sur Échap."
+                    } else {
+                        "Échap pour annuler · Raccourcis système réservés"
+                    },
+                    13.,
+                    t.sub,
+                ));
+        }
+        let query = self.search.read(cx).value();
+        let mut mods = row().gap(px(7.)).child(text("Modificateurs", 13., t.sub)).child(gap());
+        for (i, key) in MODS.into_iter().enumerate() {
+            let on = p.modifiers[i];
+            mods = mods.child(
+                button(("mod", i), key.to_string(), cx, move |s, _, _| {
+                    let mods = &mut s.picker.as_mut().unwrap().modifiers;
+                    mods[i] = !mods[i];
+                })
+                .w(px(42.))
+                .h(px(32.))
+                .bg(rgb(if on { t.tint } else { t.raised }))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(bold(model::key_label(key), 16., if on { t.accent } else { t.text })),
+            );
+        }
+        let keys = matching_keys(&query);
+        let mut grid = col().id(format!("key-list-{query}")).overflow_y_scroll().h(px(210.)).gap(px(6.));
+        if keys.is_empty() {
+            grid = grid.child(text("Aucune touche trouvée", 14., t.dim));
+        }
+        for group in keys.chunks(5) {
+            let mut r = row().gap(px(7.)).flex_shrink_0();
+            for &key in group {
+                let on = p.key == Some(key);
+                r = r.child(
+                    button(("choice", key.usage() as usize), key.to_string(), cx, move |s, _, _| {
+                        s.picker.as_mut().unwrap().key = Some(key)
+                    })
+                    .w(px(84.))
+                    .h(px(36.))
+                    .border_1()
+                    .border_color(rgb(if on { t.accent } else { t.stroke }))
+                    .bg(rgb(if on { t.tint } else { t.raised }))
+                    .hover(move |d| d.border_color(rgb(t.accent)))
+                    .child(bold(model::key_label(key), 12., if on { t.accent } else { t.text }).truncate()),
+                );
+            }
+            grid = grid.child(r);
+        }
+        col().gap(px(14.)).child(Input::new(&self.search).aria_label("Rechercher une touche")).child(mods).child(grid)
+    }
+
+    pub fn dialog(&self, p: &Picker, cx: &Context<Self>) -> Div {
+        if self.session.native {
+            return self.device_dialog(p, cx);
+        }
+        let s = &self.session;
+        let t = self.theme;
+        let title = match p.kind {
+            Kind::Keys => "Raccourci clavier",
+            Kind::Mouse => "Boutons et défilement",
+            Kind::Media => "Commandes multimédias",
+            Kind::Layer => "Changer de couche",
+            Kind::Off => "Désactiver cette entrée ?",
+            Kind::Inherit if s.layer > 0 => "Hériter de la couche précédente ?",
+            Kind::Inherit => "Rétablir l’action d’origine ?",
+            Kind::Other => unreachable!(),
+        };
+        let mut panel = col()
+            .w(px(500.))
+            .bg(rgb(t.panel))
+            .rounded(px(16.))
+            .border_1()
+            .border_color(rgb(t.stroke))
+            .p(px(24.))
+            .gap(px(18.))
+            .occlude()
+            .child(row().child(bold(title, 18., t.text)).child(gap()).child(tool(
+                "x",
+                "Fermer",
+                t,
+                cx,
+                Self::close_picker,
+            )))
+            .child(text(
+                format!("{}   /   {}   /   {}", s.unit().name, s.profile().layers[s.layer].name, s.control().name),
+                13.,
+                t.sub,
+            ));
+        if s.signal(s.selected) == Some(neuron_core::Signal::Button(1)) {
+            panel = panel.child(text(
+                if self.live.is_some() {
+                    "Clic principal · Vérifie que tu gardes un moyen de cliquer avant de recharger ce profil."
+                } else {
+                    "Clic principal · Ce changement reste limité à la simulation."
+                },
+                13.,
+                t.accent,
+            ));
+        }
+        if p.kind == Kind::Keys {
+            panel = panel.child(self.keys_panel(p, cx));
+        } else {
+            if p.kind == Kind::Layer && s.layer_count() > 1 {
+                let mut modes = row().gap(px(5.));
+                for (i, (mode, label)) in [
+                    (LayerMode::MoveTo, "Aller à"),
+                    (LayerMode::Hold, "Maintenir"),
+                    (LayerMode::Toggle, "Basculer"),
+                    (LayerMode::OneShot, "Une fois"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let on = mode == p.layer_mode;
+                    modes = modes.child(
+                        button(("mode", i), label, cx, move |studio, _, _| {
+                            let picker = studio.picker.as_mut().unwrap();
+                            picker.layer_mode = mode;
+                            if let Some(Binding::Layer { mode: m, layer }) = &mut picker.choice {
+                                *m = mode;
+                                if mode != LayerMode::MoveTo && layer == &studio.session.profile().layers[0].id {
+                                    picker.choice = None;
+                                }
+                            }
+                        })
+                        .aria_selected(on)
+                        .flex_1()
+                        .h(px(32.))
+                        .bg(rgb(if on { t.tint } else { t.raised }))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(bold(label, 12., if on { t.accent } else { t.sub })),
+                    );
+                }
+                panel = panel.child(modes).child(text(
+                    match p.layer_mode {
+                        LayerMode::Hold => "Activer tant que le bouton reste enfoncé.",
+                        LayerMode::Toggle => "Activer ou désactiver à chaque pression.",
+                        LayerMode::OneShot => "Activer pour la prochaine pression uniquement.",
+                        LayerMode::MoveTo => "Quitter les autres couches et passer à la couche choisie.",
+                    },
+                    13.,
+                    t.sub,
+                ));
+            }
+            let options: Vec<_> = match p.kind {
+                Kind::Mouse => (1..=5)
+                    .map(|button| Binding::Button { button })
+                    .chain(neuron_core::Cardinal::ALL.map(|direction| Binding::Scroll { direction }))
+                    .collect(),
+                Kind::Media => [
+                    MediaKey::PlayPause,
+                    MediaKey::PreviousTrack,
+                    MediaKey::NextTrack,
+                    MediaKey::Mute,
+                    MediaKey::VolumeDown,
+                    MediaKey::VolumeUp,
+                    MediaKey::BrightnessDown,
+                    MediaKey::BrightnessUp,
+                ]
+                .into_iter()
+                .map(|media| Binding::Media { media })
+                .collect(),
+                Kind::Layer => s
+                    .profile()
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| if p.layer_mode == LayerMode::MoveTo { *i != s.layer } else { *i != 0 })
+                    .map(|(_, l)| Binding::layer(p.layer_mode, &l.id.0))
+                    .collect(),
+                _ => vec![],
+            };
+            if p.kind == Kind::Layer && options.is_empty() {
+                panel = panel.child(text("Ajoute une couche au profil pour pouvoir la cibler.", 13., t.sub));
+                if self.live.is_some() {
+                    panel = panel.child(
+                        button("new-target-layer", "Nouvelle couche", cx, |studio, w, cx| {
+                            studio.open_op(editor::Op::AddLayer, w, cx)
+                        })
+                        .h(px(36.))
+                        .bg(rgb(t.raised))
+                        .child(icon("plus", 15., t.sub))
+                        .child(bold("Nouvelle couche", 13., t.text)),
+                    );
+                }
+            }
+            let mut list = col()
+                .id("target-actions")
+                .max_h(px(if p.kind == Kind::Layer { 185. } else { 274. }))
+                .overflow_y_scroll()
+                .gap(px(4.));
+            for (i, option) in options.into_iter().enumerate() {
+                let name = model::label(&option, s.profile());
+                let on = p.choice.as_ref() == Some(&option);
+                list = list.child(
+                    button(("action", i), name.clone(), cx, move |s, _, _| {
+                        s.picker.as_mut().unwrap().choice = Some(option.clone())
+                    })
+                    .h(px(36.))
+                    .px(px(12.))
+                    .bg(rgb(if on { t.tint } else { t.raised }))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(bold(name, 13., if on { t.accent } else { t.text }).truncate())
+                    .child(gap())
+                    .when(on, |d| d.child(icon("check", 16., t.accent))),
+                );
+            }
+            panel = panel.child(list);
+        }
+        let result = match p.kind {
+            Kind::Off => Some("Désactivé".into()),
+            Kind::Inherit => {
+                Some(if s.layer == 0 { s.native_label(s.selected) } else { s.display(s.selected, s.layer - 1) })
+            }
+            _ => p.binding().map(|b| model::label(&b, s.profile())),
+        };
+        let enabled = result.is_some() && !p.recording;
+        let apply_label = if self.live.is_some() { "Modifier le brouillon" } else { "Appliquer" };
+        panel = panel.child(line(t)).child(
+            row()
+                .gap(px(10.))
+                .child(
+                    bold(
+                        if p.recording { "…".into() } else { result.unwrap_or_else(|| "Aucune sélection".into()) },
+                        14.,
+                        t.accent,
+                    )
+                    .truncate(),
+                )
+                .child(gap())
+                .child(
+                    button("cancel", "Annuler", cx, Self::close_picker)
+                        .h(px(36.))
+                        .px(px(12.))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(bold("Annuler", 13., t.sub)),
+                )
+                .child(
+                    button("apply", apply_label, cx, |s, w, cx| s.apply(w, cx))
+                        .h(px(36.))
+                        .px(px(16.))
+                        .bg(rgb(t.text))
+                        .when(!enabled, |d| d.opacity(0.35).cursor_default())
+                        .when(enabled, |d| d.hover(|d| d.opacity(0.85)))
+                        .child(bold(apply_label, 13., t.bg)),
+                ),
+        );
+        row()
+            .absolute()
+            .size_full()
+            .justify_center()
+            .child(
+                div()
+                    .id("shade")
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .bg(rgba(0x040608a8))
+                    .on_click(cx.listener(|s, _, w, cx| s.close_picker(w, cx))),
+            )
+            .child(panel)
+    }
+}

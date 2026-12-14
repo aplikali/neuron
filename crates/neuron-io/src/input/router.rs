@@ -172,7 +172,10 @@ impl Router {
         let caps_lock = Signal::Key(Key::CAPS_LOCK);
         (self.engine.profile().layers.iter())
             .flat_map(|layer| &layer.devices)
-            .filter(|(device, bindings)| bindings.contains_key(&self.input_for(device, caps_lock)))
+            .filter(|(device, bindings)| {
+                bindings.contains_key(&InputId::from(caps_lock))
+                    || self.models.get(*device).is_some_and(|m| bindings.contains_key(&m.input_for(caps_lock)))
+            })
             .map(|(device, _)| device.clone())
             .collect()
     }
@@ -288,6 +291,10 @@ impl Router {
         self.route(device, Signal::Button(button), if pressed { Stroke::Press } else { Stroke::Release }, flags)
     }
 
+    pub(crate) fn stick(&mut self, device: &DeviceId, signal: Signal, pressed: bool) -> (Verdict, Option<Trace>) {
+        self.route(Some(device), signal, if pressed { Stroke::Press } else { Stroke::Release }, 0)
+    }
+
     /// One wheel notch, vertical or horizontal.
     pub(crate) fn wheel(
         &mut self,
@@ -298,20 +305,12 @@ impl Router {
         self.route(device, Signal::Wheel(direction), Stroke::Notch, flags)
     }
 
-    /// The input of `device` that sends `signal`. A profile may bind the signal itself, as before
-    /// Neuron knew which input sends it (`DeviceModel::as_set`): the signal stays its own input then,
-    /// unless the profile binds the input that sends it.
     fn input_for(&self, device: &DeviceId, signal: Signal) -> InputId {
-        let by_signal = InputId::from(signal);
-        let Some(model) = self.models.get(device) else {
-            return by_signal;
-        };
-        let input = model.input_for(signal);
-        let binds = |input: &InputId| {
-            (self.engine.profile().layers.iter())
-                .any(|layer| layer.devices.get(device).is_some_and(|bindings| bindings.contains_key(input)))
-        };
-        if input != by_signal && !binds(&input) && binds(&by_signal) { by_signal } else { input }
+        let legacy = self
+            .models
+            .get(device)
+            .and_then(|model| model.inputs.iter().find(|i| i.signal == Some(signal)).map(|i| &i.id));
+        self.engine.profile().binding_input(self.engine.current_layer(), device, signal, legacy)
     }
 
     /// The input `signal` of `device` goes to for `stroke`: the one its press went to, for a repeat
@@ -541,6 +540,25 @@ mod tests {
         Router::new(profile, [(NAGA.into(), naga_model())])
     }
 
+    #[test]
+    fn saving_basilisk_forward_as_a_replaces_both_events_on_the_active_unit() {
+        let (_, model) = neuron_devices::models::builtin().into_iter().find(|(id, _)| id.0 == "1532:00ab").unwrap();
+        let mouse = DeviceId::from("razer:TEST");
+        let mut profile = Profile { name: "Hypershift".into(), layers: vec![Layer::new("base", "Base")] };
+        let mut router = Router::new(profile.clone(), [(mouse.clone(), model)]);
+        for down in [true, false] {
+            assert_eq!(router.button(Some(&mouse), 5, down, 0).0, Verdict::Pass { flags: 0 });
+        }
+        let a = key("a");
+        profile.layers[0] = Layer::new("base", "Base").bind(&mouse.0, "button:5", Action::keys(&[a]));
+        router.set_profile(Some("hypershift".into()), profile);
+        for (down, output) in [(true, Output::KeyDown(a)), (false, Output::KeyUp(a))] {
+            let (verdict, trace) = router.button(Some(&mouse), 5, down, 0);
+            assert_eq!(trace.unwrap().input, InputId::from("button:5"));
+            assert_eq!(verdict, Verdict::Replace(vec![(output, 0)]));
+        }
+    }
+
     fn naga() -> Option<DeviceId> {
         Some(NAGA.into())
     }
@@ -631,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_that_binds_a_signal_keeps_it_until_it_binds_its_input() {
+    fn explicit_signal_wins_over_a_legacy_id() {
         let (_, set) = below_wheel_model();
         let (x, z) = (key("x"), key("z"));
         let base = Layer::new("base", "Base").bind(NAGA, "key:q", Action::keys(&[x]));
@@ -643,7 +661,47 @@ mod tests {
         let profile = Profile { name: "Test".into(), layers: vec![base.bind(NAGA, "below_wheel", Action::keys(&[z]))] };
         let mut r = Router::new(profile, [(NAGA.into(), set)]);
         let press = r.key(naga().as_ref(), key("q"), true, false, 0).0;
-        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(z), 0)]));
+        assert_eq!(press, Verdict::Replace(vec![(Output::KeyDown(x), 0)]));
+    }
+
+    #[test]
+    fn different_native_signals_and_a_shared_hold_are_device_scoped() {
+        let (f13, f14) = (key("f13"), key("f14"));
+        let profile = Profile {
+            name: "Gaming".into(),
+            layers: vec![
+                Layer::new("base", "Base")
+                    .bind(NAGA, "key:f13", Action::keys(&[key("r")]))
+                    .bind(NAGA, "key:f14", Action::keys(&[key("m")]))
+                    .bind(NAGA, "key:f19", Action::layer(LayerMode::Hold, "shift"))
+                    .bind(DEFY, "key:f13", Action::Disabled),
+                Layer::new("shift", "Shift").bind(DEFY, "key:w", Action::keys(&[Key::UP])),
+            ],
+        };
+        let mut r = Router::new(profile, [(NAGA.into(), naga_model())]);
+        for (signal, out) in [(f13, key("r")), (f14, key("m"))] {
+            assert_eq!(
+                r.key(naga().as_ref(), signal, true, false, 0).0,
+                Verdict::Replace(vec![(Output::KeyDown(out), 0)])
+            );
+            assert_eq!(
+                r.key(naga().as_ref(), signal, false, false, 0).0,
+                Verdict::Replace(vec![(Output::KeyUp(out), 0)])
+            );
+        }
+        assert_eq!(r.key(defy().as_ref(), f13, true, false, 0).0, Verdict::Replace(vec![]));
+        r.key(defy().as_ref(), f13, false, false, 0);
+        r.key(naga().as_ref(), key("f19"), true, false, 0);
+        assert_eq!(
+            r.key(defy().as_ref(), key("w"), true, false, 0).0,
+            Verdict::Replace(vec![(Output::KeyDown(Key::UP), 0)])
+        );
+        r.key(naga().as_ref(), key("f19"), false, false, 0);
+        assert_eq!(
+            r.key(defy().as_ref(), key("w"), false, false, 0).0,
+            Verdict::Replace(vec![(Output::KeyUp(Key::UP), 0)])
+        );
+        assert_eq!(r.key(defy().as_ref(), key("w"), true, false, 0).0, Verdict::Pass { flags: 0 });
     }
 
     #[test]

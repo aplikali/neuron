@@ -1,0 +1,82 @@
+//! Application state independent of the window toolkit.
+mod hardware;
+mod inventory;
+pub use hardware::HardwareCommand;
+mod engine;
+mod profiles;
+pub use engine::{Change, Engine};
+pub mod changes;
+pub mod remote;
+pub use profiles::ProfileStore;
+pub mod routing;
+pub use inventory::{Inventory, Reader};
+use neuron_core::Profile;
+use neuron_core::{DeviceId, DeviceModel};
+pub use neuron_io::onboard::seen as observable;
+pub use neuron_io::{ButtonActions, ButtonChange, DeviceKind, DeviceStatus, KeyChange, OnboardStatus};
+use neuron_io::{
+    Units,
+    config::{ProfileId, Profiles},
+};
+use std::collections::BTreeMap;
+
+fn ordered_profiles(profiles: &Profiles) -> Vec<(ProfileId, Profile)> {
+    profiles.ids_by_name().into_iter().map(|id| (id.clone(), profiles.valid[id].clone())).collect()
+}
+
+fn unit_models(builtin: &[(DeviceId, DeviceModel)], units: &Units) -> Vec<(DeviceId, DeviceModel)> {
+    let mut models = builtin.to_vec();
+    for met in units.iter() {
+        let unit = DeviceId::new(met.unit.clone());
+        let model = builtin.iter().find(|(id, _)| id.0 == met.connection).map(|(_, model)| model);
+        if let Some(model) = model
+            && !models.iter().any(|(id, _)| id == &unit)
+        {
+            models.push((unit, model.clone()));
+        }
+    }
+    models
+}
+
+/// Preserve custom names, disambiguating identical units by their shortest useful serial suffix.
+pub fn device_titles(devices: &[DeviceStatus], given: &BTreeMap<String, String>) -> Vec<String> {
+    let titles: Vec<String> =
+        (devices.iter()).map(|device| given.get(&device.id).cloned().unwrap_or_else(|| device.name.clone())).collect();
+    devices
+        .iter()
+        .zip(&titles)
+        .map(|(device, title)| {
+            let twins: Vec<&str> = (devices.iter().zip(&titles))
+                .filter(|(other, other_title)| *other_title == title && other.id != device.id)
+                .map(|(other, _)| other.id.strip_prefix("razer:").unwrap_or(&other.id))
+                .collect();
+            match device.id.strip_prefix("razer:").filter(|_| !twins.is_empty()) {
+                Some(serial) => format!("{title} · {}", serial_end(serial, &twins)),
+                None => title.clone(),
+            }
+        })
+        .collect()
+}
+/// The end of `serial` that tells it from `others`: its last four characters, more when another one
+/// ends the same. Serial numbers are letters and digits (`units::razer_unit`).
+fn serial_end<'a>(serial: &'a str, others: &[&str]) -> &'a str {
+    fn end(s: &str, n: usize) -> &str {
+        &s[s.len().saturating_sub(n)..]
+    }
+    let mut n = serial.len().min(4);
+    while n < serial.len() && others.iter().any(|other| end(other, n) == end(serial, n)) {
+        n += 1;
+    }
+    end(serial, n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn two_devices_of_one_name_are_told_apart_by_the_end_of_their_serial_numbers() {
+        assert_eq!(serial_end("PM2524H29500804", &["PM2414H26300793"]), "0804");
+        assert_eq!(serial_end("PM2524H29500804", &["PM2414H26310804"]), "00804");
+        assert_eq!(serial_end("AB1", &["CD1"]), "AB1");
+    }
+}

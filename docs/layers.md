@@ -1,9 +1,8 @@
 # Layers
 
-Neuron manages layers itself instead of storing them on each device. Devices keep a neutral configuration in
-which every physical input sends a distinct event; Neuron intercepts those events and decides what each one
-does according to the active profile. Layers are global: one layer covers every device, so an input on one
-device can change what the inputs of another device do (a Razer-style Hypershift across devices).
+Neuron profiles add a shared set of layers over each device's own configuration. Each native profile
+and layer decides what events the hardware sends. Neuron handles an event according to its device, signal
+and current Neuron layer. Holding a layer on a mouse can therefore change the actions of a keyboard.
 
 Code: `crates/neuron-core/src/input.rs` and `device_model.rs` (devices and their inputs), `profile.rs` (the
 configuration) and `layer_engine.rs` (the runtime). On macOS, `crates/neuron-io/src/input` intercepts the events,
@@ -21,33 +20,36 @@ finds the device behind each one and posts what the engine decides; device model
   port it is plugged into (`1532:00ab@02144140`, from macOS's `LocationID`), and takes its events for the unit
   last met there. A wireless mouse asleep is taken for the one last seen on its receiver, at that port first
   (`units` in `settings.json`).
-- **Input:** one physical control of a device: a key, a button, a wheel notch or tilt, a stick direction.
-  Profiles always refer to inputs, by the id the device model gives them (`ring_click`, `side_1`, `r2c4`).
-- **Signal:** what the system receives when an input is used, written `key:<name>`, `button:<n>`,
-  `wheel:<up|down|left|right>` or `stick:<up|down|left|right>`. Keys are HID usages, that is key positions,
-  not characters; mouse buttons use HID numbering (1 left, 2 right, 3 middle, 4 back, 5 forward).
-- **Device model:** for one kind of device, its inputs with their id, their label and the signal each one sends
-  in the device's neutral configuration. Neuron translates every signal it receives into the input that sent
-  it, so profiles do not depend on what inputs send: changing the neutral configuration, or the platform,
-  leaves them valid.
-- **Device settings:** a device that keeps settings of its own (the Razer mice and the Tartarus V2 Pro) may
-  make a button send something else than the model says. Neuron reads what each button sends in the profile
-  the device uses and tells the button by that (`DeviceModel::as_set`): a button set to Q there is still
-  that button. A button that does something itself there (a DPI step, a sideways scroll) or sends a
-  combination is not seen until it sends a signal of its own, which the app can write. Neuron reads the
-  buttons at start and after it changes a device's profile or buttons. While a device is used, it checks the
-  device's profile in use every few seconds, and within a second when the device sends a signal none of its
-  inputs sends: a profile chosen on the device itself says nothing. A held input is released as the input
-  its press went to, whatever Neuron read in between.
+- **Physical control**. A key, button or wheel direction has an ID in the drawing and, where applicable,
+  a position in the onboard keymap. These identify what to edit on the device.
+- **Signal**. The system receives a key position (`key:f13`), mouse button (`button:4`) or wheel direction
+  (`wheel:up`). The key name refers to a HID usage. A firmware-only function such as switching DPI sends
+  no assignable signal. The editor excludes chords and unsupported key codes. A chord can still contain
+  individual events that already have bindings. On the Tartarus V2 Pro, the four stick directions use
+  `stick:up`, `stick:right`, `stick:down` and `stick:left`. The XInput channel also reports `stick:click`.
+  Neuron opens the read-only stick transport only for profiles with stick bindings. Each interface
+  uses the calibrated 90° rotation. Diagonals press two directions and disconnect releases them.
+- **Assignment**. Within each Neuron layer the key is the pair of device ID and signal. Every control
+  that emits the same signal on that device uses the same assignment, including across onboard profiles.
+  The same signal from a different device has an independent assignment.
 
-Two inputs that send the same signal cannot be told apart (two Defy keys both set to A, for instance); the
-model reports them (`DeviceModel::problems`) so the app can offer to fix the device's neutral configuration.
-Where a device's own settings make two buttons send one signal, the input the model gives it to keeps it,
-and the app says that Neuron does not see the other; when the model gives it to neither, Neuron sees
-neither. A signal a button sends in a combination, or under the device's own Hypershift, counts as one it
-sends. A profile that binds a signal itself (`key:q`) keeps it as long as it binds no input that sends it.
-A device without a model still works: each signal stands for its own input, named after it (`key:a`), and
-the app can let the user name those inputs.
+For example, the wheel click of one Basilisk can send `key:f13` in profile 1 Standard and `key:f14` in
+profile 2 Hypershift. Gaming can map these to R and M. If Forward also sends F13, it also produces R.
+Neuron needs no knowledge of the mouse's Hypershift state. A preview in the editor only chooses which
+signals to display and edit. To hold a shared Neuron layer, assign a distinct signal to a physical
+control and bind that signal to a Neuron `hold` action.
+
+### Compatibility
+
+Older files can contain model IDs such as `ring_click`. For each layer, starting with the current
+one, the router looks for the signal first, then the legacy ID that the current device model assigns
+to the signal. The first matching layer wins, including a disabled action. The router retains the
+press decision through repeats and release even if the device's settings change in between.
+
+`DeviceModel::as_set` uses the last known onboard assignments for this legacy lookup. Ambiguous
+signals can lack a single physical owner. They remain directly assignable by signal. Loading a profile
+keeps both kinds of IDs. Editing a legacy binding in the editor replaces just that binding with its signal.
+The runtime reads the active settings again after device changes and periodically while devices are used.
 
 ## Profiles and layers
 
@@ -134,7 +136,7 @@ Engaging the base layer with `hold`, `toggle` or `one_shot` has no effect. Actio
 layers can be reordered without breaking them; an action that refers to a missing layer does nothing and is
 reported by `Profile::problems`.
 
-A layer can also be picked by hand in the menu bar popover, which works like `move_to`: every layer is
+A layer can also be picked by hand in the menu bar menu, which works like `move_to`: every layer is
 disengaged and the picked one engaged as a toggle would, so a `toggle` of it or any `move_to` disengages it.
 Picking the base layer goes back to it.
 
@@ -156,7 +158,9 @@ Picking the base layer goes back to it.
 ## On macOS
 
 - An event tap sees key presses, modifier changes, mouse buttons and the wheel. It needs the Accessibility
-  permission.
+  permission. The desktop app checks both Accessibility and Input Monitoring before startup.
+  A first activation needs a confirmation click within 15 seconds. If macOS disables the tap,
+  Neuron leaves it disabled and pauses routing.
 - Each event names the HID service that produced it, from which Neuron finds the device's USB vendor and product
   ids, its `DeviceId`. Events posted by software name no device and go through unchanged, as do Neuron's own.
 - Every mouse button is intercepted, left click included: a profile can give it another role, on one device and
@@ -208,8 +212,8 @@ Profiles are stored as JSON:
       "name": "Base",
       "devices": {
         "1532:00e8": {
-          "ring_click": { "type": "layer", "mode": "hold", "layer": "hypershift" },
-          "back": { "type": "keys", "keys": ["left_shift", "1"] }
+          "key:f19": { "type": "layer", "mode": "hold", "layer": "hypershift" },
+          "button:4": { "type": "keys", "keys": ["left_shift", "1"] }
         },
         "046d:c52b": {
           "key:a": { "type": "keys", "keys": ["b"] }
@@ -237,8 +241,8 @@ draws any of them, as the keyboard plays it on top of the layers on now (a key t
 layer 0's): the layer the keyboard is on, or the one picked in the menu next to the device's. Otherwise it draws
 the default layer. A profile binds the keys the keyboard sends, so a binding made on one layer's drawing applies
 wherever the keyboard sends that key, on any of its layers. Under the drawing, the editor lists the inputs the
-profile binds that no layer's drawing shows, to change or remove them. When a device gets a model, its bindings named after a signal move to the model's input for
-that signal, unless the layer already binds that input.
+profile binds that no layer's drawing shows, to change or remove them. The example includes legacy
+physical IDs (`side_1`, `key_16`) alongside signal bindings.
 
 A device model:
 

@@ -1,0 +1,592 @@
+//! Device inventories and background refreshes.
+use super::*;
+use model::{Control, Unit, key_label};
+use neuron_core::{DeviceId, Signal};
+use neuron_devices::razer::mapping::Action;
+use neuron_runtime::{DeviceStatus, Inventory, Reader, changes::HostStatus};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+#[derive(PartialEq, Eq)]
+pub enum State {
+    Ready,
+    Sleeping,
+    Denied,
+    Unavailable,
+    Disconnected,
+}
+impl State {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Ready => "Connecté",
+            Self::Denied => "Accès refusé",
+            Self::Sleeping => "En veille",
+            Self::Unavailable => "Lecture incomplète",
+            Self::Disconnected => "Déconnecté",
+        }
+    }
+}
+
+pub struct Reading {
+    pub stats: Vec<String>,
+    pub connection: &'static str,
+    pub status: State,
+    pub address: String,
+    pub issue: Option<String>,
+    pub model: String,
+    pub razer: Option<razer::Profiles>,
+    pub active: Option<u8>,
+    pub codes: Vec<Vec<u16>>,
+    pub mouse: bool,
+    pub bluetooth: bool,
+    pub dpi: Option<u16>,
+    pub stages: Vec<u16>,
+    pub stage: Option<u8>,
+    pub layers: Vec<(String, Vec<Control>)>,
+    pub base: Vec<Control>,
+}
+
+fn signal_name(signal: Signal) -> String {
+    match signal {
+        Signal::Key(key) => key_label(key),
+        Signal::Button(n) => model::button_name(n),
+        Signal::StickClick => "Clic · XInput".into(),
+        Signal::Stick(axis) | Signal::Wheel(axis) => match axis {
+            neuron_core::Cardinal::Up => "↑",
+            neuron_core::Cardinal::Down => "↓",
+            neuron_core::Cardinal::Left => "←",
+            neuron_core::Cardinal::Right => "→",
+        }
+        .into(),
+    }
+}
+
+pub(super) fn action_name(action: &Action) -> String {
+    match action {
+        Action::Disabled => "Désactivé".into(),
+        Action::Key { .. } => action.signals().into_iter().map(signal_name).collect::<Vec<_>>().join(" "),
+        Action::MouseButton { button } => model::button_name(*button),
+        Action::Dpi { step: 1 } => "DPI +".into(),
+        Action::Dpi { step: 2 } => "DPI −".into(),
+        Action::Dpi { .. } => "Cycle DPI".into(),
+        Action::DpiClutch { x, .. } => format!("{x} DPI"),
+        Action::Profile { step: 3 } => "Profil précédent".into(),
+        Action::Profile { .. } => "Profil suivant".into(),
+        Action::Hypershift => "Hypershift".into(),
+        Action::ScrollMode => "Défilement".into(),
+        Action::SideScroll { direction: 0x68, .. } => "Défiler à gauche".into(),
+        Action::SideScroll { .. } => "Défiler à droite".into(),
+        Action::Unknown { .. } => "Non reconnu".into(),
+        Action::Media { media } => model::media_label(*media).into(),
+    }
+}
+
+fn defy_controls(keys: &[Option<Signal>]) -> Vec<Control> {
+    use neuron_devices::defy::{KEYS_PER_LAYER, is_key};
+    (0..KEYS_PER_LAYER)
+        .filter(|&p| is_key(p))
+        .map(|position| {
+            let signal = keys.get(position).copied().flatten();
+            let name = signal.map(signal_name).unwrap_or_else(|| if keys.is_empty() { "?".into() } else { "·".into() });
+            let id = signal.map(Into::into).unwrap_or_else(|| format!("position-{position}").as_str().into());
+            Control { position, id, name: name.clone(), native: name, signal }
+        })
+        .collect()
+}
+
+fn razer_controls(device: &DeviceStatus, model: &neuron_core::DeviceModel) -> Vec<Control> {
+    let onboard = device.onboard.as_ref();
+    let effective = onboard.map(|o| model.as_set(&o.sends()));
+    model
+        .inputs
+        .iter()
+        .enumerate()
+        .map(|(i, input)| {
+            let action = onboard.and_then(|o| {
+                let item = o.buttons.iter().find(|b| Some(b.button) == input.button);
+                item.map(|b| &b.normal).or_else(|| o.items.iter().find(|i| i.input == input.id)?.action.as_ref())
+            });
+            // Only fixed inputs (Tartarus Pro and stick axes) can use their model
+            // signal without reading an assignment from the active slot.
+            let signal = if input.button.is_none() {
+                input.signal
+            } else {
+                action.and_then(|_| effective.as_ref()?.input(&input.id)?.signal)
+            };
+            Control {
+                position: input.button.map_or(i + 1, usize::from),
+                id: input.id.clone(),
+                name: match (Device::from_connection(&device.connection), input.id.0.as_str()) {
+                    (Device::Naga, "forward") => "Sensibilité +".into(),
+                    (Device::Naga, "back") => "Sensibilité −".into(),
+                    (Device::Naga, "dpi") => "Bouton central".into(),
+                    _ => model::control_name(input),
+                },
+                signal,
+                native: action.map(action_name).or_else(|| signal.map(signal_name)).unwrap_or_else(|| "Non lu".into()),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn read_unit(device: DeviceStatus, title: String, names: Option<&BTreeMap<u8, String>>) -> Unit {
+    let kind = Device::from_connection(&device.connection);
+    let connection = match device.connection.as_str() {
+        _ if device.bluetooth => "Bluetooth",
+        "1532:00ab" | "1532:00e8" => "HyperSpeed",
+        _ => "USB",
+    };
+    let status = if device.asleep {
+        State::Sleeping
+    } else if device.error.as_deref().is_some_and(|e| e.contains("0xE00002E2")) {
+        // IOHIDDeviceOpen returned kIOReturnNotPermitted.
+        State::Denied
+    } else if device.error.is_some() {
+        State::Unavailable
+    } else {
+        State::Ready
+    };
+    let mut stats = vec![connection.to_string()];
+    if status != State::Ready {
+        stats.push(status.label().to_string());
+    }
+    if let Some(b) = device.battery {
+        stats.push(format!("{b} %"));
+    }
+    if let Some(b) = device.battery_left {
+        stats.push(format!("G {b} %"));
+    }
+    if let Some(b) = device.battery_right {
+        stats.push(format!("D {b} %"));
+    }
+    if let Some(hz) = device.polling_hz {
+        stats.push(format!("{hz} Hz"));
+    }
+    let layer_name = |n: u8| {
+        names
+            .and_then(|m| m.get(&n))
+            .cloned()
+            .unwrap_or_else(|| if kind == Device::Keyboard { format!("Couche {n}") } else { format!("Profil {n}") })
+    };
+    let mut razer = None;
+    let mut layers = vec![];
+    let base = if kind == Device::Keyboard {
+        for (i, keys) in device.layer_keys.iter().enumerate() {
+            layers.push((layer_name(i as u8 + 1), defy_controls(keys)));
+        }
+        defy_controls(&device.keys)
+    } else {
+        let model = neuron_devices::models::builtin().into_iter().find(|(id, _)| id.0 == device.connection);
+        if let Some((_, model)) = model {
+            let base = razer_controls(&device, &model);
+            if let Some(o) = &device.onboard {
+                razer = razer::Profiles::new(o, model, &base, layer_name);
+            }
+            base
+        } else {
+            Vec::new()
+        }
+    };
+    let native_layer = device.active_layer.filter(|&n| n < layers.len()).unwrap_or(0);
+    let last_key = base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0);
+    let reading = Reading {
+        stats,
+        connection,
+        status,
+        address: device.address(),
+        issue: device.error,
+        model: device.name,
+        razer,
+        active: device.onboard.as_ref().map(|o| o.active).or_else(|| device.active_layer.map(|i| i as u8 + 1)),
+        codes: device.layer_codes,
+        mouse: device.kind == Some(neuron_runtime::DeviceKind::Mouse),
+        bluetooth: device.bluetooth,
+        dpi: device.dpi,
+        stages: device.dpi_stages,
+        stage: device.dpi_stage,
+        layers,
+        base,
+    };
+    Unit { kind, id: DeviceId(device.id), name: title, native_layer, last_key, reading: Some(reading) }
+}
+
+pub struct Live {
+    pub(super) reader: Option<Reader>,
+    pub(super) preview_token: u64,
+    loaded: bool,
+    busy: bool,
+    pub docs: documents::Documents,
+    pub host: HostStatus,
+    #[cfg(test)]
+    pub test_command: Option<neuron_runtime::HardwareCommand>,
+    pub pending: Option<&'static str>,
+    errors: Vec<String>,
+}
+
+impl Live {
+    fn new() -> Self {
+        Self {
+            #[cfg(test)]
+            test_command: None,
+            pending: None,
+            reader: None,
+            preview_token: 0,
+            loaded: false,
+            busy: false,
+            docs: Default::default(),
+            host: HostStatus::Unknown,
+            errors: vec![],
+        }
+    }
+
+    pub(super) fn update(&mut self, s: &mut Session, mut inventory: Inventory) {
+        self.docs.merge(s, &mut inventory);
+        self.errors = inventory.errors;
+        let mut old_id = s.units.get(s.slot).map(|u| u.id.clone());
+        if let Some(unit) = s.units.get_mut(s.slot) {
+            unit.last_key = s.selected;
+        }
+        let mut units: Vec<_> = inventory
+            .devices
+            .into_iter()
+            .zip(inventory.titles)
+            .map(|(d, title)| {
+                let names = inventory.layer_names.get(&d.id);
+                read_unit(d, title, names)
+            })
+            .collect();
+        for old in s.units.drain(..) {
+            // An unrecognized receiver acquires a serial once the mouse wakes up.
+            if let Some(new) = units.iter_mut().find(|u| {
+                u.id == old.id || u.reading.as_ref().is_some_and(|r| old.id.0.contains('@') && r.address == old.id.0)
+            }) {
+                if old_id.as_ref() == Some(&old.id) {
+                    old_id = Some(new.id.clone());
+                }
+                let read = new.reading.as_mut().unwrap();
+                if let Some(old_read) = old.reading
+                    && let Some(previous) = old_read.razer
+                    && old.id == new.id
+                {
+                    let same = read.address == old_read.address;
+                    if let Some(profiles) = &mut read.razer {
+                        profiles.restore(previous, same && old_read.status == State::Ready);
+                    } else if same && read.status == State::Sleeping {
+                        // A sleeping receiver cannot list its slots. Retain the last
+                        // preview but do not attempt a read until the next live scan.
+                        read.razer = Some(previous);
+                    }
+                }
+                new.last_key = old.last_key.min(read.base.len().saturating_sub(1));
+                if old.native_layer < read.layers().len() {
+                    new.native_layer = old.native_layer;
+                }
+            } else if let Some(mut reading) = old.reading {
+                // Keep the last reading clearly marked until this unit returns.
+                reading.status = State::Disconnected;
+                reading.issue = None;
+                reading.stats = vec!["Déconnecté".into(), "Dernière lecture".into()];
+                units.push(Unit { reading: Some(reading), ..old });
+            }
+        }
+        s.slot = units
+            .iter()
+            .position(|u| Some(&u.id) == old_id.as_ref())
+            .or_else(|| {
+                units.iter().position(|u| {
+                    u.kind != Device::Other && u.reading.as_ref().is_some_and(|r| r.status == State::Ready)
+                })
+            })
+            .or_else(|| units.iter().position(|u| u.kind != Device::Other))
+            .unwrap_or(0);
+        s.units = units;
+        s.selected = s.units.get(s.slot).map_or(0, |u| u.last_key);
+        // The workspace is a navigation choice. A sleeping receiver must not
+        // change it or route the next edit to a Neuron profile.
+        if s.units.get(s.slot).is_some_and(|u| u.kind == Device::Tartarus) {
+            s.native = false;
+        } else if !self.loaded && s.profiles.is_empty() && !s.units.is_empty() {
+            s.native = true;
+        }
+        self.loaded = true;
+    }
+}
+
+impl Studio {
+    pub(super) fn prepare_live(&mut self) {
+        self.live = Some(Live::new());
+        self.session.connected = true;
+        self.session.native = false;
+        self.session.slot = 0;
+        self.session.layer = 0;
+        self.session.units.clear();
+        self.session.profiles.clear();
+        self.session.profile = 0;
+        self.session.selected = 0;
+    }
+
+    pub fn start_live(&mut self, reader: Reader, w: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_live();
+        self.live.as_mut().unwrap().reader = Some(reader);
+        cx.observe_window_activation(w, |this, w, cx| {
+            if w.is_window_active() {
+                this.refresh(cx);
+            }
+        })
+        .detach();
+        self.refresh(cx);
+        cx.spawn_in(w, async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(20)).await;
+                if view
+                    .update_in(cx, |studio, w, cx| {
+                        if w.is_window_active() && studio.switcher.is_none() {
+                            studio.refresh(cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.read_inventory(true, cx);
+    }
+
+    pub(super) fn read_inventory(&mut self, scan: bool, cx: &mut Context<Self>) {
+        if cfg!(test)
+            || self.page == Page::Test
+            || self.popup.is_some()
+            || self.modal.is_some()
+            || self.switcher.is_some()
+            || self.picker.is_some()
+            || self.is_saving()
+        {
+            return;
+        }
+        let Some(live) = &mut self.live else { return };
+        if live.busy {
+            return;
+        }
+        let Some(reader) = live.reader.clone() else { return };
+        if scan && !neuron_io::input::input_monitoring_granted() {
+            live.errors = vec!["Autorise Neuron dans Surveillance de l’entrée, puis relance l’app.".into()];
+            live.loaded = true;
+            cx.notify();
+            return;
+        }
+        live.busy = true;
+        let epoch = live.docs.epoch;
+        let task = cx.background_spawn(async move {
+            let start = std::time::Instant::now();
+            let inventory = if scan { reader.refresh() } else { reader.cached() };
+            if scan && std::env::args_os().any(|arg| arg == "--diagnostics") {
+                eprintln!(
+                    "Scan in {:.2?}: {} devices, {} profiles, {} file errors",
+                    start.elapsed(),
+                    inventory.devices.len(),
+                    inventory.profiles.len(),
+                    inventory.errors.len()
+                );
+                for device in &inventory.devices {
+                    eprintln!(
+                        "{}: asleep={}, error={}, buttons={}, layers={}, onboard={:?}",
+                        device.connection,
+                        device.asleep,
+                        device.error.as_deref().unwrap_or("none"),
+                        device.onboard.as_ref().map_or(0, |o| o.buttons.len()),
+                        device.layer_keys.len(),
+                        device.onboard.as_ref().map(|o| (&o.profiles, o.active))
+                    );
+                }
+            }
+            (reader.profile_store(), inventory)
+        });
+        cx.spawn(async move |view, cx| {
+            let (store, inventory) = task.await;
+            let _ = view.update(cx, |studio, cx| {
+                let Some(live) = &mut studio.live else {
+                    return;
+                };
+                live.busy = false;
+                if epoch == live.docs.epoch && !live.docs.saving && live.pending.is_none() {
+                    live.host = store.host_status();
+                }
+                live.docs.store = Some(store);
+                // Do not reorder items underneath a pointer or a keyboard selection.
+                if studio.page != Page::Test
+                    && studio.popup.is_none()
+                    && studio.switcher.is_none()
+                    && studio.picker.is_none()
+                    && studio.modal.is_none()
+                    && epoch == live.docs.epoch
+                    && !live.docs.saving
+                    && live.pending.is_none()
+                {
+                    let previous = studio.session.slot;
+                    live.update(&mut studio.session, inventory);
+                    if let Some(tx) = &studio.menu {
+                        let _ = tx.try_send(background::Event::Inventory);
+                    }
+                    if previous != studio.session.slot {
+                        studio.device_scroll.scroll_to_item(studio.session.slot);
+                    }
+                    studio.hovered = None;
+                    studio.load_preview(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn routing_button(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let host = self.live.as_ref().unwrap().host;
+        let (glyph, label) = match host {
+            HostStatus::Active => ("pause", "Mettre en pause"),
+            HostStatus::Paused => ("play", "Reprendre le routage"),
+            HostStatus::Interrupted => ("play", "Retester pendant 15 s"),
+            HostStatus::NeedsAccess => ("lock", "Vérifier les accès"),
+            HostStatus::Failed => ("refresh-cw", "Relancer le routage"),
+            _ => return div(),
+        };
+        div().child(
+            button("routing-toggle", label, cx, |s, _, _| {
+                if let Some(tx) = &s.menu {
+                    let _ = tx.try_send(background::Event::Menu("pause".into()));
+                }
+            })
+            .w_full()
+            .h(px(34.))
+            .gap(px(8.))
+            .bg(rgb(t.raised))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .child(icon(glyph, 15., t.text))
+            .child(bold(label, 12., t.text)),
+        )
+    }
+
+    pub fn live_header(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let live = self.live.as_ref().unwrap();
+        let state = if live.busy {
+            "Lecture…".to_owned()
+        } else if !live.errors.is_empty() {
+            "Erreur de lecture".into()
+        } else {
+            let count = self
+                .session
+                .units
+                .iter()
+                .filter(|u| u.reading.as_ref().is_some_and(|r| r.status != State::Disconnected))
+                .count();
+            if count == 1 { "1 détecté".into() } else { format!("{count} détectés") }
+        };
+        let hint = if live.errors.is_empty() {
+            "Actualisation automatique toutes les 20 s au premier plan.".to_string()
+        } else {
+            live.errors.join("\n")
+        };
+        row()
+            .gap(px(5.))
+            .child(div().id("status").tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)).child(text(
+                state,
+                12.,
+                if live.errors.is_empty() { t.sub } else { t.accent },
+            )))
+            .child(tool("refresh-cw", "Actualiser   ⌘R", t, cx, |s, _, cx| s.refresh(cx)))
+    }
+
+    pub fn empty_inventory(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let loading = self.live.as_ref().is_some_and(|l| !l.loaded);
+        col()
+            .flex_1()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .child(icon("plug", 30., t.dim))
+            .child(bold(if loading { "Recherche des appareils…" } else { "Aucun appareil détecté" }, 21., t.text))
+            .child(text("Connecte ou réveille un appareil Razer ou Dygma.", 14., t.sub))
+            .when(!loading, |d| {
+                d.child(
+                    button("retry", "Actualiser", cx, |s, _, cx| s.refresh(cx))
+                        .px(px(18.))
+                        .h(px(36.))
+                        .bg(rgb(t.raised))
+                        .child(bold("Actualiser", 13., t.text)),
+                )
+            })
+    }
+
+    pub fn live_inspector(&self, mut pane: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let s = &self.session;
+        let r = s.unit().reading.as_ref().unwrap();
+        let t = self.theme;
+        let message = if r.status != State::Ready {
+            r.status.label()
+        } else if s.unit().id.0.contains('@') {
+            "Cet appareil n’est pas encore identifié."
+        } else if s.native_profiles().is_some_and(|p| p.shown().state != razer::Load::Ready) {
+            "Lecture du profil incomplète."
+        } else if s.native {
+            "Affectation native indisponible."
+        } else if s.profiles.is_empty() {
+            "Crée un profil Neuron pour ajouter une assignation."
+        } else {
+            "Cette commande ne transmet pas de signal isolé à Neuron. Sélectionne l’appareil au-dessus du schéma pour la modifier."
+        };
+        pane = pane.child(text(message, 13., t.sub).p(px(8.)).line_height(px(19.)));
+        if let Some(issue) = &r.issue {
+            let hint = match (issue.as_str(), &r.status) {
+                (_, State::Denied) => {
+                    "macOS refuse l’accès à cette interface USB. Vérifie Neuron dans « Surveillance de l’entrée », puis relance l’app."
+                }
+                (_, State::Sleeping) => "Réveille l’appareil, puis actualise avec ⌘R.",
+                ("no Razer control interface", _) => {
+                    "Aucune interface Razer ne répond. Vérifie la connexion et les autorisations de macOS."
+                }
+                _ => "Impossible de lire toutes les informations. Réessaie avec ⌘R.",
+            };
+            let detail = issue.clone();
+            pane = pane.child(
+                text(hint, 13., t.sub)
+                    .mt(px(8.))
+                    .id("issue")
+                    .tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx)),
+            );
+        }
+        if r.status == State::Denied {
+            pane = pane.child(
+                button("permissions", "Ouvrir les réglages macOS", cx, |_, _, cx| {
+                    cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent");
+                })
+                .mt(px(12.))
+                .h(px(36.))
+                .bg(rgb(t.raised))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(icon("lock", 14., t.sub))
+                .child(bold("Réglages macOS", 13., t.text)),
+            );
+        }
+        if s.native_profiles().is_some_and(|p| matches!(p.shown().state, razer::Load::Failed(_))) {
+            pane = pane.child(
+                button("retry-native", "Actualiser le profil", cx, |s, _, cx| {
+                    s.popup = None;
+                    s.load_preview(cx)
+                })
+                .h(px(32.))
+                .bg(rgb(t.raised))
+                .child(text("Réessayer", 12., t.sub)),
+            );
+        }
+        pane
+    }
+}

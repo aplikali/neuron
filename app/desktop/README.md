@@ -1,0 +1,174 @@
+# Neuron for macOS
+
+The Rust executable owns the GPUI editor, menu bar icon, input routing, device service and QuickJS runtime.
+All commands below run from the repository root.
+
+## Build and launch
+
+```sh
+./app/bundle-macos.sh
+open target/release/Neuron.app
+```
+
+The build script signs ad hoc by default. To keep the same development identity across rebuilds,
+put the SHA-1 identifier of your Apple Development certificate on one line in the ignored file
+`app/.signing-identity`, or set `NEURON_SIGNING_IDENTITY` for one build. The environment takes precedence.
+The script verifies the signature before replacing an existing bundle.
+
+Quit any running copy of Neuron before launching a different build. The app reserves the existing
+Stream Deck port on `127.0.0.1:47811` before starting the engine to prevent a second input tap.
+If the port is occupied, free it and choose **Réessayer**. The editor uses direct Rust calls.
+External programs can still use the [local commands](../../docs/remote.md).
+
+The identifier is `com.aplikali.neuron`. Profiles, settings, scripts, shortcuts and backups stay in
+`~/Library/Application Support/com.aplikali.neuron`. In System Settings → Privacy & Security, grant
+**Neuron** Accessibility for routing and Input Monitoring for device access. Neuron checks both
+before creating the engine or scanning HID devices. Choose **Vérifier l’accès** after a permission change.
+On first use, select **Tester pendant 15 s**, then confirm with a click. A separate timer pauses
+routing if the click never comes. A successful confirmation creates `.input-confirmed-v1` in the
+configuration folder. If macOS disables the tap or withdraws access, Neuron pauses and clears
+that confirmation. **Retester pendant 15 s** in the sidebar or menu runs the same guarded trial.
+A safety stop survives a profile change or reload without changing the saved pause preference.
+A remote resume cannot bypass this check. The offline demo skips the permission checks and the engine.
+
+Closing the window or pressing ⌘W hides the editor and keeps drafts. The menu bar icon opens a menu
+with routing status, profile and layer controls, pause, configuration files and quit.
+**Appareils** shows the last known connection and battery readings. Select a device to reopen its
+editor. The sidebar pause button controls the same router in either editing target.
+The signed bundle on macOS 13+ offers **Ouvrir à la connexion**. Enabling this is optional. If macOS
+requires approval, follow the link to Login Items from the same menu. **Ouvrir Neuron**
+restores the editor. **Quitter Neuron** or ⌘Q stops the engine after checking for unsaved changes.
+The first inventory runs in the background. Return to the editor or press ⌘R for a new scan. The
+foreground window refreshes every 20 seconds. Scanning and previewing do not write to devices.
+
+## One device, two editing targets
+
+Choose a device in the sidebar. The top bar's **Profil Neuron** and layer selectors apply across
+all devices. The bar above the diagram chooses the editing target and native preview independently.
+
+- **Neuron** shows the result after applying the selected Neuron layer. Click a control to assign
+  keys (⌘K), a mouse button, scrolling, media or a layer action. Unassigned controls keep their
+  onboard action or the closest binding in a lower Neuron layer.
+- The device tab (**Basilisk**, **Naga**, **Defy** or **Tartarus**) shows the actual device assignments and any pending native
+  edits. Changing the editing target preserves the device, slot, native layer and Neuron selection.
+- **Liste** shows the native and effective actions side by side in Neuron mode. **Schéma** uses
+  the same controls. Clicking an input opens its contextual menu. Escape closes it.
+
+The preview includes unsaved native changes. A Neuron binding follows a **device and signal** across
+native slots and layers. Two controls sending F13 on one mouse share the same action. F14 is independent.
+Neuron never infers Hypershift from a device event. Internal actions and chords have no single signal to
+bind. Transparent Defy keys use the keyboard reading. A newly staged transparent key needs a fresh
+reading after it is written before Neuron can resolve it. See [layers](../../docs/layers.md).
+
+## Editing Neuron profiles
+
+Open the profile selector (⌘P) to create a profile, or use ⌘N with Neuron selected.
+**Gérer le profil** offers rename, duplicate, discard and delete. The layer selector (⌘L)
+offers the corresponding layer operations. The first layer is the base. White dots mark drafts.
+
+Drafts and undo/redo (⌘Z and ⇧⌘Z) are independent per profile and survive inventory scans.
+**Enregistrer** (⌘S) writes just the current profile to the shared profiles folder. Deleting a
+saved profile removes its file immediately after confirmation. The editor checks the stored
+profile before writing. If it changed elsewhere, duplicate the draft to keep a copy or discard
+it to reload. The active profile, the last profile and
+referenced profiles are protected from deletion.
+
+**Modifier le brouillon** stages the assignment. **Enregistrer** updates the saved file and the
+in-process catalogue. Editing the active profile resets routing to its base layer. Saving an inactive
+profile leaves it inactive. **Activer** selects a saved profile. Saving and selecting profiles while
+paused keeps routing paused. If applying a saved file fails, **Réessayer** checks the file and retries
+without duplicating it or overwriting newer edits.
+
+## Controlling a connected device
+
+The status line under the device name shows the active Razer profile or Defy layer,
+DPI, connection, battery and polling rate when available. Hover for the full reading.
+Open **Réglages** (the gear beside the device name) to switch profiles or layers.
+Choosing an entry here switches the hardware immediately, even in the Neuron editor.
+**Aperçu** marks the slot being edited when it differs from the active one.
+On supported USB and HyperSpeed mice, **−** and **+** step through the active DPI presets.
+The change affects the live copy. Switching profiles restores the new profile's own presets.
+
+## Editing onboard memory
+
+Select the device name beside **Neuron**. The controls to its right preview a slot without activating it.
+The Basilisk V3 Pro, Naga V3 Pro, Defy and both Tartarus models have diagrams. **Liste** also
+includes controls such as the underside profile button. On the Naga, the thumbnails below the mouse switch
+between **Dessus** and the 2, 6 and 12 button side views without changing hardware. Select a button
+on the drawing or its label. Each Tartarus has enlarged thumb controls beside the device, with
+separate wheel controls on the Pro. The Tartarus Pro has fixed signals and only
+shows the Neuron editor. The Tartarus V2 Pro exposes its fixed onboard profile slots and a thumbstick.
+Stick directions use the same Neuron layers as the keys. Stick click needs XInput.
+
+- On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
+  number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
+  the saved mappings on the device, even when the editor has a draft.
+- Use **Nouveau profil natif** to create a mouse profile in the first free slot after
+  confirmation. Neuron selects it for editing. **…** shows capacity and lets you
+  rename a slot locally or delete an inactive profile after confirmation.
+  Neuron backs up the buttons before deleting the profile. Keypads have fixed slots.
+  The first Bluetooth mouse slot is protected.
+- On the Defy, select a layer (⇧⌘L) and a physical key. Assign keys, media, layer actions,
+  transparency or disable the key. **Superkeys et macros** reads the keyboard on demand and lets you
+  assign a stored action by number. Its definition stays on the Defy. **…** lets you name layers locally.
+- White dots indicate unsaved changes. Undo, redo and discard apply to one Razer profile
+  or the full Defy keymap. Drafts are held in memory across scans and device switches.
+  **Écrire sur l’appareil** (⌘S) asks for confirmation before writing the edited profile's
+  two layers together or all edited Defy layers. The service checks the original assignments,
+  backs up pre-write data in the configuration folder's `backups/` and reads back the result.
+  After a failed write, review the draft against the latest reading before retrying.
+  Do not disconnect the device while a write is in progress.
+
+If macOS refuses to open a HID interface, the affected device's inspector links to
+System Settings → Privacy & Security → Input Monitoring. You can review access for
+Neuron there. When switching from an ad hoc build, quit the app, remove the old
+entry if needed, then add the signed `target/release/Neuron.app` and enable it.
+Restart Neuron after changing permissions. A receiver whose mouse
+has not identified itself may be shown by USB port until a fresh scan reads its serial.
+
+For diagnostics, launch the bundle executable from a terminal with `--diagnostics` to print
+scan times, connection types, errors and counts. No diagnostics are printed by default.
+
+## Demo
+
+```sh
+cargo run -p neuron --release --locked -- --demo
+```
+
+Use `--defy` to open directly on the simulated Defy or `--collection` to try 15 simulated
+device instances and 15 profiles. All three demo options skip device and configuration reads.
+Each copy remembers its own selection and native layer. Edits are discarded on exit.
+
+## Try the demo workflow
+
+1. Open **Gaming → Base**. In the first Basilisk profile the wheel click sends F13, mapped to R.
+   Select profile 2 (⇧⌘P). **Suivant** also sends F13. Switch to **Hypershift** and the wheel click
+   sends F14, mapped to M. Switch between **Basilisk** and **Neuron** to see the two results.
+2. Select a control and **Capturer un raccourci**. Type a combination and choose **Appliquer**.
+   Switch to the Defy and undo. The selection returns to the edited device, profile and layer.
+3. Choose **Tester**, click the Basilisk trigger and select the Defy. WASD now produces arrow keys.
+   **Relâcher** releases the simulated hold. **Fin du test** returns to the previous editing target.
+   The simulation runs the shared Rust layer engine without sending events to the OS or devices.
+4. Use **⌘D** to search devices, **⌘P** for profiles and **⌘L** for layers. The **Montage** demo
+   profile has twelve layers. In menus, use ↑ or ↓ and Return. Escape cancels the selection.
+
+In demo mode ⌘1, ⌘2 and ⌘3 open configuration, simulation and a temporary script editor.
+In configuration the arrow keys cycle through inputs, Return opens the contextual menu and ⌘K opens
+the key picker. The capture field uses window keystrokes, so OS shortcuts and keyboard layout
+differences can affect recognition. Use the searchable key list to select a specific HID key.
+
+## Verify
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-features
+cargo run -p neuron --locked --features snapshots -- --demo --check-menu
+NEURON_SNAPSHOTS="$PWD/target/views" cargo run -p neuron --locked --features snapshots -- --collection
+```
+
+The feature enables GPUI test support and the interaction tests. The menu check closes and reopens a
+real window with a temporary catalogue and no input or device access. Add `--diagnostics` to the menu
+check for a 15-second hidden-window interval for CPU and memory sampling. The last command opens a native
+window, captures GPUI scenes at two widths without macOS window decorations, then exits.
+The snapshots and tests use simulated readings only. The normal build omits the capture routine.

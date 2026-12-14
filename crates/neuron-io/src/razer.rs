@@ -99,13 +99,29 @@ impl RazerControl {
             .or_else(|| CONTROL_INTERFACES.with_borrow(|known| known.get(&(vendor_id, product_id)).copied()));
         let mut interfaces: Vec<_> = interfaces.into_iter().collect();
         interfaces.sort_by_key(|(_, (number, collections))| (Some(*number) != known, slow(collections)));
+        // Preserve the known interface's failure if no alternative answers. Otherwise a
+        // macOS access denial looks exactly like a device with no control interface.
+        let mut failure = Error::NoControlInterface;
         for (path, (number, _)) in interfaces {
-            let Ok(device) = api.open_path(&path) else { continue };
+            let device = match api.open_path(&path) {
+                Ok(device) => device,
+                Err(error) => {
+                    if Some(number) == known {
+                        failure = Error::Hid(error);
+                    }
+                    continue;
+                }
+            };
             let control = RazerControl { device, transaction_id: TRANSACTION_ID };
             let firmware = match control.call(&commands::firmware(), 0) {
                 Ok(reply) => Some(neuron_devices::razer::report::decode::firmware(&reply)),
                 Err(Error::Asleep) => None,
-                Err(_) => continue,
+                Err(error) => {
+                    if Some(number) == known {
+                        failure = error;
+                    }
+                    continue;
+                }
             };
             // hidapi gives -1 when it cannot tell the interface number: nothing to remember then.
             if number >= 0 {
@@ -113,7 +129,7 @@ impl RazerControl {
             }
             return Ok((control, firmware));
         }
-        Err(Error::NoControlInterface)
+        Err(failure)
     }
 
     /// Sends one command and waits for its reply. While the device answers "timeout" (asleep),

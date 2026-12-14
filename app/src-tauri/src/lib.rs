@@ -2,7 +2,6 @@ mod editor;
 mod hud;
 mod popover;
 mod remote;
-mod routing;
 mod script_host;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,9 +18,9 @@ use neuron_io::config::{Config, OnStart, OnStop, Switching};
 use neuron_io::units::gives_serial;
 use neuron_io::{ButtonChange, KeyChange, KeymapStatus, ProfileButtons};
 use neuron_io::{DeviceService, DeviceStatus};
+use neuron_runtime::routing::{InputEvent, LayerInfo, Routing, Snapshot, Status};
 use neuron_script::Scripts;
 use popover::Popover;
-use routing::{InputEvent, LayerInfo, Routing, Snapshot, Status};
 use script_host::{ModuleErrors, ScriptErrors, ScriptHost};
 use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -488,7 +487,7 @@ fn tray_menu(app: &AppHandle, snapshot: &Snapshot) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     let status = match &snapshot.status {
         Status::Active => format!("Actif · {}", snapshot.active_name().unwrap_or("?")),
-        Status::Paused => "En pause · touches d’origine".to_string(),
+        Status::Paused | Status::Interrupted => "En pause · touches d’origine".to_string(),
         Status::NeedsAccess => "Accès Accessibilité manquant".to_string(),
         Status::Failed(error) => format!("Erreur : {error}"),
     };
@@ -538,7 +537,7 @@ pub(crate) fn refresh_tray(app: &AppHandle) {
     }
     let tooltip = match snapshot.status {
         Status::Active => format!("Neuron · {}", snapshot.active_name().unwrap_or("?")),
-        Status::Paused => "Neuron · en pause".to_string(),
+        Status::Paused | Status::Interrupted => "Neuron · en pause".to_string(),
         _ => "Neuron · inactif".to_string(),
     };
     let _ = tray.set_tooltip(Some(tooltip));
@@ -654,7 +653,7 @@ fn panel_state(app: AppHandle) -> PanelState {
     let snapshot = app.state::<Routing>().snapshot();
     let (status, error) = match snapshot.status {
         Status::Active => ("active", None),
-        Status::Paused => ("paused", None),
+        Status::Paused | Status::Interrupted => ("paused", None),
         Status::NeedsAccess => ("needs_access", None),
         Status::Failed(error) => ("failed", Some(error)),
     };

@@ -1,0 +1,1678 @@
+use super::snapshots::reading;
+use super::{Page, Studio};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, px, size};
+
+fn mount(cx: &mut TestAppContext, width: f32, height: f32) -> (AnyWindowHandle, Entity<Studio>) {
+    cx.update(super::init);
+    let mut view = None;
+    let handle = cx.open_window(size(px(width), px(height)), |w, cx| {
+        let v = cx.new(|cx| Studio::new(w, cx));
+        view = Some(v.clone());
+        gpui_kit::base::Root::new(v, w, cx)
+    });
+    cx.run_until_parked();
+    (handle.into(), view.unwrap())
+}
+
+fn with_studio(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+    check: impl FnOnce(Entity<Studio>, &mut Window, &mut App),
+) {
+    let (handle, view) = mount(cx, width, height);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        check(view, w, cx)
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn simulated_activation_and_native_drafts_never_require_a_live_host(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("profiles", cx);
+        w.click(("option", 0usize), cx);
+        assert_eq!(view.read(cx).demo_active, 1);
+        w.click("activate-profile", cx);
+        assert_eq!(view.read(cx).demo_active, 0);
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).session.native_dirty());
+        view.update(cx, |studio, cx| assert!(studio.allow_close(w, cx)));
+    });
+}
+
+#[gpui_kit::test]
+fn edit_cancel_undo_and_test_across_devices(cx: &mut TestAppContext) {
+    with_studio(cx, 1260., 800., |view, w, cx| {
+        w.press("enter", cx);
+        w.click("kind-keyboard", cx);
+        w.input("f13", cx);
+        w.click(("choice", 104usize), cx);
+        w.press("escape", cx);
+        assert!(view.read(cx).picker.is_none());
+        assert!(!view.read(cx).session.can_undo(false));
+        w.press("enter", cx);
+        w.click("record", cx);
+        w.press("shift-e", cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.display(s.selected, 0), "⇧ E");
+        w.click("undo-2", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.display(s.selected, 0), "⇧ Q");
+        w.click("activity", cx);
+        let trigger = view.read(cx).session.controls().iter().position(|c| c.id.0 == "trigger").unwrap();
+        w.click(("tag", trigger), cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        w.press("w", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.trace.as_ref().unwrap()[3], "↑");
+        w.click("done", cx);
+        w.click("layers", cx);
+        w.click(("option", 1usize), cx);
+        w.press("enter", cx);
+        w.click("kind-layers", cx);
+        w.click(("action", 0usize), cx);
+        w.click("apply", cx);
+        w.click("activity", cx);
+        w.press("w", cx);
+        assert_eq!(view.read(cx).session.layer, 0);
+        assert_eq!(view.read(cx).session.trace.as_ref().unwrap()[3], "→ Base");
+    });
+}
+
+#[gpui_kit::test]
+fn compact_layout_and_keyboard_navigation(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        assert!(view.read(cx).editor.is_none());
+        w.click("plus", cx);
+        assert_eq!(view.read(cx).zoom, 110);
+        w.click("list", cx);
+        w.click(("input", 1usize), cx);
+        let id = view.read(cx).session.control().id.clone();
+        w.click("crosshair", cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        for i in 0..70usize {
+            assert!(w.find(("key", i)).visible());
+        }
+        w.click("devices", cx);
+        w.click(("option", 0usize), cx);
+        assert_eq!(view.read(cx).session.control().id, id);
+        w.press("cmd-k", cx);
+        w.input("f13", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_none());
+        assert!(view.read(cx).session.can_undo(false));
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).session.can_undo(true));
+        w.click("sun", cx);
+        assert!(view.read(cx).light);
+        w.press("cmd-3", cx);
+        assert!(view.read(cx).editor.is_some());
+        w.press("cmd-1", cx);
+        assert!(view.read(cx).page == Page::Configure);
+    });
+}
+
+#[gpui_kit::test]
+fn every_defy_key_selects_its_own_input(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        for i in 0..70usize {
+            w.click(("key", i), cx);
+            assert_eq!(view.read(cx).session.selected, i);
+            w.press("escape", cx);
+        }
+        // Check a key in the overlapping bounding boxes of the two thumb arcs at another scale.
+        w.click("minus", cx);
+        w.hover(("key", 59usize), cx);
+        assert_eq!(view.read(cx).hovered, Some(59));
+        w.click(("key", 59usize), cx);
+        assert_eq!(view.read(cx).session.control().position, 69);
+    });
+}
+
+#[gpui_kit::test]
+fn large_library_preserves_focus_identity_and_history(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("profiles", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.profile, 1);
+        w.click("devices", cx);
+        w.input("Razer 8", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.slot, 14);
+        w.press("enter", cx);
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        w.click("devices", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.display(s.selected, s.layer), "⇧ Q");
+        w.press("cmd-p", cx);
+        w.press("up", cx);
+        w.press("up", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.profile, 14);
+        w.press("cmd-d", cx);
+        w.input("xyz", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).switcher.is_some());
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        let s = &view.read(cx).session;
+        assert_eq!((s.slot, s.profile), (14, 1));
+        assert_eq!(s.display(s.selected, s.layer), "⇧ Q");
+        w.press("cmd-p", cx);
+        w.input("creation", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.profile, 2);
+    });
+}
+
+#[gpui_kit::test]
+fn native_preview_is_local_and_never_edits_the_profile(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("layers", cx);
+        w.click(("option", 2usize), cx);
+        w.click("native", cx);
+        w.click(("layer", 1usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "←");
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("escape", cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        assert_eq!(view.read(cx).session.unit().native_layer, 0);
+        w.click("native-layers", cx);
+        w.click(("option", 1usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "↑");
+        assert_eq!(s.signal(s.selected).unwrap().to_string(), "key:up");
+        w.press("cmd-shift-l", cx);
+        w.input("10", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.unit().native_layer, 9);
+        w.click("devices", cx);
+        w.click(("option", 0usize), cx);
+        assert_eq!(view.read(cx).session.unit().native_layer, 1);
+        w.click("neuron", cx);
+        let s = &view.read(cx).session;
+        assert!(!s.native);
+        assert_eq!(s.layer, 2);
+        assert_eq!(s.visible_label(s.selected), "←");
+        assert!(!s.can_undo(false));
+    });
+}
+
+#[gpui_kit::test]
+fn shared_layer_search_preserves_selection_across_resizes(cx: &mut TestAppContext) {
+    let (handle, view) = mount(cx, 1260., 690.);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("profiles", cx);
+        w.click(("option", 3usize), cx);
+        w.click("layers", cx);
+        w.click(("option", 3usize), cx);
+        assert_eq!(view.read(cx).session.layer, 3);
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(1060.), px(680.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find(("layer", 3usize)).is_none());
+        assert_eq!(view.read(cx).session.layer, 3);
+        w.click("layers", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.layer, 4);
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(1260.), px(690.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("layers").visible());
+        assert_eq!(view.read(cx).session.layer, 4);
+        w.click("profiles", cx);
+        w.click(("option", 4usize), cx);
+        w.click("layers", cx);
+        w.input("export", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.layer, 11);
+        w.click("activity", cx);
+        w.press("cmd-l", cx);
+        w.render_frame(cx);
+        assert!(w.find(("option", 11usize)).visible());
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.layer, 0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn live_readings_follow_units_across_reorder_disconnect_and_return(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            cx.notify();
+        });
+        let update = |devices: &[&str], w: &mut Window, cx: &mut App| {
+            view.update(cx, |studio, cx| {
+                studio.live.as_mut().unwrap().update(&mut studio.session, reading(devices));
+                cx.notify();
+            });
+            w.render_frame(cx);
+        };
+        let (a, b, defy) = ("razer:A1111", "razer:B2222", "35ef:0012");
+        update(&[], w, cx);
+        assert!(w.find("retry").visible());
+        update(&[a, b, defy], w, cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "E");
+        assert!(s.can_edit());
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("escape", cx);
+        w.click("native", cx);
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("escape", cx);
+        assert!(w.try_find("record").is_none());
+        w.click(("layer", 1usize), cx);
+        update(&[b, a, defy], w, cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().id.0, b);
+        assert_eq!(s.visible_label(s.selected), "Désactivé");
+        update(&[a, defy], w, cx);
+        assert!(view.read(cx).session.unit().reading.as_ref().unwrap().status == super::live::State::Disconnected);
+        update(&[a, b, defy], w, cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().id.0, b);
+        assert!(s.unit().reading.as_ref().unwrap().status == super::live::State::Ready);
+        w.click("devices", cx);
+        w.click(("option", 2usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.controls().len(), 70);
+        assert_eq!(s.visible_label(0), "↑");
+        w.click("neuron", cx);
+        assert_eq!(view.read(cx).session.visible_label(0), "↑");
+        w.click("native-layers", cx);
+        w.click(("option", 0usize), cx);
+        assert_eq!(view.read(cx).session.visible_label(0), "Esc");
+    });
+}
+
+#[gpui_kit::test]
+fn live_without_profiles_allows_only_available_layers(cx: &mut TestAppContext) {
+    with_studio(cx, 1260., 750., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut data = reading(&["35ef:0012", "razer:A1111"]);
+            data.profiles.clear();
+            data.devices[1].asleep = true;
+            data.devices[1].onboard = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, data);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(view.read(cx).session.native);
+        w.press("cmd-p", cx);
+        assert!(view.read(cx).switcher.is_none());
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        w.press("cmd-l", cx);
+        assert!(view.read(cx).switcher.is_none());
+        assert_eq!(view.read(cx).session.layer_count(), 0);
+    });
+}
+
+#[gpui_kit::test]
+fn receiver_selection_survives_identification_and_permission_change(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut data = reading(&["1532:00ab@00000001", "1532:00ab@00000002"]);
+            for (i, d) in data.devices.iter_mut().enumerate() {
+                d.location = Some(i as u32 + 1);
+                d.error = Some("IOHIDDeviceOpen (0xE00002E2)".into());
+                d.onboard = None;
+            }
+            studio.live.as_mut().unwrap().update(&mut studio.session, data);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(w.find("permissions").visible());
+        w.press("escape", cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let mut data = reading(&["razer:B2222", "razer:A1111"]);
+            data.devices[0].location = Some(2);
+            data.devices[1].location = Some(1);
+            studio.live.as_mut().unwrap().update(&mut studio.session, data);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.units.len(), 2);
+        assert_eq!(s.unit().id.0, "razer:B2222");
+        assert!(w.try_find("permissions").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn drafts_follow_profiles_through_scans_and_guard_closing(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).dirty(0));
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["35ef:0012", "razer:B2222"]);
+            let mut other = inv.profiles[0].1.clone();
+            other.name = "Other".into();
+            inv.originals.insert("other".into(), other.clone());
+            inv.profiles.insert(0, ("other".into(), other));
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.profile, 1);
+        assert_eq!(s.visible_label(s.selected), "Désactivé");
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(1));
+        w.press("cmd-shift-z", cx);
+        assert!(view.read(cx).dirty(1));
+        w.click("profiles", cx);
+        w.click(("option", 0usize), cx);
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.profile, 0);
+        w.press("cmd-w", cx);
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Quit)));
+        w.press("escape", cx);
+        w.click("profiles", cx);
+        w.click(("option", 1usize), cx);
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("op-undo-2", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).dirty(1));
+        w.click("confirm-op", cx);
+        assert!(!view.read(cx).dirty(1));
+    });
+}
+
+#[gpui_kit::test]
+fn create_duplicate_and_remove_layers_and_profiles(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("profiles", cx);
+        w.click("new-profile", cx);
+        w.input("Office", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).modal.is_some(), "{:?}", view.read(cx).session.profile().name);
+        w.input(" 2", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.profile().name, "Office 2");
+        w.click("layers", cx);
+        w.click("manage-layers", cx);
+        w.click("op-plus", cx);
+        w.input("Nav", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.layer, 1);
+        w.click("layers", cx);
+        w.click("manage-layers", cx);
+        w.click("op-copy", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).session.layer_count(), 3);
+        w.click("layers", cx);
+        w.click("manage-layers", cx);
+        w.click("op-trash-2", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).session.layer_count(), 2);
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("op-copy", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).session.profile, 2);
+        assert_eq!(view.read(cx).session.layer_count(), 2);
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("op-trash-2", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).session.profiles.len(), 2);
+        assert!(view.read(cx).dirty(1));
+    });
+}
+
+#[gpui_kit::test]
+fn explicit_save_and_external_change(cx: &mut TestAppContext) {
+    let temp = std::env::temp_dir().join(format!(
+        "studio-editor-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&temp).unwrap();
+    let (events, _) = async_channel::unbounded();
+    let engine = super::background::engine(temp.clone(), events);
+    let (handle, view) = mount(cx, 1060., 680.);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            let mut inventory = reading(&["razer:B2222"]);
+            let wheel =
+                inventory.devices[0].onboard.as_mut().unwrap().buttons.iter_mut().find(|b| b.button == 3).unwrap();
+            let key = |name| neuron_devices::razer::mapping::Action::Key {
+                modifiers: 0,
+                key: neuron_core::Key::from_name(name).unwrap(),
+            };
+            wheel.normal = key("f13");
+            wheel.hypershift = key("f14");
+            live.update(&mut studio.session, inventory);
+            live.docs.store = Some(engine.reader().profile_store());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-n", cx);
+        w.input("Focus", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).dirty(1));
+        assert!(!temp.join("profiles/focus.json").exists());
+        let wheel = view.read(cx).session.controls().iter().position(|c| c.id.0 == "wheel_click").unwrap();
+        for (i, key) in ["r", "m"].into_iter().enumerate() {
+            w.click(("layer", i), cx);
+            w.click(("tag", wheel), cx);
+            w.click("record", cx);
+            w.press(key, cx);
+            w.click("apply", cx);
+        }
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert!(!temp.join("profiles/focus.json").exists());
+        w.press("cmd-s", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let file = temp.join("profiles/focus.json");
+    let contents = std::fs::read_to_string(&file).unwrap();
+    assert!(contents.contains("Focus"));
+    assert!(contents.contains("key:f13") && contents.contains("key:f14"));
+    assert!(!contents.contains("wheel_click") && !contents.contains("hypershift"));
+    cx.update_window(handle, |_, w, cx| {
+        assert!(!view.read(cx).dirty(1));
+        assert!(view.read(cx).modal.is_none());
+        assert!(engine.routing.has_profile("focus"));
+        assert_eq!(engine.routing.snapshot().active.as_deref(), Some("default"));
+        w.render_frame(cx);
+        w.click("activate-profile", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let studio = view.read(cx);
+        let docs = &studio.live.as_ref().unwrap().docs;
+        assert!(studio.modal.is_none());
+        assert!(!docs.sync_failed(1) && docs.active(1));
+        assert_eq!(engine.routing.snapshot().active.as_deref(), Some("focus"));
+        assert!(!engine.routing.running());
+    });
+    assert_eq!(std::fs::read_dir(temp.join("profiles")).unwrap().count(), 2);
+    let other = contents.replace("Focus", "External");
+    std::fs::write(&file, &other).unwrap();
+    cx.update_window(handle, |_, w, cx| {
+        assert!(!view.read(cx).dirty(1));
+        w.render_frame(cx);
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("op-pen-line", cx);
+        w.input(" 2", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).dirty(1));
+        w.press("cmd-s", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(view.read(cx).dirty(1));
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Error(_))));
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), other);
+    std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[gpui_kit::test]
+fn layer_actions_preserve_target_and_block_removal(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-layers", cx);
+        w.click("new-target-layer", cx);
+        w.input("Navigation", cx);
+        w.press("enter", cx);
+        w.click("layers", cx);
+        w.click(("option", 0usize), cx);
+        w.press("enter", cx);
+        w.click("kind-layers", cx);
+        w.click(("action", 0usize), cx);
+        w.click(("mode", 1usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert!(
+            matches!(s.resolve(s.selected,0),Some((0,super::Binding::Layer{mode:neuron_core::LayerMode::Hold,layer})) if layer==&s.profile().layers[1].id)
+        );
+        w.click("layers", cx);
+        w.click(("option", 1usize), cx);
+        w.click("layers", cx);
+        w.click("manage-layers", cx);
+        w.click("op-trash-2", cx);
+        w.click("confirm-op", cx);
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Error(_))));
+        assert_eq!(view.read(cx).session.layer_count(), 2);
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.layer, 0);
+        w.press("enter", cx);
+        w.click("kind-mouse", cx);
+        w.click(("action", 5usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert!(matches!(
+            s.resolve(s.selected, 0),
+            Some((0, super::Binding::Scroll { direction: neuron_core::Cardinal::Up }))
+        ));
+    });
+}
+
+#[gpui_kit::test]
+fn native_profiles_are_independent_from_neuron_and_other_receivers(cx: &mut TestAppContext) {
+    use super::{razer::Load, snapshots::razer_buttons};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let (a, b) = ("razer:A1111", "razer:B2222");
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[a, b, "35ef:0012"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find("native-profiles").visible());
+        w.click("native", cx);
+        assert!(w.find(("layer", 1usize)).visible());
+        w.click("native-profiles", cx);
+        assert!(w.find(("option", 2usize)).visible());
+        assert!(w.try_find(("option", 3usize)).is_none());
+        w.input("creation", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        let p = s.native_profiles().unwrap();
+        assert_eq!((p.shown().number, p.active), (3, 1));
+        assert!(s.controls().is_empty());
+        let Load::Pending(token) = p.shown().state else { panic!("expected a slot read") };
+        w.click(("layer", 1usize), cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            s.finish_preview(&a.into(), 3, token, Ok(razer_buttons(3)));
+            assert_eq!(s.native_profiles().unwrap().shown().number, 1);
+            assert_eq!(s.visible_label(s.selected), "Précédent");
+            let mut inv = reading(&[b, a, "35ef:0012"]);
+            inv.devices[1].onboard.as_mut().unwrap().profiles = vec![5, 1, 3];
+            studio.live.as_mut().unwrap().update(s, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_profiles().unwrap().shown().number, 3);
+        assert_eq!(s.visible_label(s.selected), "Q");
+        w.click(("layer", 0usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "←");
+        w.click("neuron", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "←");
+        assert!(!view.read(cx).dirty(0));
+        w.press("cmd-shift-p", cx);
+        w.input("actif", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert!(!s.native);
+        assert_eq!(s.native_profiles().unwrap().shown().number, 1);
+        w.click("devices", cx);
+        w.click(("option", 2usize), cx);
+        assert!(w.try_find("native-profiles").is_none());
+        w.press("cmd-shift-p", cx);
+        assert!(view.read(cx).switcher.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn stale_native_replies_and_deleted_slots_do_not_replace_the_current_preview(cx: &mut TestAppContext) {
+    use super::{razer::Load, snapshots::razer_buttons};
+    with_studio(cx, 1260., 800., |view, w, cx| {
+        let a = "razer:A1111";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[a]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        let Load::Pending(first) = view.read(cx).session.native_profiles().unwrap().shown().state else { panic!() };
+        view.update(cx, |studio, cx| {
+            studio.session.finish_preview(&a.into(), 3, first, Err("asleep".into()));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("retry-native", cx);
+        let Load::Pending(retry) = view.read(cx).session.native_profiles().unwrap().shown().state else { panic!() };
+        assert_ne!(retry, first);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            s.finish_preview(&a.into(), 3, first, Ok(razer_buttons(3)));
+            assert!(s.controls().is_empty());
+            let mut inv = reading(&[a]);
+            let o = inv.devices[0].onboard.as_mut().unwrap();
+            o.profiles = vec![1, 5];
+            o.active = 5;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.finish_preview(&a.into(), 3, retry, Ok(razer_buttons(3)));
+            assert_eq!(s.native_profiles().unwrap().shown().number, 5);
+            assert_eq!(s.visible_label(s.selected), "Précédent");
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("retry-native").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn keypad_slots_follow_the_active_profile_until_selected_and_survive_sleep(cx: &mut TestAppContext) {
+    use super::{razer::Load, snapshots::razer_buttons};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let a = "razer:TESTPAD";
+        let scan = |active, asleep| {
+            let mut inv = reading(&[a]);
+            let pad = &mut inv.devices[0];
+            pad.connection = "1532:02eb".into();
+            pad.kind = Some(neuron_runtime::DeviceKind::Keypad);
+            pad.dpi = None;
+            pad.dpi_stages.clear();
+            pad.name = "Tartarus V2 Pro".into();
+            pad.asleep = asleep;
+            if asleep {
+                pad.onboard = None;
+            } else {
+                pad.onboard.as_mut().unwrap().active = active;
+            }
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, scan(1, false));
+            live.update(&mut studio.session, scan(5, false));
+            assert_eq!(studio.session.native_profiles().unwrap().shown().number, 5);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            let Load::Pending(token) = s.native_profiles().unwrap().shown().state else { panic!() };
+            s.finish_preview(&a.into(), 3, token, Ok(razer_buttons(3)));
+            let i = s.controls().iter().position(|c| c.position == 4).unwrap();
+            assert_eq!(s.visible_label(i), "←");
+            let live = studio.live.as_mut().unwrap();
+            live.update(s, scan(0, true));
+            assert_eq!(s.visible_label(i), "←");
+            assert_eq!(s.native_profiles().unwrap().shown().number, 3);
+            live.update(s, scan(1, false));
+            assert_eq!(s.native_profiles().unwrap().shown().number, 3);
+            assert!(s.controls().is_empty());
+            studio.load_preview(cx);
+            assert!(matches!(studio.session.native_profiles().unwrap().shown().state, Load::Pending(_)));
+            cx.notify();
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn device_status_tracks_live_settings_independently_of_the_preview(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let status = |cx: &App| view.read(cx).session.unit().reading.as_ref().unwrap().status_parts().join(" · ");
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        assert_eq!(view.read(cx).session.native_number(), Some(2));
+        assert_eq!(status(cx), "Actif · Profil 1 · 1600 DPI · HyperSpeed · 86 % · 1000 Hz");
+        w.click("device-settings", cx);
+        w.click("dpi-up", cx);
+        w.click("dpi-up", cx);
+        w.click("dpi-up", cx);
+        assert!(status(cx).starts_with("Actif · Profil 1 · 6400 DPI"));
+        w.click("dpi-down", cx);
+        w.press("escape", cx);
+        assert!(w.try_find("dpi-down").is_none());
+        assert!(status(cx).starts_with("Actif · Profil 1 · 3200 DPI"));
+        w.click("device-settings", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).switcher.is_none());
+        assert!(status(cx).starts_with("Actif · Profil 2 · "));
+        assert_eq!(view.read(cx).session.native_number(), Some(2));
+    });
+}
+
+#[gpui_kit::test]
+fn dpi_only_settings_and_read_only_bluetooth(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:B2222";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&[id]);
+            inv.devices[0].onboard = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find(("option", 0usize)).is_none());
+        w.press("enter", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("dpi-down", cx);
+        view.update(cx, |studio, cx| {
+            let cmd = studio.live.as_mut().unwrap().test_command.take().unwrap();
+            studio.complete_command(id.into(), cmd, Err("Déconnecté".into()), reading(&[]), cx);
+            assert!(studio.switcher.is_none());
+            studio.close_op(w, cx);
+            let mut inv = reading(&[id]);
+            inv.devices[0].bluetooth = true;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find("dpi-up").is_none());
+        assert!(w.find(("option", 0usize)).visible());
+        let parts = view.read(cx).session.unit().reading.as_ref().unwrap().status_parts();
+        assert_eq!(parts.iter().filter(|v| v.ends_with(" DPI")).count(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn active_profile_without_accessibility_shows_the_permission_action(cx: &mut TestAppContext) {
+    use neuron_runtime::changes::HostStatus;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, reading(&["razer:B2222"]));
+            assert!(live.docs.active(studio.session.profile));
+            live.host = HostStatus::NeedsAccess;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find("routing-access").visible());
+        assert!(w.try_find("profile-state").is_none());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().host = HostStatus::Active;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("routing-access").is_none());
+        assert!(w.find("profile-state").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn live_controls_and_new_profile_do_not_activate_the_edit_target(cx: &mut TestAppContext) {
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:B2222";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[id]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let take = |cx: &mut App| view.update(cx, |s, _| s.live.as_mut().unwrap().test_command.take());
+        assert!(w.try_find("dpi-up").is_none());
+        w.click("device-settings", cx);
+        assert!(take(cx).is_none());
+        w.click("dpi-up", cx);
+        assert!(matches!(take(cx), Some(Cmd::Dpi(neuron_core::DpiStep::Up))));
+        w.click(("option", 1usize), cx);
+        assert!(matches!(take(cx), Some(Cmd::Activate { from: 1, to: 3 })));
+        assert!(!view.read(cx).session.native);
+        w.click("native", cx);
+        w.click("native-profiles", cx);
+        w.click("add-slot", cx);
+        assert!(take(cx).is_none());
+        w.press("escape", cx);
+        w.click("manage-native", cx);
+        w.click("op-plus", cx);
+        w.click("confirm-op", cx);
+        assert!(matches!(take(cx), Some(Cmd::Create)));
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&[id]);
+            inv.devices[0].onboard.as_mut().unwrap().profiles = vec![1, 2, 3, 5];
+            studio.complete_command(id.into(), Cmd::Create, Ok(Some(2)), inv, cx);
+            let token = studio.live.as_ref().unwrap().preview_token;
+            studio.session.finish_preview(&id.into(), 2, token, Ok(super::snapshots::razer_buttons(2)));
+        });
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).session.native_number(), Some(2));
+        assert_eq!(view.read(cx).session.native_profiles().unwrap().active, 1);
+        assert!(take(cx).is_none());
+        w.click("device-settings", cx);
+        w.click(("option", 1usize), cx);
+        assert!(matches!(take(cx), Some(Cmd::Activate { from: 1, to: 2 })));
+        w.click("manage-native", cx);
+        w.click("op-trash-2", cx);
+        w.press("enter", cx);
+        assert!(take(cx).is_none());
+        w.click("confirm-op", cx);
+        assert!(matches!(take(cx), Some(Cmd::Delete(2))));
+    });
+}
+
+#[gpui_kit::test]
+fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) {
+    use neuron_devices::razer::mapping::Action as R;
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:B2222";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[id, "razer:A1111"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+        assert!(!view.read(cx).dirty(0));
+        w.click(("layer", 1usize), cx);
+        w.press("enter", cx);
+        w.click("record-native", cx);
+        w.press("shift-e", cx);
+        w.click("apply", cx);
+        assert_eq!(view.read(cx).session.native_count(), 2);
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+        w.press("cmd-shift-z", cx);
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        assert_eq!(view.read(cx).session.native_count(), 0);
+        w.click("native-profiles", cx);
+        w.click(("option", 0usize), cx);
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:A1111", id]);
+            inv.devices[1].onboard.as_mut().unwrap().buttons.iter_mut().find(|b| b.button == 4).unwrap().normal =
+                R::MouseButton { button: 5 };
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-w", cx);
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Quit)));
+        w.press("escape", cx);
+        w.press("cmd-s", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("confirm-op", cx);
+        view.update(cx, |studio, cx| {
+            let cmd = studio.live.as_mut().unwrap().test_command.take().unwrap();
+            let Cmd::Buttons { slot, changes } = &cmd else { panic!() };
+            assert_eq!((*slot, changes.len()), (1, 2));
+            assert_eq!(changes[0].was, R::MouseButton { button: 4 });
+            assert_eq!(changes[0].action, R::Disabled);
+            assert!(changes[1].hypershift);
+            assert_eq!(changes[1].action, R::Key { key: neuron_core::Key::E, modifiers: 2 });
+            studio.complete_command(id.into(), cmd.clone(), Err("conflict".into()), reading(&[id]), cx);
+            assert_eq!(studio.session.native_count(), 2);
+            studio.modal = None;
+            studio.complete_command(id.into(), cmd, Ok(None), reading(&[id]), cx);
+            assert_eq!(studio.session.native_count(), 0);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn defy_activation_and_keymap_edits_use_distinct_numbering(cx: &mut TestAppContext) {
+    use neuron_devices::defy::{KeymapKey as K, TRANSPARENT};
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.devices[0].layer_codes[0][0] = TRANSPARENT;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select(0);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("native-layers", cx);
+        w.click(("option", 0usize), cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("device-settings", cx);
+        w.click(("option", 0usize), cx);
+        assert!(matches!(view.read(cx).live.as_ref().unwrap().test_command, Some(Cmd::Activate { from: 2, to: 1 })));
+        w.press("enter", cx);
+        w.click("native-layer-action", cx);
+        w.click(("native-mode", 1usize), cx);
+        w.click(("native-choice", 1usize), cx);
+        w.click("apply", cx);
+        w.click("native-layers", cx);
+        w.click(("option", 1usize), cx);
+        w.press("enter", cx);
+        w.click("native-rotate-ccw", cx);
+        w.click("apply", cx);
+        w.click("save-native", cx);
+        w.click("confirm-op", cx);
+        let Some(Cmd::Keys(keys)) = &view.read(cx).live.as_ref().unwrap().test_command else { panic!() };
+        assert_eq!(keys.len(), 2);
+        assert_eq!((keys[0].layer, keys[0].position), (1, 0));
+        assert_eq!(keys[0].was, K::Transparent);
+        assert_eq!(keys[0].key, K::Layer { layer: 2, mode: neuron_core::LayerMode::Hold });
+        assert_eq!(keys[1].layer, 2);
+        assert_eq!(keys[1].key, K::Transparent);
+    });
+}
+
+#[gpui_kit::test]
+fn activating_another_slot_keeps_the_edited_button_and_undo_log(cx: &mut TestAppContext) {
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:B2222";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[id]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("list", cx);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            s.select(s.controls().iter().position(|c| c.id.0 == "profile_button").unwrap());
+            assert!(s.native_editable());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        w.click("device-settings", cx);
+        w.click(("option", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let command = studio.live.as_mut().unwrap().test_command.take().unwrap();
+            assert!(matches!(command, Cmd::Activate { from: 1, to: 3 }));
+            let mut inv = reading(&[id]);
+            let o = inv.devices[0].onboard.as_mut().unwrap();
+            o.active = 3;
+            o.buttons = super::snapshots::razer_buttons(3);
+            studio.complete_command(id.into(), command, Ok(None), inv, cx);
+            let token = studio.live.as_ref().unwrap().preview_token;
+            let s = &mut studio.session;
+            s.finish_preview(&id.into(), 1, token, Ok(super::snapshots::razer_buttons(1)));
+            assert_eq!(s.native_number(), Some(1));
+            assert_eq!(s.native_profiles().unwrap().active, 3);
+            assert!(!s.can_delete_slot());
+            let Some(Cmd::Buttons { slot: 1, changes }) = s.native_save() else { panic!() };
+            assert_eq!(changes[0].button, 14);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).session.can_delete_slot());
+        w.click("manage-native", cx);
+        w.click("op-pen-line", cx);
+        w.input(" bis", cx);
+        w.press("enter", cx);
+        assert!(
+            matches!(&view.read(cx).live.as_ref().unwrap().test_command, Some(Cmd::Rename {slot:1,name}) if name.ends_with("bis"))
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn device_rail_and_global_profile_stay_visible_with_independent_drafts(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let ids = ["razer:A1111", "razer:B2222", "35ef:0012"];
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&ids));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find("profiles").visible());
+        assert!(w.find(("unit", 0usize)).visible());
+        w.press("enter", cx);
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).dirty(0));
+        w.click("native", cx);
+        assert!(w.find("profiles").visible());
+        for id in ["manage-profile", "new-profile", "manage-layers", "save"] {
+            assert!(w.try_find(id).is_none());
+        }
+        assert!(w.try_find(("profile", 0usize)).is_none());
+        w.click(("unit", 1usize), cx);
+        w.click(("layer", 1usize), cx);
+        w.press("enter", cx);
+        w.click("record-native", cx);
+        w.press("shift-r", cx);
+        w.click("apply", cx);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+        w.click(("unit", 2usize), cx);
+        assert_eq!(view.read(cx).session.unit().id.0, ids[2]);
+        assert_eq!(view.read(cx).session.native_count(), 0);
+        w.click(("unit", 1usize), cx);
+        w.click("neuron", cx);
+        assert!(w.find("profiles").visible());
+        assert!(w.find("manage-native").visible());
+        assert!(w.find(("unit", 1usize)).visible());
+        assert_eq!(view.read(cx).session.layer, 0);
+        assert!(view.read(cx).dirty(0));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+        assert!(view.read(cx).session.native_dirty());
+        w.click("native", cx);
+        w.click(("unit", 1usize), cx);
+        assert_eq!(view.read(cx).session.active_layer(), 1);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.native_dirty());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn unavailable_devices_and_empty_libraries_never_cross_workspaces(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("native").is_none());
+        w.press("cmd-shift-l", cx);
+        assert!(view.read(cx).switcher.is_none() && view.read(cx).modal.is_none());
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:A1111", "razer:B2222"]);
+            inv.devices[1].asleep = true;
+            inv.devices[1].onboard = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click(("unit", 1usize), cx);
+        assert!(view.read(cx).session.native);
+        assert!(!view.read(cx).session.native_editable());
+        assert!(w.try_find("manage-profile").is_none());
+        assert!(w.try_find("manage-native").is_none());
+        assert!(w.try_find("device-settings").is_none());
+        w.press("cmd-n", cx);
+        w.press("cmd-s", cx);
+        assert!(view.read(cx).modal.is_none());
+        w.click(("unit", 0usize), cx);
+        assert!(w.find("native-profiles").visible());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("neuron", cx);
+        assert!(w.find("profiles").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn device_search_reveals_the_selected_unit_in_a_long_list(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.press("cmd-d", cx);
+        w.input("Razer 8", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.slot, 14);
+        assert!(w.find(("unit", 14usize)).visible());
+        w.click("neuron", cx);
+        w.click("native", cx);
+        assert!(w.find(("unit", 14usize)).visible());
+    });
+}
+
+#[gpui_kit::test]
+fn the_same_signal_is_shared_across_slots_while_hypershift_can_send_another(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let index = |id: &str, cx: &App| view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+        let wheel = index("wheel_click", cx);
+        let forward = index("forward", cx);
+        assert!(view.read(cx).popup.is_none());
+        assert_eq!(view.read(cx).session.visible_label(wheel), "R");
+        w.click(("tag", wheel), cx);
+        assert!(view.read(cx).popup.is_some());
+        w.click("record", cx);
+        w.press("q", cx);
+        w.click("apply", cx);
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        let s = &view.read(cx).session;
+        assert!(!s.native);
+        assert_eq!(s.visible_label(forward), "Q");
+        assert_eq!(s.visible_label(wheel), "Clic molette");
+        w.click(("layer", 1usize), cx);
+        assert_eq!(view.read(cx).session.visible_label(wheel), "M");
+        w.click("native", cx);
+        assert_eq!(view.read(cx).session.visible_label(wheel), "F14");
+        w.click(("tag", wheel), cx);
+        w.click("native-keyboard", cx);
+        w.input("f13", cx);
+        w.click(("choice", 104usize), cx);
+        w.click("apply", cx);
+        w.click("neuron", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(wheel), "Q");
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+        assert_eq!(s.native_number(), Some(2));
+        assert_eq!(s.unit().native_layer, 1);
+        let bindings = &s.profile().layers[0].devices[&s.unit().id];
+        assert!(!bindings.contains_key(&"wheel_click".into()));
+        assert!(bindings.contains_key(&"key:f13".into()));
+        assert!(bindings.contains_key(&"key:f14".into()));
+        w.click("native", cx);
+        w.press("cmd-z", cx);
+        w.click("neuron", cx);
+        assert_eq!(view.read(cx).session.visible_label(wheel), "M");
+        w.click("activity", cx);
+        w.click(("tag", wheel), cx);
+        assert_eq!(view.read(cx).session.trace.as_ref().unwrap()[3], "M");
+        assert!(w.try_find("device-settings").is_none());
+        assert!(w.try_find("dpi-up").is_none());
+        w.click("done", cx);
+        w.press("cmd-z", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_number(), Some(1));
+        assert_eq!(s.visible_label(wheel), "R");
+    });
+}
+
+#[gpui_kit::test]
+fn switching_targets_keeps_neuron_and_native_layers_independent(cx: &mut TestAppContext) {
+    with_studio(cx, 1260., 800., |view, w, cx| {
+        w.click("native", cx);
+        w.click(("layer", 1usize), cx);
+        w.click("layers", cx);
+        w.click(("option", 2usize), cx);
+        assert!(view.read(cx).session.native);
+        w.click(("unit", 1usize), cx);
+        w.click("native-layers", cx);
+        w.click(("option", 1usize), cx);
+        w.click("neuron", cx);
+        assert_eq!(view.read(cx).session.layer, 2);
+        w.click(("unit", 0usize), cx);
+        assert_eq!(view.read(cx).session.unit().native_layer, 1);
+        w.click("layers", cx);
+        w.click(("option", 0usize), cx);
+        w.click(("layer", 0usize), cx);
+        w.click("native", cx);
+        w.click("activity", cx);
+        let t = view.read(cx).session.controls().iter().position(|c| c.id.0 == "trigger").unwrap();
+        w.click(("tag", t), cx);
+        assert!(view.read(cx).session.held.is_some());
+        w.click(("unit", 1usize), cx);
+        assert_eq!(view.read(cx).session.layer, 1);
+        w.click("release", cx);
+        assert_eq!(view.read(cx).session.layer, 0);
+        w.click("done", cx);
+        assert!(view.read(cx).session.native);
+        assert_eq!(view.read(cx).session.unit().native_layer, 1);
+    });
+}
+
+#[gpui_kit::test]
+fn startup_error_offers_retry_without_an_editor_or_a_device_service(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.startup = Some(super::startup::Startup::Error("Le port local est déjà utilisé.".into()));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find("retry-start").visible());
+        assert!(view.read(cx).live.is_none());
+        assert!(view.read(cx).menu.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn permissions_and_trial_are_separate_from_the_live_editor(cx: &mut TestAppContext) {
+    use super::startup::Startup;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        for state in [Startup::Monitoring, Startup::Accessibility, Startup::Ready, Startup::Paused] {
+            let needs_access = matches!(state, Startup::Monitoring | Startup::Accessibility);
+            view.update(cx, |studio, cx| {
+                studio.startup = Some(state);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert!(w.find("retry-start").visible());
+            if needs_access {
+                assert!(w.find("privacy-settings").visible());
+            }
+            assert!(view.read(cx).live.is_none());
+            assert!(view.read(cx).menu.is_none());
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn dedicated_controls_select_the_real_model_inputs_and_pause_uses_the_menu(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let (tx, rx) = async_channel::unbounded();
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, reading(&["1532:00e8", "1532:0244", "1532:02eb"]));
+            live.host = neuron_runtime::changes::HostStatus::Active;
+            studio.menu = Some(tx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("routing-toggle", cx);
+        assert!(matches!(rx.try_recv(),Ok(super::background::Event::Menu(id)) if id=="pause"));
+        for (n, id) in [(12usize, "side_12"), (6, "plate6_6"), (2, "plate2_2")] {
+            w.click(("plate", n), cx);
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            w.click((if n == 6 { "tag" } else { "tile" }, i), cx);
+            assert_eq!(view.read(cx).session.control().id.0, id);
+            assert!(view.read(cx).popup.is_some());
+            w.press("escape", cx);
+        }
+        w.click(("plate", 0usize), cx);
+        for (location, id) in [
+            ("face", "left_click"),
+            ("face", "right_click"),
+            ("face", "ring_click"),
+            ("tag", "wheel_up"),
+            ("tag", "profile_button"),
+        ] {
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            w.click((location, i), cx);
+            assert_eq!(view.read(cx).session.control().id.0, id);
+            assert!(view.read(cx).popup.is_some());
+            w.press("escape", cx);
+        }
+        w.click("native", cx);
+        w.click(("unit", 1usize), cx);
+        assert!(!view.read(cx).session.native);
+        w.click(("tile", 0usize), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key_01");
+        assert!(view.read(cx).session.can_edit());
+        w.press("escape", cx);
+        for id in ["wheel_up", "wheel_click", "wheel_down"] {
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            for location in ["tile", "detail"] {
+                w.click((location, i), cx);
+                assert_eq!(view.read(cx).session.control().id.0, id);
+                assert!(view.read(cx).popup.is_some());
+                w.press("escape", cx);
+            }
+        }
+        w.click(("unit", 2usize), cx);
+        w.click("native", cx);
+        w.click(("tile", 26usize), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key_27");
+        assert!(view.read(cx).session.native_editable());
+        w.press("escape", cx);
+        w.click("neuron", cx);
+        for (unit, controls) in [
+            (1usize, &["dpad_up", "dpad_down", "dpad_left", "dpad_right"][..]),
+            (2, &["stick_up", "stick_down", "stick_left", "stick_right", "stick_click"]),
+        ] {
+            w.click(("unit", unit), cx);
+            for &id in controls {
+                let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+                assert!(w.try_find(("tile", i)).is_none());
+                w.click(("detail", i), cx);
+                assert_eq!(view.read(cx).session.control().id.0, id);
+                assert!(view.read(cx).popup.is_some());
+                w.press("escape", cx);
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn stored_defy_actions_and_razer_media_use_the_right_firmware_format(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::{defy::KeymapKey, razer::mapping::Action};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.click("native-music-2", cx);
+        w.click(("native-choice", 0usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert!(matches!(s.native_change(s.selected), Some(Value::Button(Action::Media { .. }))));
+        w.click(("unit", 1usize), cx);
+        w.press("enter", cx);
+        w.click("native-cpu", cx);
+        w.click(("native-choice", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_change(s.selected), Some(&Value::Key(KeymapKey::Macro { number: 1 })));
+    });
+}
+
+#[gpui_kit::test]
+fn angled_faces_follow_the_pointer_and_ignore_empty_corners(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio
+                .live
+                .as_mut()
+                .unwrap()
+                .update(&mut studio.session, reading(&["1532:00e8", "1532:0244", "1532:02eb"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        for (n, prefix) in [(2usize, "plate2_"), (6, "plate6_"), (12, "side_")] {
+            w.click(("plate", n), cx);
+            for number in 1..=n {
+                let id = format!("{prefix}{number}");
+                let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+                w.hover(("tile", i), cx);
+                assert_eq!(view.read(cx).hovered, Some(i), "{id}");
+            }
+        }
+        // The gap between strips 2 and 3 falls inside both rectangular layout boxes.
+        let five = view.read(cx).session.controls().iter().position(|c| c.id.0 == "side_5").unwrap();
+        let tile = ("tile", five);
+        let b = w.find(tile).bounds().size;
+        w.click_at(tile, point(b.width * 0.5, b.height * 0.94), cx);
+        assert!(view.read(cx).popup.is_none());
+        assert_eq!(view.read(cx).hovered, None);
+        w.click_at(tile, point(b.width * 0.78, b.height * 0.27), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "side_5");
+        w.press("escape", cx);
+        // The lower left of the thumb key is on the paddle, the upper left is outside it.
+        w.click(("unit", 1usize), cx);
+        w.click("plus", cx);
+        let thumb_key = view.read(cx).session.controls().iter().position(|c| c.id.0 == "thumb_key").unwrap();
+        w.hover(("tile", thumb_key), cx);
+        assert_eq!(view.read(cx).hovered, Some(thumb_key));
+        let thumb = ("tile", 19usize);
+        let size = w.find(thumb).bounds().size;
+        w.click_at(thumb, point(size.width * 0.2, size.height * 0.2), cx);
+        assert!(view.read(cx).popup.is_none());
+        assert_eq!(view.read(cx).hovered, None);
+        w.click_at(thumb, point(size.width * 0.2, size.height * 0.72), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key_20");
+        w.press("escape", cx);
+        w.click(("unit", 2usize), cx);
+        for id in ["hypershift", "keymap_cycle", "profile_cycle"] {
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            w.hover(("tile", i), cx);
+            assert_eq!(view.read(cx).hovered, Some(i));
+        }
+        for i in [22usize, 26] {
+            let tile = ("tile", i);
+            let size = w.find(tile).bounds().size;
+            w.click_at(tile, point(size.width * 0.83, size.height * 0.79), cx);
+            assert!(view.read(cx).popup.is_none());
+            assert_eq!(view.read(cx).hovered, None);
+            w.click_at(tile, point(size.width * 0.83, size.height * 0.21), cx);
+            assert_eq!(view.read(cx).session.selected, i);
+            assert!(view.read(cx).popup.is_some());
+            w.press("escape", cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn basilisk_thumb_buttons_and_labels_share_controls_across_views(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click(("plate", 3usize), cx);
+        for id in ["trigger", "forward", "back"] {
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            for location in ["tile", "tag"] {
+                w.hover((location, i), cx);
+                assert_eq!(view.read(cx).hovered, Some(i));
+                w.click((location, i), cx);
+                assert_eq!(view.read(cx).session.control().id.0, id);
+                assert!(view.read(cx).popup.is_some());
+                w.press("escape", cx);
+            }
+        }
+        w.press("right", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "trigger");
+        w.press("left", cx);
+        w.click(("plate", 0usize), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "back");
+        for id in ["trigger", "forward", "back", "wheel_up", "wheel_down"] {
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            w.click(("tag", i), cx);
+            assert_eq!(view.read(cx).session.control().id.0, id);
+            w.press("escape", cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn regression_wheel_targets_take_priority_over_primary_clicks(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        for zoom in [70, 100, 110] {
+            view.update(cx, |s, _| s.zoom = zoom);
+            w.render_frame(cx);
+            for id in ["tilt_left", "tilt_right", "wheel_click", "wheel_up", "wheel_down"] {
+                let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+                w.hover(("point", i), cx);
+                assert_eq!(view.read(cx).hovered, Some(i), "{id} at {zoom}%");
+                w.click(("point", i), cx);
+                assert_eq!(view.read(cx).session.control().id.0, id);
+                w.press("escape", cx);
+            }
+        }
+        w.click("activity", cx);
+        for id in ["tilt_left", "tilt_right"] {
+            let i = view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+            w.click(("point", i), cx);
+            assert_eq!(view.read(cx).session.control().id.0, id);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn regression_defy_overlapping_thumb_boxes_deliver_one_press(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        let index = |p| view.read(cx).session.controls().iter().position(|c| c.position == p).unwrap();
+        let (thumb, neighbor) = (index(69), index(66));
+        view.update(cx, |s, _| {
+            let layer = s.session.profile().layers[1].id.clone();
+            s.session.selected = thumb;
+            s.session.edit(Some(neuron_core::Action::Layer { mode: neuron_core::LayerMode::Hold, layer }));
+        });
+        w.click("activity", cx);
+        // (600, 549) is on cap 69 and also in the transparent corner of cap 66.
+        let key = ("key", neighbor);
+        let b = w.find(key).bounds().size;
+        let pos = gpui_kit::point(b.width * (14. / 115.), b.height * (108. / 112.));
+        w.click_at(key, pos, cx);
+        assert_eq!(view.read(cx).session.selected, thumb);
+        assert!(view.read(cx).session.held.is_some());
+        w.click_at(key, pos, cx);
+        assert!(view.read(cx).session.held.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn regression_naga_keys_wrap_within_the_visible_plate(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |s, cx| {
+            s.prepare_live();
+            s.live.as_mut().unwrap().update(&mut s.session, reading(&["1532:00e8"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        for (n, prefix) in [(2usize, "plate2_"), (6, "plate6_"), (12, "side_")] {
+            w.click(("plate", n), cx);
+            for (key, number) in [("left", n), ("right", 1), ("up", n), ("down", 1)] {
+                w.press(key, cx);
+                assert_eq!(view.read(cx).session.control().id.0, format!("{prefix}{number}"));
+            }
+            w.click(("plate", 0usize), cx);
+            w.press("left", cx);
+            assert!(view.read(cx).selected_side().is_none());
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn regression_cross_device_undo_restores_a_valid_zoom(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.press("enter", cx);
+        w.click("record", cx);
+        w.press("shift-e", cx);
+        w.click("apply", cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        for _ in 0..4 {
+            w.click("plus", cx);
+        }
+        assert_eq!(view.read(cx).zoom, 140);
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).session.unit().kind.is_mouse());
+        assert_eq!(view.read(cx).zoom, 100);
+        w.click("plus", cx);
+        assert_eq!(view.read(cx).zoom, 110);
+    });
+}
+
+#[gpui_kit::test]
+fn regression_naga_overlap_does_not_release_a_held_layer(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Layer, LayerMode};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |s, cx| {
+            let mut data = reading(&["1532:00e8"]);
+            data.profiles[0].1.layers.push(Layer::new("held", "Held"));
+            s.prepare_live();
+            s.live.as_mut().unwrap().update(&mut s.session, data);
+            s.show_plate(6);
+            let session = &mut s.session;
+            session.selected = session.controls().iter().position(|c| c.id.0 == "plate6_2").unwrap();
+            let layer = session.profile().layers[1].id.clone();
+            session.edit(Some(Action::Layer { mode: LayerMode::Hold, layer }));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("activity", cx);
+        let tile = ("tile", view.read(cx).session.selected);
+        let size = w.find(tile).bounds().size;
+        // x=123 on the face of button 2 also falls in the bounding box of button 5.
+        let pos = gpui_kit::point(size.width * (11. / 36.), size.height * 0.5);
+        w.click_at(tile, pos, cx);
+        assert_eq!(view.read(cx).session.control().id.0, "plate6_2");
+        assert!(view.read(cx).session.held.is_some());
+        w.click_at(tile, pos, cx);
+        assert!(view.read(cx).session.held.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn regression_keyboard_inspector_follows_the_selected_control(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click(("plate", 3usize), cx);
+        let first = view.read(cx).session.selected;
+        w.press("tab", cx);
+        let next = view.read(cx).session.selected;
+        assert_ne!(first, next);
+        w.press("shift-tab", cx);
+        assert_eq!(first, view.read(cx).session.selected);
+        let anchor = w.find(("tag", first)).bounds().center();
+        w.press("enter", cx);
+        let actual = view.read(cx).popup.unwrap();
+        assert!((actual.x - anchor.x).abs() < gpui_kit::px(2.));
+        assert!((actual.y - anchor.y).abs() < gpui_kit::px(2.));
+    });
+}
+
+#[gpui_kit::test]
+fn regression_keypad_zoom_keeps_scaling_in_narrow_windows(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |s, cx| {
+            s.prepare_live();
+            s.live.as_mut().unwrap().update(&mut s.session, reading(&["1532:0244", "1532:02eb"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        for slot in 0..2usize {
+            w.click(("unit", slot), cx);
+            let tile = ("tile", 1usize);
+            let initial = w.find(tile).bounds().size.width;
+            for _ in 0..4 {
+                w.click("plus", cx);
+            }
+            let enlarged = w.find(tile).bounds().size.width;
+            assert!((enlarged - initial * 1.4).abs() < gpui_kit::px(2.));
+            w.click("reset-zoom", cx);
+            assert_eq!(w.find(tile).bounds().size.width, initial);
+        }
+    });
+}

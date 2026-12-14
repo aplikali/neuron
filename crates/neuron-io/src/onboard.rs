@@ -297,7 +297,7 @@ pub(crate) fn items(model: &DeviceModel, mut read: impl FnMut(u8) -> Result<[Rec
 }
 
 /// Whether the event tap can see `signal`: a key it has a code for.
-fn seen(signal: &Signal) -> bool {
+pub fn seen(signal: &Signal) -> bool {
     match signal {
         Signal::Key(key) => crate::input::keycode::code_for_key(*key).is_some(),
         _ => true,
