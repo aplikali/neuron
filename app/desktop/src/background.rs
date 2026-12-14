@@ -3,6 +3,7 @@
 use super::{
     Studio,
     hud::Hud,
+    scripts::Console,
     startup::{self, Startup, Trial},
 };
 use async_channel::Sender;
@@ -29,7 +30,7 @@ pub(super) enum Event {
     TrialExpired,
     Inventory,
     Menu(String),
-    ScriptError(Option<String>),
+    ScriptOutput,
 }
 enum ScriptAction {
     Post(Vec<Output>),
@@ -39,6 +40,15 @@ struct Host {
     actions: mpsc::Sender<ScriptAction>,
     events: Sender<Event>,
     hud: Hud,
+    console: Console,
+}
+
+impl Host {
+    fn wake_console(&self, needed: bool) {
+        if needed {
+            let _ = self.events.try_send(Event::ScriptOutput);
+        }
+    }
 }
 
 impl neuron_script::Host for Host {
@@ -59,20 +69,21 @@ impl neuron_script::Host for Host {
     }
     fn log(&self, line: String) {
         eprintln!("[script] {line}");
+        self.wake_console(self.console.push(&line, false));
     }
     fn error(&self, message: String) {
         eprintln!("[script] {message}");
-        let _ = self.events.try_send(Event::ScriptError(Some(message)));
+        self.wake_console(self.console.push(&message, true));
     }
     fn loaded(&self, failed: Vec<(String, String)>) {
-        let error = failed.into_iter().next().map(|(name, message)| format!("{name} · {message}"));
-        let _ = self.events.try_send(Event::ScriptError(error));
+        let error = failed.into_iter().next().map(|(name, message)| format!("{name}.js : {message}"));
+        self.wake_console(self.console.loaded(error.as_deref()));
     }
 }
 
-pub(super) fn engine(dir: PathBuf, events: Sender<Event>) -> Arc<Engine> {
+pub(super) fn engine(dir: PathBuf, events: Sender<Event>, console: Console) -> Arc<Engine> {
     let (actions, inbox) = mpsc::channel();
-    let host = Host { actions, events: events.clone(), hud: Hud::default() };
+    let host = Host { actions, events: events.clone(), hud: Hud::default(), console };
     let scripts = Arc::new(Scripts::start(dir.join("scripts"), Arc::new(host)));
     let app = Engine::new(dir, scripts, move |change| {
         let _ = events.try_send(Event::Changed(change));
@@ -219,7 +230,7 @@ impl Studio {
             }
         })?;
         let (tx, rx) = async_channel::unbounded();
-        let app = engine(dir.clone(), tx.clone());
+        let app = engine(dir.clone(), tx.clone(), self.modules.console.clone());
         let marker = startup::marker(&dir);
         self.install_menu(dir, app.clone(), tx, rx, w, cx)?;
         if requested {
@@ -281,6 +292,26 @@ impl Studio {
         app.notify();
     }
 
+    // Batch redraws and refresh the menu only when the error indicator changes.
+    fn receive_console(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+            let _ = view.update(cx, |studio, cx| {
+                let error = studio.modules.console.acknowledge();
+                if studio.modules.runtime_error != error {
+                    studio.modules.runtime_error = error;
+                    if let Some(tx) = &studio.menu {
+                        let _ = tx.try_send(Event::Inventory);
+                    }
+                }
+                if studio.page == super::Page::Scripts {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn install_menu(
         &mut self,
         dir: PathBuf,
@@ -333,7 +364,10 @@ impl Studio {
                             studio.read_inventory(false, cx);
                             return;
                         }
-                        Event::ScriptError(error) => studio.modules.runtime_error = error,
+                        Event::ScriptOutput => {
+                            studio.receive_console(cx);
+                            return;
+                        }
                         Event::Menu(id) => match id.as_str() {
                             "open" => {
                                 show(cx);
@@ -435,7 +469,7 @@ impl Studio {
         let dir = std::env::temp_dir().join(format!("neuron-menu-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let (tx, rx) = async_channel::unbounded();
-        let app = engine(dir.clone(), tx.clone());
+        let app = engine(dir.clone(), tx.clone(), self.modules.console.clone());
         let profile = app.routing.create_profile("Test").unwrap();
         self.install_menu(dir.clone(), app.clone(), tx.clone(), rx, w, cx).unwrap();
         tx.try_send(Event::Inventory).unwrap();
@@ -469,5 +503,80 @@ impl Studio {
             tx.try_send(Event::Menu("quit".into())).unwrap();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Console, Event, Host, Hud, mpsc};
+    use neuron_script::Host as _;
+
+    #[test]
+    fn script_console_delivers_one_notification_per_batch() {
+        let (actions, _) = mpsc::channel();
+        let (events, rx) = async_channel::unbounded();
+        let host = Host { actions, events, hud: Hud::default(), console: Console::default() };
+        host.log("message".into());
+        host.error("a.js : failed".into());
+        host.loaded(vec![("a".into(), "failed".into())]);
+        assert!(matches!(rx.try_recv(), Ok(Event::ScriptOutput)));
+        assert!(rx.is_empty());
+        assert_eq!(host.console.acknowledge().as_deref(), Some("a.js : failed"));
+        host.loaded(vec![]);
+        assert!(matches!(rx.try_recv(), Ok(Event::ScriptOutput)));
+        assert_eq!(host.console.acknowledge(), None);
+    }
+
+    #[cfg(feature = "snapshots")]
+    #[gpui_kit::test]
+    fn script_console_refreshes_after_a_batch_without_a_live_session(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext, test::TestWindowExt};
+        use std::time::Duration;
+
+        let (window, view) = crate::interactions::mount(cx, 1060., 680.);
+        let (events, rx) = async_channel::unbounded();
+        let console = cx
+            .update_window(window, |_, w, cx| {
+                w.render_frame(cx);
+                w.click("scripts", cx);
+                view.update(cx, |studio, _| {
+                    studio.menu = Some(events.clone());
+                    studio.modules.console.clone()
+                })
+            })
+            .unwrap();
+        let (actions, _) = mpsc::channel();
+        let host = Host { actions, events, hud: Hud::default(), console };
+        let dispatch = |cx: &mut gpui_kit::TestAppContext| {
+            assert!(matches!(rx.try_recv(), Ok(Event::ScriptOutput)));
+            view.update(cx, |studio, cx| studio.receive_console(cx));
+            cx.run_until_parked();
+            assert!(rx.is_empty());
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        };
+        host.log("first".into());
+        host.error("F14 failed".into());
+        dispatch(cx);
+        assert!(matches!(rx.try_recv(), Ok(Event::Inventory)));
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.find("console-error").visible());
+            w.click("script-console", cx);
+            w.click("eraser", cx);
+            assert!(w.find("console-error").visible());
+        })
+        .unwrap();
+        host.log("second".into());
+        dispatch(cx);
+        assert!(rx.is_empty());
+        host.loaded(vec![]);
+        dispatch(cx);
+        assert!(matches!(rx.try_recv(), Ok(Event::Inventory)));
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.try_find("console-error").is_none());
+        })
+        .unwrap();
     }
 }

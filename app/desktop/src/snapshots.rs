@@ -13,6 +13,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "shortcut-edit",
             "shortcut-actions",
             "script-library",
+            "script-console-closed",
+            "script-console",
+            "script-console-cleared",
             "script-draft",
             "script-error",
             "settings",
@@ -100,6 +103,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "script-console-cleared" {
+                        w.click("eraser", cx);
+                    }
                     if name == "script-error" {
                         w.press("cmd-a", cx);
                         w.input("export function bonjour(event) {", cx);
@@ -125,6 +131,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.switch(Page::Scripts, w, cx);
                     }
                     "script-library" => {
+                        let console = &studio.modules.console;
+                        console.push("Profil actif · Gaming", false);
+                        console.push("Basilisk · Précision activée", false);
+                        console.push("Basilisk · Précision relâchée", false);
+                        console.push("F14 · ReferenceError: 'messages' is not defined", true);
+                        studio.modules.runtime_error = console.acknowledge();
+                    }
+                    "script-console-closed" => studio.modules.console_open = true,
+                    "script-console" => {}
+                    "script-console-cleared" => {
+                        studio.modules.console_open = false;
+                        studio.modules.console = Default::default();
+                        studio.modules.runtime_error = None;
                         studio.add_module("messages".into(), w, cx);
                         studio.check_module(cx);
                     }
