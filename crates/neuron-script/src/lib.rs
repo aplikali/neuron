@@ -9,6 +9,7 @@
 mod engine;
 mod press;
 
+pub use engine::preview::{Completion as PreviewCompletion, Preview, preview_module};
 pub use engine::{available_module_name, check_module, check_snippet, module_name, module_names};
 
 use std::path::PathBuf;

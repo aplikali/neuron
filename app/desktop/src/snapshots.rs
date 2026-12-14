@@ -17,6 +17,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "script-console",
             "script-console-cleared",
             "script-draft",
+            "script-preview",
+            "script-preview-error",
             "script-error",
             "settings",
             "prepare-signal",
@@ -118,6 +120,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     w.render_frame(cx);
                     w.render_to_image().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+                    if name == "script-preview" {
+                        w.click("module-call", cx);
+                        w.press("cmd-a", cx);
+                        w.input("messages.absente(event)", cx);
+                    }
                 })
                 .unwrap();
             }
@@ -147,7 +154,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.add_module("messages".into(), w, cx);
                         studio.check_module(cx);
                     }
-                    "script-draft" => {}
+                    "script-draft" | "script-preview" => studio.preview_module(cx),
+                    "script-preview-error" => {
+                        studio.modules.console_open = false;
+                        studio.modules.console = Default::default();
+                        studio.load_modules(false, w, cx);
+                    }
                     "script-error" => {
                         studio.load_modules(true, w, cx);
                         studio.switch(Page::Configure, w, cx);

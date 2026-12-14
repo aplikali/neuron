@@ -376,7 +376,12 @@ impl Studio {
                 cx,
             );
         } else if self.page == Page::Scripts {
-            return;
+            if key.key != "enter" || key.modifiers != Modifiers::default() || !self.modules.call_focused(w, cx) {
+                return;
+            }
+            if !ev.is_held {
+                self.preview_module(cx);
+            }
         } else if key.modifiers.platform && matches!(key.key.as_str(), "d" | "p" | "l") {
             self.open_library(
                 match key.key.as_str() {
