@@ -91,6 +91,8 @@ struct Studio {
     zoom: i32,
     hovered: Option<usize>,
     popup: Option<Point<Pixels>>,
+    action_search: Entity<InputState>,
+    action_cursor: Option<(SharedString, usize)>,
     before_test: bool,
     key_focus: bool,
     demo_active: usize,
@@ -119,6 +121,14 @@ impl Studio {
             view.update(cx, |studio, cx| studio.close_window(w, cx)).unwrap_or(true)
         });
         let renderer = SvgRenderer::new(Arc::new(()));
+        let action_search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher une action…"));
+        cx.subscribe(&action_search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.action_cursor = None;
+                cx.notify();
+            }
+        })
+        .detach();
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher…"));
         cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -180,6 +190,8 @@ impl Studio {
             zoom: 100,
             hovered: None,
             popup: None,
+            action_search,
+            action_cursor: None,
             before_test: false,
             key_focus: false,
             demo_active: 1,
@@ -312,7 +324,18 @@ impl Studio {
                 return;
             }
         } else if self.popup.is_some() && key.key == "escape" {
-            self.popup = None;
+            self.close_inspector(w, cx);
+        } else if self.popup.is_some()
+            && (self.session.can_edit() || self.session.native_editable())
+            && (matches!(key.key.as_str(), "up" | "down" | "left" | "right" | "enter")
+                || key.modifiers.platform && key.key == "z")
+        {
+            if !matches!(key.key.as_str(), "up" | "down" | "enter") {
+                return;
+            }
+            if key.key != "enter" || !ev.is_held {
+                self.navigate_actions(&key.key, w, cx);
+            }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
             self.refresh(cx);
         } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {

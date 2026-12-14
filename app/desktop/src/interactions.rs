@@ -88,6 +88,85 @@ fn edit_cancel_undo_and_test_across_devices(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn action_menu_filters_without_moving_or_editing_the_control(cx: &mut TestAppContext) {
+    use super::inspector::Kind;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let selected = view.read(cx).session.selected;
+        w.press("enter", cx);
+        assert!(w.find("kind-rotate-ccw").visible());
+        w.input("media", cx);
+        assert!(w.find("kind-music-2").visible());
+        assert!(w.try_find("kind-keyboard").is_none());
+        w.press("left", cx);
+        w.press("right", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().kind == Kind::Media);
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("profil", cx);
+        assert!(w.find("kind-arrow-left-right").visible());
+        assert!(w.find("kind-cpu").visible());
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().kind == Kind::Device);
+        assert!(view.read(cx).search.read(cx).value().is_empty());
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("profil", cx);
+        w.press("down", cx);
+        w.input(" neuron", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().kind == Kind::Profile);
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("introuvable", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).popup.is_some());
+        assert!(view.read(cx).picker.is_none());
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.selected, selected);
+        assert!(!view.read(cx).session.can_undo(false));
+        w.press("right", cx);
+        assert_ne!(view.read(cx).session.selected, selected);
+    });
+}
+
+#[gpui_kit::test]
+fn action_menu_keeps_native_and_neuron_choices_separate(cx: &mut TestAppContext) {
+    use super::inspector::Kind;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.input("DPI", cx);
+        assert!(w.find("native-cpu").visible());
+        assert!(w.try_find("kind-cpu").is_none());
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().kind == Kind::Other);
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("script", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_none());
+        w.press("escape", cx);
+        w.click("neuron", cx);
+        w.press("enter", cx);
+        w.input("js", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().kind == Kind::Script);
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("capt", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).recording());
+        w.press("escape", cx);
+        assert!(!view.read(cx).recording());
+        assert!(!view.read(cx).session.native_dirty());
+        assert!(!view.read(cx).session.can_undo(false));
+    });
+}
+
+#[gpui_kit::test]
 fn compact_layout_and_keyboard_navigation(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         assert!(view.read(cx).editor.is_none());

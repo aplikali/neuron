@@ -1,4 +1,5 @@
 mod device;
+mod menu;
 mod script;
 use super::*;
 use gpui_kit::component::input::{Input, Textarea, TextareaState};
@@ -19,18 +20,6 @@ pub(super) enum Kind {
     Other,
 }
 
-const KINDS: [(Kind, &str, &str); 10] = [
-    (Kind::Keys, "keyboard", "Touches"),
-    (Kind::Mouse, "mouse", "Souris"),
-    (Kind::Media, "music-2", "Média"),
-    (Kind::Layer, "layers", "Couche"),
-    (Kind::Profile, "arrow-left-right", "Changer de profil Neuron"),
-    (Kind::Device, "cpu", "Commander un appareil"),
-    (Kind::Text, "type", "Saisir du texte"),
-    (Kind::Script, "file-code", "Associer un script"),
-    (Kind::Off, "circle-slash", "Désactiver"),
-    (Kind::Inherit, "rotate-ccw", "Origine"),
-];
 const MODS: [Key; 4] = [Key(0xe0), Key(0xe1), Key(0xe2), Key(0xe3)];
 // End suspension on capture, cancellation, focus loss or replacement of the picker.
 struct ShortcutSuspension(Arc<neuron_runtime::Engine>);
@@ -389,7 +378,15 @@ impl Studio {
         if self.page == Page::Configure {
             self.popup = Some(w.mouse_position());
             self.hovered = None;
-            w.focus(&self.focus, cx);
+            self.action_cursor = None;
+            if self.session.can_edit() || self.session.native_editable() {
+                self.action_search.update(cx, |field, cx| {
+                    field.set_value("", w, cx);
+                    field.focus(w, cx);
+                });
+            } else {
+                w.focus(&self.focus, cx);
+            }
         }
     }
     pub fn inspector(&self, pos: Point<Pixels>, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -409,7 +406,7 @@ impl Studio {
         } else {
             x + margin
         };
-        let space = if s.native { 410. } else { 550. };
+        let space = if s.native { 450. } else { 550. };
         let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - space).max(BAR + 80.));
         let title = if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
@@ -431,17 +428,14 @@ impl Studio {
             .border_color(rgb(t.stroke))
             .shadow_xl()
             .p(px(12.))
-            .gap(px(3.))
-            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                s.popup = None;
-                cx.notify();
-            }))
+            .gap(px(1.))
+            .on_mouse_down_out(cx.listener(|s, _, w, cx| s.close_inspector(w, cx)))
             .child(row().pl(px(6.)).child(bold(title, 15., t.text).truncate()).child(gap()).child(tool(
                 "x",
                 "Fermer",
                 t,
                 cx,
-                |s, _, _| s.popup = None,
+                Self::close_inspector,
             )));
         let resolved = s.resolve(s.selected, s.layer);
         let scope = if s.native {
@@ -478,83 +472,8 @@ impl Studio {
         if !s.can_edit() && !s.native_editable() {
             return self.live_inspector(pane, cx);
         }
-        let mut choices = KINDS.to_vec();
-        let mut active = Some(kind(resolved.filter(|(l, _)| *l == s.layer).map(|(_, a)| a)));
-        if s.native {
-            active = None;
-            choices = vec![(Kind::Keys, "keyboard", "Touches")];
-            if s.unit().kind == Device::Keyboard {
-                choices.extend([
-                    (Kind::Layer, "layer-action", "Couche du clavier"),
-                    (Kind::Media, "music-2", "Média"),
-                    (Kind::Other, "cpu", "Superkeys et macros"),
-                    (Kind::Inherit, "rotate-ccw", "Transparent"),
-                ]);
-            } else {
-                if s.unit().reading.as_ref().unwrap().mouse {
-                    choices.push((Kind::Mouse, "mouse", "Souris"));
-                }
-                choices.push((Kind::Media, "music-2", "Média"));
-                choices.push((Kind::Other, "cpu", "Fonction de l’appareil"));
-            }
-            choices.push((Kind::Off, "circle-slash", "Désactiver"));
-        }
-        pane = pane.child(
-            button(if s.native { "record-native" } else { "record" }, "Capturer un raccourci", cx, |s, w, cx| {
-                s.open_keys(w, cx);
-                if let Some(p) = s.picker.as_mut() {
-                    if let Some(reader) = s.live.as_ref().and_then(|l| l.reader.as_ref()) {
-                        reader.engine.routing.suspend_shortcuts(true);
-                        p.suspension = Some(ShortcutSuspension(reader.engine.clone()));
-                    }
-                    p.recording = true;
-                    w.focus(&s.focus, cx);
-                }
-            })
-            .h(px(34.))
-            .bg(rgb(t.raised))
-            .hover(move |d| d.bg(rgb(t.hover)))
-            .child(icon("circle-dot", 15., t.text))
-            .child(bold("Capturer un raccourci", 13., t.text)),
-        );
-        for (k, glyph, title) in choices {
-            let title = match k {
-                Kind::Keys => "Raccourci clavier",
-                Kind::Layer if !s.native => "Couche Neuron",
-                Kind::Inherit if !s.native && s.layer != 0 => "Hériter de la couche précédente",
-                Kind::Inherit if !s.native => "Rétablir la commande native",
-                _ => title,
-            };
-            let glyph_icon = if k == Kind::Layer { "layers" } else { glyph };
-            let id = format!("{}-{glyph}", if s.native { "native" } else { "kind" });
-            pane = pane.child(
-                button(id, title, cx, move |s, w, cx| s.open_picker(k, w, cx))
-                    .h(px(33.))
-                    .px(px(9.))
-                    .justify_start()
-                    .hover(move |d| d.bg(rgb(t.hover)))
-                    .child(icon(glyph_icon, 15., t.sub))
-                    .child(text(title, 13., t.text))
-                    .child(gap())
-                    .child(icon(if active == Some(k) { "check" } else { "chevron-right" }, 14., t.dim)),
-            );
-        }
-        if s.native
-            && s.native_change(s.selected).is_some()
-            && let Some(original) = s.original(s.selected)
-        {
-            pane = pane.child(
-                button("restore-control", "Rétablir cette affectation", cx, move |s, _, _| {
-                    s.session.stage(original.clone());
-                    s.popup = None;
-                })
-                .h(px(32.))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .child(icon("rotate-ccw", 14., t.dim))
-                .child(text("Rétablir cette affectation", 12., t.sub)),
-            );
-        }
-        pane
+        let active = (!s.native).then(|| kind(resolved.filter(|(l, _)| *l == s.layer).map(|(_, a)| a)));
+        self.action_menu(pane, active, cx)
     }
 
     pub(super) fn keys_panel(&self, p: &Picker, cx: &Context<Self>) -> Div {
