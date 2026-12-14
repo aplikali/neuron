@@ -285,6 +285,7 @@ pub(super) fn action_legend(action: Option<&Binding>, name: &str) -> String {
     match action {
         Some(Binding::Device { command, .. }) => model::command_legend(*command),
         Some(Binding::Profile { .. }) => name.strip_prefix("Profil · ").unwrap_or("?").to_owned(),
+        Some(Binding::Script { code }) => model::script_title(code).unwrap_or_else(|| "JS".into()),
         Some(Binding::Text { text }) => model::text_preview(text).replace(' ', "␣"),
         Some(Binding::Button { button }) => format!("B{button}"),
         Some(Binding::Disabled) => "∅".into(),

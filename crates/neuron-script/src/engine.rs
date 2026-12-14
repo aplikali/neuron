@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -207,30 +207,57 @@ fn run_jobs(ctx: &Ctx<'_>) -> Result<(), String> {
     }
 }
 
+/// Compile a strict function body with the same argument as Engine::call.
+/// Pass the body as data to the built-in constructor. Never evaluate a source
+/// string assembled from editor input, even in this isolated context.
+pub fn check_snippet(code: &str) -> Result<(), String> {
+    let runtime = Runtime::new().map_err(|e| e.to_string())?;
+    runtime.set_memory_limit(MEMORY_LIMIT);
+    let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+    context.with(|ctx| {
+        let constructor: Function = ctx.globals().get("Function").map_err(|e| e.to_string())?;
+        constructor.call::<_, Function>(("event", format!("\"use strict\";\n{code}"))).catch(&ctx).map(drop).map_err(
+            |e| match e {
+                CaughtError::Exception(ex) => ex.message().unwrap_or_else(|| ex.to_string()),
+                _ => e.to_string(),
+            },
+        )
+    })
+}
+
+fn module_name(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn module_files(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    fs::read_dir(dir).into_iter().flatten().filter_map(Result::ok).filter_map(|entry| {
+        let path = entry.path();
+        if path.extension()? != "js" || !path.is_file() {
+            return None;
+        }
+        Some((path.file_stem()?.to_str()?.to_owned(), path))
+    })
+}
+
+/// Names for editor suggestions. Listing files does not read or evaluate their contents.
+pub fn module_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = module_files(dir).map(|(name, _)| name).filter(|name| module_name(name)).collect();
+    names.sort();
+    names
+}
+
 /// The `*.js` files of `dir`, by name. A missing folder has none.
 fn modules(dir: &Path) -> Vec<(String, String)> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut modules: Vec<(String, String)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("js"))
-        .filter_map(|path| {
-            let name = path.file_stem()?.to_str()?.to_string();
-            let source = fs::read_to_string(&path).ok()?;
-            Some((name, source))
-        })
-        .collect();
+    let mut modules: Vec<_> =
+        module_files(dir).filter_map(|(name, path)| Some((name, fs::read_to_string(path).ok()?))).collect();
     modules.sort();
     modules
 }
 
 /// Evaluates a module and makes its exports a global named after the file.
 fn load_module(ctx: &Ctx<'_>, name: &str, source: String) -> Result<(), String> {
-    let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid {
+    if !module_name(name) {
         return Err("le nom du fichier doit être un identifiant JavaScript (lettres, chiffres, _)".into());
     }
     let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(|e| e.to_string())?;

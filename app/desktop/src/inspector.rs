@@ -1,4 +1,5 @@
 mod device;
+mod script;
 use super::*;
 use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use neuron_core::{LayerMode, MediaKey};
@@ -12,12 +13,13 @@ pub(super) enum Kind {
     Profile,
     Device,
     Text,
+    Script,
     Off,
     Inherit,
     Other,
 }
 
-const KINDS: [(Kind, &str, &str); 9] = [
+const KINDS: [(Kind, &str, &str); 10] = [
     (Kind::Keys, "keyboard", "Touches"),
     (Kind::Mouse, "mouse", "Souris"),
     (Kind::Media, "music-2", "Média"),
@@ -25,6 +27,7 @@ const KINDS: [(Kind, &str, &str); 9] = [
     (Kind::Profile, "arrow-left-right", "Changer de profil Neuron"),
     (Kind::Device, "cpu", "Commander un appareil"),
     (Kind::Text, "type", "Saisir du texte"),
+    (Kind::Script, "file-code", "Associer un script"),
     (Kind::Off, "circle-slash", "Désactiver"),
     (Kind::Inherit, "rotate-ccw", "Origine"),
 ];
@@ -53,6 +56,7 @@ pub struct Picker {
     dpi: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     text: Option<Entity<TextareaState>>,
+    script: Option<script::Snippet>,
     pub(super) layer_mode: LayerMode,
 }
 impl Picker {
@@ -73,6 +77,7 @@ impl Picker {
             dpi: None,
             scroll: ScrollHandle::new(),
             text: None,
+            script: None,
             layer_mode: LayerMode::MoveTo,
         }
     }
@@ -106,7 +111,7 @@ fn kind(a: Option<&Binding>) -> Kind {
         Some(Binding::Device { .. }) => Kind::Device,
         Some(Binding::Disabled) => Kind::Off,
         None => Kind::Inherit,
-        Some(_) => Kind::Other,
+        Some(Binding::Script { .. }) => Kind::Script,
     }
 }
 fn matching_keys(query: &str) -> Vec<Key> {
@@ -151,7 +156,9 @@ impl Studio {
             }
             picker.choice = Some(a.clone());
         }
-        if kind == Kind::Text {
+        if kind == Kind::Script {
+            self.open_snippet(&mut picker, w, cx);
+        } else if kind == Kind::Text {
             let initial = match &picker.choice {
                 Some(Binding::Text { text }) => text.clone(),
                 _ => String::new(),
@@ -271,6 +278,10 @@ impl Studio {
     }
     fn assignment(&self, p: &Picker, cx: &App) -> Option<Binding> {
         match p.kind {
+            Kind::Script => {
+                let code = p.script.as_ref()?.field.read(cx).value().to_string();
+                (!code.trim().is_empty()).then_some(Binding::Script { code })
+            }
             Kind::Text => {
                 let text = p.text.as_ref()?.read(cx).value().to_string();
                 (!text.is_empty()).then_some(Binding::Text { text })
@@ -349,6 +360,16 @@ impl Studio {
         if !self.session.can_edit() {
             return;
         }
+        if let Some(Binding::Script { code }) = &binding
+            && let Err(error) = neuron_script::check_snippet(code)
+        {
+            if let Some(script) = self.picker.as_mut().and_then(|p| p.script.as_mut()) {
+                script.error = Some(error);
+                script.field.update(cx, |field, cx| field.focus(w, cx));
+                cx.notify();
+            }
+            return;
+        }
         if let Some(live) = &mut self.live {
             live.docs.change(&mut self.session, |s| s.write(binding));
         } else {
@@ -385,7 +406,7 @@ impl Studio {
         } else {
             x + margin
         };
-        let space = if s.native { 410. } else { 515. };
+        let space = if s.native { 410. } else { 550. };
         let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - space).max(BAR + 80.));
         let title = if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
@@ -605,6 +626,7 @@ impl Studio {
         let title = match p.kind {
             Kind::Device => "Commander un appareil",
             Kind::Text => "Saisir du texte",
+            Kind::Script => "Associer un script",
             Kind::Profile => "Changer de profil Neuron",
             Kind::Keys => "Raccourci clavier",
             Kind::Mouse => "Boutons et défilement",
@@ -616,7 +638,7 @@ impl Studio {
             Kind::Other => unreachable!(),
         };
         let mut panel = col()
-            .w(px(500.))
+            .w(px(if p.kind == Kind::Script { 600. } else { 500. }))
             .bg(rgb(t.panel))
             .rounded(px(16.))
             .border_1()
@@ -651,6 +673,8 @@ impl Studio {
             panel = panel.child(self.keys_panel(p, cx));
         } else if p.kind == Kind::Device {
             panel = panel.child(self.command_panel(p, cx));
+        } else if let Some(script) = &p.script {
+            panel = panel.child(self.snippet_panel(script, cx));
         } else if let Some(field) = &p.text {
             panel = panel.child(Textarea::new(field).aria_label("Texte à saisir")).child(text(
                 "Entrée pour aller à la ligne · ⌘Entrée pour valider",
@@ -813,7 +837,7 @@ impl Studio {
                     bold(
                         if p.recording {
                             "…".into()
-                        } else if p.kind == Kind::Text {
+                        } else if matches!(p.kind, Kind::Text | Kind::Script) {
                             result.unwrap_or_default()
                         } else {
                             result.unwrap_or_else(|| "Aucune sélection".into())
