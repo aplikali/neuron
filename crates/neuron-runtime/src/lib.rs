@@ -40,19 +40,23 @@ fn unit_models(builtin: &[(DeviceId, DeviceModel)], units: &Units) -> Vec<(Devic
 
 /// Preserve custom names, disambiguating identical units by their shortest useful serial suffix.
 pub fn device_titles(devices: &[DeviceStatus], given: &BTreeMap<String, String>) -> Vec<String> {
-    let titles: Vec<String> =
-        (devices.iter()).map(|device| given.get(&device.id).cloned().unwrap_or_else(|| device.name.clone())).collect();
+    distinct_device_titles(devices.iter().map(|d| (d.id.as_str(), given.get(&d.id).unwrap_or(&d.name).as_str())))
+}
+
+/// Recompute ambiguity suffixes from the current names without rereading the hardware.
+pub fn distinct_device_titles<'a>(devices: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<String> {
+    let devices: Vec<_> = devices.collect();
     devices
         .iter()
-        .zip(&titles)
-        .map(|(device, title)| {
-            let twins: Vec<&str> = (devices.iter().zip(&titles))
-                .filter(|(other, other_title)| *other_title == title && other.id != device.id)
-                .map(|(other, _)| other.id.strip_prefix("razer:").unwrap_or(&other.id))
+        .map(|&(id, title)| {
+            let twins: Vec<&str> = devices
+                .iter()
+                .filter(|&&(other, other_title)| other_title == title && other != id)
+                .map(|&(other, _)| other.strip_prefix("razer:").unwrap_or(other))
                 .collect();
-            match device.id.strip_prefix("razer:").filter(|_| !twins.is_empty()) {
+            match id.strip_prefix("razer:").filter(|_| !twins.is_empty()) {
                 Some(serial) => format!("{title} · {}", serial_end(serial, &twins)),
-                None => title.clone(),
+                None => title.to_owned(),
             }
         })
         .collect()

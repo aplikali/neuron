@@ -282,6 +282,7 @@ pub struct Session {
     pub profile: usize,
     pub layer: usize,
     pub units: Vec<Unit>,
+    pub device_names: std::collections::BTreeMap<String, String>,
     pub slot: usize,
     pub native: bool,
     pub selected: usize,
@@ -356,6 +357,7 @@ impl Session {
             slot: 0,
             selected: units[0].last_key,
             units,
+            device_names: Default::default(),
             native: false,
             history: vec![],
             future: vec![],
@@ -500,6 +502,7 @@ impl Session {
             let mut unit = crate::demo::unit(kind);
             unit.name = format!("Poste {} · {}", i / 2 + 1, kind.name());
             unit.id = DeviceId(format!("demo-{i}"));
+            self.device_names.insert(unit.id.0.clone(), unit.name.clone());
             for profile in &mut self.profiles {
                 for layer in &mut profile.layers {
                     if let Some(actions) = layer.devices.get(&kind.id().into()).cloned() {

@@ -16,7 +16,7 @@ pub struct Reader {
 
 pub struct Inventory {
     pub devices: Vec<DeviceStatus>,
-    pub titles: Vec<String>,
+    pub device_names: BTreeMap<String, String>,
     pub profiles: Vec<(ProfileId, Profile)>,
     pub originals: BTreeMap<ProfileId, Profile>,
     pub active: Option<ProfileId>,
@@ -98,16 +98,10 @@ impl Inventory {
                 profile.rename_device(&connection.into(), &unit.into());
             }
         }
-        let mut titles = device_titles(&devices, &settings.device_names);
-        for (device, title) in devices.iter().zip(&mut titles) {
-            if let Some((_, Some(port))) = units::split_address(&device.id) {
-                *title = format!("{} · {port:08X}", title.trim_start_matches("Razer "));
-            }
-        }
         Self {
             devices,
             originals,
-            titles,
+            device_names: settings.device_names,
             profiles: ordered_profiles(&profiles),
             active: settings
                 .active_profile
@@ -169,13 +163,14 @@ mod tests {
             ..Default::default()
         };
         let single = Inventory::from_parts(vec![mouse(a)], settings.clone(), profiles.clone());
-        assert_eq!(single.titles, ["Office"]);
+        assert_eq!(device_titles(&single.devices, &single.device_names), ["Office"]);
         assert_eq!(single.active.as_deref(), Some("default"));
         assert!(single.profiles[0].1.lookup(0, &a.into(), &"button:4".into()).is_some());
 
         settings.units.met(b, connection, Some(2));
         let twins = Inventory::from_parts(vec![mouse(a), mouse(b)], settings, profiles);
-        assert_ne!(twins.titles[0], twins.titles[1]);
+        let titles = device_titles(&twins.devices, &twins.device_names);
+        assert_ne!(titles[0], titles[1]);
         for id in [a, b] {
             assert!(twins.profiles[0].1.lookup(0, &id.into(), &"button:4".into()).is_none());
         }

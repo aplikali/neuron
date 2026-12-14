@@ -181,10 +181,16 @@ its binding. Reconnect it to edit that command, or choose **Changer** to select 
 The status line under the device name shows the active Razer profile or Defy layer,
 DPI, connection, battery and polling rate when available. Hover for the full reading.
 Open **Réglages** (the gear beside the device name) to switch profiles or layers.
-Choosing an entry here switches the hardware immediately, even in the Neuron editor.
+Choosing a profile or layer here switches the hardware immediately, even in the Neuron editor.
 **Aperçu** marks the slot being edited when it differs from the active one.
 On supported USB and HyperSpeed mice, **−** and **+** step through the active DPI presets.
 The change affects the live copy. Switching profiles restores the new profile's own presets.
+
+To tell two identical mice apart, choose **Renommer l’appareil** in the gear menu.
+If the device has no active controls, use the pencil beside its name. The name is local
+to Neuron on this Mac. You can still search by model. Clear the field and choose
+**Rétablir** to restore the model name. An unidentified receiver cannot be renamed.
+Demo names last only for the current session.
 
 ## Editing onboard memory
 
