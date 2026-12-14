@@ -12,6 +12,12 @@ pub enum Value {
     Key(K),
 }
 
+#[derive(PartialEq, Eq)]
+pub struct ButtonSuggestion {
+    pub action: R,
+    pub note: Option<&'static str>,
+}
+
 impl Value {
     pub fn label(&self) -> String {
         match self {
@@ -197,7 +203,7 @@ impl Session {
     }
     /// Propose only a model signal that another button cannot already send in
     /// this slot. Include chords, both layers, and the edits saved together.
-    pub fn suggested_button(&self) -> Option<R> {
+    pub fn suggested_button(&self) -> Option<ButtonSuggestion> {
         let p = self.native_profiles()?;
         if !self.can_configure_neuron()
             || self.signal(self.selected).is_some()
@@ -207,22 +213,29 @@ impl Session {
             return None;
         }
         let button = *p.buttons.get(&self.control().id)?;
-        let action = p.suggestions.get(&button)?;
+        let action = p.suggestions.get(&self.control().id)?;
         let signal = action.signal().filter(neuron_runtime::observable)?;
         let draft = self.draft();
-        for other in p.shown().mappings.iter().filter(|b| b.button != button) {
-            for (layer, read) in [&other.normal, &other.hypershift].into_iter().enumerate() {
-                let edit = draft.and_then(|d| d.current.get(&(layer, other.button as usize)));
+        let mut note = None;
+        for mapping in &p.shown().mappings {
+            for (layer, read) in [&mapping.normal, &mapping.hypershift].into_iter().enumerate() {
+                let edit = draft.and_then(|d| d.current.get(&(layer, mapping.button as usize)));
                 let effective = match edit.map(|patch| &patch.now) {
                     Some(Value::Button(a)) => a,
                     _ => read,
                 };
-                if effective.signals().contains(&signal) {
-                    return None;
+                if mapping.button != button {
+                    if effective.signals().contains(&signal) {
+                        return None;
+                    }
+                } else if layer == 0 && self.unit().native_layer == 0 && *effective == R::Hypershift {
+                    note = Some("Ce bouton n’activera plus Hypershift. Vérifie qu’un autre bouton le permet.");
+                } else if layer != self.unit().native_layer && effective.signal() == Some(signal) && note.is_none() {
+                    note = Some("Ce bouton déclenchera la même action Neuron en Standard et en Hypershift.");
                 }
             }
         }
-        Some(action.clone())
+        Some(ButtonSuggestion { action: action.clone(), note })
     }
 
     pub fn native_editable(&self) -> bool {

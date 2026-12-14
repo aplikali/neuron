@@ -14,7 +14,7 @@ pub struct Profiles {
     pub(super) explicit: bool,
     pub buttons: BTreeMap<InputId, u8>,
     pub capacity: u8,
-    pub(super) suggestions: BTreeMap<u8, Action>,
+    pub(super) suggestions: BTreeMap<InputId, Action>,
 }
 
 pub struct Slot {
@@ -41,7 +41,14 @@ impl Profiles {
         name: impl Fn(u8) -> String,
     ) -> Option<Self> {
         // Keep model defaults separate from what the selected profile actually sends.
-        let suggestions = model.inputs.iter().filter_map(neuron_io::onboard::revealing).collect();
+        let suggestions = model
+            .inputs
+            .iter()
+            .filter_map(|input| {
+                let (_, action) = neuron_io::onboard::revealing(input)?;
+                Some((input.id.clone(), action))
+            })
+            .collect();
         let buttons = model.inputs.into_iter().filter_map(|input| Some((input.id, input.button?))).collect();
         let mut slots = Vec::new();
         // The device reports occupied slot numbers, which need not be consecutive.

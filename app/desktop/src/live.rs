@@ -531,9 +531,9 @@ impl Studio {
         let s = &self.session;
         let r = s.unit().reading.as_ref().unwrap();
         let t = self.theme;
-        if let Some(action) = s.suggested_button() {
+        if let Some(suggestion) = s.suggested_button() {
             let layer = &s.native_layers()[s.unit().native_layer].0;
-            let name = action_name(&action);
+            let name = action_name(&suggestion.action);
             let label = format!("Préparer {name}");
             let current = s.native_label(s.selected);
             return pane
@@ -551,19 +551,21 @@ impl Studio {
                             .line_height(px(19.)),
                         ),
                 )
+                .when_some(suggestion.note, |pane, note| {
+                    pane.child(text(note, 13., t.text).mx(px(8.)).mb(px(8.)).line_height(px(19.)))
+                })
                 .child(
                     button("prepare-signal", label.clone(), cx, move |studio, _, cx| {
-                        if studio.session.suggested_button().as_ref() == Some(&action) {
+                        if studio.session.suggested_button().as_ref() == Some(&suggestion) {
                             studio.set_workspace(true, cx);
-                            studio.session.stage(native::Value::Button(action.clone()));
+                            studio.session.stage(native::Value::Button(suggestion.action.clone()));
                         }
                     })
                     .h(px(34.))
                     .bg(rgb(t.text))
                     .hover(|d| d.opacity(0.88))
                     .child(bold(label, 13., t.bg)),
-                )
-                .child(text("Tu pourras vérifier le brouillon avant d’écrire sur l’appareil.", 12., t.dim).p(px(8.)));
+                );
         }
         let message = if r.status != State::Ready {
             r.status.label()

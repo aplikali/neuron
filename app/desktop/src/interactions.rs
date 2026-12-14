@@ -1027,12 +1027,22 @@ fn prepare_signal_respects_other_controls_drafts_and_availability(cx: &mut TestA
             select(s, "forward");
             assert!(s.suggested_button().is_none());
             select(s, "ring_click");
-            assert_eq!(s.suggested_button(), Some(R::Key { modifiers: 0, key: Key::F19 }));
+            let suggestion = s.suggested_button().unwrap();
+            assert_eq!(suggestion.action, R::Key { modifiers: 0, key: Key::F19 });
+            assert!(suggestion.note.unwrap().contains("n’activera plus Hypershift"));
             // Button number 1 on a keypad is a key, not the primary mouse button.
             s.select_slot(2);
             s.preview_layer(1);
             select(s, "key_1");
-            assert_eq!(s.suggested_button(), Some(R::Key { modifiers: 0, key: Key::from_name("grave").unwrap() }));
+            let suggestion = s.suggested_button().unwrap();
+            assert_eq!(suggestion.action, R::Key { modifiers: 0, key: Key::from_name("grave").unwrap() });
+            assert!(suggestion.note.unwrap().contains("même action"));
+            s.preview_layer(0);
+            s.native = true;
+            s.stage(Value::Button(R::Disabled));
+            s.native = false;
+            s.preview_layer(1);
+            assert!(s.suggested_button().unwrap().note.is_none());
         });
     });
 }

@@ -126,12 +126,13 @@ Stick directions use the same Neuron layers as the keys. Stick click needs XInpu
 - On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
   number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
   the saved mappings on the device, even when the editor has a draft.
-- If a Razer button runs a device function, select it in **Neuron**. When the model has
+- If Neuron cannot detect a Razer button on its own, select it in **Neuron**. When the model has
   a suitable signal, the inspector shows which native action it would replace. For example,
   **Préparer F17** stages a change to the DPI button in the displayed profile and layer.
   This opens the native editor. Review the draft, then use **Écrire sur l’appareil** and
   confirm. Return to **Neuron** to assign the signal. Existing Neuron bindings for that
-  signal also apply. The active slot stays unchanged.
+  signal also apply. The active slot stays unchanged. The inspector warns if the button
+  will stop activating Hypershift or send the same signal on both layers.
   The shortcut skips the primary click, buttons with pending edits and signals used by another
   button in either layer of the displayed slot. You can still edit mappings manually.
 - Use **Nouveau profil natif** to create a mouse profile in the first free slot after
