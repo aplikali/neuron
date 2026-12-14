@@ -1804,7 +1804,7 @@ fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppCon
         w.press("enter", cx);
         w.click("kind-cpu", cx);
         assert!(w.try_find(("target", 3usize)).is_none());
-        w.input("BUR", cx);
+        w.input("BUR basilisk", cx);
         w.press("down", cx);
         w.press("enter", cx);
         assert!(w.try_find(("dpi-step", 0usize)).is_none());
@@ -1822,6 +1822,13 @@ fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppCon
             studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["35ef:0012", "razer:A1111"]));
             cx.notify();
         });
+        // The last reading survives a disconnect, but not a fresh launch.
+        assert_eq!(view.read(cx).session.action_label(&expected), "Création · Bureau");
+        view.update(cx, |studio, cx| {
+            studio.session.units.retain(|u| u.id.0 != "razer:B2222");
+            cx.notify();
+        });
+        assert_eq!(view.read(cx).session.action_label(&expected), "Profil 3 · Appareil déconnecté");
         w.render_frame(cx);
         w.press("enter", cx);
         w.click("kind-cpu", cx);
@@ -1867,19 +1874,23 @@ fn device_command_held_dpi_validates_and_simulates_locally(cx: &mut TestAppConte
         w.press("enter", cx);
         assert!(view.read(cx).picker.is_some());
         w.press("cmd-a", cx);
-        w.input("650", cx);
+        w.input("1x650", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("cmd-a", cx);
+        w.input("1\u{202f}650", cx);
         w.press("enter", cx);
         let s = &view.read(cx).session;
         assert_eq!(
             s.visible_binding(s.selected),
-            Some(&Action::Device { device: super::model::MOUSE.into(), command: DeviceCommand::DpiHold { dpi: 650 } })
+            Some(&Action::Device { device: super::model::MOUSE.into(), command: DeviceCommand::DpiHold { dpi: 1650 } })
         );
         let index = s.selected;
         w.click("activity", cx);
         view.update(cx, |studio, _| studio.session.select(index));
         let s = &view.read(cx).session;
         assert!(s.held.is_some());
-        assert_eq!(s.trace.as_ref().unwrap()[3], "Maintenir 650 DPI · Basilisk V3 Pro");
+        assert_eq!(s.trace.as_ref().unwrap()[3], "Maintenir 1650 DPI · Basilisk V3 Pro");
         assert_eq!(s.units[0].reading.as_ref().unwrap().dpi, Some(1600));
         view.update(cx, |studio, _| studio.session.select(index));
         assert!(view.read(cx).session.held.is_none());
@@ -1904,6 +1915,7 @@ fn device_command_defy_layers_macros_and_wheel_limits(cx: &mut TestAppContext) {
         w.press("enter", cx);
         w.click("kind-cpu", cx);
         w.click(("device-macro", 2usize), cx);
+        w.click(("device-mode", 1usize), cx);
         w.click("apply", cx);
         let s = &view.read(cx).session;
         assert_eq!(s.visible_binding(s.selected), Some(&expected(DeviceCommand::Macro { number: 2 })));

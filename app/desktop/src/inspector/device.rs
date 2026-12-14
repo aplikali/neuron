@@ -76,7 +76,8 @@ impl Studio {
         match command {
             Command::Dpi { .. } if r.mouse && !r.bluetooth => {}
             Command::DpiHold { .. } if r.mouse && !r.bluetooth => {
-                let dpi = p.dpi.as_ref()?.read(cx).value().trim().parse::<u16>().ok()?;
+                let value = p.dpi.as_ref()?.read(cx).value();
+                let dpi = value.trim().replace([' ', '\u{a0}', '\u{202f}'], "").parse::<u16>().ok()?;
                 if !(100..=30_000).contains(&dpi) || dpi % 50 != 0 {
                     return None;
                 }
@@ -95,8 +96,12 @@ impl Studio {
     }
 
     fn targets(&self, cx: &App) -> Vec<&Unit> {
-        let query = navigation::searchable(self.search.read(cx).value().trim());
-        self.session.units.iter().filter(|u| available(u) && navigation::searchable(&u.name).contains(&query)).collect()
+        Library::Devices
+            .results(&self.session, &self.search.read(cx).value())
+            .into_iter()
+            .map(|i| &self.session.units[i])
+            .filter(|u| available(u))
+            .collect()
     }
 
     pub(crate) fn choosing_device(&self) -> bool {
@@ -172,7 +177,7 @@ impl Studio {
         let Some(id) = &p.target else { return self.target_list(p, cx) };
         let t = self.theme;
         let unit = self.session.units.iter().find(|u| &u.id == id);
-        let name = unit.map_or(&id.0, |u| &u.name);
+        let name = unit.map_or("Appareil déconnecté", |u| u.name.as_str());
         let mut panel = col().gap(px(12.)).child(
             button("change-target", "Changer d’appareil", cx, |s, w, cx| {
                 s.picker = Some(Picker::new(Kind::Device));
@@ -186,7 +191,7 @@ impl Studio {
             .bg(rgb(t.raised))
             .hover(move |d| d.bg(rgb(t.hover)))
             .child(icon("chevron-left", 15., t.sub))
-            .child(bold(name.clone(), 14., t.text).truncate())
+            .child(bold(name.to_owned(), 14., t.text).truncate())
             .child(gap())
             .child(text("Changer", 12., t.sub)),
         );
@@ -196,8 +201,8 @@ impl Studio {
         let r = unit.reading.as_ref().unwrap();
         let selected = p.command();
         let held = matches!(selected, Some(Command::DpiHold { .. }));
-        if selected.is_some()
-            && self.device_assignment(p, cx).is_none()
+        let invalid = selected.is_some() && self.device_assignment(p, cx).is_none();
+        if invalid
             && !(held && p.dpi.is_some())
             && !(matches!(selected, Some(Command::Macro { .. })) && p.stored.is_none())
         {
@@ -250,7 +255,11 @@ impl Studio {
                             .gap(px(10.))
                             .flex_shrink_0()
                             .child(div().w(px(100.)).child(Input::new(field).aria_label("DPI maintenus")))
-                            .child(text("DPI jusqu’au relâchement · 100 à 30 000 par 50", 12., t.sub)),
+                            .child(if invalid {
+                                bold("Saisis de 100 à 30 000 DPI par pas de 50.", 12., t.text)
+                            } else {
+                                text("DPI jusqu’au relâchement · 100 à 30 000 par 50", 12., t.sub)
+                            }),
                     );
                 }
             } else {
@@ -286,8 +295,6 @@ impl Studio {
                         p.layer_mode = mode;
                         if let Some(Binding::Device { command: Command::Layer { mode: m, .. }, .. }) = &mut p.choice {
                             *m = mode;
-                        } else {
-                            p.choice = None;
                         }
                     })
                     .aria_selected(on)

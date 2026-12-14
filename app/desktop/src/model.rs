@@ -388,7 +388,7 @@ impl Session {
         }
         if let Action::Device { device, command } = action {
             let unit = self.units.iter().find(|u| &u.id == device);
-            let name = unit.map_or(&device.0, |u| &u.name);
+            let name = unit.map_or("Appareil déconnecté", |u| u.name.as_str());
             let reading = unit.and_then(|u| u.reading.as_ref());
             let command = match *command {
                 DeviceCommand::Profile { profile } => reading

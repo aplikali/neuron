@@ -75,7 +75,7 @@ impl Library {
             NativeLayers => (&s.native_layers()[i].0, "cpu"),
         }
     }
-    fn results(self, s: &Session, query: &str) -> Vec<usize> {
+    pub(super) fn results(self, s: &Session, query: &str) -> Vec<usize> {
         let query = searchable(query);
         let items = 0..self.count(s);
         if query.trim().is_empty() {
