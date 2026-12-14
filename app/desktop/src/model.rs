@@ -236,14 +236,14 @@ pub fn command_legend(command: DeviceCommand) -> String {
     }
 }
 
-pub fn label(action: &Action, profile: &Profile) -> String {
+fn label(action: &Action, profile: Option<&Profile>) -> String {
     match action {
         Action::Keys { keys } => keys.iter().copied().map(key_label).collect::<Vec<_>>().join(" "),
         Action::Button { button } => button_name(*button),
         Action::Media { media } => media_label(*media).into(),
-        Action::Layer { layer, .. } => {
-            profile.layer_index(layer).map_or_else(|| "Couche inconnue".into(), |i| profile.layers[i].name.clone())
-        }
+        Action::Layer { layer, .. } => profile
+            .and_then(|p| p.layers.get(p.layer_index(layer)?))
+            .map_or_else(|| "Couche inconnue".into(), |l| l.name.clone()),
         Action::Disabled => "Désactivé".into(),
         Action::Text { text } => format!("« {} »", text_preview(text)),
         Action::Script { code } => {
@@ -429,7 +429,7 @@ impl Session {
             };
             return format!("{command} · {name}");
         }
-        label(action, self.profile())
+        label(action, self.profiles.get(self.profile))
     }
     pub fn display(&self, index: usize, layer: usize) -> String {
         self.resolve(index, layer).map_or_else(|| self.native_label(index), |(_, a)| self.action_label(a))
@@ -679,8 +679,8 @@ impl Session {
                     Output::Script(call) => self.action_label(&Action::Script { code: call.code }),
                     Output::Profile(profile) => self.action_label(&Action::Profile { profile }),
                     Output::KeyDown(k) => key_label(k),
-                    Output::ButtonDown(button) => label(&Action::Button { button }, self.profile()),
-                    Output::MediaDown(media) => label(&Action::Media { media }, self.profile()),
+                    Output::ButtonDown(button) => label(&Action::Button { button }, Some(self.profile())),
+                    Output::MediaDown(media) => label(&Action::Media { media }, Some(self.profile())),
                     _ => "Autre sortie".into(),
                 })
                 .collect::<Vec<_>>()

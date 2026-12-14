@@ -19,6 +19,7 @@ mod native;
 mod native_ui;
 mod navigation;
 mod razer;
+mod shortcuts;
 mod startup;
 use navigation::{Library, Switcher};
 mod ui;
@@ -102,6 +103,8 @@ struct Studio {
     logo: Arc<RenderImage>,
     filter: Entity<InputState>,
     switcher: Option<Switcher>,
+    shortcuts: Option<shortcuts::Panel>,
+    demo_shortcuts: neuron_core::Shortcuts,
     device_scroll: ScrollHandle,
     input_scroll: ScrollHandle,
     control_center: Rc<Cell<Option<Point<Pixels>>>>,
@@ -141,10 +144,10 @@ impl Studio {
         .detach();
         let filter = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher…"));
         cx.subscribe(&filter, |this, _, event, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(p) = &mut this.switcher
-            {
-                p.reset(&this.session, &this.filter.read(cx).value());
+            if matches!(event, InputEvent::Change) {
+                if let Some(p) = &mut this.switcher {
+                    p.reset(&this.session, &this.filter.read(cx).value());
+                }
                 cx.notify();
             }
         })
@@ -198,6 +201,8 @@ impl Studio {
             logo: renderer.render_single_frame(include_bytes!("../assets/mark.svg"), 1.).unwrap(),
             filter,
             switcher: None,
+            shortcuts: None,
+            demo_shortcuts: shortcuts::examples(),
             device_scroll: ScrollHandle::new(),
             input_scroll: ScrollHandle::new(),
             control_center: Rc::default(),
@@ -321,6 +326,16 @@ impl Studio {
                     self.apply(w, cx);
                 } else {
                     self.accept_first(w, cx);
+                }
+            } else {
+                return;
+            }
+        } else if self.shortcuts.is_some() {
+            if key.key == "escape" {
+                self.back_shortcuts(w, cx);
+            } else if key.modifiers.platform && key.key == "s" && !ev.is_held {
+                if self.shortcut_edit().is_some_and(|e| e.step == shortcuts::Step::Edit) {
+                    self.save_shortcut(w, cx);
                 }
             } else {
                 return;
@@ -533,6 +548,7 @@ impl Render for Studio {
                     && self.startup.is_none()
                     && self.modal.is_none()
                     && self.switcher.is_none()
+                    && self.shortcuts.is_none()
                     && self.picker.is_none()
                     && self.popup.is_none()
                     && !self.is_saving()
@@ -569,6 +585,9 @@ impl Render for Studio {
         }
         if let Some(p) = &self.switcher {
             root = root.child(self.library_dialog(p, cx));
+        }
+        if let Some(panel) = &self.shortcuts {
+            root = root.child(self.shortcuts_dialog(panel, cx));
         }
         if let Some(p) = &self.picker {
             root = root.child(self.dialog(p, cx));

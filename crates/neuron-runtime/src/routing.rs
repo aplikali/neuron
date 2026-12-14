@@ -713,11 +713,24 @@ impl Routing {
     /// since it was read or saved (edited by hand, or no longer readable): reloading the
     /// configuration reads it again.
     pub fn save_shortcuts(&self, shortcuts: Shortcuts) -> Result<(), String> {
+        self.write_shortcuts(None, shortcuts)
+    }
+
+    /// The editor can outlive a reload or a device identification that updated both the
+    /// catalogue and the file. Check its snapshot under the same lock as the write.
+    pub fn save_shortcuts_if_current(&self, expected: &Shortcuts, shortcuts: Shortcuts) -> Result<(), String> {
+        self.write_shortcuts(Some(expected), shortcuts)
+    }
+
+    fn write_shortcuts(&self, expected: Option<&Shortcuts>, shortcuts: Shortcuts) -> Result<(), String> {
         let mut state = self.state();
         if let Err(e) = &state.shortcuts {
             return Err(format!(
                 "shortcuts.json ne peut pas être lu ({e}) : corrige-le, puis recharge la configuration"
             ));
+        }
+        if expected.is_some_and(|old| state.shortcuts.as_ref().ok() != Some(old)) {
+            return Err("Les raccourcis ont changé. Ferme et rouvre la liste avant de réessayer.".into());
         }
         if self.config.load_shortcuts() != state.shortcuts {
             return Err("shortcuts.json a changé sur le disque : recharge la configuration pour le relire".into());

@@ -37,6 +37,7 @@ pub struct Picker {
     modifiers: [bool; 4],
     key: Option<Key>,
     pub(super) recording: bool,
+    trigger: bool,
     suspension: Option<ShortcutSuspension>,
     unsupported: bool,
     choice: Option<Binding>,
@@ -58,6 +59,7 @@ impl Picker {
             modifiers: [false; 4],
             key: None,
             recording: false,
+            trigger: false,
             suspension: None,
             unsupported: false,
             choice: None,
@@ -92,7 +94,7 @@ impl Picker {
         }
     }
 }
-fn kind(a: Option<&Binding>) -> Kind {
+pub(super) fn kind(a: Option<&Binding>) -> Kind {
     match a {
         Some(Binding::Keys { .. }) => Kind::Keys,
         Some(Binding::Button { .. } | Binding::Scroll { .. }) => Kind::Mouse,
@@ -133,20 +135,59 @@ fn matching_keys(query: &str) -> Vec<Key> {
 }
 
 impl Studio {
+    pub(super) fn open_trigger(&mut self, capture: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.shortcut_edit() else { return };
+        let mut picker = Picker::new(Kind::Keys);
+        picker.trigger = true;
+        if let Some((key, mods)) = edit.combo {
+            picker.key = Some(key);
+            picker.modifiers = MODS.map(|m| mods.contains(neuron_core::Modifiers::of_key(m)));
+        }
+        self.picker = Some(picker);
+        self.search.update(cx, |field, cx| {
+            field.set_value("", w, cx);
+            field.focus(w, cx);
+        });
+        if capture {
+            self.start_recording(w, cx);
+        }
+    }
+
+    fn start_recording(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.picker.as_mut() {
+            if let Some(reader) = self.live.as_ref().and_then(|l| l.reader.as_ref()) {
+                reader.engine.routing.suspend_shortcuts(true);
+                p.suspension = Some(ShortcutSuspension(reader.engine.clone()));
+            }
+            p.recording = true;
+            w.focus(&self.focus, cx);
+        }
+    }
+
     pub(super) fn open_picker(&mut self, kind: Kind, w: &mut Window, cx: &mut Context<Self>) {
         let s = &self.session;
-        if !s.can_edit() && !s.native_editable() {
-            return;
-        }
         let mut picker = Picker::new(kind);
-        if !s.native
-            && let Some((_, a)) = s.resolve(s.selected, s.layer)
+        let current = if let Some(edit) = self.shortcut_edit() {
+            edit.action.as_ref()
+        } else {
+            if !s.can_edit() && !s.native_editable() {
+                return;
+            }
+            if s.native { None } else { s.resolve(s.selected, s.layer).map(|(_, a)| a) }
+        };
+        if let Some(a) = current
             && self::kind(Some(a)) == kind
         {
-            if let Binding::Layer { mode, .. } = a {
-                picker.layer_mode = *mode;
+            if let Binding::Layer { mode: LayerMode::Hold, .. } = a
+                && self.shortcut_edit().is_some_and(|e| !e.hold())
+            {
+                picker.layer_mode = LayerMode::Toggle;
+            } else {
+                if let Binding::Layer { mode, .. } = a {
+                    picker.layer_mode = *mode;
+                }
+                picker.choice = Some(a.clone());
             }
-            picker.choice = Some(a.clone());
         }
         if kind == Kind::Script {
             self.open_snippet(&mut picker, w, cx);
@@ -162,8 +203,7 @@ impl Studio {
             picker.text = Some(field);
         } else if matches!(kind, Kind::Keys | Kind::Profile) {
             if kind == Kind::Keys
-                && !s.native
-                && let Some((_, Binding::Keys { keys })) = s.resolve(s.selected, s.layer)
+                && let Some(Binding::Keys { keys }) = &picker.choice
             {
                 picker.key = keys.last().copied();
                 picker.modifiers = MODS.map(|m| keys.contains(&m));
@@ -175,7 +215,7 @@ impl Studio {
         } else {
             w.focus(&self.focus, cx);
         }
-        if s.native && kind == Kind::Other && s.unit().kind == Device::Keyboard {
+        if self.shortcuts.is_none() && s.native && kind == Kind::Other && s.unit().kind == Device::Keyboard {
             self.load_stored(&mut picker, s.unit(), cx);
         } else if kind == Kind::Device {
             if let Some(Binding::Device { device, .. }) = &picker.choice {
@@ -245,8 +285,9 @@ impl Studio {
             return;
         };
         let m = k.modifiers;
+        let bare = self.shortcut_edit().is_some_and(|e| !e.hold());
         if let Some(p) = &mut self.picker {
-            p.modifiers = [m.control, m.shift, m.alt, m.platform];
+            p.modifiers = if p.trigger && bare { [false; 4] } else { [m.control, m.shift, m.alt, m.platform] };
             p.key = Some(key);
             p.recording = false;
             p.suspension = None;
@@ -255,14 +296,17 @@ impl Studio {
     }
     fn profile_targets(&self, query: &str) -> Vec<Binding> {
         let s = &self.session;
-        let current = self.live.as_ref().map_or_else(|| s.profile().name.as_str(), |live| live.docs.id(s.profile));
+        let current = self
+            .shortcuts
+            .is_none()
+            .then(|| self.live.as_ref().map_or_else(|| s.profile().name.as_str(), |live| live.docs.id(s.profile)));
         use navigation::searchable;
         let query = searchable(query.trim());
         let mut targets: Vec<_> = s
             .saved_profiles
             .iter()
             .filter(|(id, name)| {
-                id.as_str() != current && (searchable(name).contains(&query) || searchable(id).contains(&query))
+                Some(id.as_str()) != current && (searchable(name).contains(&query) || searchable(id).contains(&query))
             })
             .collect();
         targets.sort_by_cached_key(|(_, name)| searchable(name));
@@ -334,7 +378,26 @@ impl Studio {
         if p.recording {
             return;
         }
-        if self.session.native {
+        if p.trigger {
+            let Some(key) = p.key else { return };
+            let mut mods = neuron_core::Modifiers::NONE;
+            for (m, on) in MODS.into_iter().zip(p.modifiers) {
+                if on {
+                    mods = mods | neuron_core::Modifiers::of_key(m);
+                }
+            }
+            self.change_shortcut(|e| {
+                let mods = if e.hold() {
+                    mods.without(neuron_core::Modifiers::of_key(key))
+                } else {
+                    neuron_core::Modifiers::NONE
+                };
+                e.combo = Some((key, mods));
+            });
+            self.close_picker(w, cx);
+            return;
+        }
+        if self.shortcuts.is_none() && self.session.native {
             if let Ok(Some(value)) = self.native_value(p) {
                 self.session.stage(value);
                 self.close_picker(w, cx);
@@ -349,7 +412,7 @@ impl Studio {
                 Some(b)
             }
         };
-        if !self.session.can_edit() {
+        if self.shortcuts.is_none() && !self.session.can_edit() {
             return;
         }
         if let Some(Binding::Script { code }) = &binding
@@ -362,7 +425,11 @@ impl Studio {
             }
             return;
         }
-        if let Some(live) = &mut self.live {
+        if self.shortcuts.is_some() {
+            if let Some(binding) = binding {
+                self.set_shortcut_action(binding);
+            }
+        } else if let Some(live) = &mut self.live {
             live.docs.change(&mut self.session, |s| s.write(binding));
         } else {
             self.session.edit(binding);
@@ -536,11 +603,16 @@ impl Studio {
             }
             grid = grid.child(r);
         }
-        col().gap(px(14.)).child(Input::new(&self.search).aria_label("Rechercher une touche")).child(mods).child(grid)
+        col()
+            .gap(px(14.))
+            .child(Input::new(&self.search).aria_label("Rechercher une touche"))
+            .when(!p.trigger || self.shortcut_edit().is_some_and(|e| e.hold()), |d| d.child(mods))
+            .child(grid)
     }
 
     pub fn dialog(&self, p: &Picker, cx: &Context<Self>) -> Div {
-        if self.session.native {
+        let shortcut = self.shortcut_edit();
+        if shortcut.is_none() && self.session.native {
             return self.device_dialog(p, cx);
         }
         let s = &self.session;
@@ -550,6 +622,7 @@ impl Studio {
             Kind::Text => "Saisir du texte",
             Kind::Script => "Associer un script",
             Kind::Profile => "Changer de profil Neuron",
+            Kind::Keys if p.trigger => "Touche de déclenchement",
             Kind::Keys => "Raccourci clavier",
             Kind::Mouse => "Boutons et défilement",
             Kind::Media => "Commandes multimédias",
@@ -576,11 +649,15 @@ impl Studio {
                 Self::close_picker,
             )))
             .child(text(
-                format!("{}   /   {}   /   {}", s.unit().name, s.profile().layers[s.layer].name, s.control().name),
+                if let Some(edit) = shortcut {
+                    format!("Raccourcis   /   {}", edit.combination())
+                } else {
+                    format!("{}   /   {}   /   {}", s.unit().name, s.profile().layers[s.layer].name, s.control().name)
+                },
                 13.,
                 t.sub,
             ));
-        if s.signal(s.selected) == Some(neuron_core::Signal::Button(1)) {
+        if shortcut.is_none() && s.signal(s.selected) == Some(neuron_core::Signal::Button(1)) {
             panel = panel.child(text(
                 if self.live.is_some() {
                     "Clic principal · Vérifie que tu gardes un moyen de cliquer avant de recharger ce profil."
@@ -612,7 +689,7 @@ impl Studio {
                     panel = panel.child(text("Le profil ciblé est introuvable. Choisis un autre profil.", 13., t.sub));
                 }
             }
-            if p.kind == Kind::Layer && s.layer_count() > 1 {
+            if p.kind == Kind::Layer && (shortcut.is_some() || s.layer_count() > 1) {
                 let mut modes = row().gap(px(5.));
                 for (i, (mode, label)) in [
                     (LayerMode::MoveTo, "Aller à"),
@@ -623,6 +700,9 @@ impl Studio {
                 .into_iter()
                 .enumerate()
                 {
+                    if mode == LayerMode::Hold && shortcut.is_some_and(|e| !e.hold()) {
+                        continue;
+                    }
                     let on = mode == p.layer_mode;
                     modes = modes.child(
                         button(("mode", i), label, cx, move |studio, _, _| {
@@ -630,7 +710,9 @@ impl Studio {
                             picker.layer_mode = mode;
                             if let Some(Binding::Layer { mode: m, layer }) = &mut picker.choice {
                                 *m = mode;
-                                if mode != LayerMode::MoveTo && layer == &studio.session.profile().layers[0].id {
+                                if studio.shortcuts.is_some()
+                                    || (mode != LayerMode::MoveTo && layer == &studio.session.profile().layers[0].id)
+                                {
                                     picker.choice = None;
                                 }
                             }
@@ -673,6 +755,11 @@ impl Studio {
                 .into_iter()
                 .map(|media| Binding::Media { media })
                 .collect(),
+                Kind::Layer if shortcut.is_some() => self
+                    .shortcut_layers(shortcut.unwrap().profiles.as_deref(), p.layer_mode)
+                    .into_iter()
+                    .map(|l| Binding::layer(p.layer_mode, &l.id.0))
+                    .collect(),
                 Kind::Layer => s
                     .profile()
                     .layers
@@ -685,7 +772,7 @@ impl Studio {
             };
             if p.kind == Kind::Layer && options.is_empty() {
                 panel = panel.child(text("Ajoute une couche au profil pour pouvoir la cibler.", 13., t.sub));
-                if self.live.is_some() {
+                if self.live.is_some() && shortcut.is_none() {
                     panel = panel.child(
                         button("new-target-layer", "Nouvelle couche", cx, |studio, w, cx| {
                             studio.open_op(editor::Op::AddLayer, w, cx)
@@ -723,7 +810,10 @@ impl Studio {
                         let name = &s.saved_profiles[profile];
                         if counts[name] > 1 { format!("{name} · {profile}") } else { name.clone() }
                     }
-                    _ => s.action_label(&option),
+                    _ => shortcut.map_or_else(
+                        || s.action_label(&option),
+                        |e| self.shortcut_label(&option, e.profiles.as_deref()),
+                    ),
                 };
                 let on = p.choice.as_ref() == Some(&option);
                 list = list.child(
@@ -748,10 +838,12 @@ impl Studio {
             Kind::Inherit => {
                 Some(if s.layer == 0 { s.native_label(s.selected) } else { s.display(s.selected, s.layer - 1) })
             }
-            _ => self.assignment(p, cx).map(|b| s.action_label(&b)),
+            _ => self.assignment(p, cx).map(|b| {
+                shortcut.map_or_else(|| s.action_label(&b), |e| self.shortcut_label(&b, e.profiles.as_deref()))
+            }),
         };
         let enabled = result.is_some() && !p.recording;
-        let apply_label = if self.live.is_some() { "Modifier le brouillon" } else { "Appliquer" };
+        let apply_label = if self.live.is_some() && shortcut.is_none() { "Modifier le brouillon" } else { "Appliquer" };
         panel = panel.child(line(t)).child(
             row()
                 .gap(px(10.))

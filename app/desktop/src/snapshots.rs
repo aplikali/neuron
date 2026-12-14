@@ -9,6 +9,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
     cx.spawn_in(window, async move |view, cx| {
         let scenes = [
             "mouse",
+            "shortcuts",
+            "shortcut-edit",
+            "shortcut-actions",
             "settings",
             "prepare-signal",
             "assignment",
@@ -104,7 +107,13 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             }
             view.update_in(cx, |studio, w, cx| {
                 match name {
-                    "mouse" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "mouse" => studio.open_shortcuts(w, cx),
+                    "shortcuts" => studio.edit_shortcut(Some(0), w, cx),
+                    "shortcut-edit" => studio.change_shortcut(|e| e.step = shortcuts::Step::Action),
+                    "shortcut-actions" => {
+                        studio.shortcuts = None;
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
                     "settings" => {
                         studio.close_library(w, cx);
                         let s = &mut studio.session;

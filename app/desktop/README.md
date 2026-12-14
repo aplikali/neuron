@@ -62,6 +62,23 @@ Neuron never infers Hypershift from a device event. Internal actions and chords 
 bind. Transparent Defy keys use the keyboard reading. A newly staged transparent key needs a fresh
 reading after it is written before Neuron can resolve it. See [layers](../../docs/layers.md).
 
+## Global shortcuts
+
+Choose **Raccourcis** in the sidebar. The list is shared across devices and layers. Search the
+list, edit an existing shortcut or click **Nouveau**. Choose a key manually or use **Capturer**.
+For a modifier on its own, such as a double Shift, use the key list. During capture, Neuron
+suspends its shortcuts until the key is captured, the picker closes or the window loses focus.
+
+**Appui** matches the exact combination after Neuron layer mappings. **Relâchement** and
+**Double appui** use a single key and let it through. Only a press can hold a layer or DPI.
+Limit a shortcut to one or more saved profiles or source devices under **Appliquer à**.
+**Tous** includes future profiles or devices. See [shortcut matching](../../docs/shortcuts-and-scripts.md#matching).
+
+**Appliquer** returns the selected action to the shortcut draft. **Enregistrer** (⌘S) saves
+the shortcut immediately, independently of profile and device drafts. Conflicting entries with
+equal priority are flagged on save. If the file changed on disk, reload the configuration from
+the menu bar and reopen **Raccourcis**. The offline demo only keeps changes in memory.
+
 ## Editing Neuron profiles
 
 Open the profile selector (⌘P) to create a profile, or use ⌘N with Neuron selected.
