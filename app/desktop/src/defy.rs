@@ -283,6 +283,8 @@ fn key_legend(name: &str) -> &str {
 pub(super) fn action_legend(action: Option<&Binding>, name: &str) -> String {
     use neuron_core::MediaKey;
     match action {
+        Some(Binding::Profile { .. }) => name.strip_prefix("Profil · ").unwrap_or("?").to_owned(),
+        Some(Binding::Text { text }) => model::text_preview(text).replace(' ', "␣"),
         Some(Binding::Button { button }) => format!("B{button}"),
         Some(Binding::Disabled) => "∅".into(),
         Some(Binding::Media { media }) => match media {

@@ -49,8 +49,39 @@ impl ProfileStore {
         if !profile.problems().is_empty() {
             return Err("Vérifie les identifiants des couches et les actions qui les ciblent.".into());
         }
+        let profiles = match existing {
+            Some((id, expected)) => self.current(id, expected)?,
+            None => self.config.load_profiles().map_err(|e| e.to_string())?,
+        };
+        // A target may have disappeared while the draft was open. Allow unrelated
+        // edits to profiles that already had a dangling reference on disk.
+        let mut migrated = None;
+        for layer in &profile.layers {
+            for (device, bindings) in &layer.devices {
+                for (input, action) in bindings {
+                    if let Action::Profile { profile: target } = action
+                        && profiles.valid.get(target).is_none_or(|p| p.layers.is_empty())
+                    {
+                        let same = |old: &Profile| {
+                            old.layers
+                                .iter()
+                                .find(|l| l.id == layer.id)
+                                .and_then(|l| l.devices.get(device))
+                                .and_then(|b| b.get(input))
+                                == Some(action)
+                        };
+                        // The editor can show the unit ID before it reaches disk.
+                        if let Some((_, old)) = existing
+                            && (same(old) || same(migrated.get_or_insert_with(|| self.for_known_units(old))))
+                        {
+                            continue;
+                        }
+                        return Err(format!("Le profil « {target} » est introuvable. Choisis un autre profil cible."));
+                    }
+                }
+            }
+        }
         if let Some((id, expected)) = existing {
-            self.current(id, expected)?;
             if expected.layers.iter().any(|old| profile.layer_index(&old.id).is_none()) {
                 let shortcuts = self.config.load_shortcuts()?;
                 for shortcut in shortcuts.shortcuts {
@@ -69,7 +100,6 @@ impl ProfileStore {
             self.config.save_profile(id, &self.for_known_units(profile)).map_err(|e| e.to_string())?;
             return Ok(id.into());
         }
-        let profiles = self.config.load_profiles().map_err(|e| e.to_string())?;
         let mut taken = Vec::new();
         loop {
             let id = profiles.new_id(&profile.name, &taken);
@@ -115,6 +145,35 @@ impl ProfileStore {
 mod tests {
     use super::*;
     use neuron_core::{Layer, LayerMode};
+
+    #[test]
+    fn renaming_a_legacy_profile_preserves_existing_missing_targets_after_unit_discovery() {
+        let path = std::env::temp_dir().join(format!(
+            "neuron-legacy-target-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        let store = ProfileStore::new(&path);
+        let missing = Action::Profile { profile: "gone".into() };
+        let old = Profile {
+            name: "Original".into(),
+            layers: vec![Layer::new("base", "Base").bind("1532:00ab", "back", missing.clone())],
+        };
+        store.config.create_profile("original", &old).unwrap();
+        let mut settings = store.config.load_settings();
+        settings.units.met("razer:TEST", "1532:00ab", None);
+        store.config.save_settings(&settings).unwrap();
+        let mut draft = old.clone();
+        assert!(draft.rename_device(&"1532:00ab".into(), &"razer:TEST".into()));
+        draft.name = "Renamed".into();
+        let mut invalid = draft.clone();
+        invalid.layers[0] = invalid.layers[0].clone().bind("razer:TEST", "forward", missing);
+        assert!(store.save(Some(("original", &old)), &invalid).is_err());
+        store.save(Some(("original", &old)), &draft).unwrap();
+        assert_eq!(store.config.load_profile("original").unwrap(), draft);
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn saving_checks_the_disk_and_protects_active_and_referenced_profiles() {
@@ -164,6 +223,9 @@ mod tests {
         assert!(store.delete(&copy, &layered).is_err());
         store.config.save_shortcuts(&Default::default()).unwrap();
         store.delete(&copy, &layered).unwrap();
+        assert!(store.save(Some((&id, &base)), &linked).is_err());
+        assert!(store.save(None, &linked).is_err());
+        assert_eq!(store.config.load_profile(&id).unwrap(), base);
         assert!(!path.join("settings.json").exists());
         let mut old = base.clone();
         old.layers[0] = Layer::new("base", "Base").bind("1532:00ab", "back", Action::Disabled);

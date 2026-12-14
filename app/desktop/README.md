@@ -47,7 +47,7 @@ Choose a device in the sidebar. The top bar's **Profil Neuron** and layer select
 all devices. The bar above the diagram chooses the editing target and native preview independently.
 
 - **Neuron** shows the result after applying the selected Neuron layer. Click a control to assign
-  keys (⌘K), a mouse button, scrolling, media or a layer action. Unassigned controls keep their
+  keys (⌘K), a mouse button, scrolling, media, text, a profile switch or a layer action. Unassigned controls keep their
   onboard action or the closest binding in a lower Neuron layer.
 - The device tab (**Basilisk**, **Naga**, **Defy** or **Tartarus**) shows the actual device assignments and any pending native
   edits. Changing the editing target preserves the device, slot, native layer and Neuron selection.
@@ -78,6 +78,12 @@ in-process catalogue. Editing the active profile resets routing to its base laye
 profile leaves it inactive. **Activer** selects a saved profile. Saving and selecting profiles while
 paused keeps routing paused. If applying a saved file fails, **Réessayer** checks the file and retries
 without duplicating it or overwriting newer edits.
+
+**Saisir du texte** keeps spaces, line breaks and Unicode characters. Return inserts a line break and
+⌘Return confirms the draft. The diagram shows a short preview. **Changer de profil Neuron** searches
+other saved profiles by name or file ID. Save a new target before assigning it. The binding follows the
+file ID across renames. In **Tester**, these actions show their output without typing or switching the
+active profile.
 
 ## Controlling a connected device
 

@@ -1676,3 +1676,113 @@ fn regression_keypad_zoom_keeps_scaling_in_narrow_windows(cx: &mut TestAppContex
         }
     });
 }
+
+#[gpui_kit::test]
+fn assign_multiline_text_preserves_unicode_and_whitespace(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.press("enter", cx);
+        w.click("kind-type", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.input(" Café 🦀", cx);
+        w.press("enter", cx);
+        w.input("été ", cx);
+        w.press("cmd-enter", cx);
+        assert!(view.read(cx).picker.is_none());
+        let s = &view.read(cx).session;
+        let expected = neuron_core::Action::Text { text: " Café 🦀\nété ".into() };
+        assert_eq!(s.visible_binding(s.selected), Some(&expected));
+        w.press("enter", cx);
+        w.click("kind-type", cx);
+        w.input("!", cx);
+        w.press("escape", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(s.selected), Some(&expected));
+        let index = s.selected;
+        w.click("activity", cx);
+        w.click(("tag", index), cx);
+        assert_eq!(view.read(cx).session.trace.as_ref().unwrap()[3], "«  Café 🦀↵été  »");
+        w.click("done", cx);
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.can_undo(false));
+    });
+}
+
+#[gpui_kit::test]
+fn assign_saved_profile_by_id_across_rename_and_removal(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let inventory = |name: &str| {
+            let mut inv = reading(&["razer:B2222"]);
+            let mut other = inv.profiles[0].1.clone();
+            other.name = name.into();
+            inv.originals.insert("p2".into(), other.clone());
+            inv.profiles.push(("p2".into(), other));
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, inventory("Jeux"));
+            live.docs.add(&mut studio.session, "Inédit".into(), false);
+            studio.session.select_profile(0);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-arrow-left-right", cx);
+        assert!(w.try_find(("action", 1usize)).is_none());
+        w.input("JEU", cx);
+        w.press("enter", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(s.selected), Some(&neuron_core::Action::Profile { profile: "p2".into() }));
+        assert_eq!(s.visible_label(s.selected), "Profil · Jeux");
+        assert!(view.read(cx).dirty(0));
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory("Gaming"));
+            cx.notify();
+        });
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "Profil · Gaming");
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "Profil introuvable · p2");
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-arrow-left-right", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+    });
+}
+
+#[gpui_kit::test]
+fn profile_target_navigation_filters_accents_and_resets_hidden_choices(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-arrow-left-right", cx);
+        w.press("up", cx);
+        w.render_frame(cx);
+        assert!(w.find(("action", 13usize)).visible());
+        w.input("ecri", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("down", cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "Profil · Écriture");
+        assert_eq!(super::defy::action_legend(s.visible_binding(s.selected), &s.visible_label(s.selected)), "Écriture");
+        let text = neuron_core::Action::Text { text: "Bonjour".into() };
+        assert_eq!(super::defy::action_legend(Some(&text), &s.action_label(&text)), "Bonjour");
+    });
+}

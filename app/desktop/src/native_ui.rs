@@ -118,6 +118,7 @@ impl Studio {
         let t = self.theme;
         let s = &self.session;
         let title = match p.kind {
+            Kind::Text | Kind::Profile => unreachable!("Neuron-only actions"),
             Kind::Keys => "Raccourci clavier",
             Kind::Layer => "Changer de couche",
             Kind::Other if s.unit().kind == Device::Keyboard => "Superkeys et macros du Defy",

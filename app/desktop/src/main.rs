@@ -119,9 +119,12 @@ impl Studio {
             view.update(cx, |studio, cx| studio.close_window(w, cx)).unwrap_or(true)
         });
         let renderer = SvgRenderer::new(Arc::new(()));
-        let search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher une touche…"));
-        cx.subscribe(&search, |_, _, event, cx| {
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher…"));
+        cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
+                if let Some(p) = &mut this.picker {
+                    p.reset_filter();
+                }
                 cx.notify();
             }
         })
@@ -286,6 +289,15 @@ impl Studio {
                 self.close_picker(w, cx);
             } else if self.recording() {
                 self.capture(key, w, cx);
+            } else if matches!(key.key.as_str(), "up" | "down")
+                && self.picker.as_ref().is_some_and(|p| p.kind == inspector::Kind::Profile)
+            {
+                self.move_profile_target(key.key == "down", cx);
+            } else if self.picker.as_ref().is_some_and(|p| p.kind == inspector::Kind::Text) {
+                if key.key != "enter" || !key.modifiers.platform || ev.is_held {
+                    return;
+                }
+                self.apply(w, cx);
             } else if key.key == "enter" && !ev.is_held {
                 if self.focus.is_focused(w) {
                     self.apply(w, cx);

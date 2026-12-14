@@ -11,6 +11,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "mouse",
             "settings",
             "assignment",
+            "assign-profile",
+            "assign-text",
             "hypershift",
             "on-device",
             "hold",
@@ -99,8 +101,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         s.selected = s.controls().iter().position(|c| c.id.0 == "wheel_click").unwrap();
                         studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
                     }
-                    "assignment" => {
-                        studio.popup = None;
+                    "assignment" => studio.open_picker(inspector::Kind::Profile, w, cx),
+                    "assign-profile" => studio.open_picker(inspector::Kind::Text, w, cx),
+                    "assign-text" => {
+                        studio.close_picker(w, cx);
                         studio.select_native_profile(1, cx);
                         studio.session.preview_layer(1);
                     }
