@@ -66,15 +66,19 @@ impl Console {
 
     // Preview results arrive on the UI thread. They never change the live
     // error shown in the menu or consume a pending script-host wakeup.
-    pub(super) fn preview(&self, name: &str, result: neuron_script::Preview) {
+    pub(super) fn preview(&self, name: &str, preview: neuron_script::Preview) {
+        use neuron_script::PreviewCompletion;
+
         let mut history = self.0.lock().unwrap();
-        for message in result.messages {
+        for message in preview.messages {
             history.append(bounded(&message), Kind::Preview);
         }
-        match result.error {
-            Some(error) => history.append(bounded(&format!("{name}.js · Échec · {error}")), Kind::PreviewError),
-            None => history.append(bounded(&format!("{name}.js · Simulation terminée")), Kind::Preview),
-        }
+        let (status, kind) = match preview.result {
+            Err(error) => (format!("Échec · {error}"), Kind::PreviewError),
+            Ok(PreviewCompletion::Finished) => ("Simulation terminée".into(), Kind::Preview),
+            Ok(PreviewCompletion::Pending) => ("Promesse en attente · minuteries désactivées".into(), Kind::Preview),
+        };
+        history.append(bounded(&format!("{name}.js · {status}")), kind);
     }
 
     // The engine reports each failed module via Host::error before Host::loaded.
@@ -213,7 +217,7 @@ mod tests {
     fn preview_preserves_the_pending_live_error_and_wakeup() {
         let console = Console::default();
         assert!(console.push("live", true));
-        console.preview("draft", neuron_script::Preview { messages: vec![], error: Some("preview".into()) });
+        console.preview("draft", neuron_script::Preview { messages: vec![], result: Err("preview".into()) });
         assert!(!console.push("more", false));
         assert_eq!(console.acknowledge().as_deref(), Some("live"));
         assert!(console.push("next", false));

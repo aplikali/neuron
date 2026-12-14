@@ -2737,7 +2737,7 @@ fn module_preview_runs_the_unsaved_draft_without_touching_live_errors(cx: &mut T
         w.click("module-call", cx);
         w.press("cmd-a", cx);
         w.input("messages.absente(event)", cx);
-        w.click("module-preview", cx);
+        w.press("enter", cx);
         w.click(("module", 1usize), cx);
     })
     .unwrap();

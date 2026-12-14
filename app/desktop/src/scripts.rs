@@ -59,6 +59,10 @@ impl Library {
         self.files.get(self.current)
     }
 
+    pub fn call_focused(&self, w: &Window, cx: &App) -> bool {
+        self.active().and_then(|d| d.call.as_ref()).is_some_and(|field| field.focus_handle(cx).is_focused(w))
+    }
+
     pub fn demo_names(&self) -> Vec<String> {
         if !self.initialized {
             return vec!["precision".into()];

@@ -104,13 +104,18 @@ example, `Math.js` or `neuron.js`) and reports the error. Rename those files to 
 Open **Scripts**, choose a module and review **Appel d’essai**. Neuron suggests a call for
 the first simple named function export when you open the module. You can edit the expression
 (for example, `tools.bonjour(event)`), or clear it to run only the module initializer.
-The field belongs to that editor session. It is never saved as an assignment.
+The field accepts one expression and keeps your edits when you change the module code.
+To use the function on a real key, add the call to a **Script** assignment separately.
 
-Click **Simuler** to execute a snapshot of the draft and the expression in a fresh QuickJS
-context. The sample event is an F13 shortcut press (`event.combo === "f13"`). Only this
-module is available. The console marks output and errors as **Essai**. Each run starts
-over, with a one-second interrupt deadline, a 64 MiB QuickJS memory limit and space for
-48 messages plus the result and status.
+Click **Simuler** or press Return in **Appel d’essai** to run a snapshot of the draft and
+the expression in a fresh QuickJS context. The sample event is an F13 shortcut press
+(`event.combo === "f13"`). Only this module is available. The console marks output and
+errors as **Essai**. Each run starts over.
+
+Loading, calling and settling promises share a one-second interrupt deadline. The live
+engine budgets each phase separately. QuickJS has a 64 MiB memory limit and a 256 KiB
+stack limit during simulation. The preview limits shortcut strings to 256 bytes and
+keeps up to 48 messages plus the result and status.
 
 Input, HUD and profile calls only describe their effects. Shell commands and timer callbacks
 never run. Immediately settling promises are supported. A promise waiting for a timer stays

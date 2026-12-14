@@ -118,7 +118,7 @@ impl Engine {
         let mut failed = Vec::new();
         for (name, source) in dir.map(modules).unwrap_or_default() {
             engine.deadline.set(Some(Instant::now() + TIME_LIMIT));
-            let loaded = engine.context.with(|ctx| load_module(&ctx, &name, source));
+            let loaded = engine.context.with(|ctx| load_module(&ctx, &name, source, |e| e.to_string()));
             engine.deadline.set(None);
             if let Err(e) = loaded {
                 engine.host.error(format!("{name}.js : {e}"));
@@ -327,15 +327,20 @@ fn modules(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// Evaluates a module and makes its exports a global named after the file.
-fn load_module(ctx: &Ctx<'_>, name: &str, source: String) -> Result<(), String> {
+fn load_module<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    source: String,
+    describe: impl Fn(CaughtError<'js>) -> String,
+) -> Result<(), String> {
     if !module_name(name) {
         return Err("le nom du fichier doit être un identifiant JavaScript (lettres, chiffres, _)".into());
     }
     free_global(ctx, name)?;
-    let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(|e| e.to_string())?;
-    let (module, promise) = declared.eval().catch(ctx).map_err(|e| e.to_string())?;
-    promise.finish::<()>().catch(ctx).map_err(|e| e.to_string())?;
-    let exports = module.namespace().catch(ctx).map_err(|e| e.to_string())?;
+    let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(&describe)?;
+    let (module, promise) = declared.eval().catch(ctx).map_err(&describe)?;
+    promise.finish::<()>().catch(ctx).map_err(&describe)?;
+    let exports = module.namespace().catch(ctx).map_err(&describe)?;
     ctx.globals().set(name, exports).map_err(|e| e.to_string())
 }
 

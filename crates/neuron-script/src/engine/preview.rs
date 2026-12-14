@@ -3,10 +3,16 @@
 use super::*;
 use rquickjs::promise::MaybePromise;
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Preview {
     pub messages: Vec<String>,
-    pub error: Option<String>,
+    pub result: Result<Completion, String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Completion {
+    Finished,
+    Pending,
 }
 
 const MAX_MESSAGES: usize = 48;
@@ -22,14 +28,11 @@ fn limited(mut text: String) -> String {
 
 pub fn preview_module(name: &str, source: String, expression: &str) -> Preview {
     let output = Rc::new(RefCell::new(Vec::new()));
-    let deadline = Instant::now() + TIME_LIMIT;
-    let result = run_preview(name, source, expression, output.clone(), deadline);
-    let error = if Instant::now() >= deadline {
-        Some("Délai de simulation dépassé.".to_string())
-    } else {
-        result.err().map(limited)
-    };
-    Preview { messages: output.take(), error }
+    let interrupted = Rc::new(Cell::new(false));
+    let result = run_preview(name, source, expression, output.clone(), interrupted.clone());
+    let result =
+        if interrupted.get() { Err("Délai de simulation dépassé.".to_string()) } else { result.map_err(limited) };
+    Preview { messages: output.take(), result }
 }
 
 fn run_preview(
@@ -37,11 +40,19 @@ fn run_preview(
     source: String,
     expression: &str,
     output: Rc<RefCell<Vec<String>>>,
-    deadline: Instant,
-) -> Result<(), String> {
+    interrupted: Rc<Cell<bool>>,
+) -> Result<Completion, String> {
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
     runtime.set_memory_limit(MEMORY_LIMIT);
-    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+    // GPUI dispatches previews to macOS workers with a 512 KiB stack.
+    // Leave room for the dispatcher, Rust callbacks and error handling.
+    runtime.set_max_stack_size(256 * 1024);
+    let deadline = Instant::now() + TIME_LIMIT;
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        let expired = Instant::now() >= deadline;
+        interrupted.set(expired);
+        expired
+    })));
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
     context.with(|ctx| {
         let messages = output.clone();
@@ -63,33 +74,33 @@ fn run_preview(
         let log = Function::new(ctx.clone(), record).map_err(|e| e.to_string())?;
         let check = Function::new(ctx.clone(), validate).map_err(|e| e.to_string())?;
         setup.call::<_, ()>((log, check)).catch(&ctx).map_err(|e| e.to_string())?;
-        let call_error = |error| syntax_message(error, &format!("{name}:"), 0, &source);
-        load_module(&ctx, name, source.clone())?;
+        let describe = |error| syntax_message(error, &format!("{name}:"), 0, &source);
+        load_module(&ctx, name, source.clone(), describe)?;
         let expression = expression.trim().trim_end_matches(';').trim();
         if !expression.is_empty() {
             let call = ScriptCall { combo: Some("f13".into()), ..Default::default() };
             let event = event(&ctx, &call).map_err(|e| e.to_string())?;
             let source = snippet_source(&format!("return (\n{expression}\n);"));
-            let function: Function = ctx.eval(source).catch(&ctx).map_err(call_error)?;
-            let result: MaybePromise = function.call((event,)).catch(&ctx).map_err(call_error)?;
-            let value: Value = result.finish().catch(&ctx).map_err(|e| match e {
-                CaughtError::Error(rquickjs::Error::WouldBlock) => {
-                    "Promesse en attente · minuteries désactivées".into()
-                }
-                _ => call_error(e),
-            })?;
+            let function: Function = ctx.eval(source).catch(&ctx).map_err(describe)?;
+            let result: MaybePromise = function.call((event,)).catch(&ctx).map_err(describe)?;
+            let value: Value = match result.finish().catch(&ctx) {
+                Ok(value) => value,
+                Err(CaughtError::Error(rquickjs::Error::WouldBlock)) => return Ok(Completion::Pending),
+                Err(e) => return Err(describe(e)),
+            };
             if !value.is_undefined() {
                 let text = limited(display(&value));
                 output.borrow_mut().push(format!("Résultat · {text}"));
             }
         }
-        run_jobs(&ctx)
+        run_jobs(&ctx)?;
+        Ok(Completion::Finished)
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_MESSAGES, preview_module};
+    use super::{Completion, MAX_MESSAGES, preview_module};
 
     #[test]
     fn preview_traces_effects_without_installing_the_live_api() {
@@ -108,7 +119,7 @@ mod tests {
         "#;
         for _ in 0..2 {
             let preview = preview_module("tools", source.into(), "tools.go(event);");
-            assert_eq!(preview.error, None);
+            assert_eq!(preview.result, Ok(Completion::Finished));
             assert_eq!(
                 preview.messages,
                 [
@@ -128,23 +139,66 @@ mod tests {
     #[test]
     fn preview_reports_load_call_and_async_failures() {
         for (code, expr, error) in [
-            ("throw new Error('init');", "", "init"),
+            ("\nthrow new Error('init');", "", "Ligne 2 · init"),
             ("export const x = 1;", "missing()", "missing"),
             ("", "Promise.reject(new Error('async'))", "async"),
             ("", "neuron.press('no_such_key')", "unknown key"),
-            ("", "new Promise(() => {})", "Promesse en attente"),
         ] {
             let preview = preview_module("tools", code.into(), expr);
-            assert!(preview.error.as_deref().is_some_and(|e| e.contains(error)), "{preview:?}");
+            assert!(preview.result.as_ref().is_err_and(|e| e.contains(error)), "{preview:?}");
+        }
+    }
+
+    #[test]
+    fn preview_distinguishes_a_pending_timer_from_a_failed_call() {
+        let preview = preview_module("tools", String::new(), "new Promise(done => setTimeout(done, 10))");
+        assert_eq!(preview.result, Ok(Completion::Pending));
+        assert_eq!(preview.messages, ["Minuterie ignorée · 10 ms"]);
+    }
+
+    #[test]
+    fn preview_rejects_mistyped_api_arguments_before_reporting_effects() {
+        for expr in [
+            "neuron.type(42)",
+            "neuron.hud.text()",
+            "neuron.hud.list([1, 2])",
+            "neuron.hud.list(['a'], '1')",
+            "neuron.profile.set(null)",
+            "neuron.shell({})",
+            "neuron.press(1)",
+            "setTimeout(() => {}, '30')",
+            "clearTimeout('1')",
+        ] {
+            let preview = preview_module("tools", String::new(), expr);
+            assert!(preview.result.is_err() && preview.messages.is_empty(), "{expr}: {preview:?}");
+        }
+    }
+
+    #[test]
+    fn preview_reports_recursion_on_a_macos_worker_sized_stack() {
+        let preview = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| preview_module("tools", "export function f(n) { return f(n + 1) + 1; }".into(), "tools.f(0)"))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(preview.result.as_ref().is_err_and(|e| e.contains("call stack")), "{preview:?}");
+    }
+
+    #[test]
+    fn preview_has_no_import_loader_and_bounds_js_allocations() {
+        for source in ["import './other.js';", "new ArrayBuffer(65 * 1024 * 1024);"] {
+            let preview = preview_module("tools", source.into(), "");
+            assert!(preview.result.is_err(), "{preview:?}");
         }
     }
 
     #[test]
     fn preview_limits_output_and_interrupts_runaway_code() {
-        let result = preview_module("tools", "for(let i=0;i<500;i++) console.log('é'.repeat(800));".into(), "");
-        assert_eq!(result.messages.len(), MAX_MESSAGES + 1);
-        assert!(result.messages[0].ends_with('…') && result.messages[0].len() <= 1024);
-        let result = preview_module("tools", "while (true) {}".into(), "");
-        assert!(result.error.unwrap().contains("Délai"));
+        let preview = preview_module("tools", "for(let i=0;i<500;i++) console.log('é'.repeat(800));".into(), "");
+        assert_eq!(preview.messages.len(), MAX_MESSAGES + 1);
+        assert!(preview.messages[0].ends_with('…') && preview.messages[0].len() <= 1024);
+        let preview = preview_module("tools", "while (true) {}".into(), "");
+        assert!(preview.result.unwrap_err().contains("Délai"));
     }
 }
