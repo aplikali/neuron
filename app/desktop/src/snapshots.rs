@@ -13,6 +13,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "assignment",
             "assign-profile",
             "assign-text",
+            "assign-device",
+            "device-dpi",
+            "device-layers",
             "hypershift",
             "on-device",
             "hold",
@@ -103,7 +106,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     "assignment" => studio.open_picker(inspector::Kind::Profile, w, cx),
                     "assign-profile" => studio.open_picker(inspector::Kind::Text, w, cx),
-                    "assign-text" => {
+                    "assign-text" => studio.open_picker(inspector::Kind::Device, w, cx),
+                    "assign-device" => studio.choose_target(model::MOUSE.into(), w, cx),
+                    "device-dpi" => studio.choose_target(model::KEYBOARD.into(), w, cx),
+                    "device-layers" => {
                         studio.close_picker(w, cx);
                         studio.select_native_profile(1, cx);
                         studio.session.preview_layer(1);

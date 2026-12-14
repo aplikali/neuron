@@ -293,6 +293,8 @@ impl Studio {
                 && self.picker.as_ref().is_some_and(|p| p.kind == inspector::Kind::Profile)
             {
                 self.move_profile_target(key.key == "down", cx);
+            } else if matches!(key.key.as_str(), "up" | "down") && self.choosing_device() {
+                self.move_device_target(key.key == "down", cx);
             } else if self.picker.as_ref().is_some_and(|p| p.kind == inspector::Kind::Text) {
                 if key.key != "enter" || !key.modifiers.platform || ev.is_held {
                     return;

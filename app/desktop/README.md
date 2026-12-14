@@ -47,8 +47,8 @@ Choose a device in the sidebar. The top bar's **Profil Neuron** and layer select
 all devices. The bar above the diagram chooses the editing target and native preview independently.
 
 - **Neuron** shows the result after applying the selected Neuron layer. Click a control to assign
-  keys (⌘K), a mouse button, scrolling, media, text, a profile switch or a layer action. Unassigned controls keep their
-  onboard action or the closest binding in a lower Neuron layer.
+  keys (⌘K), a mouse button, scrolling, media, text, a profile switch, a device command or a layer action.
+  Unassigned controls keep their onboard action or the closest binding in a lower Neuron layer.
 - The device tab (**Basilisk**, **Naga**, **Defy** or **Tartarus**) shows the actual device assignments and any pending native
   edits. Changing the editing target preserves the device, slot, native layer and Neuron selection.
 - **Liste** shows the native and effective actions side by side in Neuron mode. **Schéma** uses
@@ -84,6 +84,15 @@ without duplicating it or overwriting newer edits.
 other saved profiles by name or file ID. Save a new target before assigning it. The binding follows the
 file ID across renames. In **Tester**, these actions show their output without typing or switching the
 active profile.
+
+**Commander un appareil** assigns a command to a Neuron input. For example, choose a Defy key,
+search for your Basilisk and choose **Cycle** to advance through its DPI presets. A mouse can also
+switch to a specific onboard profile. Bluetooth only supports profile switching. A Defy can change
+layers or play a stored macro. Choose **Maintenir** to hold a DPI value or layer until release.
+Wheel ticks only offer commands that complete on press.
+
+Editing the draft and using **Tester** leave the hardware unchanged. A disconnected target keeps
+its binding. Reconnect it to edit that command, or choose **Changer** to select another target.
 
 ## Controlling a connected device
 

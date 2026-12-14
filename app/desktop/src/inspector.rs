@@ -1,3 +1,4 @@
+mod device;
 use super::*;
 use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use neuron_core::{LayerMode, MediaKey};
@@ -9,18 +10,20 @@ pub(super) enum Kind {
     Media,
     Layer,
     Profile,
+    Device,
     Text,
     Off,
     Inherit,
     Other,
 }
 
-const KINDS: [(Kind, &str, &str); 8] = [
+const KINDS: [(Kind, &str, &str); 9] = [
     (Kind::Keys, "keyboard", "Touches"),
     (Kind::Mouse, "mouse", "Souris"),
     (Kind::Media, "music-2", "Média"),
     (Kind::Layer, "layers", "Couche"),
     (Kind::Profile, "arrow-left-right", "Changer de profil Neuron"),
+    (Kind::Device, "cpu", "Commander un appareil"),
     (Kind::Text, "type", "Saisir du texte"),
     (Kind::Off, "circle-slash", "Désactiver"),
     (Kind::Inherit, "rotate-ccw", "Origine"),
@@ -45,6 +48,9 @@ pub struct Picker {
     suspension: Option<ShortcutSuspension>,
     unsupported: bool,
     choice: Option<Binding>,
+    target: Option<neuron_core::DeviceId>,
+    cursor: Option<usize>,
+    dpi: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     text: Option<Entity<TextareaState>>,
     pub(super) layer_mode: LayerMode,
@@ -62,13 +68,17 @@ impl Picker {
             suspension: None,
             unsupported: false,
             choice: None,
+            target: None,
+            cursor: None,
+            dpi: None,
             scroll: ScrollHandle::new(),
             text: None,
             layer_mode: LayerMode::MoveTo,
         }
     }
     pub(super) fn reset_filter(&mut self) {
-        if self.kind == Kind::Profile {
+        if self.kind == Kind::Profile || (self.kind == Kind::Device && self.target.is_none()) {
+            self.cursor = None;
             self.choice = None;
             self.scroll.scroll_to_item(0);
         }
@@ -93,6 +103,7 @@ fn kind(a: Option<&Binding>) -> Kind {
         Some(Binding::Layer { .. }) => Kind::Layer,
         Some(Binding::Text { .. }) => Kind::Text,
         Some(Binding::Profile { .. }) => Kind::Profile,
+        Some(Binding::Device { .. }) => Kind::Device,
         Some(Binding::Disabled) => Kind::Off,
         None => Kind::Inherit,
         Some(_) => Kind::Other,
@@ -166,28 +177,41 @@ impl Studio {
             w.focus(&self.focus, cx);
         }
         if s.native && kind == Kind::Other && s.unit().kind == Device::Keyboard {
-            if let Some(reader) = self.live.as_ref().and_then(|l| l.reader.clone()) {
-                let id = s.unit().id.clone();
-                let address = s.unit().reading.as_ref().unwrap().address.clone();
-                let task = cx.background_spawn(async move { reader.stored_actions(&id.0, &address) });
-                // Dropping this picker cancels the waiter, so a late reply cannot reach another unit.
-                picker.loading = Some(cx.spawn(async move |view, cx| {
-                    let result = task.await;
-                    let _ = view.update(cx, |studio, cx| {
-                        if let Some(p) = studio.picker.as_mut() {
-                            p.stored = Some(result);
-                            cx.notify();
-                        }
-                    });
-                }));
-            } else if self.live.is_none() {
-                picker.stored = Some(Ok((2, 2)));
+            self.load_stored(&mut picker, s.unit(), cx);
+        } else if kind == Kind::Device {
+            if let Some(Binding::Device { device, .. }) = &picker.choice {
+                let id = device.clone();
+                self.set_target(&mut picker, id, w, cx);
             } else {
-                picker.stored = Some(Err("Clavier indisponible.".into()));
+                self.search.update(cx, |field, cx| {
+                    field.set_value("", w, cx);
+                    field.focus(w, cx);
+                });
             }
         }
         self.popup = None;
         self.picker = Some(picker);
+    }
+    fn load_stored(&self, picker: &mut Picker, unit: &model::Unit, cx: &mut Context<Self>) {
+        if let Some(reader) = self.live.as_ref().and_then(|l| l.reader.clone()) {
+            let id = unit.id.clone();
+            let address = unit.reading.as_ref().unwrap().address.clone();
+            let task = cx.background_spawn(async move { reader.stored_actions(&id.0, &address) });
+            // Dropping this picker cancels the waiter, so a late reply cannot reach another unit.
+            picker.loading = Some(cx.spawn(async move |view, cx| {
+                let result = task.await;
+                let _ = view.update(cx, |studio, cx| {
+                    if let Some(p) = studio.picker.as_mut() {
+                        p.stored = Some(result);
+                        cx.notify();
+                    }
+                });
+            }));
+        } else if self.live.is_none() {
+            picker.stored = Some(Ok((2, 2)));
+        } else {
+            picker.stored = Some(Err("Clavier indisponible.".into()));
+        }
     }
     pub fn open_keys(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open_picker(Kind::Keys, w, cx);
@@ -254,6 +278,7 @@ impl Studio {
             Kind::Profile => {
                 p.choice.clone().filter(|a| self.profile_targets(&self.search.read(cx).value()).contains(a))
             }
+            Kind::Device => self.device_assignment(p, cx),
             _ => p.binding(),
         }
     }
@@ -274,6 +299,10 @@ impl Studio {
         p.scroll.scroll_to_item(next);
     }
     pub fn accept_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Device) {
+            self.accept_device(w, cx);
+            return;
+        }
         let query = self.search.read(cx).value();
         if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Profile) {
             let targets = self.profile_targets(&query);
@@ -356,7 +385,7 @@ impl Studio {
         } else {
             x + margin
         };
-        let space = if s.native { 410. } else { 475. };
+        let space = if s.native { 410. } else { 515. };
         let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - space).max(BAR + 80.));
         let title = if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
@@ -574,6 +603,7 @@ impl Studio {
         let s = &self.session;
         let t = self.theme;
         let title = match p.kind {
+            Kind::Device => "Commander un appareil",
             Kind::Text => "Saisir du texte",
             Kind::Profile => "Changer de profil Neuron",
             Kind::Keys => "Raccourci clavier",
@@ -619,6 +649,8 @@ impl Studio {
         }
         if p.kind == Kind::Keys {
             panel = panel.child(self.keys_panel(p, cx));
+        } else if p.kind == Kind::Device {
+            panel = panel.child(self.command_panel(p, cx));
         } else if let Some(field) = &p.text {
             panel = panel.child(Textarea::new(field).aria_label("Texte à saisir")).child(text(
                 "Entrée pour aller à la ligne · ⌘Entrée pour valider",
