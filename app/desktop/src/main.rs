@@ -19,6 +19,7 @@ mod native;
 mod native_ui;
 mod navigation;
 mod razer;
+mod scripts;
 mod shortcuts;
 mod startup;
 use navigation::{Library, Switcher};
@@ -111,7 +112,7 @@ struct Studio {
     defy: defy::Defy,
     focus: FocusHandle,
     search: Entity<InputState>,
-    editor: Option<Entity<EditorState>>,
+    modules: scripts::Library,
     picker: Option<inspector::Picker>,
 }
 
@@ -212,16 +213,11 @@ impl Studio {
             grid: renderer.render_single_frame(include_bytes!("../assets/grid.svg"), 0.6).unwrap(),
             focus,
             search,
-            editor: None,
+            modules: Default::default(),
             picker: None,
         }
     }
     fn switch(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
-        if page == Page::Scripts && self.editor.is_none() {
-            self.editor = Some(cx.new(|cx| {
-                EditorState::new(w, cx).language("javascript").default_value(include_str!("../assets/precision.js"))
-            }));
-        }
         self.hovered = None;
         self.popup = None;
         if page == Page::Test && self.page != Page::Test {
@@ -235,6 +231,9 @@ impl Studio {
         self.session.test_mode(page == Page::Test);
         self.picker = None;
         w.focus(&self.focus, cx);
+        if page == Page::Scripts {
+            self.load_modules(false, w, cx);
+        }
     }
     fn change_layer(&mut self, l: usize) {
         self.session.layer = l;
@@ -352,6 +351,18 @@ impl Studio {
                 "enter" => {} // Open on release so repeats stay out of the next field.
                 _ => self.navigate_actions(&key.key, w, cx),
             }
+        } else if self.page == Page::Scripts
+            && key.modifiers.platform
+            && matches!(key.key.as_str(), "n" | "s" | "enter" | "r")
+        {
+            if !ev.is_held {
+                match key.key.as_str() {
+                    "n" => self.open_op(editor::Op::AddModule, w, cx),
+                    "s" => self.write_module(false, w, cx),
+                    "r" => self.load_modules(false, w, cx),
+                    _ => self.check_module(cx),
+                }
+            }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
             self.refresh(cx);
         } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {
@@ -455,13 +466,16 @@ impl Studio {
             return header;
         }
         if self.page == Page::Scripts {
-            return header.child(gap()).child(
-                button("sliders-horizontal", "Retour", cx, |s, w, cx| s.switch(Page::Configure, w, cx))
-                    .h(px(34.))
-                    .px(px(13.))
-                    .bg(rgb(t.raised))
-                    .child(bold("Retour au studio", 13., t.text)),
-            );
+            return header
+                .child(bold("Scripts", 15., t.text))
+                .child(gap().h_full().window_control_area(WindowControlArea::Drag))
+                .child(
+                    button("sliders-horizontal", "Retour", cx, |s, w, cx| s.switch(Page::Configure, w, cx))
+                        .h(px(34.))
+                        .px(px(13.))
+                        .bg(rgb(t.raised))
+                        .child(bold("Retour au studio", 13., t.text)),
+                );
         }
         header =
             header.child(self.profile_selectors(cx)).child(gap().h_full().window_control_area(WindowControlArea::Drag));
@@ -501,27 +515,6 @@ impl Studio {
             );
         }
         header
-    }
-
-    fn scripts(&self) -> Div {
-        let t = self.theme;
-        col()
-            .flex_1()
-            .p(px(28.))
-            .gap(px(18.))
-            .child(bold("Scripts", 24., t.text))
-            .child(row().gap(px(10.)).child(icon("file-code", 18., t.accent)).child(bold("precision.js", 15., t.text)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Editor::new(self.editor.as_ref().unwrap()).h(relative(1.)).aria_label("JavaScript")),
-            )
-            .child(row().gap(px(8.)).child(icon("shield-check", 16., t.accent)).child(text(
-                "Brouillon temporaire · Le code n’est ni exécuté ni enregistré sur le Mac.",
-                13.,
-                t.sub,
-            )))
     }
 }
 
@@ -571,7 +564,7 @@ impl Render for Studio {
             return root.child(self.startup_panel(state, cx));
         }
         if self.page == Page::Scripts {
-            root = root.child(self.scripts());
+            root = root.child(self.scripts(cx));
         } else {
             root = root.child(row().flex_1().min_h_0().items_stretch().child(self.sidebar(cx)).when_else(
                 self.session.units.is_empty(),

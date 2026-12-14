@@ -316,7 +316,6 @@ impl Studio {
         })
         .detach();
         cx.spawn_in(w, async move |view, cx| {
-            let mut script_error = None;
             let mut login_error = None;
             let mut interrupted = false;
             while let Ok(event) = rx.recv().await {
@@ -334,7 +333,7 @@ impl Studio {
                             studio.read_inventory(false, cx);
                             return;
                         }
-                        Event::ScriptError(error) => script_error = error,
+                        Event::ScriptError(error) => studio.modules.runtime_error = error,
                         Event::Menu(id) => match id.as_str() {
                             "open" => {
                                 show(cx);
@@ -397,9 +396,13 @@ impl Studio {
                         }
                     }
                     interrupted = state.status == Status::Interrupted;
-                    if let Ok(next) =
-                        menu(&state, script_error.as_deref(), &studio.session.units, login, login_error.as_deref())
-                    {
+                    if let Ok(next) = menu(
+                        &state,
+                        studio.modules.runtime_error.as_deref(),
+                        &studio.session.units,
+                        login,
+                        login_error.as_deref(),
+                    ) {
                         tray.set_menu(Some(Box::new(next)));
                     }
                     if let Some(live) = &mut studio.live {

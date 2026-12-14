@@ -273,7 +273,7 @@ impl Config {
         let mut scripts = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("js") {
+            if path.extension().and_then(|e| e.to_str()) != Some("js") || !path.is_file() {
                 continue;
             }
             if let (Some(name), Ok(code)) = (path.file_stem().and_then(|s| s.to_str()), fs::read_to_string(&path)) {
@@ -282,6 +282,10 @@ impl Config {
         }
         scripts.sort();
         Ok(scripts)
+    }
+
+    pub fn read_script(&self, name: &str) -> io::Result<String> {
+        fs::read_to_string(self.script_path(name)?)
     }
 
     /// Replaces a module's code. A module gone from the folder stays gone: only `create_script`

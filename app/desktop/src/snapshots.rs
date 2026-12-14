@@ -12,6 +12,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "shortcuts",
             "shortcut-edit",
             "shortcut-actions",
+            "script-library",
+            "script-draft",
+            "script-error",
             "settings",
             "prepare-signal",
             "assignment",
@@ -97,6 +100,13 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "script-error" {
+                        w.press("cmd-a", cx);
+                        w.input("export function bonjour(event) {", cx);
+                        w.press("enter", cx);
+                        w.input("const message = ;", cx);
+                        w.press("cmd-enter", cx);
+                    }
                     if name == "assign-script" {
                         w.input("// Précision\nif (!event.repeat) {\n  precision.precision(event)\n}", cx);
                     }
@@ -112,6 +122,16 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "shortcut-edit" => studio.change_shortcut(|e| e.step = shortcuts::Step::Action),
                     "shortcut-actions" => {
                         studio.shortcuts = None;
+                        studio.switch(Page::Scripts, w, cx);
+                    }
+                    "script-library" => {
+                        studio.add_module("messages".into(), w, cx);
+                        studio.check_module(cx);
+                    }
+                    "script-draft" => {}
+                    "script-error" => {
+                        studio.load_modules(true, w, cx);
+                        studio.switch(Page::Configure, w, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
                     "settings" => {
@@ -325,7 +345,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "defy-thumb" => w.resize(size(px(1400.), px(900.))),
                     "defy" => studio.session.select_slot(4),
                     "basilisk" => studio.show_basilisk_side(true),
-                    _ => cx.quit(),
+                    "basilisk-side" => cx.quit(),
+                    _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();
             })

@@ -786,6 +786,23 @@ impl Routing {
         Ok(())
     }
 
+    /// Update or delete the file the editor actually read. Serialize the
+    /// comparison with other in-process writes and reload only on success.
+    pub fn change_script_if_current(&self, name: &str, expected: &str, code: Option<&str>) -> Result<(), String> {
+        let state = self.state();
+        let current = self.config.read_script(name).map_err(|e| format!("Lecture de {name}.js impossible · {e}"))?;
+        if current != expected {
+            return Err(format!("{name}.js a changé sur le disque. Copie tes modifications avant de recharger."));
+        }
+        match code {
+            Some(code) => self.config.save_script(name, code),
+            None => self.config.delete_script(name),
+        }
+        .map_err(|e| e.to_string())?;
+        Self::reload_scripts(&state);
+        Ok(())
+    }
+
     /// Paused, modules stay unloaded.
     fn reload_scripts(state: &State) {
         if !state.paused() {

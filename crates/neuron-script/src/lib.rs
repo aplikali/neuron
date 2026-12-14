@@ -9,7 +9,7 @@
 mod engine;
 mod press;
 
-pub use engine::{check_snippet, module_names};
+pub use engine::{check_module, check_snippet, module_name, module_names};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -190,6 +190,13 @@ mod tests {
         assert!(err.starts_with("Ligne 2 · "), "{err}");
         let err = check_snippet("const x = 1;\nif (").unwrap_err();
         assert!(err.starts_with("Ligne 2 · "), "{err}");
+    }
+
+    #[test]
+    fn editor_checks_module_syntax_without_evaluating_initializers() {
+        check_module("throw new Error('must not run'); export const answer = 42;").unwrap();
+        assert!(check_module("export function example() {\n  const = 1;\n}").unwrap_err().starts_with("Ligne 2"));
+        assert!(check_module("return 42;").is_err());
     }
 
     #[test]

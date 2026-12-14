@@ -46,7 +46,7 @@ impl Studio {
                 });
             }));
         } else if self.live.is_none() {
-            modules.push("precision".into());
+            modules = self.modules.demo_names();
         }
         p.script = Some(Snippet { field, error: None, modules });
     }
