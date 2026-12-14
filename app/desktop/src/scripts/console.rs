@@ -22,7 +22,15 @@ struct History {
 struct Entry {
     id: usize,
     message: Arc<str>,
-    error: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Log,
+    Error,
+    Preview,
+    PreviewError,
 }
 
 fn bounded(message: &str) -> String {
@@ -33,6 +41,18 @@ fn bounded(message: &str) -> String {
     format!("{}…", &message[..end])
 }
 
+impl History {
+    fn append(&mut self, message: String, kind: Kind) {
+        if self.lines.len() == LIMIT {
+            self.lines.pop_back();
+        }
+        // Keep the copy action attached to the same entry as it moves down the list.
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        self.lines.push_front(Entry { id, message: message.into(), kind });
+    }
+}
+
 impl Console {
     pub(crate) fn push(&self, message: &str, error: bool) -> bool {
         let message = bounded(message);
@@ -40,15 +60,21 @@ impl Console {
         if error {
             history.error = Some(message.clone());
         }
-        if history.lines.len() == LIMIT {
-            history.lines.pop_back();
-        }
-        // A new line can arrive between mouse-down and mouse-up. Keep the
-        // copy action attached to the same entry as it moves down the list.
-        let id = history.next_id;
-        history.next_id = id.wrapping_add(1);
-        history.lines.push_front(Entry { id, message: message.into(), error });
+        history.append(message, if error { Kind::Error } else { Kind::Log });
         !std::mem::replace(&mut history.pending, true)
+    }
+
+    // Preview results arrive on the UI thread. They never change the live
+    // error shown in the menu or consume a pending script-host wakeup.
+    pub(super) fn preview(&self, name: &str, result: neuron_script::Preview) {
+        let mut history = self.0.lock().unwrap();
+        for message in result.messages {
+            history.append(bounded(&message), Kind::Preview);
+        }
+        match result.error {
+            Some(error) => history.append(bounded(&format!("{name}.js · Échec · {error}")), Kind::PreviewError),
+            None => history.append(bounded(&format!("{name}.js · Simulation terminée")), Kind::Preview),
+        }
     }
 
     // The engine reports each failed module via Host::error before Host::loaded.
@@ -91,9 +117,9 @@ impl Studio {
         if let Some(error) = &self.modules.runtime_error {
             toggle = toggle.child(icon("circle-alert", 14., warning));
             // Clearing or rolling over the log does not resolve an engine error.
-            let visible = lines
-                .as_ref()
-                .is_some_and(|lines| lines.iter().any(|entry| entry.error && entry.message.as_ref() == error));
+            let visible = lines.as_ref().is_some_and(|lines| {
+                lines.iter().any(|entry| entry.kind == Kind::Error && entry.message.as_ref() == error)
+            });
             if !visible {
                 toggle = toggle.child(
                     text(error.replace(['\n', '\r'], " "), 12., warning)
@@ -133,7 +159,12 @@ impl Studio {
         for entry in lines {
             let message = entry.message;
             let preview = message.replace(['\n', '\r'], " ");
-            let (label, color) = if entry.error { ("Erreur", warning) } else { ("Log", t.sub) };
+            let (label, color) = match entry.kind {
+                Kind::Log => ("Log", t.sub),
+                Kind::Error => ("Erreur", warning),
+                Kind::Preview => ("Essai", t.green),
+                Kind::PreviewError => ("Essai", warning),
+            };
             let title = format!("{label} · {preview}");
             output = output.child(
                 button(("console-copy", entry.id), format!("Copier · {title}"), cx, move |_, _, cx| {
@@ -176,6 +207,16 @@ mod tests {
         let error = console.acknowledge().unwrap();
         assert!(error.ends_with('…') && error.len() <= MAX_BYTES);
         assert_eq!(error, bounded(&long));
+    }
+
+    #[test]
+    fn preview_preserves_the_pending_live_error_and_wakeup() {
+        let console = Console::default();
+        assert!(console.push("live", true));
+        console.preview("draft", neuron_script::Preview { messages: vec![], error: Some("preview".into()) });
+        assert!(!console.push("more", false));
+        assert_eq!(console.acknowledge().as_deref(), Some("live"));
+        assert!(console.push("next", false));
     }
 
     #[test]

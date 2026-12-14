@@ -20,6 +20,8 @@ use rquickjs::{
 
 use crate::{Host, Job, press};
 
+pub(crate) mod preview;
+
 /// A module load, call or timer running longer than this is interrupted.
 const TIME_LIMIT: Duration = Duration::from_secs(1);
 const MEMORY_LIMIT: usize = 64 << 20;

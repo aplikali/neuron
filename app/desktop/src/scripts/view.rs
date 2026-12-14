@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::input::Input;
 use neuron_runtime::changes::HostStatus;
 
 const EXAMPLES: &[(&str, &str)] = &[
@@ -67,14 +68,8 @@ impl Studio {
 
     fn module_help(&self, d: &Document, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
-        let code = d.field.as_ref().unwrap().read(cx).value();
-        // A usage hint for a named export, never a claim that the module loaded.
-        let example = code.lines().find_map(|line| {
-            let declaration = line.trim_start().strip_prefix("export ")?;
-            let function = declaration.strip_prefix("async ").unwrap_or(declaration).strip_prefix("function ")?;
-            let name = function.split_once('(')?.0.trim();
-            neuron_script::module_name(name).then(|| format!("{}.{name}(event)", d.name))
-        });
+        let busy = self.modules.previewing;
+        let label = if busy { "Simulation…" } else { "Simuler" };
         let mut help = col()
             .id("module-help")
             .w(px(264.))
@@ -85,9 +80,21 @@ impl Studio {
             .border_color(rgb(t.stroke))
             .p(px(18.))
             .gap(px(12.))
-            .child(section("Utiliser ce module", t))
-            .child(text("Appelle une fonction exportée depuis une action Script.", 13., t.sub))
-            .when_some(example, |h, call| h.child(bold(call, 13., t.text).truncate()))
+            .child(section("Appel d’essai", t))
+            .child(Input::new(d.call.as_ref().unwrap()).id("module-call").aria_label("Appel d’essai"))
+            .child(
+                button("module-preview", label, cx, |s, _, cx| s.preview_module(cx))
+                    .h(px(34.))
+                    .bg(rgb(t.raised))
+                    .when_else(busy, |b| b.opacity(0.55).cursor_default(), |b| b.hover(move |b| b.bg(rgb(t.hover))))
+                    .child(icon("play", 15., t.sub))
+                    .child(bold(label, 13., t.text)),
+            )
+            .child(text(
+                "Simule un appui sur F13 avec ce module seul. Les effets s’affichent dans la console.",
+                13.,
+                t.sub,
+            ))
             .child(line(t))
             .child(section("Insérer dans le code", t));
         for (i, &(label, code)) in EXAMPLES.iter().enumerate() {
@@ -166,7 +173,7 @@ impl Studio {
                     .child(bold("Enregistrer", 13., t.bg)),
             );
         let note = match &self.live {
-            None => "Démo · Modifications en mémoire uniquement, sans exécution.",
+            None => "Démo · Modifications en mémoire uniquement.",
             Some(l) if matches!(l.host, HostStatus::Paused | HostStatus::Interrupted) => {
                 "En pause · Les modules seront chargés à la reprise."
             }
@@ -175,7 +182,7 @@ impl Studio {
             }
         };
         let status = match &d.check {
-            Some(Ok(())) => "Syntaxe valide · Code non exécuté".to_owned(),
+            Some(Ok(())) => "Syntaxe valide".to_owned(),
             Some(Err(e)) => format!("Syntaxe à corriger · {e}"),
             None if d.dirty(cx) => "Brouillon · ⌘S pour enregistrer".into(),
             None => "JavaScript  ·  ⌘Entrée pour vérifier la syntaxe".into(),

@@ -29,7 +29,7 @@ routing if the click never comes. A successful confirmation creates `.input-conf
 configuration folder. If macOS disables the tap or withdraws access, Neuron pauses and clears
 that confirmation. **Retester pendant 15 s** in the sidebar or menu runs the same guarded trial.
 A safety stop survives a profile change or reload without changing the saved pause preference.
-A remote resume cannot bypass this check. The offline demo skips the permission checks and the engine.
+A remote resume cannot bypass this check. The offline demo skips the permission checks and live routing.
 
 Closing the window or pressing ⌘W hides the editor and keeps drafts. The menu bar icon opens a menu
 with routing status, profile and layer controls, pause, configuration files and quit.
@@ -97,7 +97,25 @@ example, `Math.js` or `neuron.js`) and reports the error. Rename those files to 
 - Dots mark unsaved changes. Switching modules, refreshing (⌘R) or returning to the studio
   keeps drafts. If the file changed on disk, save and delete are refused. Copy any edits you
   want to keep before discarding the draft to load the external version.
-- Demo changes stay in memory and never run.
+- Demo changes stay in memory. Only **Simuler** runs a draft in the demo.
+
+### Trying a draft
+
+Open **Scripts**, choose a module and review **Appel d’essai**. Neuron suggests a call for
+the first simple named function export when you open the module. You can edit the expression
+(for example, `tools.bonjour(event)`), or clear it to run only the module initializer.
+The field belongs to that editor session. It is never saved as an assignment.
+
+Click **Simuler** to execute a snapshot of the draft and the expression in a fresh QuickJS
+context. The sample event is an F13 shortcut press (`event.combo === "f13"`). Only this
+module is available. The console marks output and errors as **Essai**. Each run starts
+over, with a one-second interrupt deadline, a 64 MiB QuickJS memory limit and space for
+48 messages plus the result and status.
+
+Input, HUD and profile calls only describe their effects. Shell commands and timer callbacks
+never run. Immediately settling promises are supported. A promise waiting for a timer stays
+pending and the console reports it. The simulation leaves live scripts, the tray error and
+files unchanged. Saving a live module can still execute real actions.
 
 ### Script console
 
@@ -108,7 +126,7 @@ The latest engine error stays visible in the console and menu until a successful
 even after you clear the history.
 
 The session keeps up to 100 messages in memory and truncates each at a UTF-8 boundary
-within 1 KiB. Standard error still receives the original output. Opening the console
+within 1 KiB. Standard error still receives the original live output. Opening the console
 leaves drafts and routing unchanged.
 
 ## Editing Neuron profiles

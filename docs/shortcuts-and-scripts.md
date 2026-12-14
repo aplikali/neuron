@@ -120,6 +120,10 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
   Open [Scripts → Console](../app/desktop/README.md#script-console) for recent messages and errors.
   `console.log` and errors also go to Neuron's standard error.
 
+Use [Scripts → Simuler](../app/desktop/README.md#trying-a-draft) to try an unsaved module
+with a sample F13 press. The simulation records intended effects in the console. Shell
+commands and timer callbacks are disabled.
+
 ### The `neuron` API
 
 | Call                            | Effect                                                                           |

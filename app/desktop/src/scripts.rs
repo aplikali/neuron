@@ -18,6 +18,7 @@ const EXAMPLE: &str = r#"export function bonjour(event) {
 pub(super) struct Library {
     files: Vec<Document>,
     current: usize,
+    previewing: bool,
     initialized: bool,
     pub console: Console,
     pub console_open: bool,
@@ -28,6 +29,7 @@ struct Document {
     name: String,
     saved: Option<String>,
     field: Option<Entity<EditorState>>,
+    call: Option<Entity<InputState>>,
     check: Option<Result<(), String>>,
 }
 
@@ -38,8 +40,18 @@ impl Document {
     }
 
     fn new(name: String, saved: Option<String>) -> Self {
-        Self { name, saved, field: None, check: None }
+        Self { name, saved, field: None, call: None, check: None }
     }
+}
+
+// This is an editable starting point, not an export parser.
+fn example_call(module: &str, code: &str) -> Option<String> {
+    code.lines().find_map(|line| {
+        let declaration = line.trim_start().strip_prefix("export ")?;
+        let function = declaration.strip_prefix("async ").unwrap_or(declaration).strip_prefix("function ")?;
+        let name = function.split_once('(')?.0.trim();
+        neuron_script::module_name(name).then(|| format!("{module}.{name}(event)"))
+    })
 }
 
 impl Library {
@@ -113,6 +125,7 @@ impl Studio {
                     return;
                 }
                 d.field = None;
+                d.call = None;
                 d.check = None;
             }
             self.select_module(self.modules.current, w, cx);
@@ -165,7 +178,39 @@ impl Studio {
             field
         });
         field.update(cx, |f, cx| f.focus(w, cx));
+        d.call.get_or_insert_with(|| {
+            let code = field.read(cx).value();
+            let initial = example_call(&d.name, &code).unwrap_or_default();
+            cx.new(|cx| InputState::new(w, cx).placeholder("Module seul").default_value(initial))
+        });
         cx.notify();
+    }
+
+    pub(super) fn preview_module(&mut self, cx: &mut Context<Self>) {
+        if self.modules.previewing || self.is_saving() {
+            return;
+        }
+        let Some(d) = self.modules.active() else { return };
+        let name = d.name.clone();
+        let code = d.field.as_ref().unwrap().read(cx).value().to_string();
+        let call = d.call.as_ref().unwrap().read(cx).value().to_string();
+        self.modules.previewing = true;
+        self.modules.console_open = true;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let (name, result) = cx
+                .background_spawn(async move {
+                    let result = neuron_script::preview_module(&name, code, &call);
+                    (name, result)
+                })
+                .await;
+            let _ = view.update(cx, |s, cx| {
+                s.modules.previewing = false;
+                s.modules.console.preview(&name, result);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn add_module(&mut self, name: String, w: &mut Window, cx: &mut Context<Self>) {

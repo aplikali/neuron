@@ -2711,3 +2711,47 @@ fn script_console_can_copy_and_clear_without_disturbing_a_draft(cx: &mut TestApp
         assert!(w.find(("console-copy", 2usize)).visible());
     });
 }
+
+#[gpui_kit::test]
+fn module_preview_runs_the_unsaved_draft_without_touching_live_errors(cx: &mut TestAppContext) {
+    let (window, view) = mount(cx, 1060., 680.);
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("scripts", cx);
+        w.click("module-new", cx);
+        w.input("messages", cx);
+        w.press("enter", cx);
+        view.update(cx, |studio, _| {
+            studio.modules.runtime_error = Some("live".into());
+        });
+        w.click("module-check", cx);
+        assert!(!view.read(cx).modules.console_open);
+        w.click("module-preview", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("console-copy", 0usize), cx);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("HUD · Bonjour"));
+        w.click("module-call", cx);
+        w.press("cmd-a", cx);
+        w.input("messages.absente(event)", cx);
+        w.click("module-preview", cx);
+        w.click(("module", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        let library = &view.read(cx).modules;
+        assert_eq!(library.name(), "precision");
+        assert!(library.dirty(cx));
+        assert_eq!(library.demo_names(), ["precision"]);
+        assert_eq!(library.runtime_error.as_deref(), Some("live"));
+        w.click(("console-copy", 3usize), cx);
+        let message = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+        assert!(message.contains("messages.js") && message.contains("not a function"), "{message}");
+    })
+    .unwrap();
+}
