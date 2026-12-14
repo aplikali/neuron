@@ -49,8 +49,32 @@ impl ProfileStore {
         if !profile.problems().is_empty() {
             return Err("Vérifie les identifiants des couches et les actions qui les ciblent.".into());
         }
+        let profiles = match existing {
+            Some((id, expected)) => self.current(id, expected)?,
+            None => self.config.load_profiles().map_err(|e| e.to_string())?,
+        };
+        // A target may have disappeared while the draft was open. Allow unrelated
+        // edits to profiles that already had a dangling reference on disk.
+        for layer in &profile.layers {
+            for (device, bindings) in &layer.devices {
+                for (input, action) in bindings {
+                    if let Action::Profile { profile: target } = action
+                        && profiles.valid.get(target).is_none_or(|p| p.layers.is_empty())
+                        && !existing.is_some_and(|(_, old)| {
+                            old.layers
+                                .iter()
+                                .find(|l| l.id == layer.id)
+                                .and_then(|l| l.devices.get(device))
+                                .and_then(|b| b.get(input))
+                                == Some(action)
+                        })
+                    {
+                        return Err(format!("Le profil « {target} » est introuvable. Choisis un autre profil cible."));
+                    }
+                }
+            }
+        }
         if let Some((id, expected)) = existing {
-            self.current(id, expected)?;
             if expected.layers.iter().any(|old| profile.layer_index(&old.id).is_none()) {
                 let shortcuts = self.config.load_shortcuts()?;
                 for shortcut in shortcuts.shortcuts {
@@ -69,7 +93,6 @@ impl ProfileStore {
             self.config.save_profile(id, &self.for_known_units(profile)).map_err(|e| e.to_string())?;
             return Ok(id.into());
         }
-        let profiles = self.config.load_profiles().map_err(|e| e.to_string())?;
         let mut taken = Vec::new();
         loop {
             let id = profiles.new_id(&profile.name, &taken);
@@ -164,6 +187,9 @@ mod tests {
         assert!(store.delete(&copy, &layered).is_err());
         store.config.save_shortcuts(&Default::default()).unwrap();
         store.delete(&copy, &layered).unwrap();
+        assert!(store.save(Some((&id, &base)), &linked).is_err());
+        assert!(store.save(None, &linked).is_err());
+        assert_eq!(store.config.load_profile(&id).unwrap(), base);
         assert!(!path.join("settings.json").exists());
         let mut old = base.clone();
         old.layers[0] = Layer::new("base", "Base").bind("1532:00ab", "back", Action::Disabled);

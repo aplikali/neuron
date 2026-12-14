@@ -72,6 +72,12 @@ impl Documents {
         let selected = self.entries.get(s.profile).map(|d| d.id.clone());
         let layer = s.profiles.get(s.profile).and_then(|p| p.layers.get(s.layer)).map(|l| l.id.clone());
         self.active = inventory.active.take();
+        s.saved_profiles = inventory
+            .profiles
+            .iter()
+            .filter(|(_, p)| !p.layers.is_empty())
+            .map(|(id, p)| (id.clone(), p.name.clone()))
+            .collect();
         let mut old: BTreeMap<_, _> =
             self.entries.drain(..).zip(s.profiles.drain(..)).map(|(d, p)| (d.id.clone(), (d, p))).collect();
         for (id, profile) in inventory.profiles.drain(..) {
@@ -105,6 +111,9 @@ impl Documents {
         s.profile =
             previous.or_else(|| self.entries.iter().position(|d| Some(&d.id) == self.active.as_ref())).unwrap_or(0);
         s.layer = previous.and_then(|_| s.profile().layer_index(&layer?)).unwrap_or(0);
+    }
+    pub fn id(&self, i: usize) -> &str {
+        &self.entries[i].id
     }
     pub fn active(&self, i: usize) -> bool {
         self.entries.get(i).is_some_and(|d| Some(&d.id) == self.active.as_ref())
@@ -220,7 +229,7 @@ impl Documents {
         Ok(())
     }
     fn remove(&mut self, s: &mut Session) {
-        self.entries.remove(s.profile);
+        s.saved_profiles.remove(&self.entries.remove(s.profile).id);
         s.profiles.remove(s.profile);
         s.profile = s.profile.min(s.profiles.len().saturating_sub(1));
         s.layer = 0;
@@ -344,6 +353,7 @@ impl Studio {
                 match result {
                     Ok((Some(id), sync)) => {
                         let doc = &mut docs.entries[s.profile];
+                        s.saved_profiles.insert(id.clone(), s.profile().name.clone());
                         doc.id = id;
                         doc.original = Some(s.profile().clone());
                         doc.base = s.profile().clone();

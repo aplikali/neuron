@@ -208,7 +208,10 @@ pub fn label(action: &Action, profile: &Profile) -> String {
             profile.layer_index(layer).map_or_else(|| "Couche inconnue".into(), |i| profile.layers[i].name.clone())
         }
         Action::Disabled => "Désactivé".into(),
-        Action::Text { .. } => "Texte".into(),
+        Action::Text { text } => {
+            let preview = text.chars().take(24).collect::<String>().replace('\n', "↵").replace('\t', "⇥");
+            format!("« {preview}{} »", if text.chars().nth(24).is_some() { "…" } else { "" })
+        }
         Action::Script { .. } => "Script".into(),
         Action::Scroll { direction } => {
             use neuron_core::Cardinal::*;
@@ -238,6 +241,8 @@ pub struct Session {
     pub drafts: crate::native::Drafts,
     pub connected: bool,
     pub profiles: Vec<Profile>,
+    // Only on-disk targets are routable. Draft names and indexes can change independently.
+    pub saved_profiles: std::collections::BTreeMap<String, String>,
     pub profile: usize,
     pub layer: usize,
     pub units: Vec<Unit>,
@@ -308,6 +313,7 @@ impl Session {
         Self {
             drafts: Default::default(),
             connected: false,
+            saved_profiles: profiles.iter().map(|p| (p.name.clone(), p.name.clone())).collect(),
             profiles,
             profile: 1,
             layer: 0,
@@ -352,8 +358,17 @@ impl Session {
     pub fn resolve(&self, index: usize, layer: usize) -> Option<(usize, &Action)> {
         self.profiles.get(self.profile)?.lookup(layer, &self.unit().id, &self.input(index, layer)?)
     }
+    pub fn action_label(&self, action: &Action) -> String {
+        if let Action::Profile { profile } = action {
+            return self
+                .saved_profiles
+                .get(profile)
+                .map_or_else(|| format!("Profil introuvable · {profile}"), |name| format!("Profil · {name}"));
+        }
+        label(action, self.profile())
+    }
     pub fn display(&self, index: usize, layer: usize) -> String {
-        self.resolve(index, layer).map_or_else(|| self.native_label(index), |(_, a)| label(a, self.profile()))
+        self.resolve(index, layer).map_or_else(|| self.native_label(index), |(_, a)| self.action_label(a))
     }
     pub fn unit(&self) -> &Unit {
         &self.units[self.slot]
@@ -413,6 +428,7 @@ impl Session {
             for (i, title) in extra.iter().enumerate() {
                 profile.layers.push(Layer::new(&format!("extra-{i}"), title));
             }
+            self.saved_profiles.insert(name.into(), name.into());
             self.profiles.push(profile);
         }
         for i in 2..15 {
@@ -587,6 +603,8 @@ impl Session {
                 .outputs
                 .into_iter()
                 .map(|output| match output {
+                    Output::Text(text) => self.action_label(&Action::Text { text }),
+                    Output::Profile(profile) => self.action_label(&Action::Profile { profile }),
                     Output::KeyDown(k) => key_label(k),
                     Output::ButtonDown(button) => label(&Action::Button { button }, self.profile()),
                     Output::MediaDown(media) => label(&Action::Media { media }, self.profile()),

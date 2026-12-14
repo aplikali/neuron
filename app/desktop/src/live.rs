@@ -321,6 +321,7 @@ impl Studio {
         self.session.layer = 0;
         self.session.units.clear();
         self.session.profiles.clear();
+        self.session.saved_profiles.clear();
         self.session.profile = 0;
         self.session.selected = 0;
     }

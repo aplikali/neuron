@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use neuron_core::{LayerMode, MediaKey};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,16 +8,20 @@ pub(super) enum Kind {
     Mouse,
     Media,
     Layer,
+    Profile,
+    Text,
     Off,
     Inherit,
     Other,
 }
 
-const KINDS: [(Kind, &str, &str); 6] = [
+const KINDS: [(Kind, &str, &str); 8] = [
     (Kind::Keys, "keyboard", "Touches"),
     (Kind::Mouse, "mouse", "Souris"),
     (Kind::Media, "music-2", "Média"),
     (Kind::Layer, "layers", "Couche"),
+    (Kind::Profile, "arrow-left-right", "Changer de profil Neuron"),
+    (Kind::Text, "type", "Saisir du texte"),
     (Kind::Off, "circle-slash", "Désactiver"),
     (Kind::Inherit, "rotate-ccw", "Origine"),
 ];
@@ -41,6 +45,7 @@ pub struct Picker {
     suspension: Option<ShortcutSuspension>,
     unsupported: bool,
     choice: Option<Binding>,
+    text: Option<Entity<TextareaState>>,
     pub(super) layer_mode: LayerMode,
 }
 impl Picker {
@@ -56,6 +61,7 @@ impl Picker {
             suspension: None,
             unsupported: false,
             choice: None,
+            text: None,
             layer_mode: LayerMode::MoveTo,
         }
     }
@@ -77,6 +83,8 @@ fn kind(a: Option<&Binding>) -> Kind {
         Some(Binding::Button { .. } | Binding::Scroll { .. }) => Kind::Mouse,
         Some(Binding::Media { .. }) => Kind::Media,
         Some(Binding::Layer { .. }) => Kind::Layer,
+        Some(Binding::Text { .. }) => Kind::Text,
+        Some(Binding::Profile { .. }) => Kind::Profile,
         Some(Binding::Disabled) => Kind::Off,
         None => Kind::Inherit,
         Some(_) => Kind::Other,
@@ -124,8 +132,19 @@ impl Studio {
             }
             picker.choice = Some(a.clone());
         }
-        if kind == Kind::Keys {
-            if !s.native
+        if kind == Kind::Text {
+            let initial = match &picker.choice {
+                Some(Binding::Text { text }) => text.clone(),
+                _ => String::new(),
+            };
+            let field =
+                cx.new(|cx| TextareaState::new(w, cx).rows(4).placeholder("Texte à saisir…").default_value(initial));
+            cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+            field.update(cx, |field, cx| field.focus(w, cx));
+            picker.text = Some(field);
+        } else if matches!(kind, Kind::Keys | Kind::Profile) {
+            if kind == Kind::Keys
+                && !s.native
                 && let Some((_, Binding::Keys { keys })) = s.resolve(s.selected, s.layer)
             {
                 picker.key = keys.last().copied();
@@ -203,8 +222,44 @@ impl Studio {
             w.focus(&self.focus, cx);
         }
     }
+    fn profile_targets(&self, query: &str) -> Vec<Binding> {
+        let s = &self.session;
+        let current = self.live.as_ref().map_or_else(|| s.profile().name.as_str(), |live| live.docs.id(s.profile));
+        let query = query.trim().to_lowercase();
+        let mut targets: Vec<_> = s
+            .saved_profiles
+            .iter()
+            .filter(|(id, name)| {
+                id.as_str() != current && (name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query))
+            })
+            .collect();
+        targets.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        targets.into_iter().map(|(id, _)| Binding::Profile { profile: id.clone() }).collect()
+    }
+    fn assignment(&self, p: &Picker, cx: &App) -> Option<Binding> {
+        match p.kind {
+            Kind::Text => {
+                let text = p.text.as_ref()?.read(cx).value().to_string();
+                (!text.is_empty()).then_some(Binding::Text { text })
+            }
+            Kind::Profile => {
+                p.choice.clone().filter(|a| self.profile_targets(&self.search.read(cx).value()).contains(a))
+            }
+            _ => p.binding(),
+        }
+    }
     pub fn accept_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
+        if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Profile) {
+            let targets = self.profile_targets(&query);
+            let selected = self.picker.as_ref().and_then(|p| p.choice.as_ref()).filter(|a| targets.contains(a));
+            if let Some(target) = selected.or_else(|| targets.first()).cloned() {
+                self.picker.as_mut().unwrap().choice = Some(target);
+                w.focus(&self.focus, cx);
+                cx.notify();
+            }
+            return;
+        }
         if let Some(p) = &mut self.picker
             && p.kind == Kind::Keys
             && !query.trim().is_empty()
@@ -231,7 +286,7 @@ impl Studio {
             Kind::Off => Some(Binding::Disabled),
             Kind::Inherit => None,
             _ => {
-                let Some(b) = p.binding() else { return };
+                let Some(b) = self.assignment(p, cx) else { return };
                 Some(b)
             }
         };
@@ -274,7 +329,8 @@ impl Studio {
         } else {
             x + margin
         };
-        let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - 410.).max(BAR + 80.));
+        let space = if s.native { 410. } else { 475. };
+        let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - space).max(BAR + 80.));
         let title = if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
         } else {
@@ -491,6 +547,8 @@ impl Studio {
         let s = &self.session;
         let t = self.theme;
         let title = match p.kind {
+            Kind::Text => "Saisir du texte",
+            Kind::Profile => "Changer de profil Neuron",
             Kind::Keys => "Raccourci clavier",
             Kind::Mouse => "Boutons et défilement",
             Kind::Media => "Commandes multimédias",
@@ -534,7 +592,21 @@ impl Studio {
         }
         if p.kind == Kind::Keys {
             panel = panel.child(self.keys_panel(p, cx));
+        } else if let Some(field) = &p.text {
+            panel = panel.child(Textarea::new(field).aria_label("Texte à saisir")).child(text(
+                "Entrée pour aller à la ligne · ⌘Entrée pour valider",
+                13.,
+                t.sub,
+            ));
         } else {
+            if p.kind == Kind::Profile {
+                panel = panel.child(Input::new(&self.search).aria_label("Rechercher un profil Neuron"));
+                if let Some(Binding::Profile { profile }) = &p.choice
+                    && !s.saved_profiles.contains_key(profile)
+                {
+                    panel = panel.child(text("Le profil ciblé est introuvable. Choisis un autre profil.", 13., t.sub));
+                }
+            }
             if p.kind == Kind::Layer && s.layer_count() > 1 {
                 let mut modes = row().gap(px(5.));
                 for (i, (mode, label)) in [
@@ -578,6 +650,7 @@ impl Studio {
                 ));
             }
             let options: Vec<_> = match p.kind {
+                Kind::Profile => self.profile_targets(&self.search.read(cx).value()),
                 Kind::Mouse => (1..=5)
                     .map(|button| Binding::Button { button })
                     .chain(neuron_core::Cardinal::ALL.map(|direction| Binding::Scroll { direction }))
@@ -619,18 +692,40 @@ impl Studio {
                     );
                 }
             }
+            if p.kind == Kind::Profile && options.is_empty() {
+                let message = if self.profile_targets("").is_empty() {
+                    "Enregistre un autre profil Neuron pour pouvoir le choisir ici."
+                } else {
+                    "Aucun profil trouvé."
+                };
+                panel = panel.child(text(message, 13., t.sub));
+            }
+            let mut counts = std::collections::BTreeMap::new();
+            if p.kind == Kind::Profile {
+                for name in s.saved_profiles.values() {
+                    *counts.entry(name).or_insert(0) += 1;
+                }
+            }
             let mut list = col()
                 .id("target-actions")
                 .max_h(px(if p.kind == Kind::Layer { 185. } else { 274. }))
                 .overflow_y_scroll()
                 .gap(px(4.));
             for (i, option) in options.into_iter().enumerate() {
-                let name = model::label(&option, s.profile());
+                let name = match &option {
+                    Binding::Profile { profile } => {
+                        let name = &s.saved_profiles[profile];
+                        if counts[name] > 1 { format!("{name} · {profile}") } else { name.clone() }
+                    }
+                    _ => s.action_label(&option),
+                };
                 let on = p.choice.as_ref() == Some(&option);
                 list = list.child(
-                    button(("action", i), name.clone(), cx, move |s, _, _| {
-                        s.picker.as_mut().unwrap().choice = Some(option.clone())
+                    button(("action", i), name.clone(), cx, move |s, w, cx| {
+                        s.picker.as_mut().unwrap().choice = Some(option.clone());
+                        w.focus(&s.focus, cx);
                     })
+                    .aria_selected(on)
                     .h(px(36.))
                     .px(px(12.))
                     .bg(rgb(if on { t.tint } else { t.raised }))
@@ -647,7 +742,7 @@ impl Studio {
             Kind::Inherit => {
                 Some(if s.layer == 0 { s.native_label(s.selected) } else { s.display(s.selected, s.layer - 1) })
             }
-            _ => p.binding().map(|b| model::label(&b, s.profile())),
+            _ => self.assignment(p, cx).map(|b| s.action_label(&b)),
         };
         let enabled = result.is_some() && !p.recording;
         let apply_label = if self.live.is_some() { "Modifier le brouillon" } else { "Appliquer" };
@@ -656,7 +751,13 @@ impl Studio {
                 .gap(px(10.))
                 .child(
                     bold(
-                        if p.recording { "…".into() } else { result.unwrap_or_else(|| "Aucune sélection".into()) },
+                        if p.recording {
+                            "…".into()
+                        } else if p.kind == Kind::Text {
+                            result.unwrap_or_default()
+                        } else {
+                            result.unwrap_or_else(|| "Aucune sélection".into())
+                        },
                         14.,
                         t.accent,
                     )
