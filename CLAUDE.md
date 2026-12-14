@@ -13,7 +13,8 @@ rules all apply. On top of that:
 ## Commands
 
 ```sh
-cd app && npm run tauri dev                      # run the app (menu bar icon, window on demand)
+./app/bundle-macos.sh                            # build and sign target/release/Neuron.app
+cargo run --locked -p neuron -- --demo           # run the editor with simulated devices
 cargo run -p neuron-io --example scan            # print every connected device as JSON
 swift build --package-path prototype/swift       # build the Swift prototype (neuron-stick)
 ```

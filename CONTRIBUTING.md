@@ -51,7 +51,8 @@ Commits on a branch can be less formal; the squashed commit is the one that coun
   through the single long-lived device thread (`DeviceService`): hidapi binds to the run loop of the thread that
   first uses it.
 - `neuron-script` runs user scripts; it reaches the rest of Neuron only through its `Host` trait.
-- The app crate stays a thin shell: commands, tray, windows.
+- `neuron-runtime` owns the shared routing engine, catalogue and device lifecycle.
+- `app/desktop` owns GPUI windows, the menu bar, script host and HUD.
 - Keys are stored as USB HID usages (keyboard page 0x07, consumer page 0x0C for media keys), never as platform
   key codes or characters.
 - Undocumented OS behavior (such as the CGEvent field that identifies the source device) is isolated behind a
@@ -83,8 +84,9 @@ Before opening a pull request, from the repository root:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked --all-features
+# Also check the legacy frontend when changing it.
 (cd app && npm run format:check && npm run build)
 ```
 
