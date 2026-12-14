@@ -2679,3 +2679,35 @@ fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx:
     assert!(!app.routing.running());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui_kit::test]
+fn script_console_can_copy_and_clear_without_disturbing_a_draft(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("scripts", cx);
+        // One keystroke is a single undo step, regardless of editor grouping.
+        w.input("x", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        let focus = w.focused(cx);
+        let output = view.read(cx).modules.console.clone();
+        output.push("one", false);
+        output.push("second\nline", true);
+        w.click("script-console", cx);
+        assert_eq!(w.focused(cx), focus, "toggle");
+        w.click(("console-copy", 1usize), cx);
+        assert_eq!(w.focused(cx), focus, "copy");
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("second\nline"));
+        w.click("eraser", cx);
+        assert_eq!(w.focused(cx), focus, "clear");
+        assert!(w.try_find(("console-copy", 0usize)).is_none());
+        assert!(view.read(cx).modules.dirty(cx));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+        w.click("trash", cx);
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).modules.demo_names().is_empty());
+        output.push("shortcut", false);
+        w.click("script-console", cx);
+        w.click("script-console", cx);
+        assert!(w.find(("console-copy", 2usize)).visible());
+    });
+}

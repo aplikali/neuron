@@ -2,7 +2,10 @@
 use super::*;
 use editor::Op;
 
+mod console;
 mod view;
+
+pub(crate) use console::Console;
 
 const READING: &str = "Lecture des modules…";
 const EXAMPLE: &str = r#"export function bonjour(event) {
@@ -16,6 +19,8 @@ pub(super) struct Library {
     files: Vec<Document>,
     current: usize,
     initialized: bool,
+    pub console: Console,
+    pub console_open: bool,
     pub runtime_error: Option<String>,
 }
 

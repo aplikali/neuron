@@ -117,6 +117,7 @@ adds tens of megabytes per platform and many libraries to sign. The engine lives
 - A module keeps its state, its top-level variables, between calls. Switching profiles and reloading the
   configuration from the menu bar reload every module, which clears that state; pausing Neuron unloads them.
 - A module that fails to load is left out, and the menu bar shows the error, as it does for a failing call.
+  Open [Scripts → Console](../app/desktop/README.md#script-console) for recent messages and errors.
   `console.log` and errors also go to Neuron's standard error.
 
 ### The `neuron` API

@@ -117,12 +117,19 @@ impl Studio {
             return page.child(
                 col()
                     .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.))
-                    .child(icon("file-code", 32., t.sub))
-                    .child(bold("Aucun module", 19., t.text))
-                    .child(text("Crée un module pour partager du code entre plusieurs actions.", 14., t.sub)),
+                    .min_w_0()
+                    .p(px(18.))
+                    .child(
+                        col()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(12.))
+                            .child(icon("file-code", 32., t.sub))
+                            .child(bold("Aucun module", 19., t.text))
+                            .child(text("Crée un module pour partager du code entre plusieurs actions.", 14., t.sub)),
+                    )
+                    .child(self.script_console(cx)),
             );
         };
         let mut bar = row()
@@ -173,7 +180,7 @@ impl Studio {
             None if d.dirty(cx) => "Brouillon · ⌘S pour enregistrer".into(),
             None => "JavaScript  ·  ⌘Entrée pour vérifier la syntaxe".into(),
         };
-        let mut content = col().flex_1().min_w_0().p(px(18.)).gap(px(14.)).child(bar).child(
+        let content = col().flex_1().min_w_0().p(px(18.)).gap(px(14.)).child(bar).child(
             col()
                 .flex_1()
                 .min_h_0()
@@ -199,11 +206,6 @@ impl Studio {
                         ),
                 ),
         );
-        if let Some(error) = &self.modules.runtime_error {
-            content = content.child(
-                text(format!("Dernière erreur du moteur · {error}"), 13., t.text).max_h(px(55.)).overflow_hidden(),
-            );
-        }
-        page.child(content.child(text(note, 12., t.sub))).child(self.module_help(d, cx))
+        page.child(content.child(self.script_console(cx)).child(text(note, 12., t.sub))).child(self.module_help(d, cx))
     }
 }

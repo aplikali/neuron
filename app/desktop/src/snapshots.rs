@@ -13,6 +13,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "shortcut-edit",
             "shortcut-actions",
             "script-library",
+            "script-console-closed",
+            "script-console",
             "script-draft",
             "script-error",
             "settings",
@@ -125,6 +127,18 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.switch(Page::Scripts, w, cx);
                     }
                     "script-library" => {
+                        let console = &studio.modules.console;
+                        console.push("Profil actif · Gaming", false);
+                        console.push("Basilisk · Précision activée", false);
+                        console.push("Basilisk · Précision relâchée", false);
+                        console.push("F14 · ReferenceError: 'messages' is not defined", true);
+                        studio.modules.runtime_error = console.acknowledge();
+                    }
+                    "script-console-closed" => studio.modules.console_open = true,
+                    "script-console" => {
+                        studio.modules.console_open = false;
+                        studio.modules.console = Default::default();
+                        studio.modules.runtime_error = None;
                         studio.add_module("messages".into(), w, cx);
                         studio.check_module(cx);
                     }
