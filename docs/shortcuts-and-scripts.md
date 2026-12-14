@@ -15,8 +15,8 @@ A shortcut is a key, with or without modifiers, the moment it fires, and the act
 one list, and each one says where it applies: in which profiles, for which devices. A game profile is simply left
 out of the shortcuts that would get in its way.
 
-- **Key.** A position (HID usage), like every key in Neuron. The app records it by capture and shows it with the
-  labels of the current keyboard layout.
+- **Key.** A position (HID usage), like every key in Neuron. The desktop editor shows US QWERTY labels.
+  Capturing A on an AZERTY keyboard shows Q and matches the physical key you pressed.
 - **Modifiers.** `ctrl`, `alt`, `shift` and `gui` (⌘ on macOS, the Windows key on Windows). They are a set of
   their own, not key names: left and right are not told apart. A shortcut can have no modifier (F17 alone).
   Caps Lock is not a modifier: ⌥A matches whether it is on or not, and a script can read it (`event.capsLock`).

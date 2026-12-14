@@ -364,6 +364,7 @@ impl Studio {
             || self.popup.is_some()
             || self.modal.is_some()
             || self.switcher.is_some()
+            || self.shortcuts.is_some()
             || self.picker.is_some()
             || self.is_saving()
         {
@@ -422,6 +423,7 @@ impl Studio {
                 if studio.page != Page::Test
                     && studio.popup.is_none()
                     && studio.switcher.is_none()
+                    && studio.shortcuts.is_none()
                     && studio.picker.is_none()
                     && studio.modal.is_none()
                     && epoch == live.docs.epoch

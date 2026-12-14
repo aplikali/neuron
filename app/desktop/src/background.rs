@@ -373,6 +373,7 @@ impl Studio {
                                     if studio.popup.is_none()
                                         && studio.modal.is_none()
                                         && studio.picker.is_none()
+                                        && studio.shortcuts.is_none()
                                         && !studio.is_saving()
                                         && studio.page == super::Page::Configure
                                         && let Some(i) = studio.session.units.iter().position(|u| u.id.0 == id)

@@ -45,9 +45,10 @@ Windows support, sharing the same configuration, is planned.
   reopens the editor on a device and optionally starts Neuron at login on macOS 13+.
   Existing device switching preferences still apply on start, pause, resume and quit.
 - The same process routes input from multiple devices, runs keyboard shortcuts and executes JavaScript
-  modules with QuickJS, including timers and the HUD. Use **Dossier de configuration** and **Recharger
-  la configuration** in the menu to edit [shortcuts and scripts](docs/shortcuts-and-scripts.md) on disk.
-  The dedicated shortcut, script and automatic device switching editors remain in the legacy frontend.
+  modules with QuickJS, including timers and the HUD. Choose **Raccourcis** in the sidebar to manage
+  [global shortcuts](app/desktop#global-shortcuts). Use **Dossier de configuration** and **Recharger
+  la configuration** in the menu to edit [scripts](docs/shortcuts-and-scripts.md) on disk.
+  The dedicated script and automatic device switching editors remain in the legacy frontend.
 - The Tartarus V2 Pro stick feeds Neuron layers through XInput and Razer HID reports. The Rust mapper
   handles the dead zone, hysteresis and diagonals. A small Objective-C adapter handles read-only macOS
   callbacks. The desktop integration has simulated-report tests and still needs verification on hardware.

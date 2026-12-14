@@ -113,6 +113,24 @@ mod tests {
 
         assert!(routing.sync_profile("../default", false).is_err());
         assert!(routing.sync_profile(&id, true).is_err());
+        let empty = routing.shortcuts().unwrap();
+        let mut updated = empty.clone();
+        updated.shortcuts.push(neuron_core::Shortcut {
+            key,
+            on: neuron_core::Trigger::Double,
+            modifiers: Default::default(),
+            devices: Some(vec![device]),
+            profiles: Some(vec![id]),
+            action: Action::Disabled,
+        });
+        routing.save_shortcuts_if_current(&empty, updated.clone()).unwrap();
+        assert_eq!(routing.shortcuts().unwrap(), updated);
+        assert!(routing.save_shortcuts_if_current(&empty, empty.clone()).is_err());
+        assert_eq!(neuron_io::config::Config::new(dir.clone()).load_shortcuts().unwrap(), updated);
+        let path = dir.join("shortcuts.json");
+        std::fs::write(&path, "broken").unwrap();
+        assert!(routing.save_shortcuts_if_current(&updated, empty).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "broken");
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
     }

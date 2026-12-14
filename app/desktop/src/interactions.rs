@@ -166,30 +166,31 @@ fn action_menu_keeps_native_and_neuron_choices_separate(cx: &mut TestAppContext)
     });
 }
 
+fn hold_key(key: &'static str, w: &mut Window, cx: &mut App) {
+    use gpui_kit::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
+    let keystroke = Keystroke::parse(key).unwrap();
+    for is_held in [false, true] {
+        let event = KeyDownEvent { keystroke: keystroke.clone(), is_held, prefer_character_input: false };
+        w.dispatch_event(event.to_platform_input(), cx);
+        w.render_frame(cx);
+    }
+    w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    w.render_frame(cx);
+}
+
 #[gpui_kit::test]
 fn action_menu_enter_repeat_does_not_type_or_record(cx: &mut TestAppContext) {
-    use gpui_kit::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
     with_studio(cx, 1060., 680., |view, w, cx| {
-        let hold_enter = |w: &mut Window, cx: &mut App| {
-            let keystroke = Keystroke::parse("enter").unwrap();
-            for is_held in [false, true] {
-                let event = KeyDownEvent { keystroke: keystroke.clone(), is_held, prefer_character_input: false };
-                w.dispatch_event(event.to_platform_input(), cx);
-                w.render_frame(cx);
-            }
-            w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
-            w.render_frame(cx);
-        };
         w.press("enter", cx);
         w.input("capt", cx);
-        hold_enter(w, cx);
+        hold_key("enter", w, cx);
         assert!(view.read(cx).recording());
         w.press("enter", cx);
         assert!(!view.read(cx).recording());
         w.press("escape", cx);
         w.press("enter", cx);
         w.input("texte", cx);
-        hold_enter(w, cx);
+        hold_key("enter", w, cx);
         w.input("a", cx);
         w.press("enter", cx);
         w.input("b", cx);
@@ -2311,4 +2312,222 @@ fn script_edit_preserves_saved_code_and_draft_history(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).session.visible_binding(index), Some(&old));
         assert!(!view.read(cx).dirty(0));
     });
+}
+
+#[gpui_kit::test]
+fn global_shortcuts_capture_scope_and_save_independently_of_native_drafts(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Key, Modifiers, Trigger};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        let selected = view.read(cx).session.selected;
+        w.click("shortcuts", cx);
+        w.click("shortcut-add", cx);
+        w.click("shortcut-capture", cx);
+        assert!(view.read(cx).recording());
+        w.press("escape", cx);
+        assert!(!view.read(cx).recording());
+        w.click("shortcut-capture", cx);
+        w.press("shift-e", cx);
+        w.click("apply", cx);
+        assert_eq!(view.read(cx).shortcut_edit().unwrap().combo, Some((Key::E, Modifiers::SHIFT)));
+        w.click("shortcut-profiles", cx);
+        w.click(("scope", 0usize), cx);
+        w.click(("scope", 1usize), cx);
+        w.click("shortcut-back", cx);
+        w.click("shortcut-devices", cx);
+        w.click(("scope", 1usize), cx);
+        w.click("shortcut-back", cx);
+        w.click("shortcut-action", cx);
+        w.click("shortcut-type", cx);
+        w.input("Bonjour", cx);
+        w.press("cmd-enter", cx);
+        assert_eq!(view.read(cx).demo_shortcuts.shortcuts.len(), 2);
+        w.click("shortcut-save", cx);
+        let studio = view.read(cx);
+        let item = &studio.demo_shortcuts.shortcuts[2];
+        assert_eq!(item.key, Key::E);
+        assert_eq!(item.modifiers, Modifiers::SHIFT);
+        assert_eq!(item.on, Trigger::Press);
+        assert_eq!(item.action, Action::Text { text: "Bonjour".into() });
+        assert_eq!(item.profiles, Some(vec!["Bureau".into(), "Création".into()]));
+        assert_eq!(item.devices, Some(vec![studio.session.units[1].id.clone()]));
+        w.press("escape", cx);
+        let s = &view.read(cx).session;
+        assert!(s.native && s.native_dirty());
+        assert_eq!(s.selected, selected);
+        assert!(!s.can_undo(false));
+        w.click("shortcuts", cx);
+        w.input("bonjour", cx);
+        assert!(w.try_find(("shortcut", 0usize)).is_none());
+        w.click(("shortcut", 2usize), cx);
+        w.click(("shortcut-on", 1usize), cx);
+        w.click("shortcut-save", cx);
+        let item = &view.read(cx).demo_shortcuts.shortcuts[2];
+        assert_eq!(item.on, Trigger::Release);
+        assert_eq!(item.modifiers, Modifiers::NONE);
+        w.click(("shortcut", 2usize), cx);
+        w.click("shortcut-remove", cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).demo_shortcuts.shortcuts.len(), 3);
+        w.click("shortcut-remove", cx);
+        w.click("shortcut-save", cx);
+        assert_eq!(view.read(cx).demo_shortcuts.shortcuts.len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn global_shortcuts_held_escape_only_closes_the_picker(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("shortcuts", cx);
+        w.click("shortcut-add", cx);
+        w.click(("shortcut-on", 2usize), cx);
+        w.click("shortcut-capture", cx);
+        assert!(view.read(cx).recording());
+        hold_key("escape", w, cx);
+        assert!(view.read(cx).picker.is_none());
+        assert_eq!(view.read(cx).shortcut_edit().unwrap().on, neuron_core::Trigger::Double);
+        w.click("shortcuts-close", cx);
+        assert!(view.read(cx).shortcut_edit().is_none());
+        assert!(view.read(cx).shortcuts.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn global_shortcuts_conflicts_and_holds_are_checked_before_saving(cx: &mut TestAppContext) {
+    use neuron_core::{Key, Trigger};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("shortcuts", cx);
+        w.click(("shortcut", 0usize), cx);
+        w.click(("shortcut-on", 2usize), cx);
+        w.press("cmd-s", cx);
+        assert!(view.read(cx).shortcut_edit().is_some());
+        assert_eq!(view.read(cx).demo_shortcuts.shortcuts[0].on, Trigger::Press);
+        w.click("shortcut-action", cx);
+        assert!(w.try_find(("mode", 1usize)).is_none());
+        w.press("escape", cx);
+        w.press("escape", cx);
+        w.click("shortcut-add", cx);
+        w.click(("shortcut-on", 2usize), cx);
+        w.click("shortcut-key", cx);
+        assert!(w.try_find(("mod", 0usize)).is_none());
+        w.input("maj", cx);
+        w.click(("choice", Key::LEFT_SHIFT.usage() as usize), cx);
+        w.click("apply", cx);
+        w.click("shortcut-action", cx);
+        w.click("shortcut-music-2", cx);
+        w.click(("action", 0usize), cx);
+        w.click("apply", cx);
+        w.click("shortcut-save", cx);
+        assert_eq!(view.read(cx).demo_shortcuts.shortcuts.len(), 2);
+        assert!(view.read(cx).shortcut_edit().is_some());
+        w.click("shortcut-devices", cx);
+        w.click(("scope", 0usize), cx);
+        w.click("shortcut-back", cx);
+        w.press("cmd-s", cx);
+        let item = &view.read(cx).demo_shortcuts.shortcuts[2];
+        assert_eq!(item.on, Trigger::Double);
+        assert_eq!(item.key, Key::LEFT_SHIFT);
+    });
+}
+
+#[gpui_kit::test]
+fn global_shortcuts_work_without_a_device_or_profile(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.profiles.clear();
+            studio.session.saved_profiles.clear();
+            studio.session.units.clear();
+            studio.demo_shortcuts.shortcuts.clear();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("shortcuts", cx);
+        w.click("shortcut-add", cx);
+        w.click("shortcut-capture", cx);
+        w.press("e", cx);
+        w.click("apply", cx);
+        w.click("shortcut-action", cx);
+        for id in ["shortcut-arrow-left-right", "shortcut-layers", "shortcut-cpu"] {
+            w.click(id, cx);
+            w.press("escape", cx);
+        }
+        w.click("shortcut-file-code", cx);
+        w.input("if (", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("escape", cx);
+        w.click("shortcut-keyboard", cx);
+        w.input("f13", cx);
+        w.click(("choice", 104usize), cx);
+        w.click("apply", cx);
+        w.click("shortcut-save", cx);
+        assert_eq!(
+            view.read(cx).demo_shortcuts.shortcuts[0].action,
+            neuron_core::Action::keys(&[neuron_core::Key(104)])
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn global_shortcuts_save_to_an_isolated_catalogue_and_protect_external_edits(cx: &mut TestAppContext) {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-shortcuts-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let (tx, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), tx);
+    let config = neuron_io::config::Config::new(dir.clone());
+    let (window, view) = mount(cx, 1060., 680.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.start_live(app.reader(), w, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("shortcuts", cx);
+        w.click("shortcut-add", cx);
+        w.click("shortcut-capture", cx);
+        w.press("shift-e", cx);
+        w.click("apply", cx);
+        w.click("shortcut-action", cx);
+        w.click("shortcut-circle-slash", cx);
+        assert!(config.load_shortcuts().unwrap().shortcuts.is_empty());
+        w.click("shortcut-save", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = config.load_shortcuts().unwrap();
+    assert_eq!(saved.shortcuts.len(), 1);
+    assert_eq!(saved, app.routing.shortcuts().unwrap());
+    assert!(!app.routing.running());
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("shortcut", 0usize), cx);
+        w.click(("shortcut-on", 1usize), cx);
+        app.routing.save_shortcuts(Default::default()).unwrap();
+        w.click("shortcut-save", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(config.load_shortcuts().unwrap().shortcuts.is_empty());
+    cx.update_window(window, |_, w, cx| {
+        assert!(view.read(cx).shortcut_edit().is_some());
+        w.press("escape", cx);
+        w.press("escape", cx);
+        fs::write(dir.join("shortcuts.json"), "broken").unwrap();
+        let (events, _rx) = async_channel::unbounded();
+        let other = super::background::engine(dir.clone(), events);
+        view.update(cx, |studio, _| studio.live.as_mut().unwrap().reader = Some(other.reader()));
+        w.click("shortcuts", cx);
+        assert!(w.try_find("shortcut-add").is_none());
+        assert_eq!(fs::read_to_string(dir.join("shortcuts.json")).unwrap(), "broken");
+    })
+    .unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }

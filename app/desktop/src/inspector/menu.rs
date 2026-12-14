@@ -90,14 +90,7 @@ impl Studio {
             Item::Edit(k) => self.open_picker(k, w, cx),
             Item::Capture => {
                 self.open_keys(w, cx);
-                if let Some(p) = self.picker.as_mut() {
-                    if let Some(reader) = self.live.as_ref().and_then(|l| l.reader.as_ref()) {
-                        reader.engine.routing.suspend_shortcuts(true);
-                        p.suspension = Some(ShortcutSuspension(reader.engine.clone()));
-                    }
-                    p.recording = true;
-                    w.focus(&self.focus, cx);
-                }
+                self.start_recording(w, cx);
             }
             Item::Restore => {
                 if let Some(original) = self.session.original(self.session.selected) {

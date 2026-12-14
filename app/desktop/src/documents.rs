@@ -112,6 +112,9 @@ impl Documents {
             previous.or_else(|| self.entries.iter().position(|d| Some(&d.id) == self.active.as_ref())).unwrap_or(0);
         s.layer = previous.and_then(|_| s.profile().layer_index(&layer?)).unwrap_or(0);
     }
+    pub fn saved(&self) -> impl Iterator<Item = (&str, &Profile)> {
+        self.entries.iter().filter_map(|d| Some((d.id.as_str(), d.original.as_ref()?)))
+    }
     pub fn id(&self, i: usize) -> &str {
         &self.entries[i].id
     }

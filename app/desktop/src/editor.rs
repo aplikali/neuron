@@ -67,7 +67,9 @@ impl Studio {
         if self.is_saving() {
             return false;
         }
-        if self.live.as_ref().is_some_and(|l| self.session.native_dirty() || l.docs.unsaved(&self.session)) {
+        if self.live.as_ref().is_some_and(|l| {
+            self.session.native_dirty() || l.docs.unsaved(&self.session) || self.shortcut_edit().is_some()
+        }) {
             self.open_op(Quit, w, cx);
             return false;
         }

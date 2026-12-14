@@ -34,6 +34,9 @@ impl Picker {
 
 impl Studio {
     fn can_hold(&self) -> bool {
+        if let Some(edit) = self.shortcut_edit() {
+            return edit.hold();
+        }
         !matches!(self.session.signal(self.session.selected), None | Some(Signal::Wheel(_)))
     }
 
