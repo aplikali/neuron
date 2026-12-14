@@ -531,6 +531,40 @@ impl Studio {
         let s = &self.session;
         let r = s.unit().reading.as_ref().unwrap();
         let t = self.theme;
+        if let Some(action) = s.suggested_button() {
+            let layer = &s.native_layers()[s.unit().native_layer].0;
+            let name = action_name(&action);
+            let label = format!("Préparer {name}");
+            let current = s.native_label(s.selected);
+            return pane
+                .child(
+                    col()
+                        .p(px(8.))
+                        .gap(px(5.))
+                        .child(bold(format!("{} · {layer}", s.native_name()), 13., t.text).truncate())
+                        .child(
+                            text(
+                                format!("Remplace « {current} » par {name} pour que Neuron détecte ce bouton."),
+                                13.,
+                                t.sub,
+                            )
+                            .line_height(px(19.)),
+                        ),
+                )
+                .child(
+                    button("prepare-signal", label.clone(), cx, move |studio, _, cx| {
+                        if studio.session.suggested_button().as_ref() == Some(&action) {
+                            studio.set_workspace(true, cx);
+                            studio.session.stage(native::Value::Button(action.clone()));
+                        }
+                    })
+                    .h(px(34.))
+                    .bg(rgb(t.text))
+                    .hover(|d| d.opacity(0.88))
+                    .child(bold(label, 13., t.bg)),
+                )
+                .child(text("Tu pourras vérifier le brouillon avant d’écrire sur l’appareil.", 12., t.dim).p(px(8.)));
+        }
         let message = if r.status != State::Ready {
             r.status.label()
         } else if s.unit().id.0.contains('@') {

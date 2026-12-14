@@ -195,6 +195,36 @@ impl Session {
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
     }
+    /// Propose only a model signal that another button cannot already send in
+    /// this slot. Include chords, both layers, and the edits saved together.
+    pub fn suggested_button(&self) -> Option<R> {
+        let p = self.native_profiles()?;
+        if !self.can_configure_neuron()
+            || self.signal(self.selected).is_some()
+            || self.native_change(self.selected).is_some()
+            || matches!(self.original(self.selected)?, Value::Button(R::Unknown { .. }))
+        {
+            return None;
+        }
+        let button = *p.buttons.get(&self.control().id)?;
+        let action = p.suggestions.get(&button)?;
+        let signal = action.signal().filter(neuron_runtime::observable)?;
+        let draft = self.draft();
+        for other in p.shown().mappings.iter().filter(|b| b.button != button) {
+            for (layer, read) in [&other.normal, &other.hypershift].into_iter().enumerate() {
+                let edit = draft.and_then(|d| d.current.get(&(layer, other.button as usize)));
+                let effective = match edit.map(|patch| &patch.now) {
+                    Some(Value::Button(a)) => a,
+                    _ => read,
+                };
+                if effective.signals().contains(&signal) {
+                    return None;
+                }
+            }
+        }
+        Some(action.clone())
+    }
+
     pub fn native_editable(&self) -> bool {
         self.native
             && self.device_ready()

@@ -10,6 +10,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
         let scenes = [
             "mouse",
             "settings",
+            "prepare-signal",
             "assignment",
             "assign-profile",
             "assign-text",
@@ -104,6 +105,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "mouse" => studio.open_library(Library::DeviceSettings, w, cx),
                     "settings" => {
                         studio.close_library(w, cx);
+                        let s = &mut studio.session;
+                        s.selected = s.controls().iter().position(|c| c.id.0 == "dpi_cycle").unwrap();
+                        studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
+                    }
+                    "prepare-signal" => {
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "wheel_click").unwrap();
                         studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
