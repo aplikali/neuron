@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="ring" x2=".5" y2="1">
+      <stop stop-color="#80848f"/><stop offset=".3" stop-color="#41434c"/><stop offset="1" stop-color="#1b1d24"/>
+    </linearGradient>
+    <radialGradient id="top" cx=".62" cy=".72" r=".8">
+      <stop stop-color="#1a1b21"/><stop offset=".7" stop-color="#373a44"/><stop offset="1" stop-color="#585b66"/>
+    </radialGradient>
+    <pattern id="grain" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx=".8" cy=".8" r=".5" fill="white" opacity=".16"/></pattern>
+  </defs>
+  <circle cx="48" cy="48" r="46" fill="#101116" stroke="#4c4e5b"/>
+  <circle cx="48" cy="48" r="41" fill="url(#ring)"/>
+  <circle cx="48" cy="48" r="36" fill="#111217"/>
+  <circle cx="48" cy="48" r="30" fill="url(#ring)" stroke="#626572"/>
+  <circle cx="48" cy="47" r="25" fill="url(#top)" stroke="#22232d"/>
+  <circle cx="48" cy="47" r="25" fill="url(#grain)"/>
+</svg>

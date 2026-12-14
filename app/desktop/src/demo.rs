@@ -1,0 +1,86 @@
+//! Offline inventory with the same decoded slots and drafts as a live device.
+//! No Reader, profile store or input service is created in this mode.
+use super::{Device, Key, live, model};
+use neuron_core::Signal;
+use neuron_devices::{defy, razer::mapping::Action};
+use neuron_runtime::{ButtonActions, DeviceKind, DeviceStatus, OnboardStatus};
+
+pub fn unit(kind: Device) -> model::Unit {
+    let mut device = DeviceStatus {
+        id: kind.id().into(),
+        name: kind.name().into(),
+        connection: kind.id().into(),
+        ..Default::default()
+    };
+    if kind == Device::Mouse {
+        device.kind = Some(DeviceKind::Mouse);
+        device.battery = Some(86);
+        device.polling_hz = Some(1000);
+        device.dpi = Some(1600);
+        device.dpi_stages = vec![400, 800, 1600, 3200, 6400];
+        device.dpi_stage = Some(3);
+        device.onboard =
+            Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons: buttons(1) });
+    } else {
+        device.kind = Some(DeviceKind::Keyboard);
+        device.active_layer = Some(0);
+        device.keys = vec![None; defy::KEYS_PER_LAYER];
+        for c in model::keyboard() {
+            device.keys[c.position] = c.signal;
+        }
+        device.layer_keys = vec![device.keys.clone(); defy::LAYERS];
+        for signal in device.layer_keys[1].iter_mut().flatten() {
+            for (name, key) in [("w", Key::UP), ("a", Key::LEFT), ("s", Key::DOWN), ("d", Key::RIGHT)] {
+                if *signal == Signal::Key(Key::from_name(name).unwrap()) {
+                    *signal = Signal::Key(key);
+                }
+            }
+        }
+        device.layer_codes = device
+            .layer_keys
+            .iter()
+            .map(|layer| {
+                layer
+                    .iter()
+                    .map(|signal| match signal {
+                        Some(Signal::Key(k)) => k.usage(),
+                        _ => 0,
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+    let mut unit = live::read_unit(device, kind.name().into(), None);
+    if let Some(read) = &mut unit.reading
+        && let Some(p) = &mut read.razer
+    {
+        p.slots[1].populate(&read.base, &p.buttons, &buttons(2));
+    }
+    unit
+}
+
+fn buttons(slot: u8) -> Vec<ButtonActions> {
+    let key = |name| Action::Key { modifiers: 0, key: Key::from_name(name).unwrap() };
+    model::mouse()
+        .into_iter()
+        .map(|c| {
+            let button = c.position as u8;
+            let normal = match (slot, button) {
+                (1, 3) | (2, 5) => key("f13"),
+                (_, 15) => key("f19"),
+                (_, 96) => Action::Dpi { step: 0 },
+                (_, 106) => Action::ScrollMode,
+                (_, 52) => Action::MouseButton { button: 0x68 },
+                (_, 53) => Action::MouseButton { button: 0x69 },
+                _ => Action::MouseButton { button },
+            };
+            let hypershift = match (slot, button) {
+                (2, 3) => key("f14"),
+                (_, 4) => key("left"),
+                (_, 5) => key("right"),
+                _ => normal.clone(),
+            };
+            ButtonActions { button, normal, hypershift }
+        })
+        .collect()
+}

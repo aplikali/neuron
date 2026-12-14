@@ -1,0 +1,441 @@
+//! Optional native render checks, activated only for a dedicated snapshot run.
+use super::*;
+use gpui_kit::test::TestWindowExt;
+use std::time::Duration;
+
+pub fn capture(window: &mut Window, cx: &Context<Studio>) {
+    let Some(dir) = std::env::var_os("NEURON_SNAPSHOTS").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    cx.spawn_in(window, async move |view, cx| {
+        let scenes = [
+            "mouse",
+            "settings",
+            "assignment",
+            "hypershift",
+            "on-device",
+            "hold",
+            "compare",
+            "devices",
+            "picker",
+            "keyboard",
+            "native",
+            "layers",
+            "layer-menu",
+            "library",
+            "test",
+            "scripts",
+            "photo",
+            "photo-small",
+            "small",
+            "defy-small",
+            "defy-zoom",
+            "native-small",
+            "connected",
+            "connected-defy",
+            "edit-layers",
+            "draft",
+            "razer-native",
+            "razer-profiles",
+            "razer-preview",
+            "native-actions",
+            "native-save",
+            "native-manage",
+            "native-activate",
+            "defy-studio",
+            "defy-activation",
+            "workspace-neuron",
+            "workspace-devices",
+            "naga",
+            "naga-2",
+            "naga-6",
+            "naga-12",
+            "tartarus",
+            "tartarus-v2",
+            "tartarus-v2-small",
+            "tartarus-small",
+            "tartarus-shortcut",
+            "defy-thumb",
+            "defy",
+            "basilisk",
+            "basilisk-side",
+        ];
+        let focused = std::env::args_os().any(|a| a == "--device-views");
+        for name in scenes.into_iter().skip_while(|name| focused && *name != "workspace-devices") {
+            if focused {
+                // Capture the contoured highlight at both normal and minimum window sizes.
+                view.update_in(cx, |studio, _, cx| {
+                    let id = match name {
+                        "naga-2" => "plate2_2",
+                        "naga-6" => "plate6_6",
+                        "naga-12" => "side_11",
+                        "tartarus" => "key_20",
+                        "tartarus-v2" => "key_23",
+                        "tartarus-v2-small" => "key_27",
+                        "tartarus-small" => "key_11",
+                        "defy-thumb" => "key:f1",
+                        "basilisk-side" => "forward",
+                        _ => "",
+                    };
+                    studio.hovered = studio.session.controls().iter().position(|c| c.id.0 == id);
+                    cx.notify();
+                })
+                .unwrap();
+            }
+            if !focused || name != "workspace-devices" {
+                cx.background_executor().timer(Duration::from_millis(360)).await;
+                // The window may be occluded, in which case macOS can suppress frame callbacks.
+                cx.update(|w, cx| {
+                    w.render_frame(cx);
+                    w.render_to_image().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+                })
+                .unwrap();
+            }
+            view.update_in(cx, |studio, w, cx| {
+                match name {
+                    "mouse" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "settings" => {
+                        studio.close_library(w, cx);
+                        let s = &mut studio.session;
+                        s.selected = s.controls().iter().position(|c| c.id.0 == "wheel_click").unwrap();
+                        studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
+                    }
+                    "assignment" => {
+                        studio.popup = None;
+                        studio.select_native_profile(1, cx);
+                        studio.session.preview_layer(1);
+                    }
+                    "hypershift" => studio.set_workspace(true, cx),
+                    "on-device" => {
+                        studio.set_workspace(false, cx);
+                        studio.select_native_profile(0, cx);
+                        studio.session.preview_layer(0);
+                        studio.switch(Page::Test, w, cx);
+                        let s = &mut studio.session;
+                        s.select(s.controls().iter().position(|c| c.id.0 == "trigger").unwrap());
+                        s.select_slot(1);
+                        s.select(s.selected);
+                    }
+                    "hold" => {
+                        studio.switch(Page::Configure, w, cx);
+                        studio.session.select_slot(0);
+                        studio.list = true;
+                    }
+                    "compare" => {
+                        studio.list = false;
+                        studio.open_library(Library::Devices, w, cx);
+                    }
+                    "devices" => {
+                        studio.close_library(w, cx);
+                        studio.open_keys(w, cx);
+                    }
+                    "picker" => {
+                        studio.close_picker(w, cx);
+                        studio.session.select_slot(1);
+                    }
+                    "keyboard" => {
+                        studio.session.native = true;
+                        studio.session.preview_layer(1);
+                    }
+                    "native" => {
+                        studio.session.native = false;
+                        if studio.session.profiles.len() > 4 {
+                            studio.session.select_profile(4);
+                        }
+                    }
+                    "layers" => studio.open_library(Library::Layers, w, cx),
+                    "layer-menu" => {
+                        studio.close_library(w, cx);
+                        studio.session.select_profile(1);
+                        studio.open_library(Library::Profiles, w, cx);
+                    }
+                    "library" => {
+                        studio.close_library(w, cx);
+                        studio.change_layer(1);
+                        studio.switch(Page::Test, w, cx);
+                        studio.session.select(studio.session.selected);
+                        studio.light = true;
+                        studio.theme = LIGHT;
+                        Theme::change(ThemeMode::Light, Some(w), cx);
+                    }
+                    "test" => studio.switch(Page::Scripts, w, cx),
+                    "scripts" => {
+                        studio.switch(Page::Configure, w, cx);
+                        studio.session.select_slot(0);
+                        if studio.session.profiles.len() > 3 {
+                            studio.session.select_profile(3);
+                            studio.change_layer(3);
+                        }
+                    }
+                    "photo" => w.resize(size(px(1060.), px(680.))),
+                    "photo-small" => {
+                        studio.session.select_profile(1);
+                        studio.change_layer(1);
+                    }
+                    "small" => {
+                        studio.session.select_slot(1);
+                        studio.change_layer(0);
+                        studio.session.select(58);
+                    }
+                    "defy-small" => {
+                        studio.zoom = 130;
+                    }
+                    "defy-zoom" => {
+                        studio.zoom = 100;
+                        studio.session.native = true;
+                    }
+                    "native-small" => {
+                        studio.prepare_live();
+                        studio.live.as_mut().unwrap().host = neuron_runtime::changes::HostStatus::Active;
+                        let mut data = reading(&["razer:A1111", "razer:B2222", "35ef:0012"]);
+                        let defy = &mut data.devices[2];
+                        let count = neuron_devices::defy::LAYERS;
+                        defy.layer_keys.resize(count, defy.keys.clone());
+                        defy.layer_codes.resize(
+                            count,
+                            vec![neuron_devices::defy::TRANSPARENT; neuron_devices::defy::KEYS_PER_LAYER],
+                        );
+                        let onboard = defy.onboard.as_mut().unwrap();
+                        onboard.slots = count as u8;
+                        onboard.profiles = (1..=onboard.slots).collect();
+                        studio.live.as_mut().unwrap().update(&mut studio.session, data);
+                    }
+                    "connected" => studio.session.select_slot(2),
+                    "connected-defy" => studio.open_op(editor::Op::Layers, w, cx),
+                    "edit-layers" => {
+                        studio.close_op(w, cx);
+                        studio.session.select_slot(1);
+                        studio
+                            .live
+                            .as_mut()
+                            .unwrap()
+                            .docs
+                            .edit_layer(&mut studio.session, editor::Op::AddLayer, "Navigation".into())
+                            .unwrap();
+                    }
+                    "draft" => studio.session.native = true,
+                    "razer-native" => studio.open_library(Library::NativeProfiles, w, cx),
+                    "razer-profiles" => {
+                        studio.close_library(w, cx);
+                        studio.select_native_profile(1, cx);
+                        let token = studio.live.as_ref().unwrap().preview_token;
+                        let id = studio.session.unit().id.clone();
+                        studio.session.finish_preview(&id, 3, token, Ok(razer_buttons(3)));
+                    }
+                    "razer-preview" => {
+                        studio.light = false;
+                        studio.theme = DARK;
+                        Theme::change(ThemeMode::Dark, Some(w), cx);
+                        studio.session.stage(native::Value::Button(neuron_devices::razer::mapping::Action::Hypershift));
+                    }
+                    "native-actions" => studio.open_op(editor::Op::SaveNative, w, cx),
+                    "native-save" => studio.open_op(editor::Op::ManageNative, w, cx),
+                    "native-manage" => {
+                        studio.close_op(w, cx);
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
+                    "native-activate" => {
+                        studio.close_library(w, cx);
+                        studio.session.select_slot(2);
+                        studio.session.preview_layer(0);
+                    }
+                    "defy-studio" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "defy-activation" => {
+                        studio.close_library(w, cx);
+                        studio.session.select_slot(1);
+                        studio.set_workspace(false, cx);
+                    }
+                    "workspace-neuron" => studio.set_workspace(true, cx),
+                    "workspace-devices" => {
+                        w.resize(size(px(1260.), px(800.)));
+                        studio.prepare_live();
+                        let live = studio.live.as_mut().unwrap();
+                        live.update(
+                            &mut studio.session,
+                            reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]),
+                        );
+                        live.host = neuron_runtime::changes::HostStatus::Active;
+                        studio.session.native = false;
+                        studio.session.select_slot(0);
+                    }
+                    "naga" => studio.show_plate(2),
+                    "naga-2" => studio.show_plate(6),
+                    "naga-6" => studio.show_plate(12),
+                    "naga-12" => studio.session.select_slot(1),
+                    "tartarus" => studio.session.select_slot(2),
+                    "tartarus-v2" => w.resize(size(px(1060.), px(680.))),
+                    "tartarus-v2-small" => studio.session.select_slot(1),
+                    "tartarus-small" => {
+                        let s = &mut studio.session;
+                        s.selected = s.controls().iter().position(|c| c.id.0 == "key_20").unwrap();
+                        s.edit(Some(Binding::keys(&[Key::LEFT_SHIFT, Key::E])));
+                    }
+                    "tartarus-shortcut" => {
+                        let s = &mut studio.session;
+                        s.select_slot(3);
+                        s.preview_layer(0);
+                        for key in ["key:q", "key:f1"] {
+                            s.selected = s.controls().iter().position(|c| c.id.0 == key).unwrap();
+                            s.edit(Some(Binding::keys(&[Key::LEFT_SHIFT, Key::E])));
+                        }
+                    }
+                    "defy-thumb" => w.resize(size(px(1400.), px(900.))),
+                    "defy" => studio.session.select_slot(4),
+                    "basilisk" => studio.show_basilisk_side(true),
+                    _ => cx.quit(),
+                }
+                cx.notify();
+            })
+            .unwrap();
+        }
+    })
+    .detach();
+}
+
+// Simulated inventory shared by screenshots and interaction tests.
+pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
+    use neuron_core::{Key, Layer, Profile, Signal};
+    use neuron_runtime::{DeviceStatus, OnboardStatus};
+    let devices: Vec<_> = devices
+        .iter()
+        .map(|&id| {
+            let keyboard = id == "35ef:0012";
+            let mut d = DeviceStatus {
+                id: id.into(),
+                connection: if keyboard { id } else { "1532:00ab" }.into(),
+                name: if keyboard { "Defy" } else { "Basilisk V3 Pro" }.into(),
+                ..Default::default()
+            };
+            if keyboard {
+                d.keys = vec![None; 80];
+                for c in model::keyboard() {
+                    d.keys[c.position] = c.signal;
+                }
+                d.layer_keys = vec![d.keys.clone(), vec![Some(Signal::Key(Key::UP)); 80]];
+                d.active_layer = Some(1);
+                d.layer_codes = d
+                    .layer_keys
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|key| match key {
+                                Some(Signal::Key(k)) => k.usage(),
+                                _ => 0,
+                            })
+                            .collect()
+                    })
+                    .collect();
+                d.kind = Some(neuron_runtime::DeviceKind::Keyboard);
+                d.onboard =
+                    Some(OnboardStatus { slots: 2, profiles: vec![1, 2], active: 2, items: vec![], buttons: vec![] });
+            } else if let kind @ (Device::Naga | Device::Tartarus | Device::TartarusV2) = Device::from_connection(id) {
+                use neuron_devices::razer::mapping::Action;
+                d.connection = id.into();
+                d.name = kind.name().into();
+                d.kind = Some(if kind.is_mouse() {
+                    neuron_runtime::DeviceKind::Mouse
+                } else {
+                    neuron_runtime::DeviceKind::Keypad
+                });
+                if kind != Device::Tartarus {
+                    let model = neuron_devices::models::builtin().into_iter().find(|(k, _)| k.0 == id).unwrap().1;
+                    let buttons = model
+                        .inputs
+                        .into_iter()
+                        .filter_map(|input| {
+                            let button = input.button?;
+                            let normal = match (kind, button) {
+                                (Device::Naga, 4 | 5 | 9 | 10) => Action::MouseButton { button },
+                                (Device::Naga, 11 | 12) => Action::Dpi { step: button - 10 },
+                                (Device::Naga, 14) => Action::Profile { step: 1 },
+                                (Device::Naga, 57) => Action::Hypershift,
+                                (Device::Naga, 106) => Action::ScrollMode,
+                                (Device::Naga, 80..=85) => {
+                                    Action::Key { modifiers: 0, key: Key(0x1e + u16::from(button - 80)) }
+                                }
+                                _ => match input.signal {
+                                    Some(Signal::Key(key)) => Action::Key { modifiers: 0, key },
+                                    signal => signal.and_then(Action::sending).unwrap_or(Action::Disabled),
+                                },
+                            };
+                            Some(neuron_runtime::ButtonActions { button, normal, hypershift: Action::Disabled })
+                        })
+                        .collect();
+                    d.onboard =
+                        Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons });
+                }
+            } else {
+                d.kind = Some(neuron_runtime::DeviceKind::Mouse);
+                d.dpi = Some(1600);
+                d.dpi_stages = vec![800, 1600, 3200];
+                d.dpi_stage = Some(2);
+                d.onboard = Some(OnboardStatus {
+                    slots: 5,
+                    profiles: vec![1, 3, 5],
+                    active: 1,
+                    items: vec![],
+                    buttons: razer_buttons(1),
+                });
+            }
+            d
+        })
+        .collect();
+    let mut result = neuron_runtime::Inventory {
+        originals: Default::default(),
+        titles: neuron_runtime::device_titles(&devices, &Default::default()),
+        devices,
+        profiles: vec![(
+            "office".into(),
+            Profile {
+                name: "Office".into(),
+                layers: vec![Layer::new("base", "Base").bind(
+                    "razer:B2222",
+                    "back",
+                    neuron_core::Action::keys(&[Key::E]),
+                )],
+            },
+        )],
+        active: Some("office".into()),
+        errors: vec![],
+        layer_names: Default::default(),
+    };
+    for d in &result.devices {
+        if d.kind == Some(neuron_runtime::DeviceKind::Mouse) {
+            result.layer_names.insert(d.id.clone(), [(3, "Création".into()), (5, "Jeux".into())].into());
+        }
+    }
+    result.originals = result.profiles.iter().cloned().collect();
+    result
+}
+
+pub(super) fn razer_buttons(slot: u8) -> Vec<neuron_runtime::ButtonActions> {
+    use neuron_devices::razer::mapping::Action;
+    let key = |key| Action::Key { modifiers: 0, key };
+    model::mouse()
+        .into_iter()
+        .map(|c| {
+            let button = c.position as u8;
+            let normal = match (slot, button) {
+                (3, 4) => key(Key::LEFT),
+                (3, 5) => key(Key::RIGHT),
+                (3, 15) => key(Key::UP),
+                (_, 15) => Action::Hypershift,
+                (_, 96) => Action::Dpi { step: 0 },
+                (_, 106) => Action::ScrollMode,
+                (_, 52) => Action::MouseButton { button: 0x68 },
+                (_, 53) => Action::MouseButton { button: 0x69 },
+                _ => Action::MouseButton { button },
+            };
+            let hypershift = match (slot, button) {
+                (3, 4) => key(Key::Q),
+                (1, 4) => Action::Disabled,
+                _ => normal.clone(),
+            };
+            neuron_runtime::ButtonActions { button, normal, hypershift }
+        })
+        .chain([neuron_runtime::ButtonActions {
+            button: 14,
+            normal: Action::Profile { step: 4 },
+            hypershift: Action::Disabled,
+        }])
+        .collect()
+}

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/neuron-core", "crates/neuron-devices", "crates/neuron-io", "crates/neuron-script", "crates/neuron-runtime", "app/src-tauri"]
+members = ["crates/neuron-core", "crates/neuron-devices", "crates/neuron-io", "crates/neuron-script", "crates/neuron-runtime", "app/desktop"]
+exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,10 +19,12 @@ neuron-script = { path = "crates/neuron-script" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
-codegen-units = 1
-lto = true
-opt-level = 3
 panic = "abort"
 strip = true
