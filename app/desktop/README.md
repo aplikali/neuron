@@ -47,7 +47,7 @@ Choose a device in the sidebar. The top bar's **Profil Neuron** and layer select
 all devices. The bar above the diagram chooses the editing target and native preview independently.
 
 - **Neuron** shows the result after applying the selected Neuron layer. Click a control to assign
-  keys (⌘K), a mouse button, scrolling, media, text, a profile switch, a device command or a layer action.
+  keys (⌘K), a mouse button, scrolling, media, text, a profile switch, a device command, a script or a layer action.
   Unassigned controls keep their onboard action or the closest binding in a lower Neuron layer.
 - The device tab (**Basilisk**, **Naga**, **Defy** or **Tartarus**) shows the actual device assignments and any pending native
   edits. Changing the editing target preserves the device, slot, native layer and Neuron selection.
@@ -84,6 +84,14 @@ without duplicating it or overwriting newer edits.
 other saved profiles by name or file ID. Save a new target before assigning it. The binding follows the
 file ID across renames. In **Tester**, these actions show their output without typing or switching the
 active profile.
+
+**Associer un script** edits a JavaScript function body. Type a call such as `chars.commit()`
+or insert a prefix from the buttons below the editor. Module suggestions come from filenames.
+Start with a `// Title` comment to name the action on the diagram. ⌘Return checks the syntax
+and stages the draft. The check cannot verify that a module loaded or that a function exists.
+**Tester** shows the script label without running it. Only assign code you trust. When you
+press the bound input with the saved profile active, the [script API](../../docs/shortcuts-and-scripts.md#scripts)
+includes access to shell commands.
 
 **Commander un appareil** assigns a command to a Neuron input. For example, choose a Defy key,
 search for your Basilisk and choose **Cycle** to advance through its DPI presets. A mouse can also

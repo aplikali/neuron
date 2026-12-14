@@ -1942,3 +1942,88 @@ fn device_command_defy_layers_macros_and_wheel_limits(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn script_picker_checks_syntax_and_simulates_without_executing(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.press("enter", cx);
+        w.click("kind-file-code", cx);
+        w.input("   ", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("cmd-a", cx);
+        w.input("const x =", cx);
+        w.press("cmd-enter", cx);
+        assert!(view.read(cx).picker.is_some());
+        assert!(!view.read(cx).session.can_undo(false));
+        w.press("cmd-a", cx);
+        w.input("// Précision", cx);
+        w.press("enter", cx);
+        w.click(("script-prefix", 2usize), cx);
+        w.input("precision(event)", cx);
+        w.press("cmd-f", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().searching_script(cx));
+        w.press("escape", cx);
+        assert!(!view.read(cx).picker.as_ref().unwrap().searching_script(cx));
+        w.press("cmd-enter", cx);
+        assert!(view.read(cx).picker.is_none());
+        let s = &view.read(cx).session;
+        let index = s.selected;
+        let expected = neuron_core::Action::Script { code: "// Précision\nprecision.precision(event)".into() };
+        assert_eq!(s.visible_binding(index), Some(&expected));
+        assert_eq!(s.visible_label(index), "Script · Précision");
+        assert_eq!(super::defy::action_legend(Some(&expected), &s.visible_label(index)), "Précision");
+        w.click("activity", cx);
+        w.click(("tag", index), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.trace.as_ref().unwrap()[3], "Script · Précision");
+        assert!(s.held.is_none());
+        w.click("done", cx);
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.can_undo(false));
+    });
+}
+
+#[gpui_kit::test]
+fn script_edit_preserves_saved_code_and_draft_history(cx: &mut TestAppContext) {
+    use neuron_core::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let old = Action::Script { code: "  chars.next(event, \"éèêë\")\n  ".into() };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:B2222"]);
+            inv.profiles[0].1.layers[0] =
+                neuron_core::Layer::new("base", "Base").bind("razer:B2222", "button:4", old.clone());
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let s = &view.read(cx).session;
+        let index = s.selected;
+        assert_eq!(s.visible_label(index), "Script · chars.next");
+        w.press("enter", cx);
+        w.click("kind-file-code", cx);
+        w.click("apply", cx);
+        assert_eq!(view.read(cx).session.visible_binding(index), Some(&old));
+        assert!(!view.read(cx).dirty(0));
+        w.press("enter", cx);
+        w.click("kind-file-code", cx);
+        w.press("cmd-a", cx);
+        w.input("return 42", cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.visible_binding(index), Some(&old));
+        w.press("enter", cx);
+        w.click("kind-file-code", cx);
+        w.press("cmd-a", cx);
+        w.click(("script-prefix", 0usize), cx);
+        w.input("hud.text(event.input)", cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(index), Some(&Action::Script { code: "neuron.hud.text(event.input)".into() }));
+        assert!(view.read(cx).dirty(0));
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.visible_binding(index), Some(&old));
+        assert!(!view.read(cx).dirty(0));
+    });
+}

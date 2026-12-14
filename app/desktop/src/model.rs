@@ -211,6 +211,19 @@ pub fn text_preview(text: &str) -> String {
     preview
 }
 
+// Prefer an explicit comment title or a simple function name. Keep arguments
+// and arbitrary JavaScript out of diagrams and the simulation trace.
+pub fn script_title(code: &str) -> Option<String> {
+    let line = code.trim_start().lines().next()?;
+    if let Some(title) = line.strip_prefix("//").map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(text_preview(title));
+    }
+    let name = line.split_once('(')?.0.trim();
+    (!matches!(name, "" | "if" | "while" | "switch" | "for" | "return" | "function")
+        && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '$')))
+    .then(|| text_preview(name))
+}
+
 pub fn command_legend(command: DeviceCommand) -> String {
     match command {
         DeviceCommand::Dpi { step: DpiStep::Up } => "DPI+".into(),
@@ -233,7 +246,9 @@ pub fn label(action: &Action, profile: &Profile) -> String {
         }
         Action::Disabled => "Désactivé".into(),
         Action::Text { text } => format!("« {} »", text_preview(text)),
-        Action::Script { .. } => "Script".into(),
+        Action::Script { code } => {
+            script_title(code).map_or_else(|| "Script".into(), |title| format!("Script · {title}"))
+        }
         Action::Scroll { direction } => {
             use neuron_core::Cardinal::*;
             match direction {
@@ -658,6 +673,7 @@ impl Session {
                 .map(|output| match output {
                     Output::Text(text) => self.action_label(&Action::Text { text }),
                     Output::Device { device, command } => self.action_label(&Action::Device { device, command }),
+                    Output::Script(call) => self.action_label(&Action::Script { code: call.code }),
                     Output::Profile(profile) => self.action_label(&Action::Profile { profile }),
                     Output::KeyDown(k) => key_label(k),
                     Output::ButtonDown(button) => label(&Action::Button { button }, self.profile()),

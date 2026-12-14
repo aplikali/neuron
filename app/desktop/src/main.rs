@@ -284,18 +284,20 @@ impl Studio {
                 return;
             }
             self.navigate(&key.key, w, cx);
-        } else if self.picker.is_some() {
+        } else if let Some(picker) = &self.picker {
+            // Let the editor close its search panel before closing the draft.
+            if picker.searching_script(cx) {
+                return;
+            }
             if key.key == "escape" {
                 self.close_picker(w, cx);
             } else if self.recording() {
                 self.capture(key, w, cx);
-            } else if matches!(key.key.as_str(), "up" | "down")
-                && self.picker.as_ref().is_some_and(|p| p.kind == inspector::Kind::Profile)
-            {
+            } else if matches!(key.key.as_str(), "up" | "down") && picker.kind == inspector::Kind::Profile {
                 self.move_profile_target(key.key == "down", cx);
             } else if matches!(key.key.as_str(), "up" | "down") && self.choosing_device() {
                 self.move_device_target(key.key == "down", cx);
-            } else if self.picker.as_ref().is_some_and(|p| p.kind == inspector::Kind::Text) {
+            } else if matches!(picker.kind, inspector::Kind::Text | inspector::Kind::Script) {
                 if key.key != "enter" || !key.modifiers.platform || ev.is_held {
                     return;
                 }

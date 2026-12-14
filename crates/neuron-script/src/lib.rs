@@ -9,6 +9,8 @@
 mod engine;
 mod press;
 
+pub use engine::{check_snippet, module_names};
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -175,6 +177,30 @@ mod tests {
 
     fn typed(text: &str) -> Vec<Output> {
         vec![Output::Text(text.into())]
+    }
+
+    #[test]
+    fn editor_compiles_strict_function_bodies_without_running_them() {
+        check_snippet("if (event.repeat) return;\nchars.commit();").unwrap();
+        check_snippet("throw new Error('must never run')").unwrap();
+        assert!(check_snippet("if (").is_err());
+        assert!(check_snippet("with (event) {}").is_err());
+        check_snippet("}); throw new Error('outside'); (function () {").unwrap();
+        let err = check_snippet("const x = 1;\nconst y = ;\nreturn x;").unwrap_err();
+        assert!(err.starts_with("Ligne 2 · "), "{err}");
+        let err = check_snippet("const x = 1;\nif (").unwrap_err();
+        assert!(err.starts_with("Ligne 2 · "), "{err}");
+    }
+
+    #[test]
+    fn suggestions_only_include_module_filenames() {
+        let dir = std::env::temp_dir().join(format!("neuron-suggestions-{}", std::process::id()));
+        fs::create_dir_all(dir.join("folder.js")).unwrap();
+        for file in ["notes.txt", "a.js", "1bad.js", "invalid-name.js", "z.js"] {
+            fs::write(dir.join(file), "throw new Error('never loaded')").unwrap();
+        }
+        assert_eq!(module_names(&dir), ["a", "z"]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

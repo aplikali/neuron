@@ -13,6 +13,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "assignment",
             "assign-profile",
             "assign-text",
+            "assign-script",
             "assign-device",
             "device-dpi",
             "device-layers",
@@ -90,6 +91,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "assign-script" {
+                        w.input("// Précision\nif (!event.repeat) {\n  precision.precision(event)\n}", cx);
+                    }
                     w.render_frame(cx);
                     w.render_to_image().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
                 })
@@ -106,7 +110,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     "assignment" => studio.open_picker(inspector::Kind::Profile, w, cx),
                     "assign-profile" => studio.open_picker(inspector::Kind::Text, w, cx),
-                    "assign-text" => studio.open_picker(inspector::Kind::Device, w, cx),
+                    "assign-text" => studio.open_picker(inspector::Kind::Script, w, cx),
+                    "assign-script" => studio.open_picker(inspector::Kind::Device, w, cx),
                     "assign-device" => studio.choose_target(model::MOUSE.into(), w, cx),
                     "device-dpi" => studio.choose_target(model::KEYBOARD.into(), w, cx),
                     "device-layers" => {

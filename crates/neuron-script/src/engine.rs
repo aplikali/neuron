@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use neuron_core::{Output, ScriptCall};
 use rquickjs::function::{Opt, Rest};
+use rquickjs::qjs;
 use rquickjs::{
     CatchResultExt, CaughtError, Context, Ctx, Exception, Function, Module, Object, Persistent, Promise, Runtime, Value,
 };
@@ -138,8 +139,7 @@ impl Engine {
         self.deadline.set(Some(Instant::now() + TIME_LIMIT));
         let result = self.context.with(|ctx| -> Result<(), String> {
             let event = event(&ctx, call).map_err(|e| e.to_string())?;
-            let source = format!("(function (event) {{\n{}\n}})", call.code);
-            let snippet = ctx.eval::<Function, _>(source).catch(&ctx).map_err(|e| e.to_string())?;
+            let snippet = ctx.eval::<Function, _>(snippet_source(&call.code)).catch(&ctx).map_err(|e| e.to_string())?;
             snippet.call::<_, Value>((event,)).catch(&ctx).map_err(|e| e.to_string())?;
             run_jobs(&ctx)
         });
@@ -207,30 +207,84 @@ fn run_jobs(ctx: &Ctx<'_>) -> Result<(), String> {
     }
 }
 
+fn snippet_source(code: &str) -> String {
+    format!("(function (event) {{\n{code}\n}})")
+}
+
+/// Parse the same strict script as Engine::call, without evaluating even its
+/// top-level expressions. QuickJS's Function constructor evaluates its wrapper.
+pub fn check_snippet(code: &str) -> Result<(), String> {
+    let runtime = Runtime::new().map_err(|e| e.to_string())?;
+    runtime.set_memory_limit(MEMORY_LIMIT);
+    let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+    context.with(|ctx| compile_snippet(&ctx, code))
+}
+
+fn compile_snippet(ctx: &Ctx<'_>, code: &str) -> Result<(), String> {
+    let mut source = snippet_source(code);
+    let len = source.len();
+    source.push('\0');
+    // rquickjs only exposes compile-only for modules, which have different syntax.
+    let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_STRICT | qjs::JS_EVAL_FLAG_COMPILE_ONLY;
+    // SAFETY: Both strings are NUL-terminated and live through JS_Eval. len
+    // excludes the terminator. The returned owned value is adopted exactly
+    // once by Value in the same live context and freed on drop.
+    let compiled = unsafe {
+        let value =
+            qjs::JS_Eval(ctx.as_raw().as_ptr(), source.as_ptr().cast(), len as _, c"snippet".as_ptr(), flags as _);
+        Value::from_raw(ctx.clone(), value)
+    };
+    if !compiled.is_exception() {
+        return Ok(());
+    }
+    let error = CaughtError::from_error(ctx, rquickjs::Error::Exception);
+    let CaughtError::Exception(ex) = error else { return Err(error.to_string()) };
+    let message = ex.message().unwrap_or_else(|| ex.to_string());
+    // The wrapper adds one line on either side. An unfinished expression
+    // may only fail at the closing brace, just past the last editable line.
+    let line = ex.stack().and_then(|stack| stack.split_once("snippet:")?.1.split(':').next()?.parse::<usize>().ok());
+    match line {
+        Some(n) => {
+            let line = n.saturating_sub(1).clamp(1, code.lines().count().max(1));
+            Err(format!("Ligne {line} · {message}"))
+        }
+        None => Err(message),
+    }
+}
+
+fn module_name(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn module_files(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    fs::read_dir(dir).into_iter().flatten().filter_map(Result::ok).filter_map(|entry| {
+        let path = entry.path();
+        if path.extension()? != "js" || !path.is_file() {
+            return None;
+        }
+        Some((path.file_stem()?.to_str()?.to_owned(), path))
+    })
+}
+
+/// Names for editor suggestions. Listing files does not read or evaluate their contents.
+pub fn module_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = module_files(dir).map(|(name, _)| name).filter(|name| module_name(name)).collect();
+    names.sort();
+    names
+}
+
 /// The `*.js` files of `dir`, by name. A missing folder has none.
 fn modules(dir: &Path) -> Vec<(String, String)> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut modules: Vec<(String, String)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("js"))
-        .filter_map(|path| {
-            let name = path.file_stem()?.to_str()?.to_string();
-            let source = fs::read_to_string(&path).ok()?;
-            Some((name, source))
-        })
-        .collect();
+    let mut modules: Vec<_> =
+        module_files(dir).filter_map(|(name, path)| Some((name, fs::read_to_string(path).ok()?))).collect();
     modules.sort();
     modules
 }
 
 /// Evaluates a module and makes its exports a global named after the file.
 fn load_module(ctx: &Ctx<'_>, name: &str, source: String) -> Result<(), String> {
-    let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid {
+    if !module_name(name) {
         return Err("le nom du fichier doit être un identifiant JavaScript (lettres, chiffres, _)".into());
     }
     let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(|e| e.to_string())?;
@@ -349,4 +403,23 @@ fn display(value: &Value<'_>) -> String {
         .flatten()
         .and_then(|json| json.to_string().ok())
         .unwrap_or_else(|| format!("{value:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_discards_bytecode_even_for_top_level_statements() {
+        let runtime = Runtime::new().unwrap();
+        // Fail instead of hanging the test runner if evaluation is reintroduced.
+        let deadline = Instant::now() + TIME_LIMIT;
+        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
+        let context = Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            compile_snippet(&ctx, "}); globalThis.ran = true; (function () {").unwrap();
+            assert!(!ctx.globals().contains_key("ran").unwrap());
+            compile_snippet(&ctx, "}); while (true) {} (function () {").unwrap();
+        });
+    }
 }
