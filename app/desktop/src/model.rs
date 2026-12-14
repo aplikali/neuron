@@ -199,6 +199,15 @@ pub fn media_label(media: MediaKey) -> &'static str {
     }
 }
 
+pub fn text_preview(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut preview = chars.by_ref().take(24).collect::<String>().replace('\n', "↵").replace('\t', "⇥");
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    preview
+}
+
 pub fn label(action: &Action, profile: &Profile) -> String {
     match action {
         Action::Keys { keys } => keys.iter().copied().map(key_label).collect::<Vec<_>>().join(" "),
@@ -208,10 +217,7 @@ pub fn label(action: &Action, profile: &Profile) -> String {
             profile.layer_index(layer).map_or_else(|| "Couche inconnue".into(), |i| profile.layers[i].name.clone())
         }
         Action::Disabled => "Désactivé".into(),
-        Action::Text { text } => {
-            let preview = text.chars().take(24).collect::<String>().replace('\n', "↵").replace('\t', "⇥");
-            format!("« {preview}{} »", if text.chars().nth(24).is_some() { "…" } else { "" })
-        }
+        Action::Text { text } => format!("« {} »", text_preview(text)),
         Action::Script { .. } => "Script".into(),
         Action::Scroll { direction } => {
             use neuron_core::Cardinal::*;

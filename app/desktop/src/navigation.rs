@@ -134,7 +134,7 @@ fn profile_icon(name: &str) -> &'static str {
     }
 }
 
-fn searchable(text: &str) -> String {
+pub(super) fn searchable(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|ch| match ch {

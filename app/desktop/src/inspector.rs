@@ -45,6 +45,7 @@ pub struct Picker {
     suspension: Option<ShortcutSuspension>,
     unsupported: bool,
     choice: Option<Binding>,
+    scroll: ScrollHandle,
     text: Option<Entity<TextareaState>>,
     pub(super) layer_mode: LayerMode,
 }
@@ -61,8 +62,15 @@ impl Picker {
             suspension: None,
             unsupported: false,
             choice: None,
+            scroll: ScrollHandle::new(),
             text: None,
             layer_mode: LayerMode::MoveTo,
+        }
+    }
+    pub(super) fn reset_filter(&mut self) {
+        if self.kind == Kind::Profile {
+            self.choice = None;
+            self.scroll.scroll_to_item(0);
         }
     }
     pub(super) fn binding(&self) -> Option<Binding> {
@@ -225,15 +233,16 @@ impl Studio {
     fn profile_targets(&self, query: &str) -> Vec<Binding> {
         let s = &self.session;
         let current = self.live.as_ref().map_or_else(|| s.profile().name.as_str(), |live| live.docs.id(s.profile));
-        let query = query.trim().to_lowercase();
+        use navigation::searchable;
+        let query = searchable(query.trim());
         let mut targets: Vec<_> = s
             .saved_profiles
             .iter()
             .filter(|(id, name)| {
-                id.as_str() != current && (name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query))
+                id.as_str() != current && (searchable(name).contains(&query) || searchable(id).contains(&query))
             })
             .collect();
-        targets.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        targets.sort_by_cached_key(|(_, name)| searchable(name));
         targets.into_iter().map(|(id, _)| Binding::Profile { profile: id.clone() }).collect()
     }
     fn assignment(&self, p: &Picker, cx: &App) -> Option<Binding> {
@@ -248,13 +257,31 @@ impl Studio {
             _ => p.binding(),
         }
     }
+    pub(super) fn move_profile_target(&mut self, down: bool, cx: &App) {
+        let options = self.profile_targets(&self.search.read(cx).value());
+        let n = options.len();
+        if n == 0 {
+            return;
+        }
+        let p = self.picker.as_mut().unwrap();
+        let next = match options.iter().position(|a| Some(a) == p.choice.as_ref()) {
+            Some(i) if down => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None if down => 0,
+            None => n - 1,
+        };
+        p.choice = Some(options[next].clone());
+        p.scroll.scroll_to_item(next);
+    }
     pub fn accept_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
         if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Profile) {
             let targets = self.profile_targets(&query);
-            let selected = self.picker.as_ref().and_then(|p| p.choice.as_ref()).filter(|a| targets.contains(a));
-            if let Some(target) = selected.or_else(|| targets.first()).cloned() {
-                self.picker.as_mut().unwrap().choice = Some(target);
+            let p = self.picker.as_mut().unwrap();
+            let index = targets.iter().position(|a| Some(a) == p.choice.as_ref()).unwrap_or(0);
+            if let Some(target) = targets.get(index) {
+                p.choice = Some(target.clone());
+                p.scroll.scroll_to_item(index);
                 w.focus(&self.focus, cx);
                 cx.notify();
             }
@@ -708,6 +735,7 @@ impl Studio {
             }
             let mut list = col()
                 .id("target-actions")
+                .track_scroll(&p.scroll)
                 .max_h(px(if p.kind == Kind::Layer { 185. } else { 274. }))
                 .overflow_y_scroll()
                 .gap(px(4.));

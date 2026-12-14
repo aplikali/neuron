@@ -1760,3 +1760,29 @@ fn assign_saved_profile_by_id_across_rename_and_removal(cx: &mut TestAppContext)
         assert!(!view.read(cx).dirty(0));
     });
 }
+
+#[gpui_kit::test]
+fn profile_target_navigation_filters_accents_and_resets_hidden_choices(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-arrow-left-right", cx);
+        w.press("up", cx);
+        w.render_frame(cx);
+        assert!(w.find(("action", 13usize)).visible());
+        w.input("ecri", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("down", cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "Profil · Écriture");
+        assert_eq!(super::defy::action_legend(s.visible_binding(s.selected), &s.visible_label(s.selected)), "Écriture");
+        let text = neuron_core::Action::Text { text: "Bonjour".into() };
+        assert_eq!(super::defy::action_legend(Some(&text), &s.action_label(&text)), "Bonjour");
+    });
+}
