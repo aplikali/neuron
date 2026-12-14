@@ -1961,6 +1961,10 @@ fn script_picker_checks_syntax_and_simulates_without_executing(cx: &mut TestAppC
         w.press("enter", cx);
         w.click(("script-prefix", 2usize), cx);
         w.input("precision(event)", cx);
+        w.press("cmd-f", cx);
+        assert!(view.read(cx).picker.as_ref().unwrap().searching_script(cx));
+        w.press("escape", cx);
+        assert!(!view.read(cx).picker.as_ref().unwrap().searching_script(cx));
         w.press("cmd-enter", cx);
         assert!(view.read(cx).picker.is_none());
         let s = &view.read(cx).session;

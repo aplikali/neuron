@@ -81,6 +81,9 @@ impl Picker {
             layer_mode: LayerMode::MoveTo,
         }
     }
+    pub(super) fn searching_script(&self, cx: &App) -> bool {
+        self.script.as_ref().is_some_and(|s| s.field.read(cx).search_session().open)
+    }
     pub(super) fn reset_filter(&mut self) {
         if self.kind == Kind::Profile || (self.kind == Kind::Device && self.target.is_none()) {
             self.cursor = None;

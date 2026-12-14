@@ -185,7 +185,11 @@ mod tests {
         check_snippet("throw new Error('must never run')").unwrap();
         assert!(check_snippet("if (").is_err());
         assert!(check_snippet("with (event) {}").is_err());
-        assert!(check_snippet("}); throw new Error('outside'); (function () {").is_err());
+        check_snippet("}); throw new Error('outside'); (function () {").unwrap();
+        let err = check_snippet("const x = 1;\nconst y = ;\nreturn x;").unwrap_err();
+        assert!(err.starts_with("Ligne 2 · "), "{err}");
+        let err = check_snippet("const x = 1;\nif (").unwrap_err();
+        assert!(err.starts_with("Ligne 2 · "), "{err}");
     }
 
     #[test]
