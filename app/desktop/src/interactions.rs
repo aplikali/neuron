@@ -1786,3 +1786,147 @@ fn profile_target_navigation_filters_accents_and_resets_hidden_choices(cx: &mut 
         assert_eq!(super::defy::action_legend(Some(&text), &s.action_label(&text)), "Bonjour");
     });
 }
+
+#[gpui_kit::test]
+fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012", "razer:A1111", "razer:B2222", "1532:0244", "1532:00ab@1"]);
+            inv.titles[2] = "Bureau".into();
+            inv.devices[2].bluetooth = true;
+            inv.devices[2].connection = "068e:00ac".into();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        assert!(w.try_find(("target", 3usize)).is_none());
+        w.input("BUR", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert!(w.try_find(("dpi-step", 0usize)).is_none());
+        assert!(w.try_find(("dpi-hold", 0usize)).is_none());
+        assert!(w.try_find(("device-profile", 2usize)).is_none());
+        w.click(("device-profile", 3usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        let expected = Action::Device { device: "razer:B2222".into(), command: DeviceCommand::Profile { profile: 3 } };
+        assert_eq!(s.visible_binding(s.selected), Some(&expected));
+        assert_eq!(s.visible_label(s.selected), "Création · Bureau");
+        assert!(view.read(cx).dirty(0));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["35ef:0012", "razer:A1111"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.click("change-target", cx);
+        w.click(("target", 1usize), cx);
+        w.click(("dpi-step", 2usize), cx);
+        w.press("escape", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(s.selected), Some(&expected));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+    });
+}
+
+#[gpui_kit::test]
+fn device_command_held_dpi_validates_and_simulates_locally(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 0usize), cx);
+        w.click(("dpi-step", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.visible_binding(s.selected),
+            Some(&Action::Device {
+                device: super::model::MOUSE.into(),
+                command: DeviceCommand::Dpi { step: neuron_core::DpiStep::Cycle }
+            })
+        );
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("dpi-hold", 0usize), cx);
+        w.input("425", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("cmd-a", cx);
+        w.input("650", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.visible_binding(s.selected),
+            Some(&Action::Device { device: super::model::MOUSE.into(), command: DeviceCommand::DpiHold { dpi: 650 } })
+        );
+        let index = s.selected;
+        w.click("activity", cx);
+        view.update(cx, |studio, _| studio.session.select(index));
+        let s = &view.read(cx).session;
+        assert!(s.held.is_some());
+        assert_eq!(s.trace.as_ref().unwrap()[3], "Maintenir 650 DPI · Basilisk V3 Pro");
+        assert_eq!(s.units[0].reading.as_ref().unwrap().dpi, Some(1600));
+        view.update(cx, |studio, _| studio.session.select(index));
+        assert!(view.read(cx).session.held.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn device_command_defy_layers_macros_and_wheel_limits(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand, LayerMode, Signal};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let expected = |command| Action::Device { device: super::model::KEYBOARD.into(), command };
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 1usize), cx);
+        w.click(("device-layer", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.visible_binding(s.selected),
+            Some(&expected(DeviceCommand::Layer { layer: 2, mode: LayerMode::Hold }))
+        );
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("device-macro", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(s.selected), Some(&expected(DeviceCommand::Macro { number: 2 })));
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            s.selected = (0..s.controls().len()).find(|&i| matches!(s.signal(i), Some(Signal::Wheel(_)))).unwrap();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 0usize), cx);
+        assert!(w.try_find(("dpi-hold", 0usize)).is_none());
+        w.click("change-target", cx);
+        w.click(("target", 1usize), cx);
+        assert!(w.try_find(("device-mode", 0usize)).is_none());
+        w.click(("device-layer", 1usize), cx);
+        w.click(("device-mode", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.visible_binding(s.selected),
+            Some(&expected(DeviceCommand::Layer { layer: 1, mode: LayerMode::MoveTo }))
+        );
+    });
+}

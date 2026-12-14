@@ -1,5 +1,8 @@
 //! One physical layout. The selected native context determines the signals seen by Neuron.
-use neuron_core::{Action, DeviceId, InputId, Key, Layer, LayerEngine, LayerMode, MediaKey, Output, Profile, Signal};
+use neuron_core::{
+    Action, DeviceCommand, DeviceId, DpiStep, InputId, Key, Layer, LayerEngine, LayerMode, MediaKey, Output, Profile,
+    Signal,
+};
 
 pub const MOUSE: &str = "1532:00ab";
 pub const KEYBOARD: &str = "35ef:0010";
@@ -208,6 +211,18 @@ pub fn text_preview(text: &str) -> String {
     preview
 }
 
+pub fn command_legend(command: DeviceCommand) -> String {
+    match command {
+        DeviceCommand::Dpi { step: DpiStep::Up } => "DPI+".into(),
+        DeviceCommand::Dpi { step: DpiStep::Down } => "DPI−".into(),
+        DeviceCommand::Dpi { step: DpiStep::Cycle } => "DPI↻".into(),
+        DeviceCommand::DpiHold { dpi } => dpi.to_string(),
+        DeviceCommand::Profile { profile } => format!("P{profile}"),
+        DeviceCommand::Layer { layer, .. } => format!("C{layer}"),
+        DeviceCommand::Macro { number } => format!("M{number}"),
+    }
+}
+
 pub fn label(action: &Action, profile: &Profile) -> String {
     match action {
         Action::Keys { keys } => keys.iter().copied().map(key_label).collect::<Vec<_>>().join(" "),
@@ -230,7 +245,7 @@ pub fn label(action: &Action, profile: &Profile) -> String {
             .into()
         }
         Action::Profile { profile } => format!("Profil · {profile}"),
-        Action::Device { .. } => "Commande appareil".into(),
+        Action::Device { command, .. } => command_legend(*command),
     }
 }
 
@@ -370,6 +385,34 @@ impl Session {
                 .saved_profiles
                 .get(profile)
                 .map_or_else(|| format!("Profil introuvable · {profile}"), |name| format!("Profil · {name}"));
+        }
+        if let Action::Device { device, command } = action {
+            let unit = self.units.iter().find(|u| &u.id == device);
+            let name = unit.map_or(&device.0, |u| &u.name);
+            let reading = unit.and_then(|u| u.reading.as_ref());
+            let command = match *command {
+                DeviceCommand::Profile { profile } => reading
+                    .and_then(|r| r.razer.as_ref())
+                    .and_then(|p| p.slots.iter().find(|s| s.number == profile))
+                    .map_or_else(|| format!("Profil {profile}"), |s| s.name.clone()),
+                DeviceCommand::Layer { layer, mode } => {
+                    let verb = match mode {
+                        LayerMode::Hold => "Maintenir",
+                        LayerMode::Toggle => "Basculer",
+                        LayerMode::MoveTo => "Aller à",
+                        LayerMode::OneShot => "Une fois",
+                    };
+                    let title = reading
+                        .and_then(|r| r.layers.get(usize::from(layer.checked_sub(1)?)))
+                        .map_or_else(|| format!("Couche {layer}"), |(name, _)| name.clone());
+                    format!("{verb} · {title}")
+                }
+                DeviceCommand::Macro { number } => format!("Macro {number}"),
+                DeviceCommand::DpiHold { dpi } => format!("Maintenir {dpi} DPI"),
+                DeviceCommand::Dpi { step: DpiStep::Cycle } => "Cycle DPI".into(),
+                DeviceCommand::Dpi { .. } => command_legend(*command),
+            };
+            return format!("{command} · {name}");
         }
         label(action, self.profile())
     }
@@ -571,7 +614,11 @@ impl Session {
             return;
         };
         let hold = !matches!(self.signal(index), Some(Signal::Wheel(_)))
-            && matches!(self.resolve(index, self.layer), Some((_, Action::Layer { mode: LayerMode::Hold, .. })));
+            && match self.resolve(index, self.layer) {
+                Some((_, Action::Layer { mode: LayerMode::Hold, .. })) => true,
+                Some((_, Action::Device { command, .. })) => command.held(),
+                _ => false,
+            };
         if self.held.as_ref() == Some(&(device.clone(), input.clone())) {
             self.release_test();
             return;
@@ -610,6 +657,7 @@ impl Session {
                 .into_iter()
                 .map(|output| match output {
                     Output::Text(text) => self.action_label(&Action::Text { text }),
+                    Output::Device { device, command } => self.action_label(&Action::Device { device, command }),
                     Output::Profile(profile) => self.action_label(&Action::Profile { profile }),
                     Output::KeyDown(k) => key_label(k),
                     Output::ButtonDown(button) => label(&Action::Button { button }, self.profile()),
