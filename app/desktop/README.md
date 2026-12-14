@@ -84,7 +84,9 @@ the menu bar and reopen **Raccourcis**. The offline demo only keeps changes in m
 Open **Scripts** in the sidebar. **Nouveau module** (⌘N) starts a draft. Give it a name such
 as `tools` without the `.js` extension. The example exports `bonjour`. After saving, call
 `tools.bonjour(event)` from a shortcut or a device’s **Associer un script** action.
-Click an example on the right to insert code at the cursor.
+Click an example on the right to insert code at the cursor. Each module becomes a global.
+The engine skips files whose names would overwrite a JavaScript or Neuron global (for
+example, `Math.js` or `neuron.js`) and reports the error. Rename those files to use them.
 
 - **Vérifier** (⌘Return) checks the syntax with QuickJS without running the module. Runtime
   errors can still occur during loading or when a function is called.

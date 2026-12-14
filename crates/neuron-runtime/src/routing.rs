@@ -790,9 +790,16 @@ impl Routing {
     /// comparison with other in-process writes and reload only on success.
     pub fn change_script_if_current(&self, name: &str, expected: &str, code: Option<&str>) -> Result<(), String> {
         let state = self.state();
-        let current = self.config.read_script(name).map_err(|e| format!("Lecture de {name}.js impossible · {e}"))?;
-        if current != expected {
-            return Err(format!("{name}.js a changé sur le disque. Copie tes modifications avant de recharger."));
+        let conflict = match self.config.read_script(name) {
+            Ok(current) if current == expected => None,
+            Ok(_) => Some("a changé sur le disque"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("a été supprimé du disque"),
+            Err(e) => return Err(format!("Lecture de {name}.js impossible · {e}")),
+        };
+        if let Some(reason) = conflict {
+            return Err(format!(
+                "{name}.js {reason}. Si tu as des modifications, copie-les puis choisis « Abandonner le brouillon ». Sinon, actualise avec ⌘R."
+            ));
         }
         match code {
             Some(code) => self.config.save_script(name, code),

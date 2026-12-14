@@ -217,6 +217,29 @@ pub fn check_snippet(code: &str) -> Result<(), String> {
     with_parser(|ctx| compile_snippet(ctx, code))
 }
 
+/// Modules are published as globals. Check the actual QuickJS environment
+/// before evaluating a file, including modules created outside the editor.
+fn free_global(ctx: &Ctx<'_>, name: &str) -> Result<(), String> {
+    if ctx.globals().contains_key(name).map_err(|e| e.to_string())? {
+        return Err(format!("Le nom « {name} » est déjà utilisé par JavaScript ou Neuron."));
+    }
+    Ok(())
+}
+
+/// Check a new filename against built-ins, Neuron's API and strict JS keywords.
+pub fn available_module_name(name: &str) -> bool {
+    module_name(name)
+        && !matches!(
+            name,
+            "event" | "neuron" | "console" | "setTimeout" | "clearTimeout" | "setInterval" | "clearInterval"
+        )
+        && with_parser(|ctx| {
+            free_global(ctx, name)?;
+            compile_snippet(ctx, &format!("const {name} = 0;"))
+        })
+        .is_ok()
+}
+
 /// Parse a complete module in an isolated runtime. Declaration compiles the
 /// export list and body without evaluating initializers or installing the API.
 pub fn check_module(code: &str) -> Result<(), String> {
@@ -306,6 +329,7 @@ fn load_module(ctx: &Ctx<'_>, name: &str, source: String) -> Result<(), String> 
     if !module_name(name) {
         return Err("le nom du fichier doit être un identifiant JavaScript (lettres, chiffres, _)".into());
     }
+    free_global(ctx, name)?;
     let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(|e| e.to_string())?;
     let (module, promise) = declared.eval().catch(ctx).map_err(|e| e.to_string())?;
     promise.finish::<()>().catch(ctx).map_err(|e| e.to_string())?;

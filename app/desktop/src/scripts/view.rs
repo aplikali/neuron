@@ -43,7 +43,11 @@ impl Studio {
                     .h(px(34.))
                     .gap(px(6.))
                     .child(section("Modules", t))
-                    .child(text(self.modules.files.len().to_string(), 12., t.dim))
+                    .child(text(
+                        if self.refreshing_modules() { "…".into() } else { self.modules.files.len().to_string() },
+                        12.,
+                        t.dim,
+                    ))
                     .child(gap())
                     .child(tool("refresh-cw", "Actualiser les fichiers", t, cx, |s, w, cx| {
                         s.load_modules(false, w, cx)

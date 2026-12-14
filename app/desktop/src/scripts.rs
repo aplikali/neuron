@@ -4,6 +4,7 @@ use editor::Op;
 
 mod view;
 
+const READING: &str = "Lecture des modules…";
 const EXAMPLE: &str = r#"export function bonjour(event) {
   neuron.hud.text("Bonjour");
   setTimeout(() => neuron.hud.hide(), 800);
@@ -60,11 +61,7 @@ impl Library {
         if !neuron_script::module_name(name) {
             return Some("Commence par une lettre ou _. Utilise uniquement A–Z, a–z, 0–9 et _.");
         }
-        if matches!(
-            name,
-            "event" | "neuron" | "console" | "setTimeout" | "clearTimeout" | "setInterval" | "clearInterval"
-        ) || neuron_script::check_snippet(&format!("const {name} = 0;")).is_err()
-        {
+        if !neuron_script::available_module_name(name) {
             return Some("Ce nom est réservé. Choisis un autre nom.");
         }
         if self.files.iter().any(|d| d.name.eq_ignore_ascii_case(name)) {
@@ -77,7 +74,10 @@ impl Library {
     // based on, even if an external editor changed or removed that file.
     fn merge(&mut self, files: Vec<(String, String)>, discard: bool, cx: &App) {
         let selected = self.name().to_owned();
-        self.files.retain(|d| d.dirty(cx) && !(discard && d.name == selected));
+        self.files.retain(|d| {
+            let unchanged = files.iter().any(|(name, code)| name == &d.name && d.saved.as_ref() == Some(code));
+            !(discard && d.name == selected) && (unchanged || d.dirty(cx))
+        });
         for (name, code) in files {
             if !self.files.iter().any(|d| d.name == name) {
                 self.files.push(Document::new(name, Some(code)));
@@ -90,6 +90,10 @@ impl Library {
 }
 
 impl Studio {
+    pub(super) fn refreshing_modules(&self) -> bool {
+        self.modules.initialized && self.live.as_ref().is_some_and(|l| l.pending == Some(READING))
+    }
+
     pub(super) fn load_modules(&mut self, discard: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = &mut self.live else {
             if !self.modules.initialized {
@@ -114,7 +118,7 @@ impl Studio {
             return;
         };
         w.focus(&self.focus, cx);
-        live.pending = Some("Lecture des modules…");
+        live.pending = Some(READING);
         let task = cx.background_spawn(async move { reader.script_files() });
         cx.spawn_in(w, async move |view, cx| {
             let result = task.await;

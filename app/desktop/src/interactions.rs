@@ -2538,7 +2538,7 @@ fn script_library_keeps_drafts_between_modules_and_checks_before_saving(cx: &mut
         w.click("scripts", cx);
         assert_eq!(view.read(cx).modules.name(), "precision");
         w.click("module-new", cx);
-        for invalid in ["../other", "neuron", "return", "Precision"] {
+        for invalid in ["../other", "neuron", "return", "Promise", "Math", "JSON", "Precision"] {
             w.press("cmd-a", cx);
             w.input(invalid, cx);
             w.press("enter", cx);
@@ -2634,6 +2634,14 @@ fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx:
         w.click("module-save", cx);
     });
     assert_eq!(config.read_script("helpers").unwrap(), "export const version = 2;");
+    step(cx, &|w, cx| w.press("cmd-r", cx));
+    step(cx, &|w, cx| {
+        // Refreshing unchanged files retains the editor's undo history.
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        w.press("cmd-shift-z", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+    });
     config.save_script("helpers", "// external").unwrap();
     step(cx, &|w, cx| {
         w.press("cmd-a", cx);
@@ -2641,7 +2649,9 @@ fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx:
         w.press("cmd-s", cx);
     });
     step(cx, &|w, cx| {
-        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Error(_))));
+        assert!(
+            matches!(&view.read(cx).modal, Some(super::editor::Op::Error(e)) if e.contains("Abandonner le brouillon"))
+        );
         w.press("escape", cx);
         assert!(view.read(cx).modules.dirty(cx));
         view.update(cx, |studio, cx| assert!(!studio.allow_close(w, cx)));
@@ -2662,6 +2672,8 @@ fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx:
         w.click("trash", cx);
         w.click("confirm-op", cx);
     });
+    let deleted = app.routing.change_script_if_current("helpers", code, Some(code)).unwrap_err();
+    assert!(deleted.contains("supprimé") && deleted.contains("Abandonner le brouillon"));
     assert!(config.load_scripts().unwrap().is_empty());
     assert!(app.routing.paused());
     assert!(!app.routing.running());

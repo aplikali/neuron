@@ -309,6 +309,10 @@ impl Studio {
         )
     }
     pub fn editor_dialog(&self, cx: &Context<Self>) -> Div {
+        // Keep the interaction guard during refresh without flashing a modal over the editor.
+        if self.refreshing_modules() {
+            return div().absolute().size_full().occlude();
+        }
         let t = self.theme;
         let s = &self.session;
         let mut shade = div().id("edit-shade").absolute().size_full().occlude().bg(rgba(0x040608a8));
