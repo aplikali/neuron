@@ -279,6 +279,55 @@ mod tests {
     }
 
     #[test]
+    fn out_of_range_timers_leave_the_script_worker_and_timer_ids_intact() {
+        let (s, host) = scripts("timer-range", &[]);
+        let delays = [
+            "1e300", // Exceeds Duration on every platform.
+            #[cfg(unix)]
+            "1e22", // Fits Duration but exceeds the signed seconds range of the Unix clock.
+        ];
+        for delay in delays {
+            let code = format!("setTimeout(() => neuron.type('unexpected'), {delay})");
+            let preview = preview_module("tools", String::new(), &code);
+            assert!(preview.messages.is_empty());
+            assert_eq!(preview.result.unwrap_err(), "setTimeout delay out of range");
+            assert!(s.run(call(&code, "f13")).is_empty());
+        }
+        let events = host.events();
+        assert_eq!(events.len(), delays.len(), "{events:?}");
+        for event in events {
+            assert!(event.contains("setTimeout delay out of range"), "{event}");
+        }
+        let caught = "try { setTimeout(() => {}, 1e300) } catch (e) { neuron.type(e.name) }";
+        assert_eq!(s.run(call(caught, "f13")), typed("RangeError"));
+        let next = "const id = setTimeout(() => {}, 10); clearTimeout(id); neuron.type(String(id))";
+        assert_eq!(s.run(call(next, "f14")), typed("1"));
+        assert!(host.posted.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn timer_delays_require_a_number_when_supplied() {
+        let (s, _) = scripts("timer-types", &[]);
+        for delay in ["'100'", "null", "undefined"] {
+            let code = format!("setTimeout(() => {{}}, {delay})");
+            let caught = format!("try {{ {code} }} catch (e) {{ neuron.type(e.name) }}");
+            assert_eq!(s.run(call(&caught, "f13")), typed("TypeError"), "{delay}");
+            let preview = preview_module("tools", String::new(), &code);
+            assert_eq!(preview.result.unwrap_err(), "Nombre attendu");
+        }
+    }
+
+    #[test]
+    fn timer_delays_keep_zero_defaults_and_fractional_milliseconds() {
+        for (args, ms) in [("", "0"), (", -1", "0"), (", NaN", "0"), (", Infinity", "0"), (", 1.5", "1.5")] {
+            let source = format!("setTimeout(() => {{}}{args});");
+            let preview = preview_module("tools", source, "");
+            assert_eq!(preview.result, Ok(PreviewCompletion::Finished));
+            assert_eq!(preview.messages, [format!("Minuterie ignorée · {ms} ms")]);
+        }
+    }
+
+    #[test]
     fn timers_post_what_they_type() {
         let (s, host) = scripts("timers", &[]);
         s.run(call(

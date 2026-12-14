@@ -362,6 +362,16 @@ fn event<'js>(ctx: &Ctx<'js>, call: &ScriptCall) -> rquickjs::Result<Object<'js>
     Ok(event)
 }
 
+// A finite delay can exceed Duration's range or fit in Duration but overflow Instant.
+fn timer_deadline(ctx: &Ctx<'_>, delay: Opt<f64>) -> rquickjs::Result<(f64, Instant)> {
+    let ms = delay.0.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
+    let due = Duration::try_from_secs_f64(ms / 1000.0)
+        .ok()
+        .and_then(|duration| Instant::now().checked_add(duration))
+        .ok_or_else(|| Exception::throw_range(ctx, "setTimeout delay out of range"))?;
+    Ok((ms, due))
+}
+
 /// The globals scripts get: `neuron`, `console`, `setTimeout` and `clearTimeout`.
 fn install_api<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, host: &Arc<dyn Host>) -> rquickjs::Result<()> {
     let neuron = Object::new(ctx.clone())?;
@@ -415,11 +425,11 @@ fn install_api<'js>(ctx: &Ctx<'js>, shared: &Rc<RefCell<Shared>>, host: &Arc<dyn
         if shared.timers.len() >= MAX_TIMERS {
             return Err(Exception::throw_message(&ctx, "too many timers"));
         }
-        let delay = delay.0.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
+        let (_, due) = timer_deadline(&ctx, delay)?;
         shared.next_timer = shared.next_timer.wrapping_add(1);
         let id = shared.next_timer;
         let callback = Persistent::save(&ctx, callback);
-        shared.timers.push(Timer { id, due: Instant::now() + Duration::from_secs_f64(delay / 1000.0), callback });
+        shared.timers.push(Timer { id, due, callback });
         Ok(id)
     };
     ctx.globals().set("setTimeout", Function::new(ctx.clone(), set_timeout)?)?;

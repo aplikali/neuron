@@ -136,12 +136,18 @@ commands and timer callbacks are disabled.
 | `neuron.layer.toggle(id)`       | Not yet: engages or disengages a layer, as a `toggle` layer action.              |
 | `neuron.profile.set(id)`        | Puts a profile in use, as the `profile` action does, once the call is over.      |
 | `neuron.shell(command)`         | Runs a command with the system shell, without waiting for it.                    |
-| `setTimeout`, `clearTimeout`    | As in a browser.                                                                 |
+| `setTimeout`, `clearTimeout`    | Schedules a callback after a delay in milliseconds, or cancels it by ID.         |
 | `console.log`                   | Writes to Neuron's log.                                                          |
 
 None of these calls blocks: they queue their effect and return. `neuron.press` takes the modifier names of
 shortcuts, which press the left key, and the key names of profiles. It sends exactly its combination, and never
 releases a modifier the user is holding.
+
+`setTimeout` treats an omitted delay as zero. If supplied, the delay must be a number.
+Strings, `null` and an explicit `undefined` throw a `TypeError`. Negative or nonfinite numbers
+count as zero. A finite delay too large for the system clock throws a `RangeError`
+without scheduling a callback.
+The draft simulator checks the same limits and skips the callback.
 
 The first `neuron.hud.list` call shows the HUD after 180 ms, and the next ones update it at once, so a single
 quick press never flashes it. It appears near the bottom of the main screen, above every window, without
