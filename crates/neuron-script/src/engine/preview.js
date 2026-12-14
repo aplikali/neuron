@@ -45,6 +45,7 @@
   let timer = 0;
   globalThis.setTimeout = function (fn, delay) {
     if (typeof fn !== "function") throw new TypeError("Fonction attendue");
+    if (arguments.length > 1 && typeof delay !== "number") throw new TypeError("Nombre attendu");
     const ms = arguments.length > 1 ? timerDelay(delay) : 0;
     record("Minuterie ignorée · " + ms + " ms");
     return ++timer;

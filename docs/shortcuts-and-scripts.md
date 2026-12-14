@@ -143,8 +143,10 @@ None of these calls blocks: they queue their effect and return. `neuron.press` t
 shortcuts, which press the left key, and the key names of profiles. It sends exactly its combination, and never
 releases a modifier the user is holding.
 
-`setTimeout` treats an omitted, negative or nonfinite delay as zero. A finite delay too large
-for the system clock throws a JavaScript `RangeError` without scheduling a callback.
+`setTimeout` treats an omitted delay as zero. If supplied, the delay must be a number.
+Strings, `null` and an explicit `undefined` throw a `TypeError`. Negative or nonfinite numbers
+count as zero. A finite delay too large for the system clock throws a `RangeError`
+without scheduling a callback.
 The draft simulator checks the same limits and skips the callback.
 
 The first `neuron.hud.list` call shows the HUD after 180 ms, and the next ones update it at once, so a single

@@ -281,8 +281,12 @@ mod tests {
     #[test]
     fn out_of_range_timers_leave_the_script_worker_and_timer_ids_intact() {
         let (s, host) = scripts("timer-range", &[]);
-        // The first delay overflows Duration. The second fits but overflows the macOS clock.
-        for delay in ["1e300", "1e22"] {
+        let delays = [
+            "1e300", // Exceeds Duration on every platform.
+            #[cfg(unix)]
+            "1e22", // Fits Duration but exceeds the signed seconds range of the Unix clock.
+        ];
+        for delay in delays {
             let code = format!("setTimeout(() => neuron.type('unexpected'), {delay})");
             let preview = preview_module("tools", String::new(), &code);
             assert!(preview.messages.is_empty());
@@ -290,7 +294,7 @@ mod tests {
             assert!(s.run(call(&code, "f13")).is_empty());
         }
         let events = host.events();
-        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events.len(), delays.len(), "{events:?}");
         for event in events {
             assert!(event.contains("setTimeout delay out of range"), "{event}");
         }
@@ -299,6 +303,18 @@ mod tests {
         let next = "const id = setTimeout(() => {}, 10); clearTimeout(id); neuron.type(String(id))";
         assert_eq!(s.run(call(next, "f14")), typed("1"));
         assert!(host.posted.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn timer_delays_require_a_number_when_supplied() {
+        let (s, _) = scripts("timer-types", &[]);
+        for delay in ["'100'", "null", "undefined"] {
+            let code = format!("setTimeout(() => {{}}, {delay})");
+            let caught = format!("try {{ {code} }} catch (e) {{ neuron.type(e.name) }}");
+            assert_eq!(s.run(call(&caught, "f13")), typed("TypeError"), "{delay}");
+            let preview = preview_module("tools", String::new(), &code);
+            assert_eq!(preview.result.unwrap_err(), "Nombre attendu");
+        }
     }
 
     #[test]
