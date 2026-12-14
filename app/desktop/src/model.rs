@@ -512,12 +512,15 @@ impl Session {
     }
 
     pub fn can_edit(&self) -> bool {
+        self.can_configure_neuron() && self.signal(self.selected).is_some()
+    }
+
+    pub(super) fn can_configure_neuron(&self) -> bool {
         !self.native
             && self.engine.is_none()
             && !self.profiles.is_empty()
             && self.device_ready()
             && self.native_profiles().is_none_or(|p| p.shown().state == crate::razer::Load::Ready)
-            && self.signal(self.selected).is_some()
     }
 
     pub fn can_undo(&self, redo: bool) -> bool {

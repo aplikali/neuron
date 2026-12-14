@@ -307,7 +307,7 @@ pub fn seen(signal: &Signal) -> bool {
 /// The action "Faire voir ce bouton à Neuron" writes on `input`, the model's signal: none for an
 /// input that has no number on the device, or a signal no button can be set to send. The left
 /// click is set in the device page, which warns first.
-pub(crate) fn revealing(input: &InputDef) -> Option<(u8, Action)> {
+pub fn revealing(input: &InputDef) -> Option<(u8, Action)> {
     let signal = input.signal.filter(|signal| *signal != Signal::Button(1))?;
     Some((input.button?, Action::sending(signal)?))
 }

@@ -10,6 +10,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
         let scenes = [
             "mouse",
             "settings",
+            "prepare-signal",
             "assignment",
             "assign-profile",
             "assign-text",
@@ -52,6 +53,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "workspace-neuron",
             "workspace-devices",
             "naga",
+            "prepare-hypershift",
             "naga-2",
             "naga-6",
             "naga-12",
@@ -104,6 +106,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "mouse" => studio.open_library(Library::DeviceSettings, w, cx),
                     "settings" => {
                         studio.close_library(w, cx);
+                        let s = &mut studio.session;
+                        s.selected = s.controls().iter().position(|c| c.id.0 == "dpi_cycle").unwrap();
+                        studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
+                    }
+                    "prepare-signal" => {
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "wheel_click").unwrap();
                         studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
@@ -272,7 +279,15 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.native = false;
                         studio.session.select_slot(0);
                     }
-                    "naga" => studio.show_plate(2),
+                    "naga" => {
+                        let s = &mut studio.session;
+                        s.selected = s.controls().iter().position(|c| c.id.0 == "ring_click").unwrap();
+                        studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
+                    }
+                    "prepare-hypershift" => {
+                        studio.popup = None;
+                        studio.show_plate(2);
+                    }
                     "naga-2" => studio.show_plate(6),
                     "naga-6" => studio.show_plate(12),
                     "naga-12" => studio.session.select_slot(1),

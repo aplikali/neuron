@@ -924,6 +924,130 @@ fn live_controls_and_new_profile_do_not_activate_the_edit_target(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn prepare_signal_stages_only_the_previewed_button_and_layer(cx: &mut TestAppContext) {
+    use super::{editor::Op, razer::Load, snapshots::razer_buttons};
+    use neuron_core::{Key, Signal};
+    use neuron_devices::razer::mapping::Action as R;
+    use neuron_runtime::HardwareCommand;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:A1111";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[id]));
+            studio.select_native_profile(1, cx);
+            let s = &mut studio.session;
+            let Load::Pending(token) = s.native_profiles().unwrap().shown().state else { panic!() };
+            assert!(s.suggested_button().is_none());
+            s.finish_preview(&id.into(), 3, token, Ok(razer_buttons(3)));
+            s.preview_layer(1);
+            s.selected = s.controls().iter().position(|c| c.id.0 == "dpi_cycle").unwrap();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(w.find("prepare-signal").visible());
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.native_count(), 0);
+        w.press("enter", cx);
+        w.click("prepare-signal", cx);
+        let s = &view.read(cx).session;
+        assert!(s.native);
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+        assert_eq!(s.signal(s.selected), Some(Signal::Key(Key::F17)));
+        assert_eq!(s.native_count(), 1);
+        assert!(!view.read(cx).dirty(0));
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.native_count(), 0);
+        w.press("cmd-shift-z", cx);
+        w.click("neuron", cx);
+        assert!(view.read(cx).session.can_edit());
+        w.click("native", cx);
+        w.click("save-native", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::SaveNative)));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("confirm-op", cx);
+        let Some(HardwareCommand::Buttons { slot, changes }) = &view.read(cx).live.as_ref().unwrap().test_command
+        else {
+            panic!("expected a simulated write")
+        };
+        assert_eq!((*slot, changes.len()), (3, 1));
+        assert_eq!(changes[0].button, 96);
+        assert!(changes[0].hypershift);
+        assert_eq!(changes[0].was, R::Dpi { step: 0 });
+        assert_eq!(changes[0].action, R::Key { modifiers: 0, key: Key::F17 });
+    });
+}
+
+#[gpui_kit::test]
+fn prepare_signal_respects_other_controls_drafts_and_availability(cx: &mut TestAppContext) {
+    use super::{live::State, native::Value};
+    use neuron_core::Key;
+    use neuron_devices::razer::mapping::Action as R;
+    with_studio(cx, 1060., 680., |view, _, cx| {
+        view.update(cx, |studio, _| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111", "1532:00e8", "1532:02eb"]);
+            let buttons = &mut inv.devices[0].onboard.as_mut().unwrap().buttons;
+            buttons.iter_mut().find(|b| b.button == 1).unwrap().normal = R::Disabled;
+            buttons.iter_mut().find(|b| b.button == 9).unwrap().normal = R::Disabled;
+            buttons.iter_mut().find(|b| b.button == 15).unwrap().normal = R::Unknown { kind: 0xff, data: vec![] };
+            buttons.iter_mut().find(|b| b.button == 4).unwrap().hypershift = R::Key { modifiers: 2, key: Key::F17 };
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            let select = |s: &mut super::Session, id: &str| {
+                s.selected = s.controls().iter().position(|c| c.id.0 == id).unwrap();
+            };
+            for id in ["left_click", "wheel_up", "profile_button", "forward", "dpi_cycle", "trigger"] {
+                select(s, id);
+                assert!(s.suggested_button().is_none(), "{id}");
+            }
+            select(s, "scroll_mode");
+            assert!(s.suggested_button().is_some());
+            s.native = true;
+            s.stage(Value::Button(R::Disabled));
+            s.native = false;
+            assert!(s.suggested_button().is_none());
+            s.undo_native(false);
+            select(s, "forward");
+            s.native = true;
+            s.stage(Value::Button(R::Key { modifiers: 0, key: Key::F18 }));
+            s.native = false;
+            select(s, "scroll_mode");
+            assert!(s.suggested_button().is_none());
+            s.undo_native(false);
+            assert!(s.suggested_button().is_some());
+            s.test_mode(true);
+            assert!(s.suggested_button().is_none());
+            s.test_mode(false);
+            s.units[s.slot].reading.as_mut().unwrap().status = State::Sleeping;
+            assert!(s.suggested_button().is_none());
+
+            // The Naga's two-button plate already sends button 5.
+            s.select_slot(1);
+            select(s, "forward");
+            assert!(s.suggested_button().is_none());
+            select(s, "ring_click");
+            let suggestion = s.suggested_button().unwrap();
+            assert_eq!(suggestion.action, R::Key { modifiers: 0, key: Key::F19 });
+            assert!(suggestion.note.unwrap().contains("n’activera plus Hypershift"));
+            // Button number 1 on a keypad is a key, not the primary mouse button.
+            s.select_slot(2);
+            s.preview_layer(1);
+            select(s, "key_1");
+            let suggestion = s.suggested_button().unwrap();
+            assert_eq!(suggestion.action, R::Key { modifiers: 0, key: Key::from_name("grave").unwrap() });
+            assert!(suggestion.note.unwrap().contains("même action"));
+            s.preview_layer(0);
+            s.native = true;
+            s.stage(Value::Button(R::Disabled));
+            s.native = false;
+            s.preview_layer(1);
+            assert!(s.suggested_button().unwrap().note.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) {
     use neuron_devices::razer::mapping::Action as R;
     use neuron_runtime::HardwareCommand as Cmd;
