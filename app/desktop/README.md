@@ -205,8 +205,9 @@ Each copy remembers its own selection and native layer. Edits are discarded on e
 
 In demo mode ⌘1, ⌘2 and ⌘3 open configuration, simulation and a temporary script editor.
 In configuration the arrow keys cycle through inputs, Return opens the contextual menu and ⌘K opens
-the key picker. The capture field uses window keystrokes, so OS shortcuts and keyboard layout
-differences can affect recognition. Use the searchable key list to select a specific HID key.
+the key picker. On macOS, capture reads the physical position from the window’s key event.
+Labels use US QWERTY positions. If macOS intercepts a shortcut before it reaches the window,
+use the searchable key list to select a specific HID key.
 
 ## Verify
 

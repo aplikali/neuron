@@ -279,7 +279,8 @@ impl Studio {
             }
             return;
         }
-        if self.is_saving() {
+        // A single Escape press should only dismiss the innermost shortcut dialog.
+        if self.is_saving() || (self.shortcuts.is_some() && key.key == "escape" && ev.is_held) {
             w.prevent_default();
             cx.stop_propagation();
             return;

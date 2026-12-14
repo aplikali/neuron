@@ -21,6 +21,44 @@ pub(super) enum Kind {
 }
 
 const MODS: [Key; 4] = [Key(0xe0), Key(0xe1), Key(0xe2), Key(0xe3)];
+
+// GPUI translates the key to the active layout and can fold Shift into a symbol.
+// Read the key-down being dispatched to this window only during explicit capture.
+fn current_mac_key() -> Option<(u16, bool)> {
+    #[cfg(target_os = "macos")]
+    if !cfg!(test) {
+        use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType};
+        let event = NSApplication::sharedApplication(objc2::MainThreadMarker::new()?).currentEvent()?;
+        if event.r#type() == NSEventType::KeyDown {
+            return Some((event.keyCode(), event.modifierFlags().contains(NSEventModifierFlags::Shift)));
+        }
+    }
+    None
+}
+
+fn captured_key(k: &Keystroke, mac_key: Option<(u16, bool)>) -> Option<(Key, [bool; 4])> {
+    let m = k.modifiers;
+    if let Some((code, shift)) = mac_key {
+        let key = neuron_io::input::keycode::key_for_code(code)?;
+        return Some((key, [m.control, shift, m.alt, m.platform]));
+    }
+    let name = match k.key.as_str() {
+        "[" => "left_bracket",
+        "]" => "right_bracket",
+        "-" => "minus",
+        "=" => "equal",
+        "/" => "slash",
+        "," => "comma",
+        "." => "period",
+        ";" => "semicolon",
+        "'" => "quote",
+        "\\" => "backslash",
+        "`" => "grave",
+        key => key,
+    };
+    Some((Key::from_name(name)?, [m.control, m.shift, m.alt, m.platform]))
+}
+
 // End suspension on capture, cancellation, focus loss or replacement of the picker.
 struct ShortcutSuspension(Arc<neuron_runtime::Engine>);
 impl Drop for ShortcutSuspension {
@@ -264,30 +302,15 @@ impl Studio {
         self.picker.as_ref().is_some_and(|p| p.recording)
     }
     pub fn capture(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
-        let name = match k.key.as_str() {
-            "[" => "left_bracket",
-            "]" => "right_bracket",
-            "-" => "minus",
-            "=" => "equal",
-            "/" => "slash",
-            "," => "comma",
-            "." => "period",
-            ";" => "semicolon",
-            "'" => "quote",
-            "\\" => "backslash",
-            "`" => "grave",
-            key => key,
-        };
-        let Some(key) = Key::from_name(name) else {
+        let Some((key, modifiers)) = captured_key(k, current_mac_key()) else {
             if let Some(p) = &mut self.picker {
                 p.unsupported = true;
             }
             return;
         };
-        let m = k.modifiers;
         let bare = self.shortcut_edit().is_some_and(|e| !e.hold());
         if let Some(p) = &mut self.picker {
-            p.modifiers = if p.trigger && bare { [false; 4] } else { [m.control, m.shift, m.alt, m.platform] };
+            p.modifiers = if p.trigger && bare { [false; 4] } else { modifiers };
             p.key = Some(key);
             p.recording = false;
             p.suspension = None;
@@ -893,5 +916,18 @@ impl Studio {
                     .on_click(cx.listener(|s, _, w, cx| s.close_picker(w, cx))),
             )
             .child(panel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Key, Keystroke, captured_key};
+
+    #[test]
+    fn capture_uses_the_same_positions_as_the_router_even_for_shifted_symbols() {
+        let azerty = Keystroke::parse("cmd-a").unwrap();
+        assert_eq!(captured_key(&azerty, Some((0x0c, false))), Some((Key::Q, [false, false, false, true])));
+        let symbol = Keystroke::parse("alt-@").unwrap();
+        assert_eq!(captured_key(&symbol, Some((0x13, true))), Some((Key(0x1f), [false, true, true, false])));
     }
 }

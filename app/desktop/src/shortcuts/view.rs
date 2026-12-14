@@ -79,12 +79,13 @@ impl Studio {
             },
         };
         card = card.child(
-            row()
-                .gap(px(10.))
-                .child(icon("keyboard", 20., t.sub))
-                .child(bold(title, 19., t.text))
-                .child(gap())
-                .child(tool("x", "Fermer", t, cx, Self::back_shortcuts)),
+            row().gap(px(10.)).child(icon("keyboard", 20., t.sub)).child(bold(title, 19., t.text)).child(gap()).child(
+                button("shortcuts-close", "Fermer", cx, Self::back_shortcuts)
+                    .size(px(32.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(icon("x", 16., t.sub))
+                    .tooltip(|w, cx| Tooltip::new("Fermer").build(w, cx)),
+            ),
         );
         if let Some(e) = &p.edit {
             card = match e.step {

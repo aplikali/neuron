@@ -164,6 +164,8 @@ impl Studio {
         } else {
             self.shortcuts = None;
             w.focus(&self.focus, cx);
+            // Inventory updates are deferred while choosing a device or profile.
+            self.read_inventory(false, cx);
         }
         cx.notify();
     }
