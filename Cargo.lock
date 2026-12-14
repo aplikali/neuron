@@ -1989,6 +1989,7 @@ dependencies = [
  "neuron-core",
  "neuron-devices",
  "neuron-io",
+ "neuron-runtime",
  "neuron-script",
  "objc2",
  "objc2-app-kit",
@@ -2020,6 +2021,7 @@ dependencies = [
 name = "neuron-io"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "core-foundation",
  "core-graphics",
  "dispatch2",
@@ -2035,6 +2037,17 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+]
+
+[[package]]
+name = "neuron-runtime"
+version = "0.1.0"
+dependencies = [
+ "neuron-core",
+ "neuron-devices",
+ "neuron-io",
+ "neuron-script",
+ "serde",
 ]
 
 [[package]]

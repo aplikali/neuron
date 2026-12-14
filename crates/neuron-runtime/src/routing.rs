@@ -11,15 +11,19 @@ use neuron_core::{
     Signal,
 };
 use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
-use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted};
+use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted};
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
 use serde::Serialize;
+
+use crate::{ordered_profiles, unit_models};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     Active,
     Paused,
+    /// A failed trial, missing permission or interrupted event tap. Never persisted.
+    Interrupted,
     /// macOS does not let Neuron see input yet (Accessibility permission).
     NeedsAccess,
     Failed(String),
@@ -138,15 +142,6 @@ fn layers_of(profile: &Profile, models: &[(DeviceId, DeviceModel)]) -> Vec<Layer
         .collect()
 }
 
-/// Bindings written before a device had a model go to its model's inputs
-/// (`Profile::adopt_models`), for the engine and the editor alike. The files follow on the next save.
-fn adopt_models(profiles: &mut Profiles, models: &[(DeviceId, DeviceModel)]) {
-    let models: BTreeMap<DeviceId, DeviceModel> = models.iter().cloned().collect();
-    for profile in profiles.valid.values_mut() {
-        profile.adopt_models(&models);
-    }
-}
-
 impl Snapshot {
     pub fn active_name(&self) -> Option<&str> {
         let active = self.active.as_ref()?;
@@ -175,6 +170,7 @@ struct State {
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
+    require_monitoring: bool,
     /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
     /// Where `device` actions go.
@@ -191,6 +187,10 @@ struct State {
 }
 
 impl State {
+    fn paused(&self) -> bool {
+        self.settings.paused || self.status == Status::Interrupted
+    }
+
     /// Falls back to the first profile by name when the active one is unset or gone. Returns
     /// whether the active profile changed, so that it can be saved: the next launch must not pick
     /// another one.
@@ -213,17 +213,7 @@ impl State {
     /// The device models, by connection and by each unit Neuron has met: the model of the
     /// connection it was last seen on.
     fn unit_models(&self) -> Vec<(DeviceId, DeviceModel)> {
-        let mut models = self.models.clone();
-        for met in self.settings.units.iter() {
-            let unit = DeviceId::new(met.unit.clone());
-            let model = self.models.iter().find(|(id, _)| id.0 == met.connection).map(|(_, model)| model);
-            if let Some(model) = model
-                && !models.iter().any(|(id, _)| id == &unit)
-            {
-                models.push((unit, model.clone()));
-            }
-        }
-        models
+        unit_models(&self.models, &self.settings.units)
     }
 
     /// The device models as the devices are set now (`DeviceModel::as_set`), which routing tells
@@ -352,6 +342,7 @@ impl Routing {
             service: None,
             scripts,
             status: Status::Paused,
+            require_monitoring: false,
             events,
             devices,
             models,
@@ -359,8 +350,6 @@ impl Routing {
             settings_of: BTreeMap::new(),
             shortcuts_suspended: false,
         };
-        let models = state.unit_models();
-        adopt_models(&mut state.profiles, &models);
         state.apply_units();
         if state.fix_active() {
             let _ = config.save_settings(&state.settings);
@@ -386,7 +375,18 @@ impl Routing {
         Self::start_locked(&mut state, prompt);
     }
 
+    /// The desktop app uses both an event tap and IOHIDDeviceOpen. Keep checking
+    /// both permissions on every later resume, including remote commands.
+    pub(crate) fn start_desktop(&self) {
+        let mut state = self.state();
+        state.require_monitoring = true;
+        Self::start_locked(&mut state, false);
+    }
+
     fn start_locked(state: &mut State, prompt: bool) {
+        if state.status == Status::Interrupted {
+            return;
+        }
         if state.settings.paused {
             state.status = Status::Paused;
             return;
@@ -398,7 +398,11 @@ impl Routing {
             state.status = Status::Failed("aucun profil lisible".into());
             return;
         };
-        if !prompt && !accessibility_granted(false) {
+        if state.require_monitoring && (!input_monitoring_granted() || !accessibility_granted(false)) {
+            Self::pause_for_safety(state);
+            return;
+        }
+        if !prompt && !state.require_monitoring && !accessibility_granted(false) {
             state.status = Status::NeedsAccess;
             return;
         }
@@ -425,7 +429,9 @@ impl Routing {
                 && trace.pressed
                 && read.lock().unwrap_or_else(PoisonError::into_inner).contains(device)
             {
-                let unexpected = trace.input == InputId::from(trace.signal)
+                // Explicit signal bindings are expected even when no button owns the signal.
+                let unexpected = trace.outputs.is_none()
+                    && trace.input == InputId::from(trace.signal)
                     && !matches!(trace.signal, Signal::Key(key) if key.is_modifier());
                 let pause = if unexpected { UNEXPECTED_PAUSE } else { USED_PAUSE };
                 let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
@@ -453,15 +459,38 @@ impl Routing {
                 state.service = Some(service);
                 state.status = Status::Active;
             }
+            Err(InputError::AccessibilityDenied) if state.require_monitoring => Self::pause_for_safety(state),
             Err(InputError::AccessibilityDenied) => state.status = Status::NeedsAccess,
             Err(e) => state.status = Status::Failed(e.to_string()),
         }
+    }
+
+    /// Stop interception without writing the user’s settings on a timeout.
+    pub fn safety_pause(&self) {
+        Self::pause_for_safety(&mut self.state());
+    }
+
+    fn pause_for_safety(state: &mut State) {
+        state.service = None;
+        state.status = Status::Interrupted;
+        state.scripts.unload();
     }
 
     /// Follows the Accessibility permission while Neuron runs: starts routing once it is granted,
     /// and stops it, saying so, when it is taken away. Returns whether anything changed.
     pub fn check_access(&self) -> bool {
         let mut state = self.state();
+        if let Some(service) = &state.service {
+            if service.interrupted()
+                || (state.require_monitoring && (!input_monitoring_granted() || !accessibility_granted(false)))
+            {
+                Self::pause_for_safety(&mut state);
+                return true;
+            }
+            if state.require_monitoring {
+                return false;
+            }
+        }
         match state.status {
             Status::NeedsAccess if accessibility_granted(false) => {
                 Self::start_locked(&mut state, false);
@@ -486,8 +515,13 @@ impl Routing {
         let Some(profile) = state.profiles.valid.get(id).cloned() else {
             return false;
         };
-        state.settings.active_profile = Some(id.to_string());
-        let _ = self.config.save_settings(&state.settings);
+        let mut settings = state.settings.clone();
+        settings.active_profile = Some(id.to_string());
+        if let Err(e) = self.config.save_settings(&settings) {
+            eprintln!("[profile] {e}");
+            return false;
+        }
+        state.settings = settings;
         if let Some(service) = &state.service {
             service.set_profile(id.to_string(), profile);
         }
@@ -496,8 +530,31 @@ impl Routing {
         true
     }
 
+    /// Only the desktop confirmation flow may restart a safety stop.
+    /// Its independent watchdog must be armed before the tap is installed.
+    pub fn start_trial(&self) {
+        let mut state = self.state();
+        state.require_monitoring = true;
+        if state.paused() {
+            state.status = Status::Paused;
+            state.scripts.reload();
+        }
+        if state.settings.paused {
+            state.settings.paused = false;
+            let _ = self.config.save_settings(&state.settings);
+        }
+        Self::start_locked(&mut state, false);
+    }
+
     pub fn toggle_pause(&self) {
         let mut state = self.state();
+        if state.status == Status::Interrupted {
+            return;
+        }
+        if state.service.as_ref().is_some_and(|s| s.interrupted()) {
+            Self::pause_for_safety(&mut state);
+            return;
+        }
         state.settings.paused = !state.settings.paused;
         let _ = self.config.save_settings(&state.settings);
         if state.settings.paused {
@@ -515,11 +572,10 @@ impl Routing {
     /// Reads the profiles, the shortcuts and the scripts again, after the user edited a file.
     pub fn reload(&self) {
         let mut state = self.state();
-        if !state.settings.paused {
+        if !state.paused() {
             state.scripts.reload();
         }
-        if let Ok(mut profiles) = self.config.load_profiles() {
-            adopt_models(&mut profiles, &state.unit_models());
+        if let Ok(profiles) = self.config.load_profiles() {
             state.profiles = profiles;
         }
         state.shortcuts = self.config.load_shortcuts();
@@ -542,8 +598,7 @@ impl Routing {
     /// Every readable profile, by name, for the editor.
     pub fn profiles(&self) -> Vec<(ProfileId, Profile)> {
         let state = self.state();
-        let profiles = &state.profiles;
-        profiles.ids_by_name().into_iter().map(|id| (id.clone(), profiles.valid[id].clone())).collect()
+        ordered_profiles(&state.profiles)
     }
 
     /// Saves an edited profile; the active profile applies at once, unless only its name changed.
@@ -556,6 +611,11 @@ impl Routing {
             return Err("un profil garde au moins son layer de base".into());
         }
         self.config.save_profile(id, &profile).map_err(|e| e.to_string())?;
+        Self::install_profile(&mut state, id, profile);
+        Ok(())
+    }
+
+    fn install_profile(state: &mut State, id: &str, profile: Profile) {
         state.profiles.errors.retain(|error| error.id != id);
         let layers_changed = state.profiles.valid.get(id).is_none_or(|old| old.layers != profile.layers);
         if state.settings.active_profile.as_deref() == Some(id)
@@ -566,6 +626,38 @@ impl Routing {
             service.set_profile(id.to_string(), profile.clone());
         }
         state.profiles.valid.insert(id.to_string(), profile);
+    }
+
+    /// The editor has already persisted the profile. Read only the requested entry into the
+    /// live catalogue. Never write it back, reload scripts or interrupt another profile.
+    pub fn sync_profile(&self, id: &str, removed: bool) -> Result<(), String> {
+        let mut state = self.state();
+        // Enumerate the folder so a command can only refer to an actual profile ID.
+        let mut present = false;
+        let filename = format!("{id}.json");
+        for entry in std::fs::read_dir(self.config.profiles_dir()).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_name().to_str() == Some(&filename) {
+                present = entry.file_type().map_err(|e| e.to_string())?.is_file();
+                break;
+            }
+        }
+        if removed {
+            if present || state.settings.active_profile.as_deref() == Some(id) {
+                return Err("La suppression du profil ne peut pas être confirmée.".into());
+            }
+            state.profiles.valid.remove(id);
+            state.profiles.errors.retain(|error| error.id != id);
+        } else {
+            if !present {
+                return Err("Le profil est introuvable.".into());
+            }
+            let profile = self.config.load_profile(id)?;
+            if profile.layers.is_empty() {
+                return Err("Le profil n’a pas de couche de base.".into());
+            }
+            Self::install_profile(&mut state, id, profile);
+        }
         Ok(())
     }
 
@@ -605,7 +697,7 @@ impl Routing {
                 service.set_profile(id, profile);
             }
             // Paused, scripts stay unloaded.
-            if !state.settings.paused {
+            if !state.paused() {
                 state.scripts.reload();
             }
         }
@@ -683,7 +775,7 @@ impl Routing {
 
     /// Paused, modules stay unloaded.
     fn reload_scripts(state: &State) {
-        if !state.settings.paused {
+        if !state.paused() {
             state.scripts.reload();
         }
     }
@@ -845,14 +937,14 @@ impl Routing {
         self.state().active_profile().is_some_and(|(_, profile)| profile.layers.iter().any(|layer| layer.id == id))
     }
 
-    /// Whether the user paused Neuron.
+    /// Whether routing is paused by the user or a safety stop.
     pub fn paused(&self) -> bool {
-        self.state().settings.paused
+        self.state().paused()
     }
 
     /// Whether routing runs: not paused, and allowed to see input.
     pub fn running(&self) -> bool {
-        self.state().service.is_some()
+        self.state().service.as_ref().is_some_and(|s| !s.interrupted())
     }
 
     /// Stops routing for good, when Neuron quits.
@@ -866,7 +958,7 @@ impl Routing {
         let layer = state.service.as_ref().and_then(InputService::current_layer);
         Snapshot {
             status: state.status.clone(),
-            paused: state.settings.paused,
+            paused: state.paused(),
             active: state.settings.active_profile.clone(),
             profiles: profiles
                 .ids_by_name()

@@ -18,4 +18,6 @@ mod macos;
 pub use router::Trace;
 
 #[cfg(target_os = "macos")]
-pub use macos::{InputError, InputService, Observer, Requests, accessibility_granted, secure_input_enabled};
+pub use macos::{
+    InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted, secure_input_enabled,
+};

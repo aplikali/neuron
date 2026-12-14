@@ -539,12 +539,28 @@ export default function Editor() {
     [schedule],
   );
 
+  const connected = (device: string) => devices.find((d) => deviceId(d) === device);
+  /** The connection `device` is reached by, which its model and drawing go by. */
+  const connection = (device: string) => connectionOf(device, connected(device), data?.units);
+  const modelOf = (device: string) =>
+    (data?.models.find((m) => m.id === device) ?? data?.models.find((m) => m.id === connection(device)))?.model;
+  /** The model of `device` as it is set: what its buttons send in the profile it uses. */
+  const modelAsSetOf = (device: string) => modelAsSet(modelOf(device), connected(device));
+  // Keep the physical ID for navigation. Persist only the emitted signal when known.
+  const selectedSignal =
+    selection && !awaitsSetup(selection.input, connected(selection.device))
+      ? signalOf(selection.input, modelAsSetOf(selection.device))
+      : undefined;
   const setAction = useCallback(
     (action: Action | null, typing = false) => {
       if (!entry || !selection) return;
-      commit(entry.id, withAction(entry.profile, current, selection.device, selection.input, action), typing);
+      commit(
+        entry.id,
+        withAction(entry.profile, current, selection.device, selection.input, action, selectedSignal),
+        typing,
+      );
     },
-    [entry, selection, current, commit],
+    [entry, selection, current, commit, selectedSignal],
   );
 
   // Capture: the next key or combination typed becomes the action.
@@ -568,13 +584,6 @@ export default function Editor() {
     return () => window.removeEventListener("keydown", onKey);
   }, [picker, recording]);
 
-  const connected = (device: string) => devices.find((d) => deviceId(d) === device);
-  /** The connection `device` is reached by, which its model and drawing go by. */
-  const connection = (device: string) => connectionOf(device, connected(device), data?.units);
-  const modelOf = (device: string) =>
-    (data?.models.find((m) => m.id === device) ?? data?.models.find((m) => m.id === connection(device)))?.model;
-  /** The model of `device` as it is set: what its buttons send in the profile it uses. */
-  const modelAsSetOf = (device: string) => modelAsSet(modelOf(device), connected(device));
   /** The layer of `device`, a keyboard, the profile editor draws, numbered from 1. */
   const keyboardLayer = (device: string) => {
     const status = connected(device);
@@ -744,9 +753,16 @@ export default function Editor() {
       ? status.layerKeys.map((_, i) => drawingOf(connection(shown!), status, i + 1))
       : [drawing];
     const capped = new Set(drawings.flatMap((d) => d?.caps.map((c) => c.id) ?? []));
+    if (shown) {
+      const currentModel = modelAsSetOf(shown);
+      for (const id of [...capped]) {
+        const signal = signalOf(id, currentModel);
+        if (signal && !awaitsSetup(id, status)) capped.add(signal);
+      }
+    }
     const loose = shown ? boundInputs(profile, shown).filter((input) => !capped.has(input)) : [];
     const update = (next: Profile, typing = false) => commit(entry.id, next, typing);
-    const action = selection ? own(profile, current, selection.device, selection.input) : undefined;
+    const action = selection ? own(profile, current, selection.device, selection.input, selectedSignal) : undefined;
     const running = panel?.status === "active";
     const profileLead = (
       <span className="lead" style={{ background: tile(entry.id) }}>
@@ -1031,7 +1047,7 @@ export default function Editor() {
                           ? "Liées dans ce profil, mais sur aucun layer du dessin"
                           : "Liées dans ce profil, mais absentes du dessin"
                       }
-                      model={modelOf(shown)}
+                      model={modelAsSetOf(shown)}
                       profile={profile}
                       layer={current}
                       selection={selection}
@@ -1054,7 +1070,7 @@ export default function Editor() {
                         ? "Dessin à venir · entrées du profil"
                         : "Non connecté · entrées du profil"
                   }
-                  model={modelOf(shown)}
+                  model={modelAsSetOf(shown)}
                   profile={profile}
                   layer={current}
                   selection={selection}

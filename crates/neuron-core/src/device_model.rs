@@ -1,9 +1,8 @@
 //! Device models: the physical inputs of a device, and the signal each one sends in the device's
 //! neutral configuration.
 //!
-//! Profiles refer to inputs, never to signals: they survive changes to the neutral configuration,
-//! read the same on every platform, and two inputs can never be confused as long as the model
-//! gives each one its own signal (`DeviceModel::problems` reports those that share one).
+//! Physical IDs identify locations in device editors and legacy bindings. New Neuron
+//! assignments use the signal itself, shared by every location that emits it on that device.
 
 use std::collections::{BTreeMap, BTreeSet};
 

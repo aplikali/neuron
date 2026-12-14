@@ -32,11 +32,8 @@ impl fmt::Display for DeviceId {
     }
 }
 
-/// A physical input of a device: a key, a button, a wheel notch, a stick direction.
-///
-/// Identified by the id its device model gives it (`"ring_click"`, `"r2c4"`), so profiles do not
-/// depend on what the input sends. A device without a model identifies its inputs by the text form
-/// of the signal they send (`"key:a"`, `"button:4"`).
+/// Profile binding key. Studio stores the emitted signal (`key:f13`, `button:4`).
+/// Legacy profiles may also contain physical model IDs such as `ring_click`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InputId(pub String);
@@ -47,7 +44,7 @@ impl From<&str> for InputId {
     }
 }
 
-/// The input of a device without a model that sends `signal`.
+/// The canonical profile key for an emitted signal.
 impl From<Signal> for InputId {
     fn from(signal: Signal) -> InputId {
         InputId(signal.to_string())
@@ -100,6 +97,8 @@ pub enum Signal {
     Wheel(Cardinal),
     /// One direction of an analog stick, turned into an on/off signal by the stick mapper.
     Stick(Cardinal),
+    /// Thumbstick press, when reported by the controller.
+    StickClick,
 }
 
 impl fmt::Display for Signal {
@@ -111,6 +110,7 @@ impl fmt::Display for Signal {
             },
             Signal::Button(button) => write!(f, "button:{button}"),
             Signal::Wheel(c) => write!(f, "wheel:{}", c.name()),
+            Signal::StickClick => f.write_str("stick:click"),
             Signal::Stick(c) => write!(f, "stick:{}", c.name()),
         }
     }
@@ -137,6 +137,7 @@ impl FromStr for Signal {
             "key" => Key::from_name(value).map(Signal::Key),
             "button" => value.parse().ok().filter(|b| *b > 0).map(Signal::Button),
             "wheel" => Cardinal::from_name(value).map(Signal::Wheel),
+            "stick" if value == "click" => Some(Signal::StickClick),
             "stick" => Cardinal::from_name(value).map(Signal::Stick),
             _ => None,
         }

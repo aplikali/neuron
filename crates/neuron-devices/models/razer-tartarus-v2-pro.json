@@ -35,6 +35,6 @@
     { "id": "stick_down", "label": "Stick down", "signal": "stick:down" },
     { "id": "stick_left", "label": "Stick left", "signal": "stick:left" },
     { "id": "stick_right", "label": "Stick right", "signal": "stick:right" },
-    { "id": "stick_click", "label": "Stick click" }
+    { "id": "stick_click", "label": "Stick click", "signal": "stick:click" }
   ]
 }

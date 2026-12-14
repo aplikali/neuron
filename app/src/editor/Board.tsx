@@ -60,7 +60,7 @@ export function capState(
   narrow = false,
 ): CapState {
   if (unsupported(signal)) return { st: "inv", label: signalLabel(signal, narrow), c: layerColor(layer) };
-  const resolved = resolve(profile, device, input, layer);
+  const resolved = resolve(profile, device, input, layer, signal);
   if (!resolved) return { st: "nat", label: signalLabel(signal, narrow), c: layerColor(layer) };
   const { action, from } = resolved;
   let st = action.type === "layer" ? "lyr" : action.type === "disabled" ? "off" : "def";

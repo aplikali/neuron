@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::defy::{FocusPort, find_port};
 use crate::defy_layer::Layers;
-use crate::input::keycode::code_for_key;
+
 use crate::onboard::{self, OnboardStatus};
 use crate::razer::{Error, RazerControl};
 use crate::razer_ble::razer_bluetooth;
@@ -58,6 +58,10 @@ pub struct DeviceStatus {
     /// layers on now (`Layers::played`). Empty when unknown, and with the keyboard's built-in layers
     /// on (`keymap.onlyCustom`).
     pub layer_keys: Vec<Vec<Option<Signal>>>,
+    /// Exact firmware assignments before transparent keys and special actions are resolved.
+    /// The native editor needs these codes for optimistic concurrency checks.
+    #[serde(skip)]
+    pub layer_codes: Vec<Vec<u16>>,
     /// The device's profiles, for a device whose model knows its buttons.
     pub onboard: Option<OnboardStatus>,
     pub asleep: bool,
@@ -235,14 +239,14 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
     }
     s.battery_left = ask("wireless.battery.left.level").and_then(|v| v.trim().parse().ok());
     s.battery_right = ask("wireless.battery.right.level").and_then(|v| v.trim().parse().ok());
-    let seen = |signal: &Signal| !matches!(signal, Signal::Key(key) if code_for_key(*key).is_none());
     // With the keyboard's own layers only, those the device page edits and switches.
     if let Ok(layers) = Layers::read(&mut port) {
         s.active_layer = Some(layers.in_effect());
-        let signals = |codes: Vec<u16>| codes.iter().map(|&code| defy::signal(code).filter(seen)).collect();
+        let signals = |codes: Vec<u16>| codes.iter().map(|&code| defy::signal(code).filter(onboard::seen)).collect();
         s.keys = signals(layers.base());
         s.layer_keys = (0..layers.keymap.len()).map(|n| signals(layers.played(n))).collect();
         s.onboard = Some(layers.status());
+        s.layer_codes = layers.keymap;
         return s;
     }
     let mut ask = |cmd: &str| port.request(cmd, &[]).ok();
@@ -260,7 +264,7 @@ fn defy_status(pid: u16, name: String) -> DeviceStatus {
         let layers: Option<Vec<Vec<Vec<u16>>>> =
             keymaps.iter().map(|cmd| ask(cmd).as_deref().and_then(Keymap::parse).map(|k| k.layers)).collect();
         if let Some(codes) = layers.and_then(|layers| layers.into_iter().flatten().nth(layer)) {
-            s.keys = codes.iter().map(|&code| defy::signal(code).filter(seen)).collect();
+            s.keys = codes.iter().map(|&code| defy::signal(code).filter(onboard::seen)).collect();
         }
     }
     s

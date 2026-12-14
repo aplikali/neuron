@@ -3,10 +3,8 @@
 //! Needs the Accessibility permission.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::c_void;
 use std::fmt;
-use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -34,6 +32,9 @@ use super::caps_lock::{self, Remapper, Remapping};
 use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
 use super::router::{Router, Trace, Verdict};
 use crate::{registry, units};
+
+#[path = "stick.rs"]
+mod stick;
 
 /// Called with every key and button event, from the tap thread: keep it quick.
 pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
@@ -90,6 +91,7 @@ const TAPPED: [CGEventType; 13] = [
 /// of its own. Dropping it releases what Neuron holds down and removes the tap.
 pub struct InputService {
     shared: Arc<Shared>,
+    stick: Mutex<Option<stick::Reader>>,
     run_loop: CFRunLoop,
     thread: Option<JoinHandle<()>>,
     /// Gives the devices their Caps Lock back once dropped, after the tap is gone.
@@ -101,8 +103,6 @@ struct Shared {
     observer: Option<Observer>,
     requests: Option<Requests>,
     scripts: Option<Arc<dyn ScriptRunner>>,
-    /// The tap's mach port, to switch the tap back on when macOS turns it off.
-    tap: AtomicPtr<c_void>,
     /// Cleared to make the tap thread leave its run loop.
     running: AtomicBool,
     /// Event times count from here, for double taps.
@@ -164,6 +164,7 @@ impl InputService {
         if !accessibility_granted(true) {
             return Err(InputError::AccessibilityDenied);
         }
+        let use_stick = stick::needed(&profile);
         let mut router = Router::new(profile, models);
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
@@ -184,7 +185,6 @@ impl InputService {
             observer,
             requests,
             scripts,
-            tap: AtomicPtr::new(ptr::null_mut()),
             running: AtomicBool::new(true),
             started: Instant::now(),
         });
@@ -195,10 +195,24 @@ impl InputService {
             .spawn(move || run_tap(tap_shared, ready))
             .expect("spawn the input thread");
         match started.recv() {
-            Ok(Ok(run_loop)) => Ok(InputService { shared, run_loop, thread: Some(thread), caps_lock: Some(remapper) }),
+            Ok(Ok(run_loop)) => {
+                let reader = if use_stick { stick::Reader::open(&shared) } else { None };
+                Ok(InputService {
+                    shared,
+                    stick: Mutex::new(reader),
+                    run_loop,
+                    thread: Some(thread),
+                    caps_lock: Some(remapper),
+                })
+            }
             Ok(Err(error)) => Err(error),
             Err(_) => Err(InputError::TapUnavailable),
         }
+    }
+
+    /// macOS can disable a tap asynchronously, including when a callback times out.
+    pub fn interrupted(&self) -> bool {
+        !self.shared.running.load(Ordering::Acquire)
     }
 
     /// The device models, which tell what sent each signal: the devices' own settings changed
@@ -231,11 +245,20 @@ impl InputService {
 
     /// Switches profile, releasing first what the previous one held down.
     pub fn set_profile(&self, profile_id: ProfileId, profile: Profile) {
+        let use_stick = stick::needed(&profile);
+        let mut reader = self.stick.lock().unwrap_or_else(PoisonError::into_inner);
+        if !use_stick {
+            reader.take();
+        }
         // Posted under the lock, so no event of the new profile can slip in before these releases.
         let mut state = self.shared.state();
         let outputs = state.router.set_profile(Some(profile_id), profile);
         self.shared.post(&outputs, Via::Hid);
         state.want_caps_lock();
+        drop(state);
+        if use_stick && reader.is_none() {
+            *reader = stick::Reader::open(&self.shared);
+        }
     }
 
     /// Puts `layer` in effect as a `move_to` action would; the base layer goes back to it. The
@@ -265,6 +288,7 @@ impl Drop for InputService {
     fn drop(&mut self) {
         // Remove the tap first: an event routed after the releases could hold a key down again.
         self.shared.running.store(false, Ordering::SeqCst);
+        self.stick.get_mut().unwrap_or_else(PoisonError::into_inner).take();
         self.run_loop.stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -338,7 +362,6 @@ fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError
     let run_loop = CFRunLoop::get_current();
     // SAFETY: kCFRunLoopCommonModes is a constant CFString provided by CoreFoundation.
     run_loop.add_source(&source, unsafe { kCFRunLoopCommonModes });
-    shared.tap.store(tap.mach_port().as_concrete_TypeRef().cast(), Ordering::SeqCst);
     tap.enable();
     let _ = ready.send(Ok(run_loop));
     // Short runs rather than one long one: a stop sent before the loop starts running is lost,
@@ -347,7 +370,6 @@ fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError
         // SAFETY: kCFRunLoopDefaultMode is a constant CFString provided by CoreFoundation.
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(500), false);
     }
-    shared.tap.store(ptr::null_mut(), Ordering::SeqCst);
 }
 
 /// What an intercepted event says, in Neuron's terms.
@@ -441,14 +463,28 @@ fn direction_inverted(event: &CGEvent) -> bool {
     })
 }
 
-fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, event: &CGEvent) -> CallbackResult {
+fn accept_event(running: &AtomicBool, event_type: CGEventType) -> bool {
     if matches!(event_type, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
-        // macOS turns a tap off when it answers too slowly; turn it back on.
-        let tap = shared.tap.load(Ordering::SeqCst);
-        if !tap.is_null() {
-            // SAFETY: the pointer is the live tap's mach port; it is cleared before the tap goes away.
-            unsafe { CGEventTapEnable(tap, true) };
+        // A disabled tap is a safety stop. Never fight macOS or the user by re-enabling it.
+        running.store(false, Ordering::Release);
+    }
+    running.load(Ordering::Acquire)
+}
+
+#[test]
+fn disabling_a_tap_leaves_subsequent_clicks_and_keys_alone() {
+    for reason in [CGEventType::TapDisabledByTimeout, CGEventType::TapDisabledByUserInput] {
+        let running = AtomicBool::new(true);
+        assert!(accept_event(&running, CGEventType::KeyDown));
+        assert!(!accept_event(&running, reason));
+        for next in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGEventType::KeyDown, CGEventType::KeyUp] {
+            assert!(!accept_event(&running, next));
         }
+    }
+}
+
+fn handle(shared: &Shared, proxy: CGEventTapProxy, event_type: CGEventType, event: &CGEvent) -> CallbackResult {
+    if !accept_event(&shared.running, event_type) {
         return CallbackResult::Keep;
     }
     if event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == NEURON_MARK {
@@ -611,9 +647,19 @@ unsafe extern "C" {
     static kAXTrustedCheckOptionPrompt: CFStringRef;
 }
 
-#[link(name = "CoreGraphics", kind = "framework")]
+#[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
-    fn CGEventTapEnable(tap: *mut c_void, enable: bool);
+    fn IOHIDCheckAccess(request: u32) -> u32;
+}
+
+/// Check the permission used by IOHIDDeviceOpen without opening a device or showing a prompt.
+/// Denied and unknown must both keep the desktop app out of live mode.
+pub fn input_monitoring_granted() -> bool {
+    // IOKit/hidsystem/IOHIDLib.h, IOHIDRequestType and IOHIDAccessType.
+    const LISTEN_EVENT: u32 = 1;
+    const GRANTED: u32 = 0;
+    // SAFETY: a documented request type, with no pointer arguments.
+    unsafe { IOHIDCheckAccess(LISTEN_EVENT) == GRANTED }
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]

@@ -1,0 +1,173 @@
+//! Only explicit UI commands reach this module. Scanning and previewing never write.
+use super::{ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
+use neuron_core::{DeviceCommand, DpiStep};
+
+#[derive(Clone, Debug)]
+pub enum HardwareCommand {
+    Activate { from: u8, to: u8 },
+    Dpi(DpiStep),
+    Create,
+    Delete(u8),
+    Rename { slot: u8, name: String },
+    Buttons { slot: u8, changes: Vec<ButtonChange> },
+    Keys(Vec<KeyChange>),
+}
+
+impl HardwareCommand {
+    fn validate(&self, d: &DeviceStatus) -> Result<(), String> {
+        if d.id.is_empty() || d.asleep || d.error.is_some() || d.id.contains('@') {
+            return Err("Appareil indisponible ou non identifié.".into());
+        }
+        let mouse = d.kind == Some(DeviceKind::Mouse);
+        if matches!(self, Self::Dpi(_)) {
+            return if mouse && !d.bluetooth && !d.dpi_stages.is_empty() {
+                Ok(())
+            } else {
+                Err("Paliers DPI indisponibles.".into())
+            };
+        }
+        let o = d.onboard.as_ref().ok_or("Mémoire de l’appareil inaccessible.")?;
+        let holds = |n: &u8| (1..=o.slots).contains(n) && o.profiles.contains(n);
+        let valid = match self {
+            Self::Activate { from, to } => o.active == *from && holds(to),
+            Self::Create => mouse && o.profiles.len() < o.slots as usize,
+            Self::Delete(slot) => {
+                mouse && holds(slot) && o.active != *slot && o.profiles.len() > 1 && !(d.bluetooth && *slot == 1)
+            }
+            Self::Rename { slot, .. } => holds(slot),
+            Self::Buttons { slot, changes } => {
+                matches!(d.kind, Some(DeviceKind::Mouse | DeviceKind::Keypad)) && holds(slot) && !changes.is_empty()
+            }
+            Self::Keys(changes) => {
+                d.kind == Some(DeviceKind::Keyboard)
+                    && !d.layer_codes.is_empty()
+                    && !changes.is_empty()
+                    && changes.iter().all(|c| {
+                        holds(&c.layer)
+                            && neuron_devices::defy::is_key(c.position)
+                            && d.layer_codes.get(usize::from(c.layer) - 1).is_some_and(|row| c.position < row.len())
+                            && c.key.code().is_ok()
+                    })
+            }
+            Self::Dpi(_) => unreachable!(),
+        };
+        valid.then_some(()).ok_or_else(|| "Cette opération n’est plus disponible. Actualise l’appareil.".into())
+    }
+}
+
+impl Reader {
+    /// Only requested when the Defy stored-action picker opens. No extra reads during a scan.
+    pub fn stored_actions(&self, id: &str, address: &str) -> Result<(usize, usize), String> {
+        if !self.devices.last_read().iter().any(|d| {
+            d.id == id
+                && d.address() == address
+                && d.kind == Some(DeviceKind::Keyboard)
+                && !d.asleep
+                && d.error.is_none()
+        }) {
+            return Err("Actualise la connexion du clavier.".into());
+        }
+        let map = self.devices.keymap(id)?;
+        Ok((map.superkeys.len(), map.macros.len()))
+    }
+
+    /// Returns the newly allocated slot, if any. The service rechecks assignments and
+    /// backs up firmware data before writing, just as in the other frontend.
+    pub fn run_hardware(&self, id: &str, address: &str, command: HardwareCommand) -> Result<Option<u8>, String> {
+        let d = self
+            .devices
+            .last_read()
+            .into_iter()
+            .find(|d| d.id == id && d.address() == address)
+            .ok_or("L’appareil a changé de connexion. Actualise la liste.")?;
+        command.validate(&d)?;
+        match command {
+            HardwareCommand::Activate { from, to } => {
+                self.engine.forget(id);
+                self.devices
+                    .use_profile(id, to, Some(from))?
+                    .ok_or("La sélection active a changé sur l’appareil. Réessaie.")?;
+            }
+            HardwareCommand::Dpi(step) => self.devices.run_command(id, DeviceCommand::Dpi { step })?,
+            HardwareCommand::Create => return self.devices.edit_profiles(id, None).map(Some),
+            HardwareCommand::Delete(slot) => {
+                if self.devices.active_profile(id)? == slot {
+                    return Err("Active un autre profil avant de supprimer celui-ci.".into());
+                }
+                self.devices.edit_profiles(id, Some((self.config.clone(), slot)))?;
+                self.engine
+                    .routing
+                    .set_layer_name(id, slot, "")
+                    .map_err(|e| format!("Profil supprimé, mais son nom local subsiste. {e}"))?;
+            }
+            HardwareCommand::Rename { slot, name } => self.engine.routing.set_layer_name(id, slot, &name)?,
+            HardwareCommand::Buttons { slot, changes } => {
+                self.devices.save_buttons(id, slot, self.config.clone(), changes)?;
+            }
+            HardwareCommand::Keys(changes) => {
+                self.devices.save_keymap(id, self.config.clone(), changes)?;
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HardwareCommand::*;
+    use super::*;
+    use crate::OnboardStatus;
+    use neuron_devices::defy::KeymapKey;
+
+    fn device(kind: DeviceKind) -> DeviceStatus {
+        DeviceStatus {
+            id: "unit".into(),
+            kind: Some(kind),
+            onboard: Some(OnboardStatus { slots: 3, profiles: vec![1, 3], active: 3, items: vec![], buttons: vec![] }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn changes_require_a_current_reading_and_valid_slot() {
+        let mut d = device(DeviceKind::Mouse);
+        assert!(Activate { from: 3, to: 1 }.validate(&d).is_ok());
+        assert!(Activate { from: 1, to: 3 }.validate(&d).is_err());
+        assert!(Activate { from: 3, to: 2 }.validate(&d).is_err());
+        assert!(Create.validate(&d).is_ok());
+        assert!(Delete(1).validate(&d).is_ok());
+        assert!(Delete(3).validate(&d).is_err());
+        assert!(Buttons { slot: 3, changes: vec![] }.validate(&d).is_err());
+        d.onboard.as_mut().unwrap().profiles.push(2);
+        assert!(Create.validate(&d).is_err());
+        d.dpi_stages = vec![800, 1600];
+        assert!(Dpi(DpiStep::Up).validate(&d).is_ok());
+        d.bluetooth = true;
+        assert!(Dpi(DpiStep::Up).validate(&d).is_err());
+        assert!(Delete(1).validate(&d).is_err());
+        d.asleep = true;
+        assert!(Delete(2).validate(&d).is_err());
+        d.asleep = false;
+        d.id = "1532:00ab@12345678".into();
+        assert!(Delete(2).validate(&d).is_err());
+    }
+
+    #[test]
+    fn fixed_slots_can_switch_but_only_defy_accepts_keymaps() {
+        let mut d = device(DeviceKind::Keypad);
+        assert!(Create.validate(&d).is_err());
+        assert!(Delete(1).validate(&d).is_err());
+        assert!(Activate { from: 3, to: 1 }.validate(&d).is_ok());
+        let keys = |layer, position| {
+            Keys(vec![KeyChange { layer, position, was: KeymapKey::Disabled, key: KeymapKey::Transparent }])
+        };
+        assert!(keys(1, 0).validate(&d).is_err());
+        d.kind = Some(DeviceKind::Keyboard);
+        d.layer_codes = vec![vec![0; 80]; 3];
+        assert!(keys(1, 0).validate(&d).is_ok());
+        assert!(keys(3, 0).validate(&d).is_ok());
+        assert!(keys(0, 0).validate(&d).is_err());
+        assert!(keys(1, 80).validate(&d).is_err());
+        assert!(Keys(vec![]).validate(&d).is_err());
+    }
+}

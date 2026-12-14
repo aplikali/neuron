@@ -26,6 +26,9 @@ Raycast, BetterTouchTool.
 
 ## Commands
 
+After a safety stop, resume routing from Neuron and confirm the 15-second trial. A remote
+`/resume` or `/toggle-pause` returns 503 when it cannot resume routing.
+
 | Address                                | Command                                                                |
 | -------------------------------------- | ---------------------------------------------------------------------- |
 | `/pause`, `/resume`, `/toggle-pause`   | Pauses Neuron, resumes it, or switches between the two                 |

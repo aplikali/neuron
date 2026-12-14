@@ -26,3 +26,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = ["std", "dispatch2", "CBAttribute", "CBCentralManager", "CBCharacteristic", "CBManager", "CBPeer", "CBPeripheral", "CBService", "CBUUID"] }
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "objc2"] }
 
+
+[build-dependencies]
+cc = "1"
