@@ -1,6 +1,6 @@
 // The preview runtime has no access to the live API. It can only record text
-// and validate a key combination. Timer callbacks are deliberately never run.
-(record, validate) => {
+// and validate keys and delays. Timer callbacks are deliberately never run.
+(record, validate, timerDelay) => {
   const string = value => {
     if (typeof value !== "string") throw new TypeError("Chaîne de caractères attendue");
     return value;
@@ -45,7 +45,8 @@
   let timer = 0;
   globalThis.setTimeout = function (fn, delay) {
     if (typeof fn !== "function") throw new TypeError("Fonction attendue");
-    record("Minuterie ignorée · " + (arguments.length > 1 ? number(delay) : 0) + " ms");
+    const ms = arguments.length > 1 ? timerDelay(delay) : 0;
+    record("Minuterie ignorée · " + ms + " ms");
     return ++timer;
   };
   globalThis.clearTimeout = function (id) {

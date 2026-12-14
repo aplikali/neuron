@@ -73,7 +73,10 @@ fn run_preview(
         let setup: Function = ctx.eval(include_str!("preview.js")).catch(&ctx).map_err(|e| e.to_string())?;
         let log = Function::new(ctx.clone(), record).map_err(|e| e.to_string())?;
         let check = Function::new(ctx.clone(), validate).map_err(|e| e.to_string())?;
-        setup.call::<_, ()>((log, check)).catch(&ctx).map_err(|e| e.to_string())?;
+        let delay =
+            Function::new(ctx.clone(), |ctx: Ctx<'_>, delay: Opt<f64>| timer_deadline(&ctx, delay).map(|(ms, _)| ms))
+                .map_err(|e| e.to_string())?;
+        setup.call::<_, ()>((log, check, delay)).catch(&ctx).map_err(|e| e.to_string())?;
         let describe = |error| syntax_message(error, &format!("{name}:"), 0, &source);
         load_module(&ctx, name, source.clone(), describe)?;
         let expression = expression.trim().trim_end_matches(';').trim();
