@@ -12,6 +12,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "settings",
             "prepare-signal",
             "assignment",
+            "action-search",
             "assign-profile",
             "assign-text",
             "assign-script",
@@ -115,7 +116,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         s.selected = s.controls().iter().position(|c| c.id.0 == "wheel_click").unwrap();
                         studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
                     }
-                    "assignment" => studio.open_picker(inspector::Kind::Profile, w, cx),
+                    "assignment" => studio.action_search.update(cx, |field, cx| {
+                        field.set_value("profil", w, cx);
+                        field.focus(w, cx);
+                    }),
+                    "action-search" => studio.open_picker(inspector::Kind::Profile, w, cx),
                     "assign-profile" => studio.open_picker(inspector::Kind::Text, w, cx),
                     "assign-text" => studio.open_picker(inspector::Kind::Script, w, cx),
                     "assign-script" => studio.open_picker(inspector::Kind::Device, w, cx),

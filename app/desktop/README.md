@@ -52,7 +52,9 @@ all devices. The bar above the diagram chooses the editing target and native pre
 - The device tab (**Basilisk**, **Naga**, **Defy** or **Tartarus**) shows the actual device assignments and any pending native
   edits. Changing the editing target preserves the device, slot, native layer and Neuron selection.
 - **Liste** shows the native and effective actions side by side in Neuron mode. **Schéma** uses
-  the same controls. Clicking an input opens its contextual menu. Escape closes it.
+  the same controls. Click an input or press Enter to open its menu. Pick an action directly or
+  type to filter the available choices. For example, `volume` finds **Média** and `dpi` finds
+  device commands. Use ↑ and ↓ to move, Enter to select and Escape to return to the diagram.
 
 The preview includes unsaved native changes. A Neuron binding follows a **device and signal** across
 native slots and layers. Two controls sending F13 on one mouse share the same action. F14 is independent.

@@ -91,6 +91,8 @@ struct Studio {
     zoom: i32,
     hovered: Option<usize>,
     popup: Option<Point<Pixels>>,
+    action_search: Entity<InputState>,
+    action_cursor: Option<(SharedString, usize)>,
     before_test: bool,
     key_focus: bool,
     demo_active: usize,
@@ -119,6 +121,14 @@ impl Studio {
             view.update(cx, |studio, cx| studio.close_window(w, cx)).unwrap_or(true)
         });
         let renderer = SvgRenderer::new(Arc::new(()));
+        let action_search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher une action…"));
+        cx.subscribe(&action_search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.action_cursor = None;
+                cx.notify();
+            }
+        })
+        .detach();
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("Rechercher…"));
         cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -140,8 +150,8 @@ impl Studio {
         })
         .detach();
         cx.observe_window_activation(w, |this, w, cx| {
-            if !w.is_window_active() {
-                this.popup = None;
+            if !w.is_window_active() && this.popup.is_some() {
+                this.close_inspector(w, cx);
             }
             if !w.is_window_active() && this.switcher.is_some() {
                 this.close_library(w, cx);
@@ -180,6 +190,8 @@ impl Studio {
             zoom: 100,
             hovered: None,
             popup: None,
+            action_search,
+            action_cursor: None,
             before_test: false,
             key_focus: false,
             demo_active: 1,
@@ -291,8 +303,10 @@ impl Studio {
             }
             if key.key == "escape" {
                 self.close_picker(w, cx);
-            } else if self.recording() {
-                self.capture(key, w, cx);
+            } else if picker.recording {
+                if !ev.is_held {
+                    self.capture(key, w, cx);
+                }
             } else if matches!(key.key.as_str(), "up" | "down") && picker.kind == inspector::Kind::Profile {
                 self.move_profile_target(key.key == "down", cx);
             } else if matches!(key.key.as_str(), "up" | "down") && self.choosing_device() {
@@ -312,7 +326,16 @@ impl Studio {
                 return;
             }
         } else if self.popup.is_some() && key.key == "escape" {
-            self.popup = None;
+            self.close_inspector(w, cx);
+        } else if self.popup.is_some()
+            && (self.session.can_edit() || self.session.native_editable())
+            && matches!(key.key.as_str(), "up" | "down" | "left" | "right" | "enter")
+        {
+            match key.key.as_str() {
+                "left" | "right" => return,
+                "enter" => {} // Open on release so repeats stay out of the next field.
+                _ => self.navigate_actions(&key.key, w, cx),
+            }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
             self.refresh(cx);
         } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {
@@ -340,6 +363,13 @@ impl Studio {
                 cx,
             );
         } else if key.modifiers.platform && key.key == "z" {
+            if self.popup.is_some() {
+                if self.action_search.focus_handle(cx).is_focused(w) && !self.action_search.read(cx).value().is_empty()
+                {
+                    return;
+                }
+                self.close_inspector(w, cx);
+            }
             self.undo(key.modifiers.shift, cx);
         } else if self.page == Page::Configure && self.live.is_some() && key.modifiers.platform && key.key == "s" {
             if self.session.native {
@@ -491,6 +521,13 @@ impl Render for Studio {
             .text_size(px(13.))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::key))
+            .capture_key_up(cx.listener(|s, ev: &KeyUpEvent, w, cx| {
+                if ev.keystroke.key == "enter" && s.popup.is_some() && s.action_search.focus_handle(cx).is_focused(w) {
+                    s.navigate_actions("enter", w, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .when(
                 self.page == Page::Configure
                     && self.startup.is_none()
