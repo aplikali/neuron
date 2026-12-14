@@ -3,7 +3,7 @@ use super::{Page, Studio};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, px, size};
 
-fn mount(cx: &mut TestAppContext, width: f32, height: f32) -> (AnyWindowHandle, Entity<Studio>) {
+pub(super) fn mount(cx: &mut TestAppContext, width: f32, height: f32) -> (AnyWindowHandle, Entity<Studio>) {
     cx.update(super::init);
     let mut view = None;
     let handle = cx.open_window(size(px(width), px(height)), |w, cx| {
@@ -653,7 +653,7 @@ fn explicit_save_and_external_change(cx: &mut TestAppContext) {
     ));
     std::fs::create_dir(&temp).unwrap();
     let (events, _) = async_channel::unbounded();
-    let engine = super::background::engine(temp.clone(), events);
+    let engine = super::background::engine(temp.clone(), events, Default::default());
     let (handle, view) = mount(cx, 1060., 680.);
     cx.update_window(handle, |_, w, cx| {
         view.update(cx, |studio, cx| {
@@ -2481,7 +2481,7 @@ fn global_shortcuts_save_to_an_isolated_catalogue_and_protect_external_edits(cx:
     ));
     fs::create_dir(&dir).unwrap();
     let (tx, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), tx);
+    let app = super::background::engine(dir.clone(), tx, Default::default());
     let config = neuron_io::config::Config::new(dir.clone());
     let (window, view) = mount(cx, 1060., 680.);
     cx.update_window(window, |_, w, cx| {
@@ -2522,7 +2522,7 @@ fn global_shortcuts_save_to_an_isolated_catalogue_and_protect_external_edits(cx:
         w.press("escape", cx);
         fs::write(dir.join("shortcuts.json"), "broken").unwrap();
         let (events, _rx) = async_channel::unbounded();
-        let other = super::background::engine(dir.clone(), events);
+        let other = super::background::engine(dir.clone(), events, Default::default());
         view.update(cx, |studio, _| studio.live.as_mut().unwrap().reader = Some(other.reader()));
         w.click("shortcuts", cx);
         assert!(w.try_find("shortcut-add").is_none());
@@ -2598,7 +2598,7 @@ fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx:
     let config = neuron_io::config::Config::new(dir.clone());
     config.save_settings(&neuron_io::config::Settings { paused: true, ..Default::default() }).unwrap();
     let (events, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), events);
+    let app = super::background::engine(dir.clone(), events, Default::default());
     let (window, view) = mount(cx, 1060., 680.);
     let step = |cx: &mut TestAppContext, action: &dyn Fn(&mut Window, &mut App)| {
         cx.update_window(window, |_, w, cx| {

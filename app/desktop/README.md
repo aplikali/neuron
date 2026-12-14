@@ -104,7 +104,8 @@ example, `Math.js` or `neuron.js`) and reports the error. Rename those files to 
 Expand **Console** below the editor to see recent `console.log` output and errors from
 all modules and script actions, newest first. The console works even without a module.
 Click a row to copy its message, including line breaks. The eraser clears the history.
-The latest engine error stays visible in the collapsed header and menu until a reload.
+The latest engine error stays visible in the console and menu until a successful reload,
+even after you clear the history.
 
 The session keeps up to 100 messages in memory and truncates each at a UTF-8 boundary
 within 1 KiB. Standard error still receives the original output. Opening the console

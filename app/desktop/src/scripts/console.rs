@@ -1,6 +1,7 @@
 //! Session-only output shared with the script host. At most one wakeup is
 //! outstanding, even if a callback emits thousands of console.log calls.
 use super::*;
+use gpui_kit::base::TestSupportExt;
 use std::{collections::VecDeque, sync::Mutex};
 
 const LIMIT: usize = 100;
@@ -73,10 +74,7 @@ impl Studio {
     pub(super) fn script_console(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let open = self.modules.console_open;
-        let history = self.modules.console.0.lock().unwrap();
-        let count = history.lines.len();
-        let lines = open.then(|| history.lines.clone());
-        drop(history);
+        let lines = open.then(|| self.modules.console.0.lock().unwrap().lines.clone());
         let warning = if self.light { 0xb43225 } else { 0xff988b };
         let mut toggle = button("script-console", "Console des scripts", cx, |s, _, _| {
             s.modules.console_open = !s.modules.console_open;
@@ -89,15 +87,25 @@ impl Studio {
         .hover(move |d| d.bg(rgb(t.hover)))
         .child(icon(if open { "chevron-down" } else { "chevron-up" }, 14., t.sub))
         .child(icon("terminal", 16., t.sub))
-        .child(bold("Console", 13., t.text))
-        .child(text(count.to_string(), 12., t.dim));
-        if !open && let Some(error) = &self.modules.runtime_error {
-            toggle = toggle
-                .child(icon("circle-alert", 14., warning))
-                .child(text(error.replace(['\n', '\r'], " "), 12., warning).truncate().flex_1());
+        .child(bold("Console", 13., t.text));
+        if let Some(error) = &self.modules.runtime_error {
+            toggle = toggle.child(icon("circle-alert", 14., warning));
+            // Clearing or rolling over the log does not resolve an engine error.
+            let visible = lines
+                .as_ref()
+                .is_some_and(|lines| lines.iter().any(|entry| entry.error && entry.message.as_ref() == error));
+            if !visible {
+                toggle = toggle.child(
+                    text(error.replace(['\n', '\r'], " "), 12., warning)
+                        .truncate()
+                        .flex_1()
+                        .id("console-error")
+                        .test_support(),
+                );
+            }
         }
         let mut header = row().bg(rgb(t.panel)).px(px(4.)).child(toggle);
-        if open && count > 0 {
+        if lines.as_ref().is_some_and(|lines| !lines.is_empty()) {
             header = header.child(tool("eraser", "Effacer la console", t, cx, |s, _, _| {
                 s.modules.console.0.lock().unwrap().lines.clear();
             }));
