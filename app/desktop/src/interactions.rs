@@ -167,6 +167,88 @@ fn action_menu_keeps_native_and_neuron_choices_separate(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn action_menu_enter_repeat_does_not_type_or_record(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let hold_enter = |w: &mut Window, cx: &mut App| {
+            let keystroke = Keystroke::parse("enter").unwrap();
+            for is_held in [false, true] {
+                let event = KeyDownEvent { keystroke: keystroke.clone(), is_held, prefer_character_input: false };
+                w.dispatch_event(event.to_platform_input(), cx);
+                w.render_frame(cx);
+            }
+            w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+            w.render_frame(cx);
+        };
+        w.press("enter", cx);
+        w.input("capt", cx);
+        hold_enter(w, cx);
+        assert!(view.read(cx).recording());
+        w.press("enter", cx);
+        assert!(!view.read(cx).recording());
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("texte", cx);
+        hold_enter(w, cx);
+        w.input("a", cx);
+        w.press("enter", cx);
+        w.input("b", cx);
+        w.press("cmd-enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(s.selected), Some(&neuron_core::Action::Text { text: "a\nb".into() }));
+    });
+}
+
+#[gpui_kit::test]
+fn action_menu_undo_targets_draft_only_with_an_empty_filter(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.press("enter", cx);
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        w.press("enter", cx);
+        w.input("scrolling", cx);
+        assert!(w.find("kind-mouse").visible());
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).session.can_undo(false));
+        assert!(view.read(cx).popup.is_some());
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).popup.is_none());
+        assert!(!view.read(cx).session.can_undo(false));
+        w.press("enter", cx);
+        w.press("cmd-shift-z", cx);
+        assert!(view.read(cx).session.can_undo(false));
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).session.native_dirty());
+        w.press("enter", cx);
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.native_dirty());
+        assert!(view.read(cx).session.can_undo(false));
+        w.press("enter", cx);
+        w.input("l'appareil", cx);
+        assert!(w.find("native-cpu").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn action_menu_fits_inherited_binding_in_compact_window(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("layers", cx);
+        w.click(("option", 1usize), cx);
+        let s = &view.read(cx).session;
+        let i = (0..s.controls().len()).find(|&i| s.resolve(i, s.layer).is_some_and(|(l, _)| l != s.layer)).unwrap();
+        w.click(("tag", i), cx);
+        w.press("up", cx);
+        let last = w.find("kind-rotate-ccw").bounds();
+        assert!(last.bottom() <= w.viewport_size().height - px(12.), "{last:?}");
+    });
+}
+
+#[gpui_kit::test]
 fn compact_layout_and_keyboard_navigation(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         assert!(view.read(cx).editor.is_none());

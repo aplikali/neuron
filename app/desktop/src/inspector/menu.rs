@@ -48,8 +48,9 @@ fn choices(s: &Session, query: &str) -> Vec<Choice> {
     };
     add(Capture, "circle-dot", "Capturer un raccourci", "enregistrer frappe");
     add(Edit(Keys), "keyboard", "Raccourci clavier", "touche combinaison");
-    if !s.native || s.unit().reading.as_ref().is_some_and(|r| r.mouse) {
-        add(Edit(Mouse), "mouse", "Souris", "clic bouton molette defilement scroll");
+    let mouse = s.unit().reading.as_ref().is_some_and(|r| r.mouse);
+    if !s.native || mouse {
+        add(Edit(Mouse), "mouse", "Souris", "clic bouton molette defilement scrolling");
     }
     add(Edit(Media), "music-2", "Média", "volume son muet lecture pause musique piste luminosite");
     if !s.native {
@@ -62,7 +63,7 @@ fn choices(s: &Session, query: &str) -> Vec<Choice> {
         add(Edit(Layer), "layers", "Couche du clavier", "layer maintenir basculer");
         add(Edit(Other), "cpu", "Superkeys et macros", "");
     } else {
-        let terms = match (s.unit().kind.is_mouse(), s.active_layer() == 0) {
+        let terms = match (mouse, s.active_layer() == 0) {
             (true, true) => "profil dpi defilement hypershift",
             (true, false) => "profil dpi defilement",
             (false, true) => "profil hypershift",

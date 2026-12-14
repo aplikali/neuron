@@ -150,8 +150,8 @@ impl Studio {
         })
         .detach();
         cx.observe_window_activation(w, |this, w, cx| {
-            if !w.is_window_active() {
-                this.popup = None;
+            if !w.is_window_active() && this.popup.is_some() {
+                this.close_inspector(w, cx);
             }
             if !w.is_window_active() && this.switcher.is_some() {
                 this.close_library(w, cx);
@@ -303,8 +303,10 @@ impl Studio {
             }
             if key.key == "escape" {
                 self.close_picker(w, cx);
-            } else if self.recording() {
-                self.capture(key, w, cx);
+            } else if picker.recording {
+                if !ev.is_held {
+                    self.capture(key, w, cx);
+                }
             } else if matches!(key.key.as_str(), "up" | "down") && picker.kind == inspector::Kind::Profile {
                 self.move_profile_target(key.key == "down", cx);
             } else if matches!(key.key.as_str(), "up" | "down") && self.choosing_device() {
@@ -327,14 +329,12 @@ impl Studio {
             self.close_inspector(w, cx);
         } else if self.popup.is_some()
             && (self.session.can_edit() || self.session.native_editable())
-            && (matches!(key.key.as_str(), "up" | "down" | "left" | "right" | "enter")
-                || key.modifiers.platform && key.key == "z")
+            && matches!(key.key.as_str(), "up" | "down" | "left" | "right" | "enter")
         {
-            if !matches!(key.key.as_str(), "up" | "down" | "enter") {
-                return;
-            }
-            if key.key != "enter" || !ev.is_held {
-                self.navigate_actions(&key.key, w, cx);
+            match key.key.as_str() {
+                "left" | "right" => return,
+                "enter" => {} // Open on release so repeats stay out of the next field.
+                _ => self.navigate_actions(&key.key, w, cx),
             }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
             self.refresh(cx);
@@ -363,6 +363,13 @@ impl Studio {
                 cx,
             );
         } else if key.modifiers.platform && key.key == "z" {
+            if self.popup.is_some() {
+                if self.action_search.focus_handle(cx).is_focused(w) && !self.action_search.read(cx).value().is_empty()
+                {
+                    return;
+                }
+                self.close_inspector(w, cx);
+            }
             self.undo(key.modifiers.shift, cx);
         } else if self.page == Page::Configure && self.live.is_some() && key.modifiers.platform && key.key == "s" {
             if self.session.native {
@@ -514,6 +521,13 @@ impl Render for Studio {
             .text_size(px(13.))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::key))
+            .capture_key_up(cx.listener(|s, ev: &KeyUpEvent, w, cx| {
+                if ev.keystroke.key == "enter" && s.popup.is_some() && s.action_search.focus_handle(cx).is_focused(w) {
+                    s.navigate_actions("enter", w, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .when(
                 self.page == Page::Configure
                     && self.startup.is_none()
