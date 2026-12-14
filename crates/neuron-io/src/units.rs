@@ -141,6 +141,17 @@ impl Units {
         at.or_else(|| self.0.iter().find(on)).map(|met| met.unit.as_str())
     }
 
+    /// A serial read now or the last unit seen at this exact port. The fallback
+    /// in `on` is useful for display but cannot identify a moved receiver.
+    pub fn confirmed(&self, device: &DeviceStatus) -> bool {
+        read_by_serial(device)
+            || (device.location.is_some()
+                && self
+                    .iter()
+                    .find(|m| m.connection == device.connection && m.location == device.location)
+                    .is_some_and(|m| m.unit == device.id))
+    }
+
     /// The connection `unit` was last seen on.
     pub fn connection_of(&self, unit: &str) -> Option<&str> {
         self.0.iter().find(|met| met.unit == unit).map(|met| met.connection.as_str())

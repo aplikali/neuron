@@ -980,7 +980,11 @@ fn device_name_in_demo_keeps_the_preview_and_can_be_reset(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn device_name_follows_the_unit_across_scans_without_a_hardware_command(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("neuron-device-names-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-device-names-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
     std::fs::create_dir(&dir).unwrap();
     let config = neuron_io::config::Config::new(dir.clone());
     let mut settings = neuron_io::config::Settings { paused: true, ..Default::default() };
@@ -1027,6 +1031,9 @@ fn device_name_follows_the_unit_across_scans_without_a_hardware_command(cx: &mut
         view.update(cx, |studio, cx| {
             let mut inv = reading(&["razer:B2222", "razer:A1111", "1532:00ab@3"]);
             inv.devices[0].asleep = true;
+            inv.devices[0].serial = None;
+            inv.devices[0].location = Some(2);
+            inv.units = saved.units;
             inv.device_names = saved.device_names;
             studio.live.as_mut().unwrap().update(&mut studio.session, inv);
             cx.notify();
@@ -1050,6 +1057,48 @@ fn device_name_follows_the_unit_across_scans_without_a_hardware_command(cx: &mut
     assert!(config.load_settings().device_names.is_empty());
     assert!(app.routing.paused() && !app.routing.running());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn device_name_requires_the_serial_or_the_exact_receiver_port(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111"]);
+            inv.units.met("razer:B2222", "1532:00ab", Some(2));
+            inv.units.met("razer:A1111", "1532:00ab", Some(1));
+            // A lone silent receiver on a new port inherits the last seen serial.
+            let d = &mut inv.devices[0];
+            d.location = Some(3);
+            d.serial = None;
+            d.asleep = true;
+            assert_eq!(inv.units.on(&d.connection, d.location), Some(d.id.as_str()));
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("rename-device").is_none());
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:A1111"]);
+            inv.devices[0].location = Some(3);
+            inv.devices[0].serial = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find("rename-device").is_none());
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("unit", 0usize), cx);
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        assert_eq!(view.read(cx).session.unit().id.0, "razer:B2222");
+    });
 }
 
 #[gpui_kit::test]
@@ -1581,6 +1630,17 @@ fn device_search_reveals_the_selected_unit_in_a_long_list(cx: &mut TestAppContex
         w.press("enter", cx);
         assert_eq!(view.read(cx).session.slot, 14);
         assert!(w.find(("unit", 14usize)).visible());
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.input("Partagée", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.unit().name, "Partagée");
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.press("cmd-a", cx);
+        w.press("backspace", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.unit().name, "Poste 8 · Basilisk V3 Pro");
         w.click("neuron", cx);
         w.click("native", cx);
         assert!(w.find(("unit", 14usize)).visible());

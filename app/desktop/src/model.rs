@@ -268,6 +268,7 @@ pub struct Unit {
     pub kind: Device,
     pub name: String,
     pub id: DeviceId,
+    pub can_rename: bool,
     pub native_layer: usize,
     pub last_key: usize,
     pub reading: Option<crate::live::Reading>,
@@ -502,7 +503,8 @@ impl Session {
             let mut unit = crate::demo::unit(kind);
             unit.name = format!("Poste {} · {}", i / 2 + 1, kind.name());
             unit.id = DeviceId(format!("demo-{i}"));
-            self.device_names.insert(unit.id.0.clone(), unit.name.clone());
+            // Resetting a demo name should also restore its station number.
+            unit.reading.as_mut().unwrap().model = unit.name.clone();
             for profile in &mut self.profiles {
                 for layer in &mut profile.layers {
                     if let Some(actions) = layer.devices.get(&kind.id().into()).cloned() {

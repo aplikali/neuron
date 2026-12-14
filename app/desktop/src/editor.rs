@@ -80,9 +80,9 @@ impl Op {
 
 impl Studio {
     pub(super) fn rename_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let id = self.session.unit().id.clone();
-        if self.page == Page::Configure && !id.0.contains('@') && !self.is_saving() {
-            self.open_op(RenameDevice(id), w, cx);
+        let unit = self.session.unit();
+        if self.page == Page::Configure && unit.can_rename && !self.is_saving() {
+            self.open_op(RenameDevice(unit.id.clone()), w, cx);
         }
     }
 
@@ -143,7 +143,7 @@ impl Studio {
             return None;
         }
         if let RenameDevice(id) = op {
-            if self.session.units.get(self.session.slot).is_none_or(|u| u.id != *id) || id.0.contains('@') {
+            if self.session.units.get(self.session.slot).is_none_or(|u| u.id != *id || !u.can_rename) {
                 return Some("Sélectionne à nouveau l’appareil.");
             }
             if name.chars().any(char::is_control) {

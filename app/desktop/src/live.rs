@@ -129,7 +129,12 @@ fn razer_controls(device: &DeviceStatus, model: &neuron_core::DeviceModel) -> Ve
         .collect()
 }
 
-pub(super) fn read_unit(device: DeviceStatus, names: Option<&BTreeMap<u8, String>>) -> Unit {
+pub(super) fn read_unit(
+    device: DeviceStatus,
+    names: Option<&BTreeMap<u8, String>>,
+    known: &neuron_io::units::Units,
+) -> Unit {
+    let can_rename = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
     let kind = Device::from_connection(&device.connection);
     let connection = match device.connection.as_str() {
         _ if device.bluetooth => "Bluetooth",
@@ -207,7 +212,15 @@ pub(super) fn read_unit(device: DeviceStatus, names: Option<&BTreeMap<u8, String
         layers,
         base,
     };
-    Unit { kind, id: DeviceId(device.id), name: reading.model.clone(), native_layer, last_key, reading: Some(reading) }
+    Unit {
+        kind,
+        id: DeviceId(device.id),
+        can_rename,
+        name: reading.model.clone(),
+        native_layer,
+        last_key,
+        reading: Some(reading),
+    }
 }
 
 impl Session {
@@ -245,6 +258,7 @@ pub struct Live {
     pub(super) preview_token: u64,
     loaded: bool,
     busy: bool,
+    refresh_after_rename: bool,
     pub docs: documents::Documents,
     pub host: HostStatus,
     #[cfg(test)]
@@ -263,6 +277,7 @@ impl Live {
             preview_token: 0,
             loaded: false,
             busy: false,
+            refresh_after_rename: false,
             docs: Default::default(),
             host: HostStatus::Unknown,
             errors: vec![],
@@ -281,7 +296,7 @@ impl Live {
             .into_iter()
             .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
-                read_unit(d, names)
+                read_unit(d, names, &inventory.units)
             })
             .collect();
         for old in s.units.drain(..) {
@@ -345,7 +360,11 @@ impl Live {
 
 impl Studio {
     pub(super) fn save_device_name(&mut self, id: DeviceId, name: String, cx: &mut Context<Self>) {
-        if self.page != Page::Configure || self.is_saving() || id.0.contains('@') || self.session.unit().id != id {
+        if self.page != Page::Configure
+            || self.is_saving()
+            || !self.session.unit().can_rename
+            || self.session.unit().id != id
+        {
             return;
         }
         let Some(live) = &mut self.live else {
@@ -373,6 +392,13 @@ impl Studio {
                         studio.session.apply_device_name(id, name);
                         if let Some(tx) = &studio.menu {
                             let _ = tx.try_send(background::Event::Inventory);
+                        }
+                        // A scan may finish during the dialog, during the save,
+                        // or after both. Read its cached result once it is ready.
+                        if live.busy {
+                            live.refresh_after_rename = true;
+                        } else {
+                            studio.read_inventory(false, cx);
                         }
                     }
                     Err(error) => studio.modal = Some(editor::Op::Error(error)),
@@ -486,6 +512,7 @@ impl Studio {
                     return;
                 };
                 live.busy = false;
+                let refresh = std::mem::take(&mut live.refresh_after_rename);
                 if epoch == live.docs.epoch && !live.docs.saving && live.pending.is_none() {
                     live.host = store.host_status();
                 }
@@ -511,6 +538,9 @@ impl Studio {
                     }
                     studio.hovered = None;
                     studio.load_preview(cx);
+                }
+                if refresh {
+                    studio.read_inventory(false, cx);
                 }
                 cx.notify();
             });

@@ -189,7 +189,8 @@ The change affects the live copy. Switching profiles restores the new profile's 
 To tell two identical mice apart, choose **Renommer l’appareil** in the gear menu.
 If the device has no active controls, use the pencil beside its name. The name is local
 to Neuron on this Mac. You can still search by model. Clear the field and choose
-**Rétablir** to restore the model name. An unidentified receiver cannot be renamed.
+**Rétablir** to restore the model name. If a sleeping mouse has moved to a new USB
+port, wake it so Neuron can confirm its identity before you rename it.
 Demo names last only for the current session.
 
 ## Editing onboard memory

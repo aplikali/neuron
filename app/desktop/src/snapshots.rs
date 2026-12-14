@@ -416,6 +416,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
             let keyboard = id == "35ef:0012";
             let mut d = DeviceStatus {
                 id: id.into(),
+                serial: id.strip_prefix("razer:").map(str::to_owned),
                 connection: if keyboard { id } else { "1532:00ab" }.into(),
                 name: if keyboard { "Defy" } else { "Basilisk V3 Pro" }.into(),
                 ..Default::default()
@@ -496,6 +497,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
         .collect();
     let mut result = neuron_runtime::Inventory {
         originals: Default::default(),
+        units: Default::default(),
         device_names: Default::default(),
         devices,
         profiles: vec![(

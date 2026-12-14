@@ -345,7 +345,11 @@ impl Studio {
             let name = u.name.as_str();
             let (title, suffix) = name
                 .rsplit_once(" · ")
-                .filter(|(_, end)| u.id.0.ends_with(end) && s.device_names.get(&u.id.0).is_none_or(|raw| raw != name))
+                .filter(|(_, end)| {
+                    // A receiver's port is displayed in uppercase, unlike its address.
+                    u.id.0.contains('@')
+                        || (u.id.0.ends_with(end) && s.device_names.get(&u.id.0).is_none_or(|raw| raw != name))
+                })
                 .unwrap_or((name, ""));
             let (detail, available) = match &u.reading {
                 Some(r) if r.status == live::State::Ready => {
@@ -636,8 +640,9 @@ impl Studio {
                         ),
                 )
             })
-            .when(settings, |d| {
-                d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))).child(line(t)).child(
+            .when(settings, |d| d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))))
+            .when(settings && s.unit().can_rename, |d| {
+                d.child(line(t)).child(
                     button("rename-device", "Renommer l’appareil", cx, Self::rename_device)
                         .h(px(32.))
                         .px(px(6.))

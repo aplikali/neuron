@@ -16,6 +16,7 @@ pub struct Reader {
 
 pub struct Inventory {
     pub devices: Vec<DeviceStatus>,
+    pub units: Units,
     pub device_names: BTreeMap<String, String>,
     pub profiles: Vec<(ProfileId, Profile)>,
     pub originals: BTreeMap<ProfileId, Profile>,
@@ -76,11 +77,7 @@ fn distinguish_receivers(mut readings: Vec<DeviceStatus>, known: &Units) -> Vec<
         *counts.entry(d.connection.clone()).or_insert(0usize) += 1;
     }
     for d in &mut readings {
-        if counts[&d.connection] < 2 || d.location.is_none() || units::read_by_serial(d) {
-            continue;
-        }
-        let exact = known.iter().find(|m| m.connection == d.connection && m.location == d.location);
-        if exact.is_none_or(|m| m.unit != d.id) {
+        if counts[&d.connection] >= 2 && d.location.is_some() && !known.confirmed(d) {
             d.id = d.address();
         }
     }
@@ -100,6 +97,7 @@ impl Inventory {
         }
         Self {
             devices,
+            units,
             originals,
             device_names: settings.device_names,
             profiles: ordered_profiles(&profiles),

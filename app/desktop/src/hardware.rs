@@ -225,7 +225,7 @@ impl Studio {
                 .tooltip(|w, cx| Tooltip::new("Réglages de l’appareil").build(w, cx))
                 .child(icon("settings", 16., t.sub)),
             );
-        } else if self.page == Page::Configure && !unit.id.0.contains('@') {
+        } else if self.page == Page::Configure && unit.can_rename {
             title = title.child(
                 button("rename-device", "Renommer l’appareil", cx, Self::rename_device)
                     .size(px(28.))
