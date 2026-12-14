@@ -252,7 +252,7 @@ fn action_menu_fits_inherited_binding_in_compact_window(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn compact_layout_and_keyboard_navigation(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
-        assert!(view.read(cx).editor.is_none());
+        assert!(view.read(cx).modules.name().is_empty());
         w.click("plus", cx);
         assert_eq!(view.read(cx).zoom, 110);
         w.click("list", cx);
@@ -279,7 +279,7 @@ fn compact_layout_and_keyboard_navigation(cx: &mut TestAppContext) {
         w.click("sun", cx);
         assert!(view.read(cx).light);
         w.press("cmd-3", cx);
-        assert!(view.read(cx).editor.is_some());
+        assert!(view.read(cx).modules.name() == "precision");
         w.press("cmd-1", cx);
         assert!(view.read(cx).page == Page::Configure);
     });
@@ -2529,5 +2529,153 @@ fn global_shortcuts_save_to_an_isolated_catalogue_and_protect_external_edits(cx:
         assert_eq!(fs::read_to_string(dir.join("shortcuts.json")).unwrap(), "broken");
     })
     .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn script_library_keeps_drafts_between_modules_and_checks_before_saving(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("scripts", cx);
+        assert_eq!(view.read(cx).modules.name(), "precision");
+        w.click("module-new", cx);
+        for invalid in ["../other", "neuron", "return", "Promise", "Math", "JSON", "Precision"] {
+            w.press("cmd-a", cx);
+            w.input(invalid, cx);
+            w.press("enter", cx);
+            assert!(view.read(cx).modal.is_some());
+        }
+        w.press("cmd-a", cx);
+        w.input("tools", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).modules.name(), "tools");
+        w.press("cmd-a", cx);
+        w.input("export const item =", cx);
+        w.press("cmd-s", cx);
+        assert_eq!(view.read(cx).modules.demo_names(), ["precision"]);
+        w.click(("module", 1usize), cx);
+        w.press("cmd-a", cx);
+        w.click(("module-example", 1usize), cx);
+        w.click("sliders-horizontal", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        w.click("scripts", cx);
+        w.click("undo-2", cx);
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        w.click(("module", 0usize), cx);
+        w.press("cmd-s", cx);
+        assert_eq!(view.read(cx).modules.demo_names(), ["precision"]);
+        w.press("cmd-a", cx);
+        w.input("throw new Error('inert'); export function hello() {}", cx);
+        w.press("cmd-enter", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        w.click("module-save", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+        assert_eq!(view.read(cx).modules.demo_names(), ["tools", "precision"]);
+        w.click("trash", cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).modules.name(), "tools");
+        w.click("trash", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).modules.demo_names(), ["precision"]);
+        w.click("trash", cx);
+        w.click("confirm-op", cx);
+        w.click("sliders-horizontal", cx);
+        w.click("scripts", cx);
+        assert!(view.read(cx).modules.demo_names().is_empty());
+        assert!(w.find("module-new").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx: &mut TestAppContext) {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-modules-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let config = neuron_io::config::Config::new(dir.clone());
+    config.save_settings(&neuron_io::config::Settings { paused: true, ..Default::default() }).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events);
+    let (window, view) = mount(cx, 1060., 680.);
+    let step = |cx: &mut TestAppContext, action: &dyn Fn(&mut Window, &mut App)| {
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            action(w, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    step(cx, &|w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.start_live(app.reader(), w, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("scripts", cx);
+    });
+    let code = "export const version = 1;";
+    step(cx, &|w, cx| {
+        w.press("cmd-n", cx);
+        w.input("helpers", cx);
+        w.click("confirm-op", cx);
+        w.press("cmd-a", cx);
+        w.input(code, cx);
+        w.click("module-check", cx);
+        assert!(config.load_scripts().unwrap().is_empty());
+        w.press("cmd-s", cx);
+    });
+    assert_eq!(config.read_script("helpers").unwrap(), code);
+    step(cx, &|w, cx| {
+        w.press("cmd-a", cx);
+        w.input("export const version = 2;", cx);
+        w.click("module-save", cx);
+    });
+    assert_eq!(config.read_script("helpers").unwrap(), "export const version = 2;");
+    step(cx, &|w, cx| w.press("cmd-r", cx));
+    step(cx, &|w, cx| {
+        // Refreshing unchanged files retains the editor's undo history.
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        w.press("cmd-shift-z", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+    });
+    config.save_script("helpers", "// external").unwrap();
+    step(cx, &|w, cx| {
+        w.press("cmd-a", cx);
+        w.input(code, cx);
+        w.press("cmd-s", cx);
+    });
+    step(cx, &|w, cx| {
+        assert!(
+            matches!(&view.read(cx).modal, Some(super::editor::Op::Error(e)) if e.contains("Abandonner le brouillon"))
+        );
+        w.press("escape", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        view.update(cx, |studio, cx| assert!(!studio.allow_close(w, cx)));
+        w.render_frame(cx);
+        w.click("cancel-op", cx);
+        w.click("trash", cx);
+        w.click("confirm-op", cx);
+    });
+    assert_eq!(config.read_script("helpers").unwrap(), "// external");
+    step(cx, &|w, cx| {
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Error(_))));
+        w.press("escape", cx);
+        w.click("undo-2", cx);
+        w.click("confirm-op", cx);
+    });
+    step(cx, &|w, cx| {
+        assert!(!view.read(cx).modules.dirty(cx));
+        w.click("trash", cx);
+        w.click("confirm-op", cx);
+    });
+    let deleted = app.routing.change_script_if_current("helpers", code, Some(code)).unwrap_err();
+    assert!(deleted.contains("supprimé") && deleted.contains("Abandonner le brouillon"));
+    assert!(config.load_scripts().unwrap().is_empty());
+    assert!(app.routing.paused());
+    assert!(!app.routing.running());
     fs::remove_dir_all(dir).unwrap();
 }

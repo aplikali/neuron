@@ -284,29 +284,34 @@ impl Studio {
             .gap(px(10.));
         sidebar = self.device_sidebar(sidebar, cx);
         if self.page == Page::Configure {
-            sidebar = sidebar.child(line(t)).child(
-                button("shortcuts", "Raccourcis globaux", cx, Self::open_shortcuts)
-                    .h(px(36.))
-                    .px(px(10.))
-                    .justify_start()
-                    .hover(move |d| d.bg(rgb(t.hover)))
-                    .child(icon("keyboard", 16., t.sub))
-                    .child(bold("Raccourcis", 13., t.text)),
-            );
+            sidebar = sidebar
+                .child(line(t))
+                .child(
+                    button("shortcuts", "Raccourcis globaux", cx, Self::open_shortcuts)
+                        .h(px(36.))
+                        .px(px(10.))
+                        .justify_start()
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("keyboard", 16., t.sub))
+                        .child(bold("Raccourcis", 13., t.text)),
+                )
+                .child(
+                    button("scripts", "Scripts", cx, |s, w, cx| s.switch(Page::Scripts, w, cx))
+                        .h(px(36.))
+                        .px(px(10.))
+                        .justify_start()
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("file-code", 16., t.sub))
+                        .child(bold("Scripts", 13., t.text))
+                        .when(self.modules.dirty(cx), |d| d.child(gap()).child(dot(t.text))),
+                );
         }
         let mut bottom = row().gap(px(6.)).pb(px(12.)).px(px(4.));
         if self.live.is_some() {
             sidebar = sidebar.child(self.routing_button(cx));
             bottom = bottom.child(self.live_header(cx));
         } else {
-            bottom = bottom
-                .child(
-                    button("code-xml", "Scripts de démonstration", cx, |s, w, cx| s.switch(Page::Scripts, w, cx))
-                        .size(px(32.))
-                        .hover(move |d| d.bg(rgb(t.hover)))
-                        .child(icon("code-xml", 16., t.sub)),
-                )
-                .child(text("Mode démo", 12., t.sub));
+            bottom = bottom.child(text("Mode démo", 12., t.sub));
         }
         sidebar.child(line(t)).child(bottom.child(gap()).child(tool(
             if self.light { "moon" } else { "sun" },

@@ -23,6 +23,9 @@ pub enum Op {
     CopyLayer,
     RenameLayer,
     DeleteLayer,
+    AddModule,
+    DeleteModule,
+    DiscardModule,
     Quit,
     Error(String),
     SyncFailed(String),
@@ -31,7 +34,10 @@ use Op::*;
 
 impl Op {
     pub fn needs_name(&self) -> bool {
-        matches!(self, RenameNative | AddProfile | CopyProfile | RenameProfile | AddLayer | CopyLayer | RenameLayer)
+        matches!(
+            self,
+            AddModule | RenameNative | AddProfile | CopyProfile | RenameProfile | AddLayer | CopyLayer | RenameLayer
+        )
     }
     fn title(&self) -> &'static str {
         match self {
@@ -52,6 +58,9 @@ impl Op {
             CopyLayer => "Dupliquer la couche",
             RenameLayer => "Renommer la couche",
             DeleteLayer => "Supprimer la couche",
+            AddModule => "Nouveau module",
+            DeleteModule => "Supprimer le module ?",
+            DiscardModule => "Abandonner les modifications ?",
             Quit => "Quitter Neuron ?",
             Error(_) => "Opération impossible",
             SyncFailed(_) => "Profil enregistré sur le Mac",
@@ -68,7 +77,10 @@ impl Studio {
             return false;
         }
         if self.live.as_ref().is_some_and(|l| {
-            self.session.native_dirty() || l.docs.unsaved(&self.session) || self.shortcut_edit().is_some()
+            self.session.native_dirty()
+                || l.docs.unsaved(&self.session)
+                || self.shortcut_edit().is_some()
+                || self.modules.dirty(cx)
         }) {
             self.open_op(Quit, w, cx);
             return false;
@@ -115,6 +127,7 @@ impl Studio {
         let s = &self.session;
         let same = |other: &str| other.trim().to_lowercase() == name.to_lowercase();
         let taken = match op {
+            AddModule => return self.modules.name_error(name),
             RenameNative => s
                 .unit()
                 .reading
@@ -142,6 +155,12 @@ impl Studio {
             return;
         }
         self.close_op(w, cx);
+        match op {
+            AddModule => return self.add_module(name, w, cx),
+            DeleteModule => return self.write_module(true, w, cx),
+            DiscardModule => return self.load_modules(true, w, cx),
+            _ => {}
+        }
         let Some(live) = &mut self.live else { return };
         let s = &mut self.session;
         match op {
@@ -290,6 +309,10 @@ impl Studio {
         )
     }
     pub fn editor_dialog(&self, cx: &Context<Self>) -> Div {
+        // Keep the interaction guard during refresh without flashing a modal over the editor.
+        if self.refreshing_modules() {
+            return div().absolute().size_full().occlude();
+        }
         let t = self.theme;
         let s = &self.session;
         let mut shade = div().id("edit-shade").absolute().size_full().occlude().bg(rgba(0x040608a8));
@@ -450,6 +473,20 @@ impl Studio {
                 "Abandonner",
                 format!("Abandonner le brouillon de « {} » ? Les modifications seront perdues.", s.profile().name),
             ),
+            DeleteModule => (
+                "Supprimer",
+                format!(
+                    "Supprimer définitivement « {}.js » et son brouillon ? Les actions qui l’appellent ne fonctionneront plus.",
+                    self.modules.name()
+                ),
+            ),
+            DiscardModule => (
+                "Abandonner",
+                format!(
+                    "Abandonner les modifications de « {}.js » ? Les autres brouillons seront conservés.",
+                    self.modules.name()
+                ),
+            ),
             Quit => ("Quitter sans enregistrer", "Tous les brouillons non enregistrés seront perdus.".into()),
             Error(e) => ("Fermer", e.clone()),
             SyncFailed(e) => {
@@ -462,7 +499,9 @@ impl Studio {
                     RenameNative | RenameLayer | RenameProfile => "Renommer",
                     _ => "Créer",
                 };
-                let help = if *op == RenameNative {
+                let help = if *op == AddModule {
+                    "Sans extension .js. Le fichier sera créé à l’enregistrement."
+                } else if *op == RenameNative {
                     "Ce nom est enregistré sur ce Mac."
                 } else {
                     "Les modifications restent en brouillon jusqu’à l’enregistrement du profil."
@@ -482,7 +521,10 @@ impl Studio {
                     .child(bold("Annuler", 13., t.sub)),
             );
         }
-        let destructive = matches!(op, DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Quit | Discard);
+        let destructive = matches!(
+            op,
+            DeleteModule | DiscardModule | DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Quit | Discard
+        );
         frame.child(
             panel.child(
                 footer.child(

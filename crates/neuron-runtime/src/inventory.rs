@@ -31,6 +31,10 @@ impl Reader {
         self.devices.buttons(unit, slot).map(|p| p.buttons)
     }
 
+    pub fn script_files(&self) -> Result<Vec<(String, String)>, String> {
+        self.config.load_scripts().map_err(|e| e.to_string())
+    }
+
     pub fn profile_store(&self) -> ProfileStore {
         ProfileStore { config: self.config.clone(), engine: Some(self.engine.clone()) }
     }

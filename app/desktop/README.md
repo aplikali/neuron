@@ -79,6 +79,26 @@ the shortcut immediately, independently of profile and device drafts. Conflictin
 equal priority are flagged on save. If the file changed on disk, reload the configuration from
 the menu bar and reopen **Raccourcis**. The offline demo only keeps changes in memory.
 
+## JavaScript modules
+
+Open **Scripts** in the sidebar. **Nouveau module** (⌘N) starts a draft. Give it a name such
+as `tools` without the `.js` extension. The example exports `bonjour`. After saving, call
+`tools.bonjour(event)` from a shortcut or a device’s **Associer un script** action.
+Click an example on the right to insert code at the cursor. Each module becomes a global.
+The engine skips files whose names would overwrite a JavaScript or Neuron global (for
+example, `Math.js` or `neuron.js`) and reports the error. Rename those files to use them.
+
+- **Vérifier** (⌘Return) checks the syntax with QuickJS without running the module. Runtime
+  errors can still occur during loading or when a function is called.
+- **Enregistrer** (⌘S) checks and writes only the selected module. Saving or confirming deletion
+  reloads **all** modules, resetting timers and state. While paused, loading waits for resume.
+  **Only save trusted code.** Top-level statements can run immediately, including calls to
+  [`neuron.shell`](../../docs/shortcuts-and-scripts.md#scripts).
+- Dots mark unsaved changes. Switching modules, refreshing (⌘R) or returning to the studio
+  keeps drafts. If the file changed on disk, save and delete are refused. Copy any edits you
+  want to keep before discarding the draft to load the external version.
+- Demo changes stay in memory and never run.
+
 ## Editing Neuron profiles
 
 Open the profile selector (⌘P) to create a profile, or use ⌘N with Neuron selected.
@@ -203,7 +223,7 @@ Each copy remembers its own selection and native layer. Edits are discarded on e
 4. Use **⌘D** to search devices, **⌘P** for profiles and **⌘L** for layers. The **Montage** demo
    profile has twelve layers. In menus, use ↑ or ↓ and Return. Escape cancels the selection.
 
-In demo mode ⌘1, ⌘2 and ⌘3 open configuration, simulation and a temporary script editor.
+In demo mode ⌘1, ⌘2 and ⌘3 open configuration, simulation and the in-memory module library.
 In configuration the arrow keys cycle through inputs, Return opens the contextual menu and ⌘K opens
 the key picker. On macOS, capture reads the physical position from the window’s key event.
 Labels use US QWERTY positions. If macOS intercepts a shortcut before it reaches the window,

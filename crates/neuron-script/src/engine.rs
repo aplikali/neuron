@@ -214,10 +214,48 @@ fn snippet_source(code: &str) -> String {
 /// Parse the same strict script as Engine::call, without evaluating even its
 /// top-level expressions. QuickJS's Function constructor evaluates its wrapper.
 pub fn check_snippet(code: &str) -> Result<(), String> {
+    with_parser(|ctx| compile_snippet(ctx, code))
+}
+
+/// Modules are published as globals. Check the actual QuickJS environment
+/// before evaluating a file, including modules created outside the editor.
+fn free_global(ctx: &Ctx<'_>, name: &str) -> Result<(), String> {
+    if ctx.globals().contains_key(name).map_err(|e| e.to_string())? {
+        return Err(format!("Le nom « {name} » est déjà utilisé par JavaScript ou Neuron."));
+    }
+    Ok(())
+}
+
+/// Check a new filename against built-ins, Neuron's API and strict JS keywords.
+pub fn available_module_name(name: &str) -> bool {
+    module_name(name)
+        && !matches!(
+            name,
+            "event" | "neuron" | "console" | "setTimeout" | "clearTimeout" | "setInterval" | "clearInterval"
+        )
+        && with_parser(|ctx| {
+            free_global(ctx, name)?;
+            compile_snippet(ctx, &format!("const {name} = 0;"))
+        })
+        .is_ok()
+}
+
+/// Parse a complete module in an isolated runtime. Declaration compiles the
+/// export list and body without evaluating initializers or installing the API.
+pub fn check_module(code: &str) -> Result<(), String> {
+    with_parser(|ctx| {
+        Module::declare(ctx.clone(), "module.js", code)
+            .catch(ctx)
+            .map(|_| ())
+            .map_err(|e| syntax_message(e, "module.js:", 0, code))
+    })
+}
+
+fn with_parser(check: impl FnOnce(&Ctx<'_>) -> Result<(), String>) -> Result<(), String> {
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
     runtime.set_memory_limit(MEMORY_LIMIT);
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
-    context.with(|ctx| compile_snippet(&ctx, code))
+    context.with(|ctx| check(&ctx))
 }
 
 fn compile_snippet(ctx: &Ctx<'_>, code: &str) -> Result<(), String> {
@@ -238,21 +276,25 @@ fn compile_snippet(ctx: &Ctx<'_>, code: &str) -> Result<(), String> {
         return Ok(());
     }
     let error = CaughtError::from_error(ctx, rquickjs::Error::Exception);
-    let CaughtError::Exception(ex) = error else { return Err(error.to_string()) };
+    Err(syntax_message(error, "snippet:", 1, code))
+}
+
+fn syntax_message(error: CaughtError<'_>, source: &str, offset: usize, code: &str) -> String {
+    let CaughtError::Exception(ex) = error else { return error.to_string() };
     let message = ex.message().unwrap_or_else(|| ex.to_string());
     // The wrapper adds one line on either side. An unfinished expression
     // may only fail at the closing brace, just past the last editable line.
-    let line = ex.stack().and_then(|stack| stack.split_once("snippet:")?.1.split(':').next()?.parse::<usize>().ok());
+    let line = ex.stack().and_then(|stack| stack.split_once(source)?.1.split(':').next()?.parse::<usize>().ok());
     match line {
         Some(n) => {
-            let line = n.saturating_sub(1).clamp(1, code.lines().count().max(1));
-            Err(format!("Ligne {line} · {message}"))
+            let line = n.saturating_sub(offset).clamp(1, code.lines().count().max(1));
+            format!("Ligne {line} · {message}")
         }
-        None => Err(message),
+        None => message,
     }
 }
 
-fn module_name(name: &str) -> bool {
+pub fn module_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -287,6 +329,7 @@ fn load_module(ctx: &Ctx<'_>, name: &str, source: String) -> Result<(), String> 
     if !module_name(name) {
         return Err("le nom du fichier doit être un identifiant JavaScript (lettres, chiffres, _)".into());
     }
+    free_global(ctx, name)?;
     let declared = Module::declare(ctx.clone(), name, source).catch(ctx).map_err(|e| e.to_string())?;
     let (module, promise) = declared.eval().catch(ctx).map_err(|e| e.to_string())?;
     promise.finish::<()>().catch(ctx).map_err(|e| e.to_string())?;
