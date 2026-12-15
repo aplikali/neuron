@@ -108,12 +108,13 @@ impl Stick {
         bytes: &[u8],
         monitor: &Mutex<Monitor>,
     ) -> Option<(Direction, bool)> {
-        let channel = |stick: &Stick| stick.channels.get(usize::from(source)).map(StickMapper::direction);
+        let channel = |stick: &Stick| stick.channels.get(usize::from(source)).map(|m| (m.direction(), percentages(m)));
         let before = channel(self);
         let clicked = self.click;
         let change = self.read(source, bytes);
         let lost = source == 2 || (source == 1 && bytes.is_empty());
-        // A channel can change even when the combined direction stays the same.
+        // A channel can move within one sector or inside the deadzone.
+        // Only digital transitions returned by read() reach the router.
         if lost || change.is_some() || before != channel(self) {
             monitor.lock().unwrap_or_else(PoisonError::into_inner).update(location, self, clicked, lost);
         }
@@ -167,11 +168,20 @@ impl Stick {
     }
 }
 
-/// Digital state after calibration. No raw HID reports, mapped actions or other inputs.
+fn percentages(mapper: &StickMapper) -> (i8, i8) {
+    let (x, y) = mapper.position();
+    let percent = |v: f64| (100. * v.clamp(-1., 1.)).round() as i8;
+    (percent(x), percent(y))
+}
+
+/// Calibrated stick state. No raw HID reports, mapped actions or other inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickActivity {
     pub hid: Direction,
     pub xinput: Direction,
+    /// Signed (right, up) percentages before the deadzone, per channel.
+    pub hid_axes: (i8, i8),
+    pub xinput_axes: (i8, i8),
     pub direction: Direction,
     pub pressed: bool,
     pub presses: u32,
@@ -202,11 +212,13 @@ impl Monitor {
         let mut sample = StickActivity {
             hid: stick.channels[0].direction(),
             xinput: stick.channels[1].direction(),
+            hid_axes: percentages(&stick.channels[0]),
+            xinput_axes: percentages(&stick.channels[1]),
             direction: stick.direction(),
             pressed: stick.click,
             ..Default::default()
         };
-        if stick.centered() && !stick.click {
+        if stick.centered() && !stick.click && sample.hid_axes == (0, 0) && sample.xinput_axes == (0, 0) {
             self.held.remove(&location);
         } else {
             self.held.insert(location, sample);
@@ -356,6 +368,37 @@ mod tests {
         usb[10..12].copy_from_slice(&x.to_le_bytes());
         usb[12..14].copy_from_slice(&y.to_le_bytes());
         usb
+    }
+
+    #[test]
+    fn monitoring_tracks_small_motion_without_routing_or_counting_clicks() {
+        let monitor = Mutex::new(Monitor::default());
+        let mut stick = Stick::default();
+        // The default calibration turns positive device X into up, even inside the deadzone.
+        assert_eq!(stick.monitored_read(42, 1, &report(3277, 0, false), &monitor), None);
+        let (tx, rx) = std::sync::mpsc::channel();
+        monitor.lock().unwrap().start(42, move |a| tx.send(a).is_ok());
+        let first = rx.try_recv().unwrap();
+        assert_eq!(first, StickActivity { xinput_axes: (0, 10), ..Default::default() });
+        assert_eq!(stick.monitored_read(42, 1, &report(3278, 0, false), &monitor), None);
+        assert!(rx.try_recv().is_err());
+
+        // Captured HID motion (-1869, 1329) is independent of the XInput pair.
+        let hid = [11, 0xfb, 0xf8, 0xb3, 0xfc, 0x05, 0x31, 0];
+        assert_eq!(stick.monitored_read(42, 0, &hid, &monitor), None);
+        assert_eq!(rx.try_recv().unwrap(), StickActivity { hid_axes: (-4, -6), ..first });
+        assert_eq!(
+            stick.monitored_read(42, 1, &report(i16::MAX, i16::MIN, false), &monitor),
+            Some((Direction::NONE, false))
+        );
+        assert_eq!(rx.try_recv().unwrap().xinput_axes, (100, 100));
+        assert_eq!(stick.monitored_read(42, 1, &report(16384, -16384, false), &monitor), None);
+        let sample = rx.try_recv().unwrap();
+        assert_eq!(sample.xinput_axes, (50, 50));
+        assert_eq!(sample.direction, Direction::UP | Direction::RIGHT);
+        assert_eq!((sample.presses, sample.releases), (0, 0));
+        stick.monitored_read(42, 2, &[], &monitor);
+        assert!(monitor.lock().unwrap().held.is_empty());
     }
 
     #[test]

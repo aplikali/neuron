@@ -3,6 +3,7 @@ use super::*;
 use gpui_kit::base::TestSupportExt;
 use neuron_core::Direction;
 use neuron_io::input::StickActivity;
+use std::time::Duration;
 
 pub struct Monitor {
     theme: Palette,
@@ -32,6 +33,9 @@ impl Monitor {
                         {
                             return;
                         }
+                        // Motion can arrive at USB speed. Keep only the latest sample
+                        // between frames and sleep on the channel when the stick is still.
+                        cx.background_executor().timer(Duration::from_millis(33)).await;
                     }
                     let _ = view.update(cx, |monitor, cx| {
                         monitor.status =
@@ -52,6 +56,7 @@ impl Monitor {
             sample: StickActivity {
                 direction,
                 xinput: direction,
+                xinput_axes: (52, 68),
                 pressed: true,
                 presses: 3,
                 releases: 2,
@@ -61,6 +66,26 @@ impl Monitor {
             _subscription: None,
         }
     }
+}
+
+fn axis(label: &'static str, value: i8, t: Palette) -> Div {
+    let color = if value == 0 { t.dim } else { t.text };
+    let number = if value == 0 { "0 %".to_string() } else { format!("{value:+} %") };
+    let shift = f32::from(value) * 0.44;
+    let track = div()
+        .relative()
+        .h(px(4.))
+        .w(px(88.))
+        .bg(rgb(t.stroke))
+        .rounded_full()
+        .child(
+            div().absolute().left(px(44. + shift.min(0.))).w(px(shift.abs())).h_full().bg(rgb(t.green)).rounded_full(),
+        )
+        .child(div().absolute().left(px(43.5)).top(px(-2.)).w(px(1.)).h(px(8.)).bg(rgb(t.dim)));
+    col()
+        .gap(px(5.))
+        .child(row().child(text(label, 12., t.sub)).child(gap()).child(bold(number, 12., color)))
+        .child(track)
 }
 
 impl Render for Monitor {
@@ -93,18 +118,27 @@ impl Render for Monitor {
             }
             pad = pad.child(cells);
         }
-        let channel = |name: &'static str, d: Direction| {
-            row().h(px(26.)).child(text(name, 13., t.sub)).child(gap()).child(bold(
-                if d.is_empty() { "—".into() } else { d.to_string() },
-                17.,
-                if d.is_empty() { t.dim } else { t.green },
-            ))
+        let channel = |name: &'static str, d: Direction, (x, y): (i8, i8)| {
+            row()
+                .id(name)
+                .test_support()
+                .aria_label(format!("{name} · X {x} % · Y {y} %"))
+                .h(px(45.))
+                .child(col().w(px(55.)).child(text(name, 12., t.sub)).child(bold(
+                    if d.is_empty() { "—".into() } else { d.to_string() },
+                    17.,
+                    if d.is_empty() { t.dim } else { t.green },
+                )))
+                .child(gap())
+                .child(axis("X", x, t))
+                .child(gap())
+                .child(axis("Y", y, t))
         };
         let details = col()
             .flex_1()
             .gap(px(6.))
-            .child(channel("HID", a.hid))
-            .child(channel("XInput", a.xinput))
+            .child(channel("HID", a.hid, a.hid_axes))
+            .child(channel("XInput", a.xinput, a.xinput_axes))
             .child(line(t))
             .child(row().child(text("Clic", 13., t.sub)).child(gap()).child(bold(
                 if a.pressed { "Enfoncé" } else { "Au repos" },
@@ -120,7 +154,7 @@ impl Render for Monitor {
             .child(row().gap(px(26.)).child(pad).child(details))
             .child(
                 text(
-                    "Les flèches suivent les réglages enregistrés dans Neuron. Le clic est transmis par XInput.",
+                    "X augmente vers la droite et Y vers le haut. Les valeurs indiquent le mouvement avant la zone morte. Le clic vient de XInput.",
                     13.,
                     t.sub,
                 )
@@ -169,19 +203,32 @@ mod tests {
         })
         .unwrap();
         let pressed = StickActivity { pressed: true, presses: 1, ..Default::default() };
-        let released = StickActivity { presses: 1, releases: 1, ..Default::default() };
+        let released = StickActivity { presses: 1, releases: 1, xinput_axes: (-10, 5), ..Default::default() };
         tx.force_send(pressed).unwrap();
         tx.force_send(released).unwrap();
         cx.run_until_parked();
         cx.update_window(window, |_, w, cx| {
             w.render_frame(cx);
             assert!(w.find("stick-live").visible());
+            assert_eq!(w.find("HID").label(), Some("HID · X 0 % · Y 0 %"));
+            assert_eq!(w.find("XInput").label(), Some("XInput · X -10 % · Y 5 %"));
             for sector in 0..9usize {
                 assert!(w.find(("stick-sector", sector)).visible());
             }
             assert!(w.find("back-keymaps").visible());
             let Some(editor::Op::StickMonitor(m)) = &view.read(cx).modal else { panic!() };
             assert_eq!(m.read(cx).sample, released);
+        })
+        .unwrap();
+        tx.force_send(StickActivity { pressed: true, presses: 2, ..released }).unwrap();
+        tx.force_send(StickActivity { presses: 2, releases: 2, hid_axes: (100, -100), ..Default::default() }).unwrap();
+        cx.executor().advance_clock(std::time::Duration::from_millis(40));
+        cx.run_until_parked();
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            let Some(editor::Op::StickMonitor(m)) = &view.read(cx).modal else { panic!() };
+            assert_eq!(m.read(cx).sample.releases, 2);
+            assert_eq!(w.find("HID").label(), Some("HID · X 100 % · Y -100 %"));
             w.press("escape", cx);
             w.render_frame(cx);
             assert!(view.read(cx).modal.is_none());
