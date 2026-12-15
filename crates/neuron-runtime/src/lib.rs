@@ -1,7 +1,7 @@
 //! Application state independent of the window toolkit.
 mod hardware;
 mod inventory;
-pub use hardware::HardwareCommand;
+pub use hardware::{HardwareCommand, StoredActions};
 mod engine;
 mod profiles;
 pub use engine::{Change, Engine};

@@ -55,9 +55,14 @@ impl HardwareCommand {
     }
 }
 
+pub struct StoredActions {
+    pub superkeys: usize,
+    pub macros: Vec<Vec<neuron_devices::defy::KeymapKey>>,
+}
+
 impl Reader {
     /// Only requested when the Defy stored-action picker opens. No extra reads during a scan.
-    pub fn stored_actions(&self, id: &str, address: &str) -> Result<(usize, usize), String> {
+    pub fn stored_actions(&self, id: &str, address: &str) -> Result<StoredActions, String> {
         if !self.devices.last_read().iter().any(|d| {
             d.id == id
                 && d.address() == address
@@ -68,7 +73,7 @@ impl Reader {
             return Err("Actualise la connexion du clavier.".into());
         }
         let map = self.devices.keymap(id)?;
-        Ok((map.superkeys.len(), map.macros.len()))
+        Ok(StoredActions { superkeys: map.superkeys.len(), macros: map.macros })
     }
 
     /// Returns the newly allocated slot, if any. The service rechecks assignments and

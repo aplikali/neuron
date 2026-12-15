@@ -87,10 +87,10 @@ impl Studio {
                 .map(|layer| Value::Key(K::Layer { layer, mode: p.layer_mode }))
                 .collect(),
             Kind::Other if self.session.unit().kind == Device::Keyboard => {
-                let Some(Ok((superkeys, macros))) = p.stored else { return vec![] };
-                (1..=superkeys.min(128) as u8)
+                let Some(Ok(stored)) = &p.stored else { return vec![] };
+                (1..=stored.superkeys.min(128) as u8)
                     .map(|number| K::Superkey { number })
-                    .chain((1..=macros.min(128) as u8).map(|number| K::Macro { number }))
+                    .chain((1..=stored.macros.len().min(128) as u8).map(|number| K::Macro { number }))
                     .map(Value::Key)
                     .collect()
             }
@@ -210,6 +210,9 @@ impl Studio {
             }
         }
         let value = self.native_value(p);
+        if let Ok(Some(Value::Key(K::Macro { number }))) = &value {
+            panel = panel.children(p.macro_preview(*number, t));
+        }
         let enabled = matches!(value, Ok(Some(_))) && !p.recording;
         let label = match value {
             Ok(Some(v)) => v.label(),

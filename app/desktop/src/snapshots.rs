@@ -34,6 +34,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "assign-device",
             "device-dpi",
             "device-layers",
+            "device-macro",
             "hypershift",
             "on-device",
             "hold",
@@ -42,6 +43,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "picker",
             "keyboard",
             "native",
+            "native-macro",
             "layers",
             "layer-menu",
             "library",
@@ -121,6 +123,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "device-macro" {
+                        w.click(("device-macro", 2usize), cx);
+                    }
+                    if name == "native-macro" {
+                        w.click(("native-choice", 2usize), cx);
+                    }
                     if name == "script-console-cleared" {
                         w.click("eraser", cx);
                     }
@@ -222,7 +230,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "assign-script" => studio.open_picker(inspector::Kind::Device, w, cx),
                     "assign-device" => studio.choose_target(model::MOUSE.into(), w, cx),
                     "device-dpi" => studio.choose_target(model::KEYBOARD.into(), w, cx),
-                    "device-layers" => {
+                    "device-layers" => {}
+                    "device-macro" => {
                         studio.close_picker(w, cx);
                         studio.select_native_profile(1, cx);
                         studio.session.preview_layer(1);
@@ -259,7 +268,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.native = true;
                         studio.session.preview_layer(1);
                     }
-                    "native" => {
+                    "native" => studio.open_picker(inspector::Kind::Other, w, cx),
+                    "native-macro" => {
+                        studio.close_picker(w, cx);
                         studio.session.native = false;
                         if studio.session.profiles.len() > 4 {
                             studio.session.select_profile(4);

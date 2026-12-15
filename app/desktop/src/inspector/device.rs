@@ -25,8 +25,8 @@ impl Picker {
     }
 
     fn macros(&self) -> usize {
-        match self.stored {
-            Some(Ok((_, count))) => count.min(u8::MAX as usize),
+        match &self.stored {
+            Some(Ok(stored)) => stored.macros.len().min(u8::MAX as usize),
             _ => 0,
         }
     }
@@ -328,7 +328,9 @@ impl Studio {
             match &p.stored {
                 None => body = body.child(text("Lecture des macros…", 13., t.dim)),
                 Some(Err(message)) => body = body.child(text(format!("Lecture impossible · {message}"), 13., t.sub)),
-                Some(Ok((_, 0))) => body = body.child(text("Aucune macro enregistrée.", 13., t.dim)),
+                Some(Ok(stored)) if stored.macros.is_empty() => {
+                    body = body.child(text("Aucune macro enregistrée.", 13., t.dim))
+                }
                 Some(Ok(_)) => {
                     for first in (1..=p.macros()).step_by(5) {
                         body = body.child(row().gap(px(6.)).flex_shrink_0().children(
@@ -340,6 +342,10 @@ impl Studio {
                 }
             }
         }
-        panel.child(body)
+        panel = panel.child(body);
+        if let Some(Command::Macro { number }) = selected {
+            panel = panel.children(p.macro_preview(number, t));
+        }
+        panel
     }
 }
