@@ -62,10 +62,11 @@ clears their output from the screen. Safety alerts take priority over both.
 
 ## Configuration backups
 
-Save any drafts you want to keep. In the live editor open **Réglages** and choose
+Save any drafts you want to keep. In the live editor open **Réglages** in the sidebar (⌘,) and choose
 **Créer une sauvegarde**. Once it finishes, choose **Afficher dans le Finder** to locate
 the new folder in `backups/neuron-YYYY-MM-DD-HHMMSS` (UTC) under the configuration folder.
-Reopen preferences to make another copy. To protect against disk loss, keep a copy elsewhere.
+Copies made in the same second get a suffix such as `-2`. Reopen preferences to make another
+copy. To protect against disk loss, keep a copy elsewhere.
 
 The folder contains the saved `profiles/*.json`, `scripts/*.js`, `settings.json` and
 `shortcuts.json` files that exist. Device names and application links are in settings.
@@ -75,11 +76,15 @@ private, as it may contain scripts, device serial numbers and personal shortcuts
 
 Drafts, macOS preferences and permissions, input confirmation, onboard device memory and
 previous backups stay separate. The offline demo cannot make a configuration backup.
+If Neuron stops unexpectedly during a copy, ignore any hidden `.neuron-*.tmp` folders.
+They may be incomplete.
 
 ### Recover a trusted copy on this Mac
 
 1. Inspect the saved files first. JavaScript modules can run on launch, and settings can
-   switch device profiles when routing starts. Only use a backup you trust.
+   switch device profiles when routing starts. Only use a backup you trust. Check that the
+   referenced slots still contain the expected profiles or layers on each device. If you have
+   several identical devices, check their USB connections against the saved configuration.
 2. Open **Dossier de configuration** from the menu bar, then **Quitter Neuron**. Closing
    the window leaves the engine running.
 3. Move the current `profiles`, `scripts`, `settings.json` and `shortcuts.json`, if present,

@@ -490,6 +490,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     "configuration-backup" => {
                         studio.toggle_preference(preferences::Setting::Appearance, w, cx);
+                        studio.preference_key("up", false, w, cx);
                         studio.preferences.backup = Some(Ok("backups/neuron-demo".into()));
                     }
                     "configuration-saved" => cx.quit(),

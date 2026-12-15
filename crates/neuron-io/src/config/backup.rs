@@ -2,7 +2,7 @@
 use super::{Config, utc};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -44,7 +44,16 @@ impl Config {
                 for (relative, bytes) in &files {
                     let path = staging.join(relative);
                     fs::create_dir_all(path.parent().unwrap())?;
-                    fs::write(path, bytes)?;
+                    let mut file = fs::File::create_new(path)?;
+                    file.write_all(bytes)?;
+                    file.sync_all()?;
+                }
+                // Flush directory entries from the leaves up before publishing the copy.
+                #[cfg(unix)]
+                for dir in [staging.join("profiles"), staging.join("scripts"), staging.clone()] {
+                    if directory(&dir)? {
+                        fs::File::open(dir)?.sync_all()?;
+                    }
                 }
                 if saved_files(self.dir())? != files {
                     return Err(io::Error::other("La configuration a changé. Réessaie."));
@@ -145,6 +154,24 @@ mod tests {
         assert_eq!(second, home.path().join("backups/neuron-1970-01-01-000000-2"));
         assert!(!second.join("shortcuts.json").exists());
         assert_eq!(fs::read(first.join("shortcuts.json")).unwrap(), b"\xff");
+    }
+
+    #[test]
+    fn backup_skips_interrupted_copies_and_reserved_names() {
+        let home = tempfile::tempdir().unwrap();
+        let config = Config::new(home.path());
+        let backups = home.path().join("backups");
+        let interrupted = backups.join(".neuron-1970-01-01-000000.tmp");
+        let reserved = backups.join("neuron-1970-01-01-000000-2");
+        fs::create_dir_all(&interrupted).unwrap();
+        fs::write(interrupted.join("settings.json"), b"unfinished").unwrap();
+        fs::create_dir(&reserved).unwrap();
+        fs::write(home.path().join("settings.json"), b"{}").unwrap();
+        let copy = config.publish_backup(0, saved_files(home.path()).unwrap()).unwrap();
+        assert_eq!(copy, backups.join("neuron-1970-01-01-000000-3"));
+        assert_eq!(fs::read(copy.join("settings.json")).unwrap(), b"{}");
+        assert_eq!(fs::read(interrupted.join("settings.json")).unwrap(), b"unfinished");
+        assert_eq!(fs::read_dir(reserved).unwrap().count(), 0);
     }
 
     #[test]

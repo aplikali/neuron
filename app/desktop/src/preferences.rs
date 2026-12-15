@@ -167,7 +167,13 @@ impl Studio {
                 if let Some(live) = &mut studio.live {
                     live.pending = None;
                 }
-                studio.preferences.backup = Some(result.map_err(|e| e.to_string()));
+                studio.preferences.backup = Some(result.map_err(|e| match e.kind() {
+                    std::io::ErrorKind::StorageFull => "Espace disque insuffisant.".into(),
+                    std::io::ErrorKind::PermissionDenied => "Accès refusé. Vérifie les droits du dossier.".into(),
+                    std::io::ErrorKind::ReadOnlyFilesystem => "Le disque est en lecture seule.".into(),
+                    _ if e.raw_os_error().is_some() => format!("Échec de la sauvegarde ({e})."),
+                    _ => e.to_string(),
+                }));
                 cx.notify();
             });
         })
