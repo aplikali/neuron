@@ -422,7 +422,7 @@ impl Studio {
                     items.push(("undo-2", DiscardNative));
                 }
                 if s.can_delete_slot() {
-                    items.push(("trash-2", DeleteNative));
+                    items.push(("trash", DeleteNative));
                 }
                 if let Some(p) = s.native_profiles() {
                     format!("{}   ·   {} / {} profils", s.native_name(), p.slots.len(), p.capacity)
@@ -435,13 +435,13 @@ impl Studio {
                     items.push(("undo-2", Discard));
                 }
                 if !self.live.as_ref().unwrap().docs.active(s.profile) {
-                    items.push(("trash-2", DeleteProfile));
+                    items.push(("trash", DeleteProfile));
                 }
                 s.profile().name.clone()
             } else {
                 items.extend([("plus", AddLayer), ("pen-line", RenameLayer), ("copy", CopyLayer)]);
                 if s.layer != 0 {
-                    items.push(("trash-2", DeleteLayer));
+                    items.push(("trash", DeleteLayer));
                 }
                 format!("{}   /   {}", s.profile().name, s.profile().layers[s.layer].name)
             };
