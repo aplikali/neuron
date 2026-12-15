@@ -387,7 +387,9 @@ impl Studio {
                 }
             }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
-            self.refresh(cx);
+            if !ev.is_held {
+                self.refresh(cx);
+            }
         } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {
             self.switch(
                 match key.key.as_str() {

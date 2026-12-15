@@ -87,6 +87,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "defy",
             "basilisk",
             "basilisk-side",
+            "inventory-asleep",
+            "inventory-awake",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
         for name in scenes.into_iter().skip_while(|name| focused && *name != "workspace-devices") {
@@ -459,7 +461,28 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "defy-thumb" => w.resize(size(px(1400.), px(900.))),
                     "defy" => studio.session.select_slot(4),
                     "basilisk" => studio.show_basilisk_side(true),
-                    "basilisk-side" => cx.quit(),
+                    "basilisk-side" => {
+                        studio.prepare_live();
+                        let mut data = reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "razer:B2222"]);
+                        let mouse = &mut data.devices[4];
+                        mouse.asleep = true;
+                        mouse.onboard = None;
+                        mouse.dpi = None;
+                        mouse.dpi_stages.clear();
+                        mouse.dpi_stage = None;
+                        let live = studio.live.as_mut().unwrap();
+                        live.host = neuron_runtime::changes::HostStatus::Active;
+                        live.update(&mut studio.session, data);
+                        studio.session.select_slot(4);
+                        studio.open_library(Library::Devices, w, cx);
+                    }
+                    "inventory-asleep" => {
+                        studio.close_library(w, cx);
+                        let mut data = reading(&["razer:B2222", "1532:00e8", "1532:0244", "1532:02eb", "35ef:0012"]);
+                        data.devices[0].battery = Some(86);
+                        studio.live.as_mut().unwrap().update(&mut studio.session, data);
+                    }
+                    "inventory-awake" => cx.quit(),
                     _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();
