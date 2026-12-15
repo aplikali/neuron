@@ -65,8 +65,14 @@ the onboard profile slot. Slot zero reads the live state.
 | --- | --- |
 | `02/B2` | Count followed by keymap numbers, observed as `08 01 02 03 04 05 06 07 08`. |
 | `02/B5` | Request a profile and keymap. Both numbers are echoed. The label starts at argument offset 20. |
-| `02/B6` | Selected keymap. With the same profile active, the live number followed the physical selector through 1, 2, 4, 5, 1 and 8. Intermediate selections were skipped. |
+| `02/B6` | Selected keymap. Both the live copy and active slot 1 followed the physical selector through 1, 2, 4, 5, 1 and 8. Intermediate selections were skipped. |
 | `02/B9` | Observed stick modes: `00` analog, `01` four directions, `02` eight directions. This byte does not establish the center button assignment. |
+
+For B6 and B9 the request size was `50` hex. Byte 5 of each 90-byte reply declared `02`
+bytes of payload. For example, with all lights off B6 returned `00 08` live and `01 08`
+on the active profile. With orange and green lit the pair was `00 04` and `01 04`, while
+inactive slot 2 still returned `02 01`. The editor reads B9 live because the scope of
+the stored mode across keymaps has not been established.
 
 The initial comparison showed keymap 1 on both slots. Synapse showed four directions and a
 disabled click on the profile without XInput clicks. The analog profile sent clicks. After a

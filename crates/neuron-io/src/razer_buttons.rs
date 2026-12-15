@@ -50,6 +50,10 @@ pub struct ButtonChange {
 /// Where a device's profiles are read and written: its control reports over USB (`Usb`), or
 /// Razer's vendor service over Bluetooth (`razer_ble::BluetoothMemory`).
 pub(crate) trait ProfileMemory {
+    /// The physical keymap protected by this edit. Mice have no selector.
+    fn expected_keymap(&self) -> Option<u8> {
+        None
+    }
     /// The profiles the device holds, and the one it uses.
     fn profiles(&mut self) -> Result<(Vec<u8>, u8), String>;
     /// Each button's records in `profile`: the normal layer's, then the Hypershift layer's.
@@ -73,17 +77,28 @@ impl Usb {
         Ok(Usb { control, keymap, buttons, expected: None })
     }
 
-    pub(crate) fn expect_keymap(&mut self, profile: u8, number: u8) -> Result<(), String> {
-        if self.keymap != Keymap::Keys {
-            return Err(STALE.into());
+    pub(crate) fn expect_keymap(&mut self, profile: u8, number: Option<u8>) -> Result<(), String> {
+        let expected = edit_keymap(self.keymap, number)?;
+        if let Some(n) = expected {
+            crate::onboard::check_keymap(&self.control, profile, n)?;
         }
-        crate::onboard::check_keymap(&self.control, profile, number)?;
-        self.expected = Some(number);
+        self.expected = expected;
         Ok(())
     }
 }
 
+fn edit_keymap(kind: Keymap, number: Option<u8>) -> Result<Option<u8>, String> {
+    match (kind, number) {
+        (Keymap::Buttons, None) | (Keymap::Keys, Some(1..=8)) => Ok(number),
+        _ => Err(STALE.into()),
+    }
+}
+
 impl ProfileMemory for Usb {
+    fn expected_keymap(&self) -> Option<u8> {
+        self.expected
+    }
+
     fn profiles(&mut self) -> Result<(Vec<u8>, u8), String> {
         read_profiles(&self.control).map(|(_, profiles, active)| (profiles, active)).map_err(text)
     }
@@ -97,7 +112,7 @@ impl ProfileMemory for Usb {
     }
 
     fn write(&mut self, record: &Record) -> Result<(), String> {
-        write_record(&self.control, self.keymap, record, self.expected)
+        write_record(&self.control, self.keymap, record, edit_keymap(self.keymap, self.expected)?)
     }
 }
 
@@ -191,7 +206,7 @@ pub(crate) fn save(
     let before = memory.records(profile)?;
     let writes = writes(profile, &before, changes)?;
     if !writes.is_empty() {
-        keep(config, device, profile, &before)?;
+        keep(config, device, profile, memory.expected_keymap(), &before)?;
         for record in &writes {
             memory.write(record)?;
         }
@@ -199,9 +214,23 @@ pub(crate) fn save(
     Ok(status(profile, &memory.records(profile)?))
 }
 
+fn backup_name(device: &str, profile: u8, keymap: Option<u8>) -> String {
+    let mut name = format!("razer-{}-profile-{profile}", units::connection(device).replace(':', "-"));
+    if let Some(n) = keymap {
+        name.push_str(&format!("-keymap-{n}"));
+    }
+    name
+}
+
 /// Keeps `profile` of `device` as it holds it, `before`, in the configuration folder's backups.
-pub(crate) fn keep(config: &Config, device: &str, profile: u8, before: &[(u8, [Record; 2])]) -> Result<(), String> {
-    let name = format!("razer-{}-profile-{profile}", units::connection(device).replace(':', "-"));
+pub(crate) fn keep(
+    config: &Config,
+    device: &str,
+    profile: u8,
+    keymap: Option<u8>,
+    before: &[(u8, [Record; 2])],
+) -> Result<(), String> {
+    let name = backup_name(device, profile, keymap);
     config.save_backup(&name, &backup(device, before)).map(drop).map_err(|e| format!("backup: {e}"))
 }
 
@@ -246,7 +275,7 @@ pub(crate) fn reveal(
         return Err(STALE.into());
     }
     let writes = writes(profile, &before, &[ButtonChange { button, hypershift: false, was, action }])?;
-    keep(config, device, profile, &before)?;
+    keep(config, device, profile, memory.expected_keymap(), &before)?;
     if !in_use(memory)? {
         return Err(STALE.into());
     }
@@ -339,12 +368,7 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
     // Its buttons are listed only once the profile is known to be there: deleting it again is done.
     let (keymap, buttons) = buttons(&control, device)?;
     let before = records(&control, keymap, slot, &buttons)?;
-    config
-        .save_backup(
-            &format!("razer-{}-profile-{slot}", units::connection(device).replace(':', "-")),
-            &backup(device, &before),
-        )
-        .map_err(|e| format!("backup: {e}"))?;
+    keep(config, device, slot, None, &before)?;
     if active == slot {
         let other = other_profile(&profiles, slot).ok_or("the device keeps one profile at least")?;
         set_active(&control, other)?;
@@ -360,6 +384,22 @@ pub(crate) fn delete(api: &HidApi, device: &str, config: &Config, slot: u8) -> R
 mod tests {
     use super::*;
     use neuron_core::Key;
+
+    #[test]
+    fn usb_key_writes_require_a_known_keymap_and_mouse_writes_do_not() {
+        for invalid in [None, Some(0), Some(9)] {
+            assert!(edit_keymap(Keymap::Keys, invalid).is_err());
+        }
+        assert_eq!(edit_keymap(Keymap::Keys, Some(8)), Ok(Some(8)));
+        assert!(edit_keymap(Keymap::Buttons, Some(1)).is_err());
+        assert_eq!(edit_keymap(Keymap::Buttons, None), Ok(None));
+    }
+
+    #[test]
+    fn keypad_backups_distinguish_keymaps_and_mouse_names_stay_unchanged() {
+        assert_eq!(backup_name("1532:02eb", 1, Some(8)), "razer-1532-02eb-profile-1-keymap-8");
+        assert_eq!(backup_name("1532:00ab", 3, None), "razer-1532-00ab-profile-3");
+    }
 
     fn rec(s: &str) -> Record {
         let v: Vec<u8> = s.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect();

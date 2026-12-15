@@ -76,13 +76,47 @@ pub fn read(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Opt
         });
         names.push((slot, name.unwrap_or_default()));
     }
-    let stick = get(Command::new(2, 0xb9, 0x50, &[profile])).and_then(|a| stick_mode(profile, &a));
+    // Report the live value without assuming how Synapse stores it across keymaps.
+    let stick = get(Command::new(2, 0xb9, 0x50, &[commands::LIVE])).and_then(|a| stick_mode(commands::LIVE, &a));
     Some(Keymaps { active, names, stick })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::razer::report::{REPORT_LEN, Reply, checksum};
+
+    // Rebuild 90-byte reports from the observed size and payload on firmware 1.02.
+    // Both GETs request 0x50 bytes. The device declares only two in the reply.
+    fn reply(id: u8, pair: [u8; 2]) -> Vec<u8> {
+        let mut bytes = [0; REPORT_LEN];
+        bytes[..8].copy_from_slice(&[2, 0x1f, 0, 0, 0, 2, 2, id]);
+        bytes[8..10].copy_from_slice(&pair);
+        bytes[88] = checksum(&bytes);
+        Reply::parse(&bytes).unwrap().payload().unwrap().to_vec()
+    }
+
+    #[test]
+    fn physical_selector_updates_live_and_active_slot_together() {
+        for n in [1, 2, 4, 5, 1, 8] {
+            let live = selection(0, &reply(0xb6, [0, n])).unwrap();
+            let maps = read(1, |cmd| {
+                assert!(cmd.is_read());
+                assert_eq!(cmd.size, 0x50);
+                match (cmd.id, cmd.args.as_slice()) {
+                    (0xb6, [1]) => Some(reply(0xb6, [1, n])),
+                    (0xb2, [1]) => Some(vec![1, 8, 1, 2, 3, 4, 5, 6, 7, 8]),
+                    (0xb5, _) => None,
+                    (0xb9, [0]) => Some(reply(0xb9, [0, 0])),
+                    _ => panic!(),
+                }
+            })
+            .unwrap();
+            assert_eq!(maps.active, live);
+            assert_eq!(maps.stick, Some(StickMode::Analog));
+        }
+        assert_eq!(stick_mode(0, &reply(0xb9, [0, 2])), Some(StickMode::EightWay));
+    }
 
     #[test]
     fn eight_keymaps_including_all_lights_off() {
@@ -100,7 +134,7 @@ mod tests {
                     }
                     a[20..27].copy_from_slice(b"Default");
                 }
-                0xb9 => return Some(vec![1, 0]),
+                0xb9 => return Some(vec![0, 0]),
                 _ => panic!(),
             }
             Some(a)

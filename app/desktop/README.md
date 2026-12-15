@@ -421,11 +421,13 @@ if directions work but the click does not.
   Layer gestures include the local layer name when available. The preview runs no actions.
   Assignments use the stored number and the definition stays on the Defy.
   **…** lets you name layers locally.
-- White dots indicate unsaved changes. Undo, redo and discard apply to one Razer profile
-  or the full Defy keymap. Drafts are held in memory across scans and device switches.
+- White dots indicate unsaved changes. Undo, redo and discard apply to one mouse profile,
+  one Tartarus profile and keymap pair, or the full Defy keymap. Drafts are held in memory
+  across scans and device switches.
   **Écrire sur l’appareil** (⌘S) asks for confirmation before writing the edited profile's
   two layers together or all edited Defy layers. The service checks the original assignments,
   backs up pre-write data in the configuration folder's `backups/` and reads back the result.
+  Tartarus key backups include the onboard profile and keymap numbers in the filename.
   After a failed write, review the draft against the latest reading before retrying.
   Do not disconnect the device while a write is in progress.
 

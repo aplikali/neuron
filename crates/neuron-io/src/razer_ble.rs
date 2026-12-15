@@ -369,7 +369,7 @@ pub(crate) fn delete_profile(
         return Err("the device keeps its first profile".into());
     }
     let before = memory.records(slot)?;
-    razer_buttons::keep(config, device, slot, &before)?;
+    razer_buttons::keep(config, device, slot, None, &before)?;
     // The profile in use read again: it may have changed on the device during the backup.
     let (held, active) = held_profiles(&mut memory.peripheral)?;
     if !held.contains(&slot) {

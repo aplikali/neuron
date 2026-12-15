@@ -86,7 +86,7 @@ enum Request {
         unit: Option<String>,
         input: String,
         /// The profile the page showed in use, and the button's action there, as the page read it.
-        seen: (u8, Action),
+        seen: (u8, Action, Option<u8>),
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
@@ -266,9 +266,7 @@ impl DeviceService {
                                 Some(ButtonSave { config, changes, unit, keymap }) => {
                                     unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
                                     Usb::open(api, &device).and_then(|mut usb| {
-                                        if let Some(number) = keymap {
-                                            usb.expect_keymap(profile, number)?;
-                                        }
+                                        usb.expect_keymap(profile, keymap)?;
                                         razer_buttons::save(&mut usb, &device, &config, profile, &changes)
                                     })
                                 }
@@ -281,10 +279,11 @@ impl DeviceService {
                         Request::Reveal { device, reply, .. } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
                         }
-                        Request::Reveal { device, unit, input, seen: (profile, action), config, reply } => {
+                        Request::Reveal { device, unit, input, seen: (profile, action, keymap), config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
                                 unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
                                 Usb::open(api, &device).and_then(|mut usb| {
+                                    usb.expect_keymap(profile, keymap)?;
                                     razer_buttons::reveal(&mut usb, &device, &config, &input, profile, &action)
                                 })
                             });
@@ -612,7 +611,20 @@ impl DeviceService {
         config: Config,
         changes: Vec<ButtonChange>,
     ) -> Result<ProfileButtons, String> {
-        self.save_buttons_in_keymap(device, profile, config, changes, None)
+        let at = self.address(device)?;
+        let keymap = self.scanned_keymap(&at, profile);
+        self.save_buttons_at(device, &at, profile, config, changes, keymap)
+    }
+
+    // Older callers have no keymap in their draft. Require the active selection
+    // from the last scan and recheck it on the device thread before writing.
+    fn scanned_keymap(&self, at: &str, profile: u8) -> Option<u8> {
+        let identities = self.identities();
+        let read = identities.read.get(at)?;
+        if read.onboard.as_ref()?.active != profile {
+            return None;
+        }
+        Some(read.keymaps.as_ref()?.active)
     }
 
     /// The desktop editor supplies the live Tartarus keymap captured by the draft.
@@ -624,9 +636,20 @@ impl DeviceService {
         changes: Vec<ButtonChange>,
         keymap: Option<u8>,
     ) -> Result<ProfileButtons, String> {
+        self.save_buttons_at(device, &self.address(device)?, profile, config, changes, keymap)
+    }
+
+    fn save_buttons_at(
+        &self,
+        device: &str,
+        at: &str,
+        profile: u8,
+        config: Config,
+        changes: Vec<ButtonChange>,
+        keymap: Option<u8>,
+    ) -> Result<ProfileButtons, String> {
         let unit = units::split_address(device).is_none().then(|| device.to_string());
-        let result =
-            self.ask_buttons(&self.address(device)?, profile, Some(ButtonSave { config, changes, unit, keymap }));
+        let result = self.ask_buttons(at, profile, Some(ButtonSave { config, changes, unit, keymap }));
         // A save refused halfway may have written some buttons already.
         self.changed(device);
         result
@@ -678,7 +701,7 @@ impl DeviceService {
             })?;
         }
         let (reply, answer) = mpsc::channel();
-        let seen = (profile, action);
+        let seen = (profile, action, self.scanned_keymap(at, profile));
         let input = input.to_string();
         self.ask(Request::Reveal { device: at.to_string(), unit, input, seen, config, reply }, answer)
     }

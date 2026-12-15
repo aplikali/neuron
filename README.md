@@ -53,7 +53,7 @@ Windows support, sharing the same configuration, is planned.
   offers optional on-screen notices for profile and layer changes.
 - The Tartarus V2 Pro stick feeds Neuron layers through XInput and Razer HID reports. The Rust mapper
   handles the dead zone, hysteresis and diagonals. A small Objective-C adapter handles read-only macOS
-  callbacks. **Disposition** shows the eight keymaps, their lights and the detected stick mode.
+  callbacks. **Disposition** shows the available keymaps, their lights and the detected stick mode.
   [Stick click](app/desktop#tartarus-v2-pro-stick) depends on the active onboard profile
   sending an XInput right thumb button event, even when directions work.
 
