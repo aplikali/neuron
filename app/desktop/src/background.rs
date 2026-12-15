@@ -207,6 +207,9 @@ pub(super) fn config_dir() -> Result<PathBuf, String> {
 impl Studio {
     pub(super) fn close_window(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.menu.is_some() {
+            if matches!(self.modal, Some(super::editor::Op::StickMonitor(_))) {
+                self.close_op(w, cx);
+            }
             // Keep the window and its drafts alive, even during a save.
             cx.hide();
             false

@@ -10,6 +10,7 @@ pub enum Op {
     Applications(applications::Draft),
     Automatic(switching::Draft),
     Stick(stick::Draft),
+    StickMonitor(Entity<stick_monitor::Monitor>),
     TartarusKeymaps,
     TartarusSticks(keymaps::Comparison),
     Sensitivity(hardware::Sensitivity),
@@ -63,6 +64,7 @@ impl Op {
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
             Stick(_) => "Stick dans Neuron",
+            StickMonitor(_) => "Stick en direct",
             TartarusKeymaps => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
@@ -273,7 +275,8 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps | TartarusSticks(_) => (),
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps | TartarusSticks(_)
+            | StickMonitor(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -432,6 +435,16 @@ impl Studio {
         }
         if *op == TartarusKeymaps {
             return frame.child(panel.w(px(520.)).child(self.keymaps_panel(cx)));
+        }
+        if let StickMonitor(monitor) = op {
+            return frame.child(
+                panel
+                    .w(px(468.))
+                    .child(bold(s.unit().name.clone(), 13., t.sub).truncate())
+                    .child(monitor.clone())
+                    .child(line(t))
+                    .child(self.back_to_keymaps(cx)),
+            );
         }
         if let TartarusSticks(data) = op {
             return frame.child(panel.w(px(570.)).child(self.sticks_panel(data, cx)));

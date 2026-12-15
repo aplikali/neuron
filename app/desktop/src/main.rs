@@ -29,6 +29,7 @@ mod scripts;
 mod shortcuts;
 mod startup;
 mod stick;
+mod stick_monitor;
 mod switching;
 use navigation::{Library, Switcher};
 mod ui;

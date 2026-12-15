@@ -957,6 +957,25 @@ impl Routing {
         Ok(())
     }
 
+    /// Observe an already routed port. Opening diagnostics must never start routing or claim USB.
+    pub fn observe_stick(
+        &self,
+        address: &str,
+        send: impl Fn(neuron_io::input::StickActivity) -> bool + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let Some(("1532:02eb", Some(location))) = neuron_io::units::split_address(address) else {
+            return Err("Port du pavé inconnu. Actualise avec ⌘R.");
+        };
+        let state = self.state();
+        let service = state.service.as_ref().ok_or("Reprends le routage pour observer le stick.")?;
+        if !service.observe_stick(location, send) {
+            return Err(
+                "Vérifie que le profil Neuron actif contient une affectation du stick et que la surveillance de l’entrée est autorisée.",
+            );
+        }
+        Ok(())
+    }
+
     /// Software mapping for a specific onboard slot. Saving never activates that slot.
     pub fn set_stick_tuning(&self, device: &str, slot: u8, tuning: StickTuning) -> Result<(), String> {
         let mut state = self.state();

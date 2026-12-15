@@ -98,6 +98,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-v2-small",
             "tartarus-keymaps",
             "tartarus-sticks",
+            "tartarus-monitor",
             "tartarus-tuning",
             "tartarus-small",
             "tartarus-shortcut",
@@ -594,7 +595,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "tartarus-keymaps" => {
                         studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)
                     }
-                    "tartarus-sticks" => studio.open_stick(w, cx),
+                    "tartarus-sticks" => {
+                        let monitor = cx.new(|_| stick_monitor::Monitor::example(studio.theme));
+                        studio.open_op(editor::Op::StickMonitor(monitor), w, cx)
+                    }
+                    "tartarus-monitor" => studio.open_stick(w, cx),
                     "tartarus-tuning" => {
                         studio.close_op(w, cx);
                         studio.session.select_slot(1);
