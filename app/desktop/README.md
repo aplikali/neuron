@@ -206,6 +206,13 @@ Click an example on the right to insert code at the cursor. Each module becomes 
 The engine skips files whose names would overwrite a JavaScript or Neuron global (for
 example, `Math.js` or `neuron.js`) and reports the error. Rename those files to use them.
 
+Type `neuron.`, `neuron.hud.`, `neuron.profile.` or `console.` in a module or script action
+to see built-in members. Script actions also offer `event.` fields. Keep typing to filter,
+use ↑/↓ and Return to insert a name, or press Escape to dismiss the menu. Add the arguments
+yourself. Suggestions match the text at the cursor locally without evaluating code or
+inspecting module exports. They skip `//` comments and quoted text on the current line.
+The editor can still offer names inside block comments or multi-line strings.
+
 - **Vérifier** (⌘Return) checks the syntax with QuickJS without running the module. Runtime
   errors can still occur during loading or when a function is called.
 - **Enregistrer** (⌘S) checks and writes only the selected module. Saving or confirming deletion

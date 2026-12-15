@@ -22,6 +22,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "script-preview",
             "script-preview-error",
             "script-error",
+            "module-completion",
             "settings",
             "rename-device",
             "device-renamed",
@@ -31,6 +32,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "assign-profile",
             "assign-text",
             "assign-script",
+            "action-completion",
             "assign-device",
             "device-dpi",
             "device-layers",
@@ -164,6 +166,20 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     w.render_frame(cx);
                     w.render_to_image().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+                    if name == "script-error" {
+                        w.click("module-call", cx);
+                        w.press("cmd-a", cx);
+                        w.input("messages.bonjour(event)", cx);
+                        w.click(("module", 0usize), cx);
+                        w.press("cmd-a", cx);
+                        w.input("export function bonjour(event) {", cx);
+                        w.press("enter", cx);
+                        w.input("neuron.hud.", cx);
+                    }
+                    if name == "assign-script" {
+                        w.press("cmd-a", cx);
+                        w.input("// Afficher la touche\nneuron.hud.text(event.", cx);
+                    }
                     if name == "script-preview" {
                         w.click("module-call", cx);
                         w.press("cmd-a", cx);
@@ -217,7 +233,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.modules.console = Default::default();
                         studio.load_modules(false, w, cx);
                     }
-                    "script-error" => {
+                    "script-error" => {}
+                    "module-completion" => {
                         studio.load_modules(true, w, cx);
                         studio.switch(Page::Configure, w, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);
@@ -247,7 +264,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "action-search" => studio.open_picker(inspector::Kind::Profile, w, cx),
                     "assign-profile" => studio.open_picker(inspector::Kind::Text, w, cx),
                     "assign-text" => studio.open_picker(inspector::Kind::Script, w, cx),
-                    "assign-script" => studio.open_picker(inspector::Kind::Device, w, cx),
+                    "assign-script" => {}
+                    "action-completion" => studio.open_picker(inspector::Kind::Device, w, cx),
                     "assign-device" => studio.choose_target(model::MOUSE.into(), w, cx),
                     "device-dpi" => studio.choose_target(model::KEYBOARD.into(), w, cx),
                     "device-layers" => {}

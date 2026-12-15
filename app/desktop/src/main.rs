@@ -3,6 +3,7 @@ mod background;
 mod basilisk;
 mod bindings;
 mod board;
+mod completion;
 mod defy;
 mod demo;
 mod documents;
@@ -355,7 +356,9 @@ impl Studio {
                 return;
             }
             if key.key == "escape" {
-                self.close_picker(w, cx);
+                if !ev.is_held {
+                    self.close_picker(w, cx);
+                }
             } else if picker.recording {
                 if !ev.is_held {
                     self.capture(key, w, cx);
