@@ -7,13 +7,14 @@
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hidapi::HidApi;
 use neuron_core::DeviceCommand;
+use neuron_devices::razer::tartarus::{self, StickSettings};
 
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
@@ -37,6 +38,13 @@ struct ButtonSave {
 
 enum Request {
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
+    TartarusSticks {
+        device: String,
+        unit: String,
+        active: u8,
+        keymap: u8,
+        reply: mpsc::Sender<Result<Vec<StickSettings>, String>>,
+    },
     SetDpi {
         device: String,
         unit: String,
@@ -171,6 +179,24 @@ impl DeviceService {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
                             };
+                            let _ = reply.send(result);
+                        }
+                        Request::TartarusSticks { device, unit, active, keymap, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| {
+                                if unit.starts_with("razer:") {
+                                    unit_there(razer_serial(api, &device), &device, Some(&unit))?;
+                                }
+                                let control = onboard::open(api, &device)?;
+                                let (capacity, slots, profile) =
+                                    onboard::read_profiles(&control).map_err(onboard::text)?;
+                                if profile != active {
+                                    return Err("Le profil actif a changé. Actualise le pavé avec ⌘R.".into());
+                                }
+                                tartarus::stick_settings(active, keymap, capacity, &slots, |c| {
+                                    Some(control.call(&c, 0).ok()?.payload()?.to_vec())
+                                })
+                                .ok_or_else(|| "Lecture incohérente. Actualise le pavé avec ⌘R.".into())
+                            });
                             let _ = reply.send(result);
                         }
                         Request::SetDpi { device, unit, change, reply } => {
@@ -481,6 +507,16 @@ impl DeviceService {
         self.identities().read.values().cloned().collect()
     }
 
+    /// XInput reports identify a USB port. Use the complete inventory even
+    /// after a partial scan, so updating a mouse cannot reset a keypad.
+    pub fn left_sticks(&self) -> BTreeSet<u32> {
+        self.identities()
+            .read
+            .values()
+            .filter_map(|d| (d.keymaps.as_ref()?.stick.side == Some(tartarus::StickSide::Left)).then_some(d.location?))
+            .collect()
+    }
+
     /// What the last scans read of each device, without asking any, each unit where it is listed:
     /// shown while a scan runs. None before the first scan ends. In the order a scan lists them, by
     /// connection and place, so that a window showing it keeps its first device when the scan's list
@@ -518,6 +554,22 @@ impl DeviceService {
         if matches!(command, DeviceCommand::Profile { .. }) && !release {
             self.changed(device);
         }
+    }
+
+    /// Compare the keypad's stored settings only on demand. No profile activation.
+    pub fn tartarus_sticks(
+        &self,
+        id: &str,
+        address: &str,
+        active: u8,
+        keymap: u8,
+    ) -> Result<Vec<StickSettings>, String> {
+        let (device, unit) = self.reach(id)?;
+        if unit != id || device != address || id.contains('@') || units::connection(&device) != "1532:02eb" {
+            return Err("Actualise la connexion du Tartarus.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::TartarusSticks { device, unit, active, keymap, reply }, answer)
     }
 
     /// Direct sensitivity edits only apply to the mouse on the connection the editor showed.

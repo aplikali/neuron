@@ -10,6 +10,64 @@ pub enum StickMode {
     EightWay,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StickSide {
+    #[default]
+    Right,
+    Left,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Default,
+    Rotated,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StickSettings {
+    pub profile: u8,
+    pub mode: Option<StickMode>,
+    pub side: Option<StickSide>,
+    pub orientation: Option<Orientation>,
+}
+
+fn read_stick(profile: u8, get: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> StickSettings {
+    let mut read = |id| get(Command::new(2, id, 0x50, &[profile]));
+    let mode = read(0xb9).and_then(|a| stick_mode(profile, &a));
+    let mut settings = StickSettings { profile, mode, ..Default::default() };
+    // Synapse exposes these controls only in pure analog mode. Other modes can
+    // retain bytes from an earlier assignment that no longer governs the stick.
+    if mode == Some(StickMode::Analog) {
+        let mut flag = |id| match read(id).as_deref() {
+            Some([p, value @ 0..=1]) if *p == profile => Some(*value == 1),
+            _ => None,
+        };
+        settings.side = flag(0xc4).map(|left| if left { StickSide::Left } else { StickSide::Right });
+        settings.orientation =
+            flag(0xc5).map(|rotated| if rotated { Orientation::Rotated } else { Orientation::Default });
+    }
+    settings
+}
+
+/// On demand only. Read each stored slot directly, even when it is inactive.
+pub fn stick_settings(
+    active: u8,
+    keymap: u8,
+    capacity: u8,
+    slots: &[u8],
+    mut get: impl FnMut(Command) -> Option<Vec<u8>>,
+) -> Option<Vec<StickSettings>> {
+    if !(1..=4).contains(&capacity)
+        || !slots.contains(&active)
+        || slots.iter().enumerate().any(|(i, n)| !(1..=capacity).contains(n) || slots[..i].contains(n))
+        || selection(commands::LIVE, &get(selected(commands::LIVE))?)? != keymap
+    {
+        return None;
+    }
+    let rows = slots.iter().map(|&n| read_stick(n, &mut get)).collect();
+    matches_live(active, keymap, get).then_some(rows)
+}
+
 fn stick_mode(profile: u8, args: &[u8]) -> Option<StickMode> {
     match args {
         [p, mode] if *p == profile => match mode {
@@ -26,7 +84,7 @@ fn stick_mode(profile: u8, args: &[u8]) -> Option<StickMode> {
 pub struct Keymaps {
     pub active: u8,
     pub names: Vec<(u8, String)>,
-    pub stick: Option<StickMode>,
+    pub stick: StickSettings,
 }
 
 pub fn selected(profile: u8) -> Command {
@@ -77,7 +135,7 @@ pub fn read(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Opt
         names.push((slot, name.unwrap_or_default()));
     }
     // Report the live value without assuming how Synapse stores it across keymaps.
-    let stick = get(Command::new(2, 0xb9, 0x50, &[commands::LIVE])).and_then(|a| stick_mode(commands::LIVE, &a));
+    let stick = read_stick(commands::LIVE, &mut get);
     Some(Keymaps { active, names, stick })
 }
 
@@ -87,13 +145,72 @@ mod tests {
     use crate::razer::report::{REPORT_LEN, Reply, checksum};
 
     // Rebuild 90-byte reports from the observed size and payload on firmware 1.02.
-    // Both GETs request 0x50 bytes. The device declares only two in the reply.
+    // These GETs request 0x50 bytes. The device declares only two in the reply.
     fn reply(id: u8, pair: [u8; 2]) -> Vec<u8> {
         let mut bytes = [0; REPORT_LEN];
         bytes[..8].copy_from_slice(&[2, 0x1f, 0, 0, 0, 2, 2, id]);
         bytes[8..10].copy_from_slice(&pair);
         bytes[88] = checksum(&bytes);
         Reply::parse(&bytes).unwrap().payload().unwrap().to_vec()
+    }
+
+    #[test]
+    fn stored_analog_settings_are_independent_and_read_only() {
+        let compare = |orientation, active, final_keymap| {
+            let mut first = true;
+            stick_settings(4, 1, 4, &[1, 4], |cmd| {
+                assert!(cmd.is_read());
+                match (cmd.class, cmd.id, cmd.args.as_slice()) {
+                    (5, 0x84, _) => Some(vec![active]),
+                    (2, 0xb6, [0]) => {
+                        let k = if first { 1 } else { final_keymap };
+                        first = false;
+                        Some(reply(cmd.id, [0, k]))
+                    }
+                    (2, 0xb9 | 0xc4 | 0xc5, [1]) => Some(reply(cmd.id, [1, 0])),
+                    (2, 0xb9, [4]) => Some(reply(cmd.id, [4, 0])),
+                    (2, 0xc4, [4]) => Some(reply(cmd.id, [4, 1])),
+                    (2, 0xc5, [4]) => Some(reply(cmd.id, [4, orientation])),
+                    _ => panic!(),
+                }
+            })
+        };
+        for (value, expected) in [(1, Orientation::Rotated), (0, Orientation::Default)] {
+            let rows = compare(value, 4, 1).unwrap();
+            assert_eq!(rows[0].profile, 1);
+            assert_eq!(rows[0].side, Some(StickSide::Right));
+            assert_eq!(rows[0].orientation, Some(Orientation::Default));
+            assert_eq!(rows[1].profile, 4);
+            assert_eq!(rows[1].side, Some(StickSide::Left));
+            assert_eq!(rows[1].orientation, Some(expected));
+        }
+        assert!(compare(0, 1, 1).is_none());
+        assert!(compare(0, 4, 2).is_none());
+        for slots in [&[1, 1][..], &[1, 5], &[2, 4]] {
+            assert!(stick_settings(1, 1, 4, slots, |_| panic!()).is_none());
+        }
+        assert!(stick_settings(1, 1, 2, &[1, 3], |_| panic!()).is_none());
+        assert!(stick_settings(1, 1, 5, &[1, 5], |_| panic!()).is_none());
+    }
+
+    #[test]
+    fn unknown_and_directional_settings_do_not_guess_a_side() {
+        for invalid in [None, Some(vec![4]), Some(vec![1, 0]), Some(vec![4, 2]), Some(vec![4, 0, 0])] {
+            let row = read_stick(4, &mut |cmd| match cmd.id {
+                0xb9 => Some(vec![4, 0]),
+                0xc4 | 0xc5 => invalid.clone(),
+                _ => panic!(),
+            });
+            assert_eq!(row.mode, Some(StickMode::Analog));
+            assert_eq!((row.side, row.orientation), (None, None));
+        }
+        for mode in [1, 2, 3] {
+            let row = read_stick(4, &mut |cmd| {
+                assert_eq!(cmd.id, 0xb9);
+                Some(vec![4, mode])
+            });
+            assert_eq!((row.side, row.orientation), (None, None));
+        }
     }
 
     #[test]
@@ -107,13 +224,15 @@ mod tests {
                     (0xb6, [1]) => Some(reply(0xb6, [1, n])),
                     (0xb2, [1]) => Some(vec![1, 8, 1, 2, 3, 4, 5, 6, 7, 8]),
                     (0xb5, _) => None,
-                    (0xb9, [0]) => Some(reply(0xb9, [0, 0])),
+                    (0xb9 | 0xc4 | 0xc5, [0]) => Some(reply(cmd.id, [0, 0])),
                     _ => panic!(),
                 }
             })
             .unwrap();
             assert_eq!(maps.active, live);
-            assert_eq!(maps.stick, Some(StickMode::Analog));
+            assert_eq!(maps.stick.mode, Some(StickMode::Analog));
+            assert_eq!(maps.stick.side, Some(StickSide::Right));
+            assert_eq!(maps.stick.orientation, Some(Orientation::Default));
         }
         assert_eq!(stick_mode(0, &reply(0xb9, [0, 2])), Some(StickMode::EightWay));
     }
@@ -134,7 +253,7 @@ mod tests {
                     }
                     a[20..27].copy_from_slice(b"Default");
                 }
-                0xb9 => return Some(vec![0, 0]),
+                0xb9 | 0xc4 | 0xc5 => return Some(vec![0, 0]),
                 _ => panic!(),
             }
             Some(a)
@@ -143,7 +262,7 @@ mod tests {
         assert_eq!(maps.active, 8);
         assert_eq!(maps.names[4], (5, String::new()));
         assert_eq!(maps.names[7], (8, "Default".into()));
-        assert_eq!(maps.stick, Some(StickMode::Analog));
+        assert_eq!(maps.stick.mode, Some(StickMode::Analog));
         assert_eq!(indicators(4), Some([true, true, false]));
         assert_eq!(indicators(5), Some([true, false, true]));
         assert_eq!(indicators(8), Some([false; 3]));

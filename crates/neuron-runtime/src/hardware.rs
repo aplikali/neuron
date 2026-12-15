@@ -84,6 +84,16 @@ pub struct StoredActions {
 }
 
 impl Reader {
+    pub fn tartarus_sticks(
+        &self,
+        id: &str,
+        address: &str,
+        active: u8,
+        keymap: u8,
+    ) -> Result<Vec<neuron_devices::razer::tartarus::StickSettings>, String> {
+        self.devices.tartarus_sticks(id, address, active, keymap)
+    }
+
     /// Only requested when the Defy stored-action picker opens. No extra reads during a scan.
     pub fn stored_actions(&self, id: &str, address: &str) -> Result<StoredActions, String> {
         if !self.devices.last_read().iter().any(|d| {
@@ -187,7 +197,7 @@ mod tests {
         };
         assert!(edit(3, None).validate(&d).is_err());
         assert!(edit(3, Some(8)).validate(&d).is_err());
-        d.keymaps = Some(Keymaps { active: 8, names: vec![(8, "Default".into())], stick: None });
+        d.keymaps = Some(Keymaps { active: 8, names: vec![(8, "Default".into())], stick: Default::default() });
         assert!(edit(3, Some(8)).validate(&d).is_ok());
         assert!(edit(1, Some(8)).validate(&d).is_err());
         assert!(edit(3, Some(1)).validate(&d).is_err());

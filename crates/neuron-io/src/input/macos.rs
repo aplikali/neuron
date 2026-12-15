@@ -100,6 +100,8 @@ pub struct InputService {
 
 struct Shared {
     state: Mutex<State>,
+    // Independent of the router lock, which may be held by a script.
+    left_sticks: Mutex<BTreeSet<u32>>,
     observer: Option<Observer>,
     requests: Option<Requests>,
     scripts: Option<Arc<dyn ScriptRunner>>,
@@ -182,6 +184,7 @@ impl InputService {
         state.want_caps_lock();
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
+            left_sticks: Mutex::default(),
             observer,
             requests,
             scripts,
@@ -241,6 +244,10 @@ impl InputService {
         }
         state.units = units;
         state.want_caps_lock();
+    }
+
+    pub fn set_left_sticks(&self, locations: BTreeSet<u32>) {
+        *self.shared.left_sticks.lock().unwrap_or_else(PoisonError::into_inner) = locations;
     }
 
     /// Switches profile, releasing first what the previous one held down.

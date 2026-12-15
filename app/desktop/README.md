@@ -449,6 +449,17 @@ the keypad's **Réglages** to see the last reading, including the active profile
 indicator colors and detected stick mode. All three lights off means keymap 8 on firmware
 1.02. A Synapse profile name may differ from its onboard slot number.
 
+Choose **Comparer les profils** to read the stick settings of the occupied hardware slots.
+The highlighted row identifies the active slot. Opening this panel never switches profiles.
+Only **Analogique pur** uses **Affectation** (left or right controller stick) and **Orientation**
+(default or rotated). A dash marks an inapplicable setting. An unknown value means the
+reading was unavailable or unrecognized. The comparison does not enumerate every keymap.
+
+After a refresh Neuron uses the live analog assignment for both the XInput axes and click.
+It keeps the historical right stick fallback when the side cannot be determined. The other
+stick and triggers do not drive these bindings. If Synapse maps WASD to the same controller
+axes as the physical stick, their XInput reports cannot distinguish the two sources.
+
 If the middle round button beside the stick still has its original assignment, use it to
 cycle keymaps. Close the panel and press ⌘R to refresh. Neuron keeps a separate native draft
 for each profile and keymap. Return to that pair to resume or discard its edits. An inactive
@@ -459,7 +470,7 @@ Choose **Affecter le clic dans Neuron**, assign a key such as B, save the Neuron
 activate it. Press and release the physical stick in a blank document. **Tester** simulates
 the binding without checking what the keypad sends.
 
-If only the directions work, the keypad may be sending HID motion without the XInput right
+If only the directions work, the keypad may be sending HID motion without the matching XInput
 thumb button. In Synapse 4, back up the profile, select the intended profile and keymap,
 then open **Personnaliser → Stick**. In directional mode, check whether the center action is
 **Désactiver**. Try **Analogique pur** (leftmost icon) and sync the intended onboard slot.

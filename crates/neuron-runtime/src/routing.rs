@@ -483,6 +483,7 @@ impl Routing {
             Ok(service) => {
                 // Events name the units Neuron has met.
                 service.set_units(state.units());
+                service.set_left_sticks(state.devices.left_sticks());
                 state.service = Some(service);
                 state.status = Status::Active;
             }
@@ -1063,8 +1064,11 @@ impl Routing {
             changed |= known.is_none_or(|known| known.sends != setting.sends);
             state.settings_of.insert(device, setting);
         }
-        if changed && let Some(service) = &state.service {
-            service.set_models(state.models_as_set());
+        if let Some(service) = &state.service {
+            service.set_left_sticks(state.devices.left_sticks());
+            if changed {
+                service.set_models(state.models_as_set());
+            }
         }
         learned
     }

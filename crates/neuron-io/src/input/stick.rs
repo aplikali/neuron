@@ -5,6 +5,7 @@ use super::{Shared, Via, named, run_scripts};
 use crate::units;
 use neuron_core::{Cardinal, DeviceId, Direction, Profile, Signal, StickMapper};
 use neuron_devices::razer::analog;
+use neuron_devices::razer::tartarus::StickSide;
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -30,6 +31,7 @@ const AXES: [(Direction, Cardinal); 4] = [
 struct Stick {
     // An idle report on one interface must not cancel the other interface.
     channels: [StickMapper; 2],
+    side: StickSide,
     click: bool,
     held_by: Option<DeviceId>,
 }
@@ -46,12 +48,19 @@ impl Stick {
                 (0, 0)
             }
             1 if bytes.len() >= 14 && bytes.starts_with(&[0, 0x14]) => {
-                self.click = bytes[2] & 0x80 != 0;
-                (i16::from_le_bytes([bytes[10], bytes[11]]), i16::from_le_bytes([bytes[12], bytes[13]]))
+                // WASD can emulate the other stick. Never mix the two pairs.
+                let (offset, mask) = match self.side {
+                    StickSide::Left => (6, 0x40),
+                    StickSide::Right => (10, 0x80),
+                };
+                self.click = bytes[2] & mask != 0;
+                let axis = |i: usize| i16::from_le_bytes([bytes[i], bytes[i + 1]]);
+                (axis(offset), axis(offset + 2))
             }
             _ => return vec![],
         };
-        // On this keypad +X is forward and -Y is right, on both interfaces.
+        // The default orientation sends +X forward on either stick. Keep the
+        // hardware calibration and avoid a second rotation for Synapse.
         let mapper = &mut self.channels[source as usize];
         mapper.config.rotation = 90.;
         mapper.update_raw(x, y);
@@ -125,6 +134,10 @@ unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: 
     }
     let bytes = if data.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
     let stick = sticks.entry(location).or_default();
+    if source == 1 {
+        let left = shared.left_sticks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        stick.side = if left.contains(&location) { StickSide::Left } else { StickSide::Right };
+    }
     let changes = if source == 2 { stick.release() } else { stick.update(source, bytes) };
     if !changes.is_empty() {
         let mut state = shared.state();
@@ -157,6 +170,85 @@ mod tests {
     use super::super::Router;
     use super::*;
     use neuron_core::{Action, Key, Layer, Output};
+
+    #[test]
+    fn left_thumb_ignores_emulated_right_axes_button_and_triggers() {
+        let mut stick = Stick { side: StickSide::Left, ..Default::default() };
+        let mut usb = [0u8; 20];
+        usb[1] = 0x14;
+        usb[2] = 0x80;
+        usb[4..6].fill(0xff);
+        usb[12..14].copy_from_slice(&i16::MIN.to_le_bytes());
+        assert!(stick.update(1, &usb).is_empty());
+        // Profile 4, pure analog, left, default. Physical up peaked at +28350.
+        usb[6..8].copy_from_slice(&28350i16.to_le_bytes());
+        usb[2] |= 0x40;
+        let up = Signal::Stick(Cardinal::Up);
+        assert_eq!(stick.update(1, &usb), [(up, true), (Signal::StickClick, true)]);
+        assert!(stick.update(1, &usb).is_empty());
+        usb[6..8].fill(0);
+        usb[2] = 0x80;
+        assert_eq!(stick.update(1, &usb), [(up, false), (Signal::StickClick, false)]);
+        assert!(stick.release().is_empty());
+        stick.side = StickSide::Right;
+        assert_eq!(stick.update(1, &usb), [(Signal::Stick(Cardinal::Right), true), (Signal::StickClick, true)]);
+        assert_eq!(stick.release().len(), 2);
+    }
+
+    #[test]
+    fn both_xinput_pairs_use_the_same_calibration_and_release_at_center() {
+        use Cardinal::*;
+        // Synthetic reports exercise the mapper independently of firmware orientation.
+        for (side, offset) in [(StickSide::Left, 6), (StickSide::Right, 10)] {
+            let mut stick = Stick { side, ..Default::default() };
+            for (x, y, expected) in [
+                (24000i16, 0i16, vec![Up]),
+                (24000, -24000, vec![Up, Right]),
+                (0, -24000, vec![Right]),
+                (-24000, -24000, vec![Down, Right]),
+                (-24000, 0, vec![Down]),
+                (-24000, 24000, vec![Down, Left]),
+                (0, 24000, vec![Left]),
+                (24000, 24000, vec![Up, Left]),
+            ] {
+                let mut usb = [0u8; 20];
+                usb[1] = 0x14;
+                let center = usb;
+                usb[offset..offset + 2].copy_from_slice(&x.to_le_bytes());
+                usb[offset + 2..offset + 4].copy_from_slice(&y.to_le_bytes());
+                let edges = |down| expected.iter().map(|&axis| (Signal::Stick(axis), down)).collect::<Vec<_>>();
+                assert_eq!(stick.update(1, &usb), edges(true));
+                assert_eq!(stick.update(1, &center), edges(false));
+            }
+        }
+    }
+
+    #[test]
+    fn changing_sides_releases_the_old_thumb_binding_on_the_next_report() {
+        let b = Key::from_name("b").unwrap();
+        let device = "razer:TEST";
+        let target = DeviceId::from(device);
+        let mut router = Router::new(
+            Profile {
+                name: "Test".into(),
+                layers: vec![Layer::new("base", "Base").bind(device, "stick:click", Action::keys(&[b]))],
+            },
+            [],
+        );
+        let mut stick = Stick::default();
+        let mut usb = [0u8; 20];
+        usb[..3].copy_from_slice(&[0, 0x14, 0x40]);
+        for (side, expected) in [(StickSide::Left, Output::KeyDown(b)), (StickSide::Right, Output::KeyUp(b))] {
+            stick.side = side;
+            let changes = stick.update(1, &usb);
+            let [(Signal::StickClick, down)] = changes.as_slice() else { panic!() };
+            assert_eq!(router.stick(&target, Signal::StickClick, *down).0, Verdict::Replace(vec![(expected, 0)]));
+            assert!(stick.update(1, &usb).is_empty());
+        }
+        assert!(stick.release().is_empty());
+        assert!(router.reset().is_empty());
+    }
+
     #[test]
     fn both_channels_agree_on_orientation_without_double_press_or_premature_release() {
         let mut stick = Stick::default();

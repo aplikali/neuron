@@ -10,6 +10,7 @@ pub enum Op {
     Applications(applications::Draft),
     Automatic(switching::Draft),
     TartarusKeymaps,
+    TartarusSticks(keymaps::Comparison),
     Sensitivity(hardware::Sensitivity),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
@@ -61,6 +62,7 @@ impl Op {
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
             TartarusKeymaps => "Dispositions du Tartarus",
+            TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
@@ -265,7 +267,7 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps => (),
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps | TartarusSticks(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -424,6 +426,9 @@ impl Studio {
         }
         if *op == TartarusKeymaps {
             return frame.child(panel.w(px(520.)).child(self.keymaps_panel(cx)));
+        }
+        if let TartarusSticks(data) = op {
+            return frame.child(panel.w(px(570.)).child(self.sticks_panel(data, cx)));
         }
         if matches!(op, ManageNative | Profiles | Layers) {
             let mut items = vec![];

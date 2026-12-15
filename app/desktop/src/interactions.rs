@@ -1217,6 +1217,25 @@ fn tartarus_keymaps_keep_native_edits_on_their_original_selection(cx: &mut TestA
         for i in 1..=8usize {
             assert!(w.find(("keymap", i)).visible());
         }
+        w.click("compare-sticks", cx);
+        let first = view.read(cx).live.as_ref().unwrap().preview_token;
+        w.press("escape", cx);
+        w.click("keymaps", cx);
+        w.click("compare-sticks", cx);
+        view.update(cx, |studio,cx| {
+            let token = studio.live.as_ref().unwrap().preview_token;
+            studio.finish_comparison(first,Err("stale".into()),cx);
+            assert!(matches!(studio.modal,Some(super::editor::Op::TartarusSticks(super::keymaps::Comparison::Loading(n))) if n == token));
+            studio.finish_comparison(token,Ok(super::snapshots::sticks()),cx);
+            assert!(studio.live.as_ref().unwrap().test_command.is_none());
+            assert_eq!(studio.session.keymaps().unwrap().active,8);
+            assert!(!studio.session.native_dirty());
+        });
+        w.render_frame(cx);
+        for n in 1..=4usize {
+            assert!(w.find(("stick-profile", n)).visible());
+        }
+        w.click("back-keymaps", cx);
         assert!(w.find("bind-stick").visible());
         w.click("bind-stick", cx);
         assert_eq!(view.read(cx).session.control().id.0, "stick_click");
