@@ -1088,6 +1088,7 @@ fn device_name_requires_the_serial_or_the_exact_receiver_port(cx: &mut TestAppCo
         w.render_frame(cx);
         w.click("device-settings", cx);
         assert!(w.try_find("rename-device").is_none());
+        assert!(w.try_find("automatic-switching").is_none());
         w.press("escape", cx);
         view.update(cx, |studio, cx| {
             studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
@@ -2922,4 +2923,174 @@ fn module_preview_runs_the_unsaved_draft_without_touching_live_errors(cx: &mut T
         assert!(message.contains("messages.js") && message.contains("not a function"), "{message}");
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn automatic_switching_in_demo_keeps_preview_and_activation_independent(cx: &mut TestAppContext) {
+    use neuron_io::config::{OnStart, OnStop, Switching};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        w.click("device-settings", cx);
+        w.click("automatic-switching", cx);
+        w.click(("routing-start", 2usize), cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.unit().switching, Switching::default());
+
+        w.click("device-settings", cx);
+        w.click("automatic-switching", cx);
+        w.press("up", cx);
+        w.press("right", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().switching, Switching { start: OnStart::Profile(2), stop: OnStop::Keep });
+        assert_eq!(s.native_number(), Some(2));
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+
+        w.click(("unit", 1usize), cx);
+        w.click("device-settings", cx);
+        assert!(w.find("automatic-switching").visible());
+        w.click("automatic-switching", cx);
+        assert!(w.find("confirm-op").visible());
+        w.click(("routing-start", 10usize), cx);
+        w.click(("routing-stop", 3usize), cx);
+        w.click("confirm-op", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().switching, Switching { start: OnStart::Profile(10), stop: OnStop::Profile(3) });
+        assert_eq!(s.native_number(), Some(1));
+        assert_eq!(s.unit().reading.as_ref().unwrap().active, Some(1));
+        assert_eq!(s.units[0].switching.start, OnStart::Profile(2));
+    });
+}
+
+#[gpui_kit::test]
+fn automatic_switching_keeps_the_choices_after_a_failed_save(cx: &mut TestAppContext) {
+    use super::editor::Op;
+    use neuron_io::config::{OnStart, OnStop};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:A1111"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("automatic-switching", cx);
+        let studio = view.read(cx);
+        let Some(Op::Automatic(draft)) = &studio.modal else { panic!() };
+        assert!(!draft.hint(&studio.session, false).contains("rétablit"));
+        w.click(("routing-start", 3usize), cx);
+        w.click(("routing-stop", 5usize), cx);
+        w.click("confirm-op", cx);
+        let studio = view.read(cx);
+        let Some(Op::Automatic(draft)) = &studio.modal else { panic!() };
+        assert!(draft.error.is_some());
+        assert_eq!(draft.rule.start, OnStart::Profile(3));
+        assert_eq!(draft.rule.stop, OnStop::Profile(5));
+        assert_eq!(studio.session.unit().switching, Default::default());
+        w.press("escape", cx);
+    });
+}
+
+#[gpui_kit::test]
+fn automatic_switching_saves_only_the_selected_unit_and_preserves_a_missing_slot(cx: &mut TestAppContext) {
+    use neuron_io::config::{Config, OnStart, OnStop, Settings, Switching};
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-switching-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::new(dir.clone());
+    let mut settings = Settings { paused: true, ..Default::default() };
+    let other = Switching { start: OnStart::Profile(1), stop: OnStop::Keep };
+    let saved = Switching { start: OnStart::Profile(4), stop: OnStop::Previous };
+    settings.units.met("razer:A1111", "1532:00ab", Some(1));
+    settings.units.met("razer:B2222", "1532:00ab", Some(2));
+    settings.devices.insert("razer:A1111".into(), other);
+    settings.devices.insert("razer:B2222".into(), saved);
+    settings.devices.insert("1532:00ab".into(), other);
+    settings.units.met("razer:C3333", "1532:00aa", None);
+    settings.devices.insert("1532:00aa".into(), other);
+    config.save_settings(&settings).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events, Default::default());
+    assert!(app.routing.set_device_switching("1532:00ab", saved).is_err());
+    assert!(app.routing.set_device_switching("1532:00ab@2", saved).is_err());
+    assert_eq!(app.reader().cached().switching["razer:C3333"], other);
+    app.routing.set_device_switching("razer:C3333", Switching::default()).unwrap();
+    settings.devices.remove("1532:00aa");
+    assert_eq!(app.reader().cached().switching, settings.devices);
+    let inventory = || {
+        let cached = app.reader().cached();
+        let mut inv = reading(&["razer:A1111", "razer:B2222"]);
+        inv.switching = cached.switching;
+        inv.units = cached.units;
+        inv
+    };
+    let (window, view) = mount(cx, 1060., 680.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.reader = Some(app.reader());
+            live.update(&mut studio.session, inventory());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("unit", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().docs.change(s, |s| s.profiles[0].name = "Draft".into());
+            s.native = true;
+            s.selected = s.controls().iter().position(|c| c.id.0 == "back").unwrap();
+            s.stage(super::native::Value::Button(neuron_devices::razer::mapping::Action::Disabled));
+            s.native = false;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("automatic-switching", cx);
+        let studio = view.read(cx);
+        let Some(super::editor::Op::Automatic(draft)) = &studio.modal else { panic!() };
+        assert!(draft.hint(&studio.session, false).contains("connexion partagée"));
+        assert!(w.find("missing-start").visible());
+        assert!(w.try_find(("routing-start", 2usize)).is_none());
+        w.click(("routing-stop", 5usize), cx);
+        assert_eq!(config.load_settings().devices, settings.devices);
+        w.click("confirm-op", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let changed = Switching { start: OnStart::Profile(4), stop: OnStop::Profile(5) };
+    assert_eq!(config.load_settings().devices["razer:B2222"], changed);
+    cx.update_window(window, |_, w, cx| {
+        assert_eq!(view.read(cx).session.unit().switching, changed);
+        // Tests skip the live reader. Replay its cache merge with the same synthetic devices.
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory());
+            cx.notify();
+        });
+        let studio = view.read(cx);
+        assert_eq!(studio.session.unit().switching, changed);
+        assert_eq!(studio.session.native_profiles().unwrap().active, 1);
+        assert!(studio.dirty(0) && studio.session.native_dirty());
+        assert_eq!(studio.session.profiles[0].name, "Draft");
+        assert_eq!(studio.session.native_count(), 1);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("automatic-switching", cx);
+        w.click(("routing-start", 0usize), cx);
+        w.click("routing-previous", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    settings.devices.remove("razer:B2222");
+    assert_eq!(config.load_settings().devices, settings.devices);
+    assert_eq!(app.routing.device_switching(), config.load_settings().devices);
+    assert!(app.routing.paused() && !app.routing.running());
+    std::fs::remove_dir_all(dir).unwrap();
 }

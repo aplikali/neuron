@@ -22,6 +22,7 @@ mod razer;
 mod scripts;
 mod shortcuts;
 mod startup;
+mod switching;
 use navigation::{Library, Switcher};
 mod ui;
 
@@ -291,8 +292,12 @@ impl Studio {
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
                 self.close_op(w, cx);
-            } else if key.key == "enter" && !ev.is_held && op.needs_name() {
+            } else if key.key == "enter" && !ev.is_held && (op.needs_name() || matches!(op, editor::Op::Automatic(_))) {
                 self.confirm_op(w, cx);
+            } else if matches!(op, editor::Op::Automatic(_))
+                && matches!(key.key.as_str(), "left" | "right" | "up" | "down")
+            {
+                self.switching_key(&key.key, cx);
             } else {
                 return;
             }

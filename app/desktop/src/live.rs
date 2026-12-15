@@ -134,7 +134,7 @@ pub(super) fn read_unit(
     names: Option<&BTreeMap<u8, String>>,
     known: &neuron_io::units::Units,
 ) -> Unit {
-    let can_rename = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
+    let identified = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
     let kind = Device::from_connection(&device.connection);
     let connection = match device.connection.as_str() {
         _ if device.bluetooth => "Bluetooth",
@@ -215,7 +215,9 @@ pub(super) fn read_unit(
     Unit {
         kind,
         id: DeviceId(device.id),
-        can_rename,
+        identified,
+        switching: Default::default(),
+        shared_switching: false,
         name: reading.model.clone(),
         native_layer,
         last_key,
@@ -243,7 +245,16 @@ impl Session {
         }
     }
 
-    fn apply_device_name(&mut self, id: DeviceId, name: String) {
+    fn apply_preference(&mut self, preference: Preference) {
+        let (id, name) = match preference {
+            Preference::Switching(draft) => {
+                if let Some(unit) = self.units.iter_mut().find(|u| u.id == draft.id) {
+                    unit.switching = draft.rule;
+                }
+                return;
+            }
+            Preference::Name(id, name) => (id, name),
+        };
         if name.is_empty() {
             self.device_names.remove(&id.0);
         } else {
@@ -258,7 +269,7 @@ pub struct Live {
     pub(super) preview_token: u64,
     loaded: bool,
     busy: bool,
-    refresh_after_rename: bool,
+    refresh_after_preference: bool,
     pub docs: documents::Documents,
     pub host: HostStatus,
     #[cfg(test)]
@@ -277,7 +288,7 @@ impl Live {
             preview_token: 0,
             loaded: false,
             busy: false,
-            refresh_after_rename: false,
+            refresh_after_preference: false,
             docs: Default::default(),
             host: HostStatus::Unknown,
             errors: vec![],
@@ -296,7 +307,12 @@ impl Live {
             .into_iter()
             .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
-                read_unit(d, names, &inventory.units)
+                let switching = inventory.switching.get(&d.id).copied().unwrap_or_default();
+                // Inventory already migrates connection rules with just one known owner.
+                let shared_switching = d.id != d.connection
+                    && inventory.switching.contains_key(&d.connection)
+                    && inventory.units.iter().any(|m| m.connection == d.connection && m.unit != d.id);
+                Unit { switching, shared_switching, ..read_unit(d, names, &inventory.units) }
             })
             .collect();
         for old in s.units.drain(..) {
@@ -358,50 +374,77 @@ impl Live {
     }
 }
 
+pub(super) enum Preference {
+    Name(DeviceId, String),
+    Switching(switching::Draft),
+}
+
+impl Preference {
+    fn id(&self) -> &DeviceId {
+        match self {
+            Self::Name(id, _) => id,
+            Self::Switching(draft) => &draft.id,
+        }
+    }
+
+    fn failed(self, error: String) -> editor::Op {
+        match self {
+            Self::Switching(mut draft) => {
+                draft.error = Some(error);
+                editor::Op::Automatic(draft)
+            }
+            Self::Name(..) => editor::Op::Error(error),
+        }
+    }
+}
+
 impl Studio {
-    pub(super) fn save_device_name(&mut self, id: DeviceId, name: String, cx: &mut Context<Self>) {
+    pub(super) fn save_preference(&mut self, preference: Preference, cx: &mut Context<Self>) {
         if self.page != Page::Configure
             || self.is_saving()
-            || !self.session.unit().can_rename
-            || self.session.unit().id != id
+            || self.session.units.get(self.session.slot).is_none_or(|u| !u.identified || &u.id != preference.id())
         {
             return;
         }
         let Some(live) = &mut self.live else {
-            self.session.apply_device_name(id, name);
+            self.session.apply_preference(preference);
             return;
         };
         let Some(reader) = live.reader.clone() else {
-            self.modal = Some(editor::Op::Error("Le moteur est indisponible.".into()));
+            self.modal = Some(preference.failed("Le moteur est indisponible.".into()));
             return;
         };
         // Discard any older inventory still in flight. No hardware scan is needed.
         live.docs.epoch += 1;
-        live.pending = Some("Enregistrement du nom…");
+        live.pending = Some("Enregistrement des réglages…");
         let task = cx.background_spawn(async move {
-            let result = reader.engine.routing.set_device_name(&id.0, &name);
-            (id, name, result)
+            let routing = &reader.engine.routing;
+            let result = match &preference {
+                Preference::Name(id, name) => routing.set_device_name(&id.0, name),
+                Preference::Switching(draft) => routing.set_device_switching(&draft.id.0, draft.rule),
+            };
+            (preference, result)
         });
         cx.spawn(async move |view, cx| {
-            let (id, name, result) = task.await;
+            let (preference, result) = task.await;
             let _ = view.update(cx, |studio, cx| {
                 let Some(live) = &mut studio.live else { return };
                 live.pending = None;
                 match result {
                     Ok(()) => {
-                        studio.session.apply_device_name(id, name);
+                        studio.session.apply_preference(preference);
                         if let Some(tx) = &studio.menu {
                             let _ = tx.try_send(background::Event::Inventory);
                         }
                         // A scan may finish during the dialog, during the save,
                         // or after both. Read its cached result once it is ready.
                         if live.busy {
-                            live.refresh_after_rename = true;
+                            live.refresh_after_preference = true;
                         } else {
                             studio.read_inventory(false, cx);
                         }
                     }
-                    Err(error) => studio.modal = Some(editor::Op::Error(error)),
+                    Err(error) => studio.modal = Some(preference.failed(error)),
                 }
                 cx.notify();
             });
@@ -512,7 +555,7 @@ impl Studio {
                     return;
                 };
                 live.busy = false;
-                let refresh = std::mem::take(&mut live.refresh_after_rename);
+                let refresh = std::mem::take(&mut live.refresh_after_preference);
                 if epoch == live.docs.epoch && !live.docs.saving && live.pending.is_none() {
                     live.host = store.host_status();
                 }

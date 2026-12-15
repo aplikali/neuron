@@ -181,7 +181,7 @@ its binding. Reconnect it to edit that command, or choose **Changer** to select 
 The status line under the device name shows the active Razer profile or Defy layer,
 DPI, connection, battery and polling rate when available. Hover for the full reading.
 Open **Réglages** (the gear beside the device name) to switch profiles or layers.
-Choosing a profile or layer here switches the hardware immediately, even in the Neuron editor.
+Choosing a profile or layer in the active list switches the hardware immediately, even in the Neuron editor.
 **Aperçu** marks the slot being edited when it differs from the active one.
 On supported USB and HyperSpeed mice, **−** and **+** step through the active DPI presets.
 The change affects the live copy. Switching profiles restores the new profile's own presets.
@@ -192,6 +192,21 @@ to Neuron on this Mac. You can still search by model. Clear the field and choose
 **Rétablir** to restore the model name. If a sleeping mouse has moved to a new USB
 port, wake it so Neuron can confirm its identity before you rename it.
 Demo names last only for the current session.
+
+### Automatic profiles and layers
+
+Open **Réglages → Changement automatique** on an identified device with readable slots.
+Pick an onboard profile or Defy layer for each transition. Use ← and → to move between
+columns and ↑ and ↓ to change a selection. Press Return to save or Escape to cancel.
+Saving stores the rule on this Mac and leaves the active slot and the editor preview alone.
+
+- **Lancement ou reprise** applies when routing starts or resumes. The default keeps the current slot.
+- **Pause ou arrêt de Neuron** applies when routing pauses or Neuron quits. By default Neuron
+  restores the previous slot only if the device is still using the slot Neuron activated.
+  Closing the editor window leaves routing active.
+
+If a saved slot is missing, it appears as **Indisponible**. You can change the other column
+without losing that choice. In the demo, rules last only for the current session.
 
 ## Editing onboard memory
 
