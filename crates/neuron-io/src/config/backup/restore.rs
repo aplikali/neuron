@@ -90,6 +90,10 @@ impl Config {
     }
 }
 
+fn matches_file(path: &Path, expected: &[u8]) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) && fs::read(path).is_ok_and(|bytes| bytes == expected)
+}
+
 impl RestorePlan {
     pub fn folder(&self) -> &Path {
         &self.source
@@ -184,16 +188,22 @@ impl RestorePlan {
             if saved_files(root)? != self.after {
                 return Err(io::Error::other("La vérification de la restauration a échoué."));
             }
-            sync_directories(root)
+            sync_directories(root)?;
+            // A writer may have changed an original after the last check, even through
+            // an open handle after the rename. Roll back with those actual bytes.
+            if moved.iter().any(|file| !matches_file(&old.join(file), &self.before[*file])) {
+                return Err(io::Error::other(
+                    "Un fichier a changé pendant la restauration. Vérifie les fichiers et réessaie.",
+                ));
+            }
+            Ok(())
         })();
         if result.is_err() && (!added.is_empty() || !moved.is_empty()) {
             let mut failed = false;
             for file in added {
                 let path = root.join(file);
                 // Preserve an external edit made during installation.
-                failed |= !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
-                    || !fs::read(&path).is_ok_and(|bytes| bytes == self.after[file])
-                    || fs::remove_file(path).is_err();
+                failed |= !matches_file(&path, &self.after[file]) || fs::remove_file(path).is_err();
             }
             for file in moved {
                 failed |= link(&old.join(file), &root.join(file)).is_err();
@@ -326,6 +336,26 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".restore-"))
         );
+    }
+
+    #[test]
+    fn a_late_write_to_an_original_aborts_installation_without_losing_the_edit() {
+        use std::io::Write;
+        let (home, config, _) = fixture();
+        let settings = home.path().join("settings.json");
+        fs::write(&settings, b"{}").unwrap();
+        // A writer that opened the file before the rename can still edit the original.
+        let writer = fs::OpenOptions::new().append(true).open(&settings).unwrap();
+        let plan = config.plan_restore(NAME).unwrap();
+        let result = plan.restore_with(|from, to| {
+            if from.ends_with("scripts/test.js") {
+                (&writer).write_all(b"\n ")?;
+            }
+            fs::hard_link(from, to)
+        });
+        assert_eq!(fs::read(settings).unwrap(), b"{}\n ");
+        assert!(result.is_err());
+        assert!(!home.path().join("scripts/test.js").exists());
     }
 
     #[test]
