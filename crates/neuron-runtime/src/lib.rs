@@ -62,16 +62,15 @@ pub fn distinct_device_titles<'a>(devices: impl Iterator<Item = (&'a str, &'a st
         .collect()
 }
 /// The end of `serial` that tells it from `others`: its last four characters, more when another one
-/// ends the same. Serial numbers are letters and digits (`units::razer_unit`).
-fn serial_end<'a>(serial: &'a str, others: &[&str]) -> &'a str {
-    fn end(s: &str, n: usize) -> &str {
-        &s[s.len().saturating_sub(n)..]
-    }
-    let mut n = serial.len().min(4);
-    while n < serial.len() && others.iter().any(|other| end(other, n) == end(serial, n)) {
-        n += 1;
-    }
-    end(serial, n)
+/// ends the same. Hand-edited profiles can also contain non-ASCII identifiers.
+pub fn serial_end<'a>(serial: &'a str, others: &[&str]) -> &'a str {
+    let shared = others
+        .iter()
+        .map(|other| serial.chars().rev().zip(other.chars().rev()).take_while(|(a, b)| a == b).count())
+        .max()
+        .unwrap_or(0);
+    let start = serial.char_indices().rev().nth(shared.max(3)).map_or(0, |(i, _)| i);
+    &serial[start..]
 }
 
 #[cfg(test)]
@@ -82,5 +81,6 @@ mod tests {
         assert_eq!(serial_end("PM2524H29500804", &["PM2414H26300793"]), "0804");
         assert_eq!(serial_end("PM2524H29500804", &["PM2414H26310804"]), "00804");
         assert_eq!(serial_end("AB1", &["CD1"]), "AB1");
+        assert_eq!(serial_end("dé123", &[]), "é123");
     }
 }

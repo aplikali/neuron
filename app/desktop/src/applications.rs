@@ -139,7 +139,7 @@ impl Studio {
         }
         let open = if cfg!(test) { BTreeMap::new() } else { running() };
         let draft = Draft::new(id, reader.engine.routing.applications(), open);
-        self.application_scroll = ScrollHandle::new();
+        self.dialog_scroll = ScrollHandle::new();
         self.open_op(editor::Op::Applications(draft), w, cx);
     }
 
@@ -160,7 +160,7 @@ impl Studio {
                 (draft.cursor.unwrap_or(0) + count - 1) % count
             };
             draft.cursor = Some(i);
-            self.application_scroll.scroll_to_item(i);
+            self.dialog_scroll.scroll_to_item(i);
         }
         cx.notify();
     }
@@ -202,7 +202,7 @@ impl Studio {
         let name = self.session.saved_profiles.get(&draft.profile).map_or("Profil indisponible", String::as_str);
         let mut list = col()
             .id("application-list")
-            .track_scroll(&self.application_scroll)
+            .track_scroll(&self.dialog_scroll)
             .max_h(px(292.))
             .overflow_y_scroll()
             .gap(px(3.));

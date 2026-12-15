@@ -60,6 +60,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "defy-zoom",
             "native-small",
             "named-twins",
+            "profile-bindings",
+            "profile-binding-filter",
+            "profile-binding-remove",
             "connected",
             "profile-apps",
             "profile-transfer",
@@ -135,6 +138,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "defy-offboard-edit" {
                         w.click(("offboard-key", Key::F17.usage() as usize), cx);
+                    }
+                    if name == "profile-binding-filter" {
+                        w.input("naga", cx);
                     }
                     if name == "native-superkey-layer" {
                         w.click(("native-choice", 1usize), cx);
@@ -373,6 +379,26 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
                     "named-twins" => {
+                        use neuron_core::{Layer, MediaKey};
+                        let mut data = reading(&["razer:A1111", "razer:B2222", "35ef:0012"]);
+                        data.device_names = studio.session.device_names.clone();
+                        data.profiles[0].1.layers = vec![
+                            Layer::new("base", "Base")
+                                .bind("35ef:0012", "key:f17", Binding::keys(&[Key::LEFT_SHIFT, Key::E]))
+                                .bind("razer:A1111", "button:4", Binding::keys(&[Key::LEFT]))
+                                .bind("razer:B2222", "button:4", Binding::keys(&[Key::RIGHT])),
+                            Layer::new("media", "Média")
+                                .bind("1532:00e8", "side_1", Binding::Media { media: MediaKey::PlayPause })
+                                .bind("1532:00e8", "side_2", Binding::Media { media: MediaKey::NextTrack }),
+                        ];
+                        data.originals = data.profiles.iter().cloned().collect();
+                        studio.live.as_mut().unwrap().update(&mut studio.session, data);
+                        studio.open_bindings(w, cx);
+                    }
+                    "profile-bindings" => {}
+                    "profile-binding-filter" => studio.binding_key("enter", false, w, cx),
+                    "profile-binding-remove" => {
+                        studio.close_op(w, cx);
                         let mut data = reading(&["razer:A1111", "razer:B2222", "35ef:0012"]);
                         let defy = &mut data.devices[2];
                         let count = neuron_devices::defy::LAYERS;

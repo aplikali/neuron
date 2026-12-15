@@ -258,6 +258,15 @@ Open the profile selector (⌘P) to create a profile, or use ⌘N with Neuron se
 **Gérer le profil** offers rename, duplicate, discard and delete. The layer selector (⌘L)
 offers the corresponding layer operations. The first layer is the base. White dots mark drafts.
 
+In the Neuron editor, choose **Gérer le profil → Affectations du profil** to review all
+explicit assignments in the draft, even if the source device is disconnected. Each assignment
+appears once, on the layer where it is defined. **Ancien identifiant** marks an assignment
+still keyed by a connection for which Neuron knows individual devices. Search by device,
+status, layer, input or action.
+Choose a row with the mouse or ↑/↓ and Enter, then confirm **Retirer du brouillon** to remove
+that exact entry. Escape cancels. An inherited action or an older binding for the same signal
+can become visible again. Use ⌘Z to undo and ⌘S to save the profile.
+
 On the Defy, **Hors schéma** opens **Liste** at the bindings for keys missing from all
 known keyboard layers, including pending onboard edits. It also includes bindings for keys
 macOS cannot detect, such as F21, so you can remove them. The list shows the selected Neuron

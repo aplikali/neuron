@@ -46,7 +46,7 @@ pub struct Reading {
     pub base: Vec<Control>,
 }
 
-fn signal_name(signal: Signal) -> String {
+pub(super) fn signal_name(signal: Signal) -> String {
     match signal {
         Signal::Key(key) => key_label(key),
         Signal::Button(n) => model::button_name(n),
@@ -279,6 +279,7 @@ pub struct Live {
     #[cfg(test)]
     pub(super) test_scans: usize,
     pub docs: documents::Documents,
+    pub known: neuron_io::units::Units,
     pub host: HostStatus,
     #[cfg(test)]
     pub test_command: Option<neuron_runtime::HardwareCommand>,
@@ -300,6 +301,7 @@ impl Live {
             #[cfg(test)]
             test_scans: 0,
             docs: Default::default(),
+            known: Default::default(),
             host: HostStatus::Unknown,
             errors: vec![],
         }
@@ -325,6 +327,7 @@ impl Live {
                 Unit { switching, shared_switching, ..read_unit(d, names, &inventory.units) }
             })
             .collect();
+        self.known = inventory.units;
         for old in s.units.drain(..) {
             // An unrecognized receiver acquires a serial once the mouse wakes up.
             if let Some(new) = units.iter_mut().find(|u| {

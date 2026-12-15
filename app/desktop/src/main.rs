@@ -1,6 +1,7 @@
 mod applications;
 mod background;
 mod basilisk;
+mod bindings;
 mod board;
 mod defy;
 mod demo;
@@ -119,7 +120,7 @@ struct Studio {
     shortcuts: Option<shortcuts::Panel>,
     demo_shortcuts: neuron_core::Shortcuts,
     device_scroll: ScrollHandle,
-    application_scroll: ScrollHandle,
+    dialog_scroll: ScrollHandle,
     input_scroll: ScrollHandle,
     control_center: Rc<Cell<Option<Point<Pixels>>>>,
     defy: defy::Defy,
@@ -161,6 +162,10 @@ impl Studio {
             if matches!(event, InputEvent::Change) {
                 if let Some(p) = &mut this.switcher {
                     p.reset(&this.session, &this.filter.read(cx).value());
+                }
+                if let Some(editor::Op::Bindings(list)) = &mut this.modal {
+                    list.cursor = 0;
+                    this.dialog_scroll.scroll_to_item(0);
                 }
                 cx.notify();
             }
@@ -219,7 +224,7 @@ impl Studio {
             shortcuts: None,
             demo_shortcuts: shortcuts::examples(),
             device_scroll: ScrollHandle::new(),
-            application_scroll: ScrollHandle::new(),
+            dialog_scroll: ScrollHandle::new(),
             input_scroll: ScrollHandle::new(),
             control_center: Rc::default(),
             art: None,
@@ -314,6 +319,8 @@ impl Studio {
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
                 self.close_op(w, cx);
+            } else if matches!(op, editor::Op::Bindings(_)) && matches!(key.key.as_str(), "up" | "down" | "enter") {
+                self.binding_key(&key.key, ev.is_held, w, cx);
             } else if matches!(op, editor::Op::Preferences { .. })
                 && key.modifiers == Modifiers::default()
                 && matches!(key.key.as_str(), "up" | "down" | "space" | "enter")
@@ -321,7 +328,11 @@ impl Studio {
                 self.preference_key(&key.key, ev.is_held, w, cx);
             } else if key.key == "enter"
                 && !ev.is_held
-                && (op.needs_name() || matches!(op, editor::Op::Automatic(_) | editor::Op::Applications(_)))
+                && (op.needs_name()
+                    || matches!(
+                        op,
+                        editor::Op::Automatic(_) | editor::Op::Applications(_) | editor::Op::RemoveBinding(_)
+                    ))
             {
                 self.confirm_op(w, cx);
             } else if matches!(op, editor::Op::Applications(_)) && matches!(key.key.as_str(), "up" | "down" | "space") {

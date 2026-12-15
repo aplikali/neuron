@@ -47,6 +47,149 @@ fn simulated_activation_and_native_drafts_never_require_a_live_host(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn profile_bindings_without_devices_remove_only_the_confirmed_entry(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Key, Layer};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:LEFT01234";
+        let other = "razer:RIGHT11234";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&[]);
+            inv.units.met(id, "1532:00ab", None);
+            inv.units.met(other, "1532:00ab", None);
+            inv.profiles[0].1.layers = vec![
+                Layer::new("base", "Base").bind(id, "button:4", Action::keys(&[Key::E])),
+                Layer::new("media", "Média")
+                    .bind(id, "back", Action::Disabled)
+                    .bind(id, "button:4", Action::Disabled)
+                    .bind(other, "button:4", Action::Disabled),
+            ];
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let before = view.read(cx).session.profile().clone();
+        w.press("cmd-p", cx);
+        w.click("manage-profile", cx);
+        w.click("profile-bindings", cx);
+        for i in 0..4usize {
+            assert!(w.find(("profile-binding", i)).visible());
+        }
+        w.input("left", cx);
+        assert!(w.try_find(("profile-binding", 0usize)).is_none());
+        w.press("cmd-a", cx);
+        w.input("media 01234 bouton", cx);
+        assert!(w.try_find(("profile-binding", 1usize)).is_none());
+        assert!(w.find(("profile-binding", 2usize)).visible());
+        assert!(w.try_find(("profile-binding", 3usize)).is_none());
+        w.press("enter", cx);
+        assert!(w.find("confirm-op").visible());
+        w.press("escape", cx);
+        assert!(!view.read(cx).dirty(0));
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("profile-bindings", cx);
+        w.input("basilisk media", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        w.click("confirm-op", cx);
+        let mut edited = before.clone();
+        edited.layers[1].devices.get_mut(&id.into()).unwrap().remove(&"button:4".into());
+        assert_eq!(view.read(cx).session.profile(), &edited);
+        assert!(view.read(cx).dirty(0));
+        assert!(view.read(cx).session.units.is_empty());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.profile(), &before);
+        assert!(!view.read(cx).dirty(0));
+        w.press("cmd-shift-z", cx);
+        assert_eq!(view.read(cx).session.profile(), &edited);
+    });
+}
+
+#[gpui_kit::test]
+fn profile_bindings_recognize_old_receiver_and_port_ids(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Layer};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111", "razer:B2222"]);
+            for d in &inv.devices {
+                inv.units.met(&d.id, &d.connection, None);
+            }
+            inv.profiles[0].1.layers = vec![
+                Layer::new("base", "Base")
+                    .bind("1532:00ab", "button:4", Action::Disabled)
+                    .bind("1532:0244@02144140", "key_20", Action::Disabled)
+                    .bind("razer:Z123", "key:f17", Action::Disabled),
+            ];
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.open_bindings(w, cx);
+        });
+        w.render_frame(cx);
+        w.input("basilisk ancien identifiant", cx);
+        assert!(w.find(("profile-binding", 0usize)).visible());
+        w.press("cmd-a", cx);
+        w.input("deconnecte", cx);
+        assert!(w.try_find(("profile-binding", 0usize)).is_none());
+        w.press("cmd-a", cx);
+        w.input("tartarus touche 20 02144140", cx);
+        assert!(w.find(("profile-binding", 1usize)).visible());
+        w.press("cmd-a", cx);
+        w.input("Z123", cx);
+        assert!(w.try_find(("profile-binding", 2usize)).is_none());
+        w.press("cmd-a", cx);
+        w.input("f17", cx);
+        assert!(w.find(("profile-binding", 2usize)).visible());
+    });
+}
+
+#[gpui_kit::test]
+fn profile_bindings_filter_and_remove_a_last_key_without_changing_device(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Layer};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            let mut base = Layer::new("base", "Base");
+            for n in 1..=16 {
+                base = base.bind("35ef:0012", &format!("key:f{n}"), Action::Disabled);
+            }
+            inv.device_names.insert("razer:missing".into(), "Bureau".into());
+            inv.profiles[0].1.layers = vec![base.bind("razer:missing", "key:0x6c", Action::Disabled)];
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let selected = view.read(cx).session.selected;
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("profile-bindings", cx);
+        w.press("up", cx);
+        w.render_frame(cx);
+        assert!(w.find(("profile-binding", 16usize)).visible());
+        w.input("absent", cx);
+        w.press("enter", cx);
+        assert!(w.try_find("confirm-op").is_none());
+        w.press("cmd-a", cx);
+        w.input("bureau deconnecte desactive", cx);
+        w.click(("profile-binding", 16usize), cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().id.0, "35ef:0012");
+        assert_eq!(s.selected, selected);
+        assert_eq!(s.profile().layers[0].devices.len(), 1);
+        assert_eq!(s.profile().layers[0].devices[&"35ef:0012".into()].len(), 16);
+        assert!(!s.native_dirty());
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+    });
+}
+
+#[gpui_kit::test]
 fn offboard_defy_bindings_follow_every_layer_and_native_draft(cx: &mut TestAppContext) {
     use neuron_core::{Action, Key};
     use neuron_devices::defy::KeymapKey;
