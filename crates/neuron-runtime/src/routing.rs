@@ -10,7 +10,7 @@ use neuron_core::{
     Action, DeviceId, DeviceModel, InputId, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Sends, Shortcuts,
     Signal,
 };
-use neuron_io::config::{Config, ProfileId, Profiles, Settings, Switching};
+use neuron_io::config::{AppProfile, Config, ProfileId, Profiles, Settings, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted};
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
@@ -167,6 +167,8 @@ struct State {
     profiles: Profiles,
     shortcuts: Result<Shortcuts, String>,
     settings: Settings,
+    frontmost: Option<String>,
+    manual_override: bool,
     service: Option<InputService>,
     scripts: Arc<Scripts>,
     status: Status,
@@ -213,8 +215,19 @@ impl State {
         changed
     }
 
+    fn active_id(&self) -> Option<&ProfileId> {
+        if !self.paused()
+            && !self.manual_override
+            && let Some(link) = self.frontmost.as_ref().and_then(|id| self.settings.applications.get(id))
+            && self.profiles.valid.contains_key(&link.profile)
+        {
+            return Some(&link.profile);
+        }
+        self.settings.active_profile.as_ref()
+    }
+
     fn active_profile(&self) -> Option<(ProfileId, Profile)> {
-        let id = self.settings.active_profile.as_ref()?;
+        let id = self.active_id()?;
         self.profiles.valid.get(id).map(|profile| (id.clone(), profile.clone()))
     }
 
@@ -347,6 +360,8 @@ impl Routing {
             profiles,
             shortcuts,
             settings,
+            frontmost: None,
+            manual_override: false,
             service: None,
             scripts,
             status: Status::Paused,
@@ -513,29 +528,87 @@ impl Routing {
         }
     }
 
-    /// Puts a profile in use. Returns whether the profile in use changed: asking for the one
-    /// already in use, or for one that does not exist, does nothing.
-    pub fn select(&self, id: &str) -> bool {
+    pub(crate) fn active_id(&self) -> Option<ProfileId> {
+        self.state().active_id().cloned()
+    }
+
+    pub fn applications(&self) -> BTreeMap<String, AppProfile> {
+        self.state().settings.applications.clone()
+    }
+
+    pub fn save_applications(
+        &self,
+        expected: &BTreeMap<String, AppProfile>,
+        links: BTreeMap<String, AppProfile>,
+    ) -> Result<(), String> {
         let mut state = self.state();
-        if state.settings.active_profile.as_deref() == Some(id) {
-            return false;
+        if &state.settings.applications != expected {
+            return Err("Les associations ont changé. Rouvre la liste des applications.".into());
         }
-        let Some(profile) = state.profiles.valid.get(id).cloned() else {
-            return false;
-        };
+        if self.config.load_settings() != state.settings {
+            return Err("Les réglages ont changé sur le disque. Relance Neuron pour les relire.".into());
+        }
+        let profiles = self.config.load_profiles().map_err(|e| e.to_string())?;
+        for (bundle, link) in &links {
+            if expected.get(bundle) != Some(link)
+                && (!state.profiles.valid.contains_key(&link.profile) || !profiles.valid.contains_key(&link.profile))
+            {
+                return Err("Le profil n’est plus disponible. Actualise les profils.".into());
+            }
+        }
+        let previous = state.active_id().cloned();
         let mut settings = state.settings.clone();
-        settings.active_profile = Some(id.to_string());
-        if let Err(e) = self.config.save_settings(&settings) {
-            eprintln!("[profile] {e}");
+        settings.applications = links;
+        self.config.save_settings(&settings).map_err(|e| e.to_string())?;
+        state.settings = settings;
+        Self::apply_selection(&state, previous);
+        Ok(())
+    }
+
+    /// Focus is ephemeral. Repeated notifications must not undo an explicit selection.
+    pub fn set_frontmost(&self, bundle: Option<String>) -> bool {
+        let mut state = self.state();
+        if state.frontmost == bundle {
             return false;
         }
-        state.settings = settings;
-        if let Some(service) = &state.service {
-            service.set_profile(id.to_string(), profile);
+        let previous = state.active_id().cloned();
+        state.frontmost = bundle;
+        state.manual_override = false;
+        Self::apply_selection(&state, previous)
+    }
+
+    fn apply_selection(state: &State, previous: Option<ProfileId>) -> bool {
+        if state.active_id() == previous.as_ref() {
+            return false;
+        }
+        if let Some(service) = &state.service
+            && let Some((id, profile)) = state.active_profile()
+        {
+            service.set_profile(id, profile);
         }
         // Nothing a script started under the previous profile reaches the next one.
-        Self::reload_scripts(&state);
+        Self::reload_scripts(state);
         true
+    }
+
+    /// An explicit selection also supersedes any automatic choice until focus moves.
+    pub fn select(&self, id: &str) -> bool {
+        let mut state = self.state();
+        let previous = state.active_id().cloned();
+        if !state.profiles.valid.contains_key(id) {
+            return false;
+        }
+        if state.settings.active_profile.as_deref() != Some(id) {
+            let mut settings = state.settings.clone();
+            settings.active_profile = Some(id.to_string());
+            if let Err(e) = self.config.save_settings(&settings) {
+                eprintln!("[profile] {e}");
+                return false;
+            }
+            state.settings = settings;
+        }
+        state.manual_override = true;
+        Self::apply_selection(&state, previous)
     }
 
     /// Only the desktop confirmation flow may restart a safety stop.
@@ -626,14 +699,17 @@ impl Routing {
     fn install_profile(state: &mut State, id: &str, profile: Profile) {
         state.profiles.errors.retain(|error| error.id != id);
         let layers_changed = state.profiles.valid.get(id).is_none_or(|old| old.layers != profile.layers);
-        if state.settings.active_profile.as_deref() == Some(id)
+        let previous = state.active_id().cloned();
+        state.profiles.valid.insert(id.to_string(), profile.clone());
+        if previous.as_ref() != state.active_id() {
+            Self::apply_selection(state, previous);
+        } else if state.active_id().is_some_and(|active| active == id)
             && layers_changed
             && let Some(service) = &state.service
         {
             // Releases what Neuron holds and goes back to the base layer.
-            service.set_profile(id.to_string(), profile.clone());
+            service.set_profile(id.to_string(), profile);
         }
-        state.profiles.valid.insert(id.to_string(), profile);
     }
 
     /// The editor has already persisted the profile. Read only the requested entry into the
@@ -651,7 +727,10 @@ impl Routing {
             }
         }
         if removed {
-            if present || state.settings.active_profile.as_deref() == Some(id) {
+            if present
+                || state.settings.active_profile.as_deref() == Some(id)
+                || state.active_id().is_some_and(|a| a == id)
+            {
                 return Err("La suppression du profil ne peut pas être confirmée.".into());
             }
             state.profiles.valid.remove(id);
@@ -683,7 +762,7 @@ impl Routing {
                 Err(e) => return Err(e.to_string()),
             }
         };
-        state.profiles.valid.insert(id.clone(), profile);
+        Self::install_profile(&mut state, &id, profile);
         Ok(id)
     }
 
@@ -693,6 +772,9 @@ impl Routing {
         let mut state = self.state();
         if !state.profiles.valid.contains_key(id) {
             return Err(format!("le profil {id} n’existe plus"));
+        }
+        if state.settings.applications.values().any(|link| link.profile == id) {
+            return Err("Détache les applications de ce profil avant de le supprimer.".into());
         }
         if state.profiles.valid.len() == 1 {
             return Err("le dernier profil ne peut pas être supprimé".into());
@@ -1019,7 +1101,7 @@ impl Routing {
         Snapshot {
             status: state.status.clone(),
             paused: state.paused(),
-            active: state.settings.active_profile.clone(),
+            active: state.active_id().cloned(),
             profiles: profiles
                 .ids_by_name()
                 .into_iter()

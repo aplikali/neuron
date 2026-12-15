@@ -31,6 +31,8 @@ pub(super) enum Event {
     Inventory,
     Menu(String),
     ScriptOutput,
+    Applications,
+    Frontmost,
 }
 enum ScriptAction {
     Post(Vec<Output>),
@@ -334,6 +336,8 @@ impl Studio {
             .build()
             .map_err(|e| e.to_string())?;
         self.menu = Some(tx.clone());
+        let focus_events = tx.clone();
+        let _ = tx.try_send(Event::Applications);
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             let _ = tx.try_send(Event::Menu(event.id.0));
         })));
@@ -349,10 +353,22 @@ impl Studio {
         cx.spawn_in(w, async move |view, cx| {
             let mut login_error = None;
             let mut interrupted = false;
+            let mut observer = None;
             while let Ok(event) = rx.recv().await {
                 let result = view.update_in(cx, |studio, w, cx| {
                     let routing = &app.routing;
                     match event {
+                        Event::Applications => {
+                            observer = (!routing.applications().is_empty())
+                                .then(|| super::applications::Observer::new(focus_events.clone()));
+                            routing.set_frontmost(observer.as_ref().and_then(|o| o.frontmost()));
+                        }
+                        Event::Frontmost => {
+                            let Some(observer) = &observer else { return };
+                            if !routing.set_frontmost(observer.frontmost()) {
+                                return;
+                            }
+                        }
                         Event::TrialExpired => {
                             if matches!(studio.startup, Some(Startup::Confirm(_))) {
                                 studio.startup = Some(Startup::Paused);

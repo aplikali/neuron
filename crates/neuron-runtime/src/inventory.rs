@@ -64,6 +64,7 @@ impl Reader {
             Profiles::default()
         });
         let mut inventory = Inventory::from_parts(devices, settings, profiles);
+        inventory.active = self.engine.routing.active_id();
         inventory.errors.extend(errors);
         inventory
     }

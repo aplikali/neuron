@@ -1,3 +1,4 @@
+mod applications;
 mod background;
 mod basilisk;
 mod board;
@@ -108,6 +109,7 @@ struct Studio {
     shortcuts: Option<shortcuts::Panel>,
     demo_shortcuts: neuron_core::Shortcuts,
     device_scroll: ScrollHandle,
+    application_scroll: ScrollHandle,
     input_scroll: ScrollHandle,
     control_center: Rc<Cell<Option<Point<Pixels>>>>,
     defy: defy::Defy,
@@ -206,6 +208,7 @@ impl Studio {
             shortcuts: None,
             demo_shortcuts: shortcuts::examples(),
             device_scroll: ScrollHandle::new(),
+            application_scroll: ScrollHandle::new(),
             input_scroll: ScrollHandle::new(),
             control_center: Rc::default(),
             art: None,
@@ -292,8 +295,13 @@ impl Studio {
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
                 self.close_op(w, cx);
-            } else if key.key == "enter" && !ev.is_held && (op.needs_name() || matches!(op, editor::Op::Automatic(_))) {
+            } else if key.key == "enter"
+                && !ev.is_held
+                && (op.needs_name() || matches!(op, editor::Op::Automatic(_) | editor::Op::Applications(_)))
+            {
                 self.confirm_op(w, cx);
+            } else if matches!(op, editor::Op::Applications(_)) && matches!(key.key.as_str(), "up" | "down" | "space") {
+                self.application_key(&key.key, ev.is_held, cx);
             } else if matches!(op, editor::Op::Automatic(_))
                 && matches!(key.key.as_str(), "left" | "right" | "up" | "down")
             {

@@ -117,6 +117,9 @@ impl ProfileStore {
             return Err("Conserve au moins un profil.".into());
         }
         let settings = self.config.load_settings();
+        if settings.applications.values().any(|link| link.profile == id) {
+            return Err("Détache les applications de ce profil avant de le supprimer.".into());
+        }
         let active = settings
             .active_profile
             .as_ref()
