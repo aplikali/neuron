@@ -355,6 +355,10 @@ Saving stores the rule on this Mac and leaves the active slot and the editor pre
   restores the previous slot only if the device is still using the slot Neuron activated.
   Closing the editor window leaves routing active.
 
+Manually activating a slot or requesting deletion of an inactive profile cancels pending
+switches and the return to the previous slot for that device. The saved rule stays in place
+for future transitions.
+
 If a saved slot is missing, it appears as **Indisponible**. You can change the other column
 without losing that choice. In the demo, rules last only for the current session.
 
