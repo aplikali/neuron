@@ -375,7 +375,10 @@ switches and the return to the previous slot for that device. The saved rule sta
 for future transitions.
 
 If a saved slot is missing, it appears as **Indisponible**. You can change the other column
-without losing that choice. In the demo, rules last only for the current session.
+without losing that choice. When a Razer device confirms that the slot is missing, Neuron
+stops retrying that switch. The saved rule applies again on the next matching transition.
+Sleeping or unreachable devices still get a retry every 30 seconds until the transition changes.
+In the demo, rules last only for the current session.
 
 ## Editing onboard memory
 

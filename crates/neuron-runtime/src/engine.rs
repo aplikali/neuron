@@ -2,6 +2,7 @@
 use crate::Reader;
 use crate::routing::{InputEvent, Routing};
 use neuron_io::config::{Config, OnStart, OnStop, Switching};
+use neuron_io::onboard::ProfileSwitch;
 use neuron_io::units::gives_serial;
 use neuron_io::{DeviceService, DeviceStatus};
 use neuron_script::Scripts;
@@ -213,12 +214,12 @@ fn to_stop(
 
 /// Switches `device` when routing starts. The profile it used is read once, before the first try:
 /// one that switched without confirming it is not taken for the profile to go back to.
-fn start_device(service: &DeviceService, device: &str, pending: &mut Pending) -> Result<(), String> {
-    let OnStart::Profile(to) = pending.switching.start else { return Ok(()) };
+fn start_device(service: &DeviceService, device: &str, pending: &mut Pending) -> Result<ProfileSwitch, String> {
+    let OnStart::Profile(to) = pending.switching.start else { return Ok(ProfileSwitch::Skipped) };
     if pending.from.is_none() {
         pending.from = Some(service.active_profile(device)?);
     }
-    service.use_profile(device, to, None).map(drop)
+    service.switch_profile(device, to, None)
 }
 
 /// Switches `device` when routing stops, after `started` when routing started.
@@ -227,12 +228,35 @@ fn stop_device(
     device: &str,
     switching: Switching,
     started: Option<Started>,
-) -> Result<(), String> {
+) -> Result<ProfileSwitch, String> {
     match (switching.stop, started) {
-        (OnStop::Keep, _) => Ok(()),
-        (OnStop::Profile(to), _) => service.use_profile(device, to, None).map(drop),
-        (OnStop::Previous, Some(Started { to, from })) => service.use_profile(device, from, Some(to)).map(drop),
-        (OnStop::Previous, None) => Ok(()),
+        (OnStop::Keep, _) | (OnStop::Previous, None) => Ok(ProfileSwitch::Skipped),
+        (OnStop::Profile(to), _) => service.switch_profile(device, to, None),
+        (OnStop::Previous, Some(Started { to, from })) => service.switch_profile(device, from, Some(to)),
+    }
+}
+
+impl Switched {
+    /// Run one pass. Only failed attempts stay queued for the next retry.
+    fn attempt(
+        &mut self,
+        starting: bool,
+        mut switch: impl FnMut(&str, &mut Pending, Option<Started>) -> Result<ProfileSwitch, String>,
+    ) -> bool {
+        let count = self.waiting.len();
+        self.waiting.retain(|device, pending| {
+            let result = switch(device, pending, self.started.get(device).copied());
+            if matches!(result, Ok(ProfileSwitch::Missing(_))) || (!starting && result.is_ok()) {
+                // A missing target cannot be activated or restored in this transition.
+                self.started.remove(device);
+            } else if starting && let (OnStart::Profile(to), Some(from)) = (pending.switching.start, pending.from) {
+                // A write can succeed even when its confirmation fails. Keep the original
+                // slot for a conditional restore if this device is still on the target.
+                self.started.insert(device.clone(), Started { to, from });
+            }
+            result.is_err()
+        });
+        self.waiting.len() != count
     }
 }
 
@@ -259,29 +283,14 @@ fn switch_devices(app: &Engine) {
             if *round.get_or_insert(switched.round) != switched.round {
                 return;
             }
-            let mut done = Vec::new();
-            for (device, pending) in switched.waiting.iter_mut() {
+            let changed = switched.attempt(wanted, |device, pending, started| {
                 if wanted {
-                    let result = start_device(service, device, pending);
-                    // Tried, the switch may have reached the device without confirming it: a stop
-                    // undoes it as one that did, which it does only while the device is on that
-                    // profile.
-                    if let (OnStart::Profile(to), Some(from)) = (pending.switching.start, pending.from) {
-                        switched.started.insert(device.clone(), Started { to, from });
-                    }
-                    if result.is_ok() {
-                        done.push(device.clone());
-                    }
+                    start_device(service, device, pending)
                 } else {
-                    let started = switched.started.get(device).copied();
-                    if stop_device(service, device, pending.switching, started).is_ok() {
-                        switched.started.remove(device);
-                        done.push(device.clone());
-                    }
+                    stop_device(service, device, pending.switching, started)
                 }
-            }
-            if !done.is_empty() {
-                switched.waiting.retain(|device, _| !done.contains(device));
+            });
+            if changed {
                 (app.changed)(Change::Devices);
             }
             if switched.waiting.is_empty() {
@@ -369,6 +378,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_profile_ends_only_this_attempt_and_does_not_schedule_a_restore() {
+        let rule = Switching { start: OnStart::Profile(3), stop: OnStop::Previous };
+        let rules = BTreeMap::from([("mouse".into(), rule), ("other".into(), rule)]);
+        let mut state = Switched { waiting: to_start(&rules, &BTreeMap::new()), ..Default::default() };
+        assert!(state.attempt(true, |device, pending, _| {
+            pending.from = Some(1);
+            if device == "mouse" { Ok(ProfileSwitch::Missing(3)) } else { Err("timeout".into()) }
+        }));
+        assert!(!state.started.contains_key("mouse"));
+        assert_eq!(state.waiting.len(), 1);
+        assert!(!state.attempt(true, |device, _, previous| {
+            assert_eq!(device, "other");
+            assert!(matches!(previous, Some(Started { from: 1, to: 3 })));
+            Err("asleep".into())
+        }));
+        let next = to_start(&rules, &state.started);
+        assert_eq!(next["mouse"].from, None);
+        assert_eq!(next["mouse"].switching.start, OnStart::Profile(3));
+    }
+
+    #[test]
+    fn missing_profile_on_stop_clears_the_previous_slot_even_after_a_retry() {
+        let mut state = Switched::default();
+        state.started.insert("mouse".into(), Started { from: 1, to: 3 });
+        state.waiting = to_stop(&BTreeMap::new(), &state.started, true);
+        assert!(!state.attempt(false, |_, _, _| Err("asleep".into())));
+        assert!(state.attempt(false, |_, _, previous| {
+            assert!(matches!(previous, Some(Started { from: 1, to: 3 })));
+            Ok(ProfileSwitch::Missing(1))
+        }));
+        assert!(state.waiting.is_empty());
+        assert!(state.started.is_empty());
+    }
+
+    #[test]
     fn manual_control_cancels_the_retry_and_previous_slot_for_one_device() {
         let rule = Switching { start: OnStart::Profile(3), stop: OnStop::Previous };
         let rules = BTreeMap::from([("mouse".into(), rule), ("other".into(), rule)]);
@@ -381,7 +425,7 @@ mod tests {
 
         pending.forget("mouse");
 
-        let state = pending.switched.into_inner().unwrap().unwrap();
+        let mut state = pending.switched.into_inner().unwrap().unwrap();
         assert!(!state.waiting.contains_key("mouse"));
         assert_eq!(state.waiting["other"].from, Some(2));
 
@@ -394,5 +438,19 @@ mod tests {
         let next = to_start(&rules, &state.started);
         assert_eq!(next["mouse"].from, None);
         assert_eq!(next["other"].from, Some(2));
+
+        // A fresh start can race the deletion after forget. The saved rule still names slot 3.
+        state.waiting = next;
+        state.attempt(true, |device, pending, _| {
+            if device == "mouse" {
+                pending.from = Some(1);
+                Ok(ProfileSwitch::Missing(3))
+            } else {
+                Ok(ProfileSwitch::Selected(2))
+            }
+        });
+        assert!(state.waiting.is_empty());
+        assert!(!state.started.contains_key("mouse"));
+        assert_eq!(state.started["other"].from, 2);
     }
 }

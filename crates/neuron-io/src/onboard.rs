@@ -348,29 +348,86 @@ pub(crate) fn active_profile(api: &HidApi, device: &str) -> Result<u8, String> {
     read_profiles(&control).map(|(_, _, active)| active).map_err(text)
 }
 
-/// Puts the profile `profile` of `device` in use, for a `profile` command
-/// (`DeviceCommand::Profile`) or when routing starts or stops (`config::Switching`), only while
-/// the device uses the profile `from`, if given. Returns the profile it used, or `None` when it
-/// used another one than `from`. A mouse the press just woke up gets the same tries as for a DPI
-/// command.
-pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
-    let control = crate::dpi::open(api, device)?;
-    let (_, profiles, active) = read_profiles(&control).map_err(text)?;
+/// A successful read can rule out a switch before any write is attempted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileSwitch {
+    /// The requested slot is now in use. Carries the previous slot.
+    Selected(u8),
+    /// The current slot differed from the one required for a restore.
+    Skipped,
+    /// The device reported its slots and the requested one was absent.
+    Missing(u8),
+}
+
+impl ProfileSwitch {
+    /// Explicit commands report a missing slot to their caller.
+    pub(crate) fn checked(self) -> Result<Option<u8>, String> {
+        match self {
+            Self::Selected(previous) => Ok(Some(previous)),
+            Self::Skipped => Ok(None),
+            Self::Missing(slot) => Err(format!("the device holds no profile {slot}")),
+        }
+    }
+}
+
+/// USB and Bluetooth must agree on when an absent slot is conclusive.
+pub(crate) fn select_profile(
+    slots: u8,
+    profiles: &[u8],
+    active: u8,
+    profile: u8,
+    from: Option<u8>,
+    activate: impl FnOnce(u8) -> Result<(), String>,
+) -> Result<ProfileSwitch, String> {
     if from.is_some_and(|from| from != active) {
-        return Ok(None);
+        return Ok(ProfileSwitch::Skipped);
     }
     if !profiles.contains(&profile) {
-        return Err(format!("the device holds no profile {profile}"));
+        if !profiles.contains(&active)
+            || profiles.iter().enumerate().any(|(i, n)| !(1..=slots).contains(n) || profiles[..i].contains(n))
+        {
+            return Err("inconsistent onboard profile list".into());
+        }
+        return Ok(ProfileSwitch::Missing(profile));
     }
     if active != profile {
-        set_active(&control, profile)?;
+        activate(profile)?;
     }
-    Ok(Some(active))
+    Ok(ProfileSwitch::Selected(active))
+}
+
+/// Puts the profile `profile` of `device` in use, for a `profile` command
+/// (`DeviceCommand::Profile`) or when routing starts or stops (`config::Switching`), only while
+/// the device uses the profile `from`, if given. A mouse the press just woke up gets the same
+/// tries as for a DPI command.
+pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8, from: Option<u8>) -> Result<ProfileSwitch, String> {
+    let control = crate::dpi::open(api, device)?;
+    let (slots, profiles, active) = read_profiles(&control).map_err(text)?;
+    select_profile(slots, &profiles, active, profile, from, |slot| set_active(&control, slot))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manual_profile_change_skips_restore_even_when_the_previous_slot_is_missing() {
+        let result = select_profile(5, &[1, 3], 3, 2, Some(1), |_| panic!("unexpected write"));
+        assert_eq!(result, Ok(ProfileSwitch::Skipped));
+        assert_eq!(result.unwrap().checked(), Ok(None));
+    }
+
+    #[test]
+    fn a_missing_profile_requires_a_consistent_read_and_never_writes() {
+        let select = |held: &[u8]| select_profile(5, held, 3, 2, None, |_| panic!("unexpected write"));
+        let missing = select(&[1, 3, 5]).unwrap();
+        assert_eq!(missing, ProfileSwitch::Missing(2));
+        assert_eq!(missing.checked().unwrap_err(), "the device holds no profile 2");
+        for held in [&[][..], &[1, 5], &[3, 3], &[3, 6]] {
+            assert!(select(held).is_err());
+        }
+        assert_eq!(select_profile(5, &[1, 3], 3, 1, None, |_| Err("asleep".into())), Err("asleep".into()));
+    }
 
     #[test]
     fn a_profile_deleted_in_use_gives_way_to_another_one() {

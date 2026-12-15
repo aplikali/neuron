@@ -21,6 +21,7 @@ use neuron_devices::razer::mapping::Action;
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiChange, DpiRequest, Holds};
+use crate::onboard::ProfileSwitch;
 use crate::razer_ble::{self, BluetoothMemory, BluetoothService};
 use crate::razer_buttons::{ButtonChange, ProfileButtons, Usb};
 use crate::scan::{DeviceStatus, razer_serial, scan_with};
@@ -53,7 +54,7 @@ enum Request {
         device: String,
         profile: u8,
         from: Option<u8>,
-        reply: mpsc::Sender<Result<Option<u8>, String>>,
+        reply: mpsc::Sender<Result<ProfileSwitch, String>>,
     },
     /// Reads a Dygma keyboard's layers, or writes those the user changed, for the keymap editor.
     Keymap {
@@ -209,6 +210,7 @@ impl DeviceService {
                                 }
                                 DeviceCommand::Profile { profile } => ensure_api(&mut api)
                                     .and_then(|api| onboard::use_profile(api, &device, profile, None))
+                                    .and_then(ProfileSwitch::checked)
                                     .map(drop),
                             };
                             match reply {
@@ -229,7 +231,9 @@ impl DeviceService {
                             if matches!(result, Ok(Some(_))) {
                                 layers.disown(&device, None);
                             }
-                            let _ = reply.send(result);
+                            let _ = reply.send(
+                                result.map(|previous| previous.map_or(ProfileSwitch::Skipped, ProfileSwitch::Selected)),
+                            );
                         }
                         Request::Use { device, profile, from, reply } => {
                             let result =
@@ -548,20 +552,22 @@ impl DeviceService {
     /// profile `from`, if given. Returns the profile it used, or `None` when it used another one than
     /// `from`. Nothing is written to the device's memory.
     pub fn use_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
-        let result = self.use_profile_now(&self.address(device)?, profile, from);
-        if matches!(result, Ok(Some(used)) if used != profile) {
+        self.switch_profile(device, profile, from)?.checked()
+    }
+
+    /// Like `use_profile`, retaining a confirmed missing slot for automatic switching.
+    pub fn switch_profile(&self, device: &str, profile: u8, from: Option<u8>) -> Result<ProfileSwitch, String> {
+        let at = self.address(device)?;
+        let result = if razer_ble::is_bluetooth(&at) {
+            self.bluetooth.run(move |link| razer_ble::use_profile(link, &at, profile, from))?
+        } else {
+            let (reply, answer) = mpsc::channel();
+            self.ask(Request::Use { device: at, profile, from, reply }, answer)
+        };
+        if matches!(result, Ok(ProfileSwitch::Selected(used)) if used != profile) {
             self.changed(device);
         }
         result
-    }
-
-    fn use_profile_now(&self, at: &str, profile: u8, from: Option<u8>) -> Result<Option<u8>, String> {
-        if razer_ble::is_bluetooth(at) {
-            let at = at.to_string();
-            return self.bluetooth.run(move |link| razer_ble::use_profile(link, &at, profile, from))?;
-        }
-        let (reply, answer) = mpsc::channel();
-        self.ask(Request::Use { device: at.to_string(), profile, from, reply }, answer)
     }
 
     /// The layers of the Dygma keyboard `device`, for the keymap editor.
@@ -747,7 +753,7 @@ fn bluetooth_command(
     command: DeviceCommand,
 ) -> Result<(), String> {
     match command {
-        DeviceCommand::Profile { profile } => razer_ble::use_profile(link, device, profile, None).map(drop),
+        DeviceCommand::Profile { profile } => razer_ble::use_profile(link, device, profile, None)?.checked().map(drop),
         _ => Err("over Bluetooth, Neuron only switches a mouse's profile".into()),
     }
 }
