@@ -92,27 +92,25 @@ impl Picker {
         let stored = self.stored.as_ref()?.as_ref().ok()?;
         let steps = stored.macros.get(usize::from(number.checked_sub(1)?))?;
         let preview = row().gap(px(12.)).child(section("Touches", t));
+        let caps = row().id(("macro-preview", usize::from(number))).test_support().flex_1();
         if steps.is_empty() {
-            return Some(preview.child(text("Aucune touche à afficher", 13., t.sub)));
+            let message = "Aucune touche à afficher";
+            return Some(preview.child(caps.aria_label(message).child(text(message, 13., t.sub))));
         }
-        let caps = row()
-            .id(("macro-preview", usize::from(number)))
-            .test_support()
-            .flex_1()
-            .flex_wrap()
-            .gap(px(5.))
-            .max_h(px(59.))
-            .overflow_y_scroll()
-            .children(steps.iter().map(|step| {
-                bold(native::Value::Key(step.clone()).label(), 13., t.text)
-                    .flex_shrink_0()
-                    .px(px(8.))
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .bg(rgb(t.raised))
-                    .border_1()
-                    .border_color(rgb(t.stroke))
-            }));
+        let labels: Vec<_> = steps.iter().map(|step| native::Value::Key(step.clone()).label()).collect();
+        let caps =
+            caps.aria_label(labels.join(", ")).flex_wrap().gap(px(5.)).max_h(px(59.)).overflow_y_scroll().children(
+                labels.into_iter().map(|label| {
+                    bold(label, 13., t.text)
+                        .flex_shrink_0()
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .bg(rgb(t.raised))
+                        .border_1()
+                        .border_color(rgb(t.stroke))
+                }),
+            );
         Some(preview.child(caps))
     }
 

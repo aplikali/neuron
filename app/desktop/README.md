@@ -288,8 +288,10 @@ includes access to shell commands.
 **Commander un appareil** assigns a command to a Neuron input. For example, choose a Defy key,
 search for your Basilisk and choose **Cycle** to advance through its DPI presets. A mouse can also
 switch to a specific onboard profile. Bluetooth only supports profile switching. A Defy can change
-layers or play a stored macro. Selecting a macro previews its keys in order, including held
-modifiers and omitting pauses. The preview does not run the macro.
+layers or play a stored macro. Selecting a macro shows the keys in order without playing it.
+Held modifiers appear with the keys they modify. A modifier pressed and released on its own
+can be omitted. The preview skips pauses and does not show how long keys overlap or how
+the firmware groups reports.
 Choose **Maintenir** to hold a DPI value or layer until release.
 Wheel ticks only offer commands that complete on press.
 
