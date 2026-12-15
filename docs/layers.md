@@ -143,6 +143,36 @@ No keymap selector or stick mode write is implemented. Before adding one, verify
 Synapse transaction for a single change and its reversal, including the destination slot,
 keymap, center button and unrelated assignments. Never infer a write from a GET number.
 
+#### Compare private Synapse requests offline
+
+The [comparison tool](../tools/probes/tartarus_reports.py) reads two local files. It cannot
+capture USB traffic, open the keypad or replay commands. Keep raw captures outside the
+repository and never upload them. They can contain keystrokes and other private data.
+
+1. Use a backed-up spare profile. Note the firmware, hardware slot, keymap, stick settings
+   and center click assignment. Identify the bus and device numbers of the single
+   `1532:02eb` keypad in Windows. The tool cannot verify the model from these numbers.
+2. Limit [USBPcap 1.5 or later](https://desowin.org/usbpcap/captureformat.html) to that device.
+   Record one reversible adjustment in Synapse, such as changing only the orientation in
+   pure analog mode. Stop recording. In a separate capture, restore the original value.
+   Keep the same USB connection, slot and keymap throughout. Never reset a profile.
+   Check the settings and assignments after each change.
+3. Use full packets in classic little-endian pcap files. If needed, use
+   [Save As](https://www.wireshark.org/docs/wsug_html_chunked/ChIOSaveSection.html) in Wireshark
+   to convert pcapng. Run from the repository root with the actual decimal bus and device
+   numbers. On Windows replace `python3` with `py -3`.
+
+```sh
+python3 -I -B tools/probes/tartarus_reports.py --bus 3 --device 9 change.pcap undo.pcap
+```
+
+Only share the printed table and counts, the settings before and after, firmware, slot and
+keymap. The table counts outbound class `02` requests by interface, command and two argument
+bytes (hex). It excludes reads, replies and interrupt traffic. It only shows pairs in the
+ranges 0–4 and 0–8 with zero padding. Other matching requests contribute only to a count.
+The byte meanings are unknown. A difference cannot establish the command order, device
+acceptance or persistence. An empty comparison can mean the device uses another format.
+
 ### Compatibility
 
 Older files can contain model IDs such as `ring_click`. For each layer, starting with the current
