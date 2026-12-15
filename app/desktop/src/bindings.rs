@@ -3,6 +3,8 @@ use super::*;
 use editor::Op;
 use gpui_kit::component::input::Input;
 use neuron_core::{DeviceId, InputId, LayerId, Signal};
+use neuron_io::units;
+use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -20,13 +22,17 @@ pub struct Entry {
 
 impl Entry {
     pub fn summary(&self, profile: &str, t: Palette) -> Div {
+        let device = match self.status {
+            Some(status) => format!("{} · {status}", self.device_name),
+            None => self.device_name.clone(),
+        };
         col()
             .gap(px(6.))
             .p(px(14.))
             .rounded(px(9.))
             .bg(rgb(t.bg))
             .child(text(format!("{profile}  /  {}", self.layer_name), 13., t.sub).truncate())
-            .child(text(self.device_name.clone(), 13., t.sub).truncate())
+            .child(text(device, 13., t.sub).truncate())
             .child(bold(format!("{}  →  {}", self.source, self.action), 15., t.text))
     }
 }
@@ -55,11 +61,17 @@ fn input_name(id: &InputId, model: Option<&neuron_core::DeviceModel>) -> String 
 impl List {
     fn new(s: &Session, live: &live::Live) -> Self {
         let models = neuron_devices::models::builtin();
+        let serials: BTreeSet<_> = s
+            .neuron_layers()
+            .iter()
+            .flat_map(|layer| layer.devices.keys())
+            .filter_map(|id| id.0.strip_prefix("razer:"))
+            .collect();
         let mut entries = vec![];
         for layer in s.neuron_layers() {
             for (device, bindings) in &layer.devices {
                 let unit = s.units.iter().find(|u| u.id == *device);
-                let connection = live.known.connection_of(&device.0).unwrap_or(&device.0);
+                let connection = live.known.connection_of(&device.0).unwrap_or_else(|| units::connection(&device.0));
                 let model = models.iter().find(|(id, _)| id.0 == connection).map(|(_, m)| m);
                 let kind = unit.map_or_else(|| Device::from_connection(connection), |u| u.kind);
                 let name = match kind {
@@ -71,15 +83,31 @@ impl List {
                 } else if let Some(given) = s.device_names.get(&device.0) {
                     given.clone()
                 } else if let Some(serial) = device.0.strip_prefix("razer:") {
-                    let end: String = serial.chars().skip(serial.chars().count().saturating_sub(4).max(1)).collect();
-                    format!("{name} · …{end}")
+                    let others: Vec<_> = serials.iter().copied().filter(|&other| other != serial).collect();
+                    let end = neuron_runtime::serial_end(serial, &others);
+                    if end == serial {
+                        // A short ID or a collision up to the first character would reveal the entire serial.
+                        let number = serials.range(..serial).count() + 1;
+                        format!("{name} · n° {number}")
+                    } else {
+                        format!("{name} · {end}")
+                    }
+                } else if let Some((_, Some(port))) = units::split_address(&device.0) {
+                    format!("{name} · {port:08X}")
                 } else if kind == Device::Other {
                     format!("{name} · {}", device.0)
                 } else {
                     name.to_owned()
                 };
+                let legacy = units::split_address(&device.0).is_some()
+                    && (live.known.on(connection, None).is_some()
+                        || s.units.iter().any(|u| {
+                            u.id.0.starts_with("razer:")
+                                && u.reading.as_ref().is_some_and(|r| units::connection(&r.address) == connection)
+                        }));
                 let status = match unit.and_then(|u| u.reading.as_ref()) {
                     Some(r) if r.status == live::State::Ready => None,
+                    _ if legacy => Some("Ancien identifiant"),
                     Some(r) => Some(r.status.label()),
                     None => Some("Déconnecté"),
                 };
