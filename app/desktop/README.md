@@ -339,13 +339,14 @@ Choosing a profile or layer in the active list switches the hardware immediately
 
 On supported USB and HyperSpeed mice, **−** and **+** move between DPI presets.
 To use 2400 DPI between the 1600 and 3200 presets, click the value beside **Sensibilité**,
-type `2400` and choose **Appliquer**. This changes the current stage of the active profile,
-even when you are previewing another one. The range is 100 to 30,000 in steps of 50.
+type `2400` and choose **Appliquer**. This sets the mouse's current sensitivity immediately,
+even when you are previewing a different profile. The range is 100 to 30,000 in steps of 50.
 If the mouse reports different X and Y values, you can edit them separately.
 Neuron checks the active profile, stage and sensitivity before applying and reads both axes
 back afterwards. Direct entry needs a readable live stage table and active profile.
 
-The change lasts until the mouse switches profiles. It leaves the stored presets intact.
+The stored presets stay intact. A preset step, a profile switch or the end of a DPI hold
+can restore a preset value. In the demo, stepping away and back returns to 1600 DPI.
 For a change only while a button is held, use **Maintenir les DPI** instead.
 Adding, removing or overwriting presets in an existing onboard profile still needs hardware
 verification. Creating a new profile can already copy the current live stages to its new slot.

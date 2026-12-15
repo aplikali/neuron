@@ -525,9 +525,14 @@ impl Studio {
         let error = self.name_error(op, name.trim());
         let mut enabled = error.is_none() && !self.unchanged_name(op, name.trim());
         let (confirm, detail) = match op {
+            Sensitivity(draft) if !draft.available(s) => {
+                enabled = false;
+                ("Appliquer", "La souris ou ses réglages ont changé. Rouvre le réglage de sensibilité.".into())
+            }
             Sensitivity(draft) => {
                 let r = s.unit().reading.as_ref().unwrap();
                 enabled = draft.change(s, cx).is_some();
+                let target = format!("{} · {}", s.unit().name, r.active_name().unwrap_or_default());
                 let mut fields = row().gap(px(8.));
                 if let Some(y) = &draft.y {
                     fields = fields
@@ -539,22 +544,10 @@ impl Studio {
                     fields = fields.child(Input::new(&draft.x).aria_label("Sensibilité en DPI"));
                 }
                 panel = panel
-                    .child(
-                        bold(
-                            format!(
-                                "{} · {} · Palier {}",
-                                s.unit().name,
-                                r.active_name().unwrap_or_default(),
-                                r.stage.unwrap_or_default()
-                            ),
-                            13.,
-                            t.sub,
-                        )
-                        .truncate(),
-                    )
+                    .child(bold(target, 13., t.sub).truncate())
                     .child(fields.child(bold("DPI", 13., t.sub)))
                     .child(text("De 100 à 30 000 DPI, par pas de 50.", 12., t.dim));
-                ("Appliquer", "Ce réglage prend effet immédiatement, jusqu’au changement de profil. Les paliers enregistrés restent intacts.".into())
+                ("Appliquer", "Ce réglage est temporaire. Un changement de palier ou de profil, ou la fin d’un maintien des DPI, peut rétablir la valeur enregistrée.".into())
             }
             Applications(draft) => {
                 enabled = draft.dirty();

@@ -17,10 +17,17 @@ pub struct Sensitivity {
 }
 
 impl Sensitivity {
+    pub fn available(&self, s: &Session) -> bool {
+        s.units.get(s.slot).is_some_and(|unit| {
+            unit.id == self.id
+                && unit.identified
+                && unit.reading.as_ref().and_then(live::Reading::editable_dpi)
+                    == Some((self.profile, self.stage, self.before))
+        })
+    }
+
     pub fn change(&self, s: &Session, cx: &App) -> Option<DpiChange> {
-        let unit = s.units.get(s.slot)?;
-        let r = unit.reading.as_ref()?;
-        if unit.id != self.id || !unit.identified || r.editable_dpi()? != (self.profile, self.stage, self.before) {
+        if !self.available(s) {
             return None;
         }
         let x = Studio::read_dpi(&self.x, cx)?;
@@ -156,10 +163,10 @@ impl Studio {
             match command {
                 Cmd::Activate { to, .. } => {
                     r.active = Some(to);
-                    if r.mouse && r.live_dpi_y.is_some() {
-                        r.stages = demo::DPI_STAGES.to_vec();
-                        r.stage = Some(3);
-                        r.dpi = Some(r.stages[2]);
+                    if r.mouse
+                        && let Some(i) = r.stage.and_then(|n| n.checked_sub(1))
+                    {
+                        r.dpi = r.stages.get(usize::from(i)).copied();
                         r.live_dpi_y = r.dpi;
                     }
                     if let Some(p) = &mut r.razer {
@@ -174,9 +181,9 @@ impl Studio {
                     r.live_dpi_y = r.dpi;
                 }
                 Cmd::SetDpi(change) => {
+                    // The demo keeps the original presets when setting current sensitivity.
                     r.dpi = Some(change.after.0);
                     r.live_dpi_y = Some(change.after.1);
-                    r.stages[usize::from(change.stage) - 1] = change.after.0;
                 }
                 _ => {}
             }

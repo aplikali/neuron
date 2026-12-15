@@ -1428,7 +1428,7 @@ fn device_status_tracks_live_settings_independently_of_the_preview(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn direct_dpi_edits_the_active_stage_only_on_confirmation(cx: &mut TestAppContext) {
+fn direct_dpi_changes_current_sensitivity_without_editing_demo_presets(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         w.click("native-profiles", cx);
         w.click(("option", 1usize), cx);
@@ -1455,17 +1455,48 @@ fn direct_dpi_edits_the_active_stage_only_on_confirmation(cx: &mut TestAppContex
         let s = &view.read(cx).session;
         let r = s.unit().reading.as_ref().unwrap();
         assert_eq!((r.active, r.stage, r.dpi, r.live_dpi_y), (Some(1), Some(3), Some(2400), Some(2400)));
-        assert_eq!(r.stages, [400, 800, 2400, 3200, 6400]);
+        assert_eq!(r.stages, [400, 800, 1600, 3200, 6400]);
         assert_eq!(s.native_number(), Some(2));
         assert!(!s.native_dirty());
         w.click("device-settings", cx);
         w.click("dpi-up", cx);
         assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(3200));
         w.click("dpi-down", cx);
+        assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(1600));
+        w.click("dpi-edit", cx);
+        w.input("2400", cx);
+        w.click("confirm-op", cx);
         assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(2400));
+        w.click("device-settings", cx);
         w.click(("option", 1usize), cx);
         let r = view.read(cx).session.unit().reading.as_ref().unwrap();
         assert_eq!((r.active, r.dpi), (Some(2), Some(1600)));
+    });
+}
+
+#[gpui_kit::test]
+fn direct_dpi_rejects_a_stale_dialog(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        w.input("2400", cx);
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].dpi_stage = Some(3);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).modal.is_some());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
 

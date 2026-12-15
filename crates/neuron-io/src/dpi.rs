@@ -15,7 +15,7 @@ use neuron_devices::razer::{
 use crate::onboard::{self, ids, read_dpi_stages, write_dpi_stages};
 use crate::razer::RazerControl;
 
-/// A one-time edit of the active stage, with the values seen when the editor opened.
+/// A one-time sensitivity change, with the values seen when the editor opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DpiChange {
     pub profile: u8,
@@ -195,15 +195,16 @@ fn current(control: &RazerControl) -> Result<(u16, u16), String> {
     Ok(decode::dpi(&reply))
 }
 
-/// Sets just the live stage and checks both axes.
+/// Sets the current sensitivity and checks both axes.
 fn set_dpi(control: &RazerControl, axes: (u16, u16)) -> Result<(), String> {
     write_live_dpi(axes, |cmd| control.call(cmd, 1).map_err(|e| format!("DPI: {e}")))
 }
 
 fn write_live_dpi((x, y): (u16, u16), mut call: impl FnMut(&Command) -> Result<Reply, String>) -> Result<(), String> {
     call(&commands::set_dpi(LIVE, x, y))?;
-    if decode::dpi(&call(&commands::dpi())?) != (x, y) {
-        return Err(format!("La souris n’a pas confirmé le réglage de {x} × {y} DPI."));
+    let (actual_x, actual_y) = decode::dpi(&call(&commands::dpi())?);
+    if (actual_x, actual_y) != (x, y) {
+        return Err(format!("La souris indique {actual_x} × {actual_y} DPI au lieu des {x} × {y} DPI demandés."));
     }
     Ok(())
 }
