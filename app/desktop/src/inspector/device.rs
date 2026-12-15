@@ -60,9 +60,7 @@ impl Studio {
                 Some(Command::DpiHold { dpi }) => dpi,
                 _ => 400,
             };
-            let field = cx.new(|cx| InputState::new(w, cx).default_value(initial.to_string()));
-            cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
-            p.dpi = Some(field);
+            p.dpi = Some(Self::dpi_field(initial, w, cx));
         }
     }
 
@@ -79,8 +77,7 @@ impl Studio {
         match command {
             Command::Dpi { .. } if r.mouse && !r.bluetooth => {}
             Command::DpiHold { .. } if r.mouse && !r.bluetooth => {
-                let value = p.dpi.as_ref()?.read(cx).value();
-                let dpi = value.trim().replace([' ', '\u{a0}', '\u{202f}'], "").parse::<u16>().ok()?;
+                let dpi = Self::read_dpi(p.dpi.as_ref()?, cx)?;
                 if !(100..=30_000).contains(&dpi) || dpi % 50 != 0 {
                     return None;
                 }
