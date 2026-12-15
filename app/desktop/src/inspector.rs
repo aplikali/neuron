@@ -82,7 +82,8 @@ pub struct Picker {
     choice: Option<Binding>,
     target: Option<neuron_core::DeviceId>,
     cursor: Option<usize>,
-    dpi: Option<Entity<InputState>>,
+    pub(super) dpi: Option<Entity<InputState>>,
+    pub(super) dpi_y: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     text: Option<Entity<TextareaState>>,
     script: Option<script::Snippet>,
@@ -171,6 +172,7 @@ impl Picker {
             target: None,
             cursor: None,
             dpi: None,
+            dpi_y: None,
             scroll: ScrollHandle::new(),
             text: None,
             script: None,
@@ -267,6 +269,16 @@ impl Studio {
             p.recording = true;
             w.focus(&self.focus, cx);
         }
+    }
+
+    pub(super) fn dpi_field(initial: u16, w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        let field = cx.new(|cx| InputState::new(w, cx).default_value(initial.to_string()));
+        cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        field
+    }
+
+    pub(super) fn read_dpi(field: &Entity<InputState>, cx: &App) -> Option<u16> {
+        field.read(cx).value().trim().replace([' ', '\u{a0}', '\u{202f}'], "").parse().ok()
     }
 
     pub(super) fn open_picker(&mut self, kind: Kind, w: &mut Window, cx: &mut Context<Self>) {
@@ -437,6 +449,10 @@ impl Studio {
         p.scroll.scroll_to_item(next);
     }
     pub fn accept_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Other && p.dpi.is_some()) {
+            self.apply(w, cx);
+            return;
+        }
         if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Device) {
             self.accept_device(w, cx);
             return;
@@ -489,7 +505,7 @@ impl Studio {
             return;
         }
         if self.shortcuts.is_none() && self.session.native {
-            if let Ok(Some(value)) = self.native_value(p) {
+            if let Ok(Some(value)) = self.native_value(p, cx) {
                 self.session.stage(value);
                 self.close_picker(w, cx);
             }

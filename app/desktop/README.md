@@ -372,6 +372,12 @@ Stick directions use the same Neuron layers as the keys. Stick click needs XInpu
 - On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
   number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
   the saved mappings on the device, even when the editor has a draft.
+- On a mouse, choose **Fonction de l’appareil** and **Maintenir les DPI** to set the sensitivity
+  while the button is down (100 to 30,000 DPI). A new assignment starts at 400. An existing
+  assignment with different horizontal and vertical values shows separate X and Y fields.
+  **Défilement continu à gauche** and **Défilement continu à droite** repeat while held.
+  For a single horizontal wheel event, use **Souris** instead. Applying these choices only
+  changes the native draft.
 - If Neuron cannot detect a Razer button on its own, select it in **Neuron**. When the model has
   a suitable signal, the inspector shows which native action it would replace. For example,
   **Préparer F17** stages a change to the DPI button in the displayed profile and layer.

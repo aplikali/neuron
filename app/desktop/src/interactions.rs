@@ -2148,6 +2148,111 @@ fn dedicated_controls_select_the_real_model_inputs_and_pause_uses_the_menu(cx: &
 }
 
 #[gpui_kit::test]
+fn native_mouse_clutch_validates_reopens_and_undoes_only_the_draft(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action as R;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        let open = |w: &mut Window, cx: &mut App| {
+            w.press("enter", cx);
+            w.click("native-cpu", cx);
+            w.click(("native-choice", 6usize), cx);
+            assert!(w.find("apply").visible());
+        };
+        open(w, cx);
+        w.press("escape", cx);
+        assert!(view.read(cx).picker.is_none());
+        assert!(!view.read(cx).session.native_dirty());
+        open(w, cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_none());
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_change(s.selected), Some(&Value::Button(R::DpiClutch { x: 400, y: 400 })));
+        w.press("cmd-z", cx);
+        open(w, cx);
+        let picker = view.read(cx).picker.as_ref().unwrap();
+        assert_eq!(picker.dpi.as_ref().unwrap().read(cx).value(), "400");
+        assert!(picker.dpi_y.is_none());
+        for invalid in ["99", "30001", "12a00"] {
+            w.press("cmd-a", cx);
+            w.input(invalid, cx);
+            w.press("enter", cx);
+            w.click("apply", cx);
+            assert!(view.read(cx).picker.is_some());
+            assert!(!view.read(cx).session.native_dirty());
+        }
+        w.press("cmd-a", cx);
+        w.input("1 250", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_change(s.selected), Some(&Value::Button(R::DpiClutch { x: 1250, y: 1250 })));
+        open(w, cx);
+        assert_eq!(view.read(cx).picker.as_ref().unwrap().dpi.as_ref().unwrap().read(cx).value(), "1250");
+        w.input("800", cx);
+        w.press("escape", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_label(s.selected), "1250 DPI");
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.native_dirty());
+        open(w, cx);
+        w.input("0", cx);
+        w.click(("native-choice", 8usize), cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.native_change(s.selected),
+            Some(&Value::Button(R::SideScroll { direction: 0x68, interval: 0x14 }))
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn native_mouse_keeps_separate_axes_and_repeating_scroll_interval(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action as R;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111", "1532:02eb"]);
+            let buttons = &mut inv.devices[0].onboard.as_mut().unwrap().buttons;
+            let trigger = buttons.iter_mut().find(|b| b.button == 15).unwrap();
+            trigger.normal = R::DpiClutch { x: 750, y: 925 };
+            trigger.hypershift = R::SideScroll { direction: 0x68, interval: 37 };
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            let s = &mut studio.session;
+            s.native = true;
+            s.selected = s.controls().iter().position(|c| c.id.0 == "trigger").unwrap();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("native-cpu", cx);
+        w.click(("native-choice", 6usize), cx);
+        w.input("1000", cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_label(s.selected), "1000 × 925 DPI");
+        view.update(cx, |studio, cx| {
+            studio.session.preview_layer(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("native-cpu", cx);
+        w.click(("native-choice", 8usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_change(s.selected), Some(&Value::Button(R::SideScroll { direction: 0x69, interval: 37 })));
+        assert_eq!(s.native_count(), 2);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click(("unit", 1usize), cx);
+        w.press("enter", cx);
+        w.click("native-cpu", cx);
+        assert!(w.try_find(("native-choice", 3usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn stored_defy_actions_and_razer_media_use_the_right_firmware_format(cx: &mut TestAppContext) {
     use super::native::Value;
     use neuron_devices::{defy::KeymapKey, razer::mapping::Action};

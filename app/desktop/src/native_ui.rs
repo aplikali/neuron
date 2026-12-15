@@ -1,6 +1,7 @@
 //! Native firmware actions have different semantics and encodings from Neuron bindings.
 use super::*;
 use editor::Op;
+use gpui_kit::component::input::Input;
 use inspector::{Kind, Picker};
 use native::Value;
 use neuron_core::{LayerMode, MediaKey};
@@ -43,7 +44,7 @@ impl Studio {
             .child(bold("Écrire sur l’appareil", 13., if enabled { t.bg } else { t.dim })),
         )
     }
-    pub fn native_value(&self, p: &Picker) -> Result<Option<Value>, String> {
+    pub fn native_value(&self, p: &Picker, cx: &App) -> Result<Option<Value>, String> {
         let defy = self.session.unit().kind == Device::Keyboard;
         Ok(match p.kind {
             Kind::Keys => match p.binding() {
@@ -52,6 +53,14 @@ impl Studio {
             },
             Kind::Off => Some(if defy { Value::Key(K::Disabled) } else { Value::Button(R::Disabled) }),
             Kind::Inherit => Some(Value::Key(K::Transparent)),
+            Kind::Other if matches!(p.native, Some(Value::Button(R::DpiClutch { .. }))) => {
+                let error = "DPI de 100 à 30 000";
+                let x = p.dpi.as_ref().and_then(|f| Self::read_dpi(f, cx)).ok_or(error)?;
+                let y = p.dpi_y.as_ref().map_or(Some(x), |f| Self::read_dpi(f, cx)).ok_or(error)?;
+                let action = R::DpiClutch { x, y };
+                action.check().map_err(|_| error)?;
+                Some(Value::Button(action))
+            }
             _ => p.native.clone(),
         })
     }
@@ -100,12 +109,24 @@ impl Studio {
                     actions.insert(0, R::Hypershift);
                 }
                 if self.session.unit().reading.as_ref().unwrap().mouse {
+                    let s = &self.session;
+                    let current = s.native_change(s.selected).cloned().or_else(|| s.original(s.selected));
+                    let (x, y) = match current {
+                        Some(Value::Button(R::DpiClutch { x, y })) => (x, y),
+                        _ => (400, 400),
+                    };
+                    let interval = match current {
+                        Some(Value::Button(R::SideScroll { interval, .. })) => interval,
+                        _ => 0x14,
+                    };
                     actions.extend([
                         R::Dpi { step: 1 },
                         R::Dpi { step: 2 },
                         R::Dpi { step: 6 },
-                        R::DpiClutch { x: 400, y: 400 },
+                        R::DpiClutch { x, y },
                         R::ScrollMode,
+                        R::SideScroll { direction: 0x68, interval },
+                        R::SideScroll { direction: 0x69, interval },
                     ]);
                 }
                 actions.into_iter().map(Value::Button).collect()
@@ -186,19 +207,41 @@ impl Studio {
             }
             if !options.is_empty() {
                 // Leave room for all five gestures at the minimum window height.
-                let height = if p.stored.is_some() { 236. } else { 260. };
+                let height = if p.stored.is_some() {
+                    236.
+                } else if p.kind == Kind::Other {
+                    396.
+                } else {
+                    260.
+                };
                 let mut list = col().id("native-options").max_h(px(height)).overflow_y_scroll().gap(px(4.));
                 for (i, v) in options.into_iter().enumerate() {
                     let label = if let Value::Key(K::Layer { layer, .. }) = &v {
                         s.layer_name((*layer - 1) as usize).to_string()
+                    } else if matches!(v, Value::Button(R::DpiClutch { .. })) {
+                        "Maintenir les DPI".into()
                     } else {
                         v.label()
                     };
                     let on = p.native.as_ref() == Some(&v);
                     list = list.child(
-                        button(("native-choice", i), label.clone(), cx, move |studio, _, _| {
-                            studio.picker.as_mut().unwrap().native = Some(v.clone())
+                        button(("native-choice", i), label.clone(), cx, move |studio, w, cx| {
+                            let p = studio.picker.as_mut().unwrap();
+                            p.native = Some(v.clone());
+                            if let Value::Button(R::DpiClutch { x, y }) = v {
+                                let field = p.dpi.get_or_insert_with(|| Self::dpi_field(x, w, cx));
+                                if x != y {
+                                    p.dpi_y.get_or_insert_with(|| Self::dpi_field(y, w, cx));
+                                }
+                                field.update(cx, |f, cx| {
+                                    f.focus(w, cx);
+                                    f.select_all(w, cx);
+                                });
+                            } else {
+                                w.focus(&studio.focus, cx);
+                            }
                         })
+                        .aria_selected(on)
                         .h(px(36.))
                         .px(px(12.))
                         .bg(rgb(if on { t.tint } else { t.raised }))
@@ -211,7 +254,23 @@ impl Studio {
                 panel = panel.child(list);
             }
         }
-        let value = self.native_value(p);
+        if matches!(p.native, Some(Value::Button(R::DpiClutch { .. })))
+            && let Some(x) = &p.dpi
+        {
+            let field = |f, label| div().w(px(96.)).child(Input::new(f).aria_label(label));
+            let mut fields = row().gap(px(8.));
+            if let Some(y) = &p.dpi_y {
+                fields = fields
+                    .child(bold("X", 13., t.sub))
+                    .child(field(x, "DPI X"))
+                    .child(bold("Y", 13., t.sub))
+                    .child(field(y, "DPI Y"));
+            } else {
+                fields = fields.child(field(x, "DPI maintenus"));
+            }
+            panel = panel.child(fields.child(text("DPI jusqu’au relâchement", 13., t.sub)));
+        }
+        let value = self.native_value(p, cx);
         panel = panel.children(match &value {
             Ok(Some(Value::Key(K::Superkey { number }))) => p.superkey_preview(*number, s, t),
             Ok(Some(Value::Key(K::Macro { number }))) => p.macro_preview(*number, t),

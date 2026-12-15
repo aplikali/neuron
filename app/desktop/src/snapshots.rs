@@ -77,6 +77,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "razer-preview",
             "native-delete-menu",
             "native-actions",
+            "native-clutch",
+            "native-side-scroll",
             "native-save",
             "native-manage",
             "native-activate",
@@ -154,6 +156,13 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "native-macro" {
                         w.click(("native-choice", 2usize), cx);
+                    }
+                    if name == "native-clutch" {
+                        w.click(("native-choice", 6usize), cx);
+                        w.input("1250", cx);
+                    }
+                    if name == "native-side-scroll" {
+                        w.click(("native-choice", 8usize), cx);
                     }
                     if name == "script-console-cleared" {
                         w.click("eraser", cx);
@@ -504,7 +513,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         Theme::change(ThemeMode::Dark, Some(w), cx);
                         studio.session.stage(native::Value::Button(neuron_devices::razer::mapping::Action::Hypershift));
                     }
-                    "native-actions" => studio.open_op(editor::Op::SaveNative, w, cx),
+                    "native-actions" => studio.open_picker(inspector::Kind::Other, w, cx),
+                    "native-clutch" => {}
+                    "native-side-scroll" => {
+                        studio.close_picker(w, cx);
+                        studio.open_op(editor::Op::SaveNative, w, cx);
+                    }
                     "native-save" => studio.open_op(editor::Op::ManageNative, w, cx),
                     "native-manage" => {
                         studio.close_op(w, cx);

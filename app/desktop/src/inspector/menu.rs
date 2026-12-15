@@ -64,8 +64,8 @@ fn choices(s: &Session, query: &str) -> Vec<Choice> {
         add(Edit(Other), "cpu", "Superkeys et macros", "");
     } else {
         let terms = match (mouse, s.active_layer() == 0) {
-            (true, true) => "profil dpi defilement hypershift",
-            (true, false) => "profil dpi defilement",
+            (true, true) => "profil dpi maintenir defilement continu lateral molette hypershift",
+            (true, false) => "profil dpi maintenir defilement continu lateral molette",
             (false, true) => "profil hypershift",
             (false, false) => "profil",
         };
