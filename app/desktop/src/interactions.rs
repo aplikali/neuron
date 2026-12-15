@@ -3114,9 +3114,8 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     let (window, view) = mount(cx, 1060., 680.);
     cx.update_window(window, |_, w, cx| {
         view.update(cx, |studio, cx| {
-            studio.prepare_live();
+            studio.start_live(app.reader(), w, cx);
             let live = studio.live.as_mut().unwrap();
-            live.reader = Some(app.reader());
             live.update(&mut studio.session, reading(&["razer:B2222"]));
             live.busy = true; // An inventory scan started before the dialog opened.
             live.docs.change(&mut studio.session, |s| s.profiles[0].name = "Draft".into());
@@ -3145,7 +3144,7 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     assert_eq!(config.load_settings().applications["app.mail"].profile, office);
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
-        assert!(view.read(cx).live.as_ref().unwrap().refresh_after_preference);
+        assert!(view.read(cx).live.as_ref().unwrap().cache_pending);
         assert!(view.read(cx).dirty(0));
         assert_eq!(view.read(cx).session.profile().name, "Draft");
         w.click("profiles", cx);
@@ -3157,6 +3156,23 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     .unwrap();
     cx.run_until_parked();
     assert!(config.load_settings().applications.is_empty());
+    cx.update_window(window, |_, _, cx| {
+        view.update(cx, |studio, cx| {
+            assert!(studio.live.as_ref().unwrap().docs.epoch > 0);
+            studio.finish_inventory(0, app.reader().profile_store(), reading(&["razer:STALE"]), cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, _, cx| {
+        let studio = view.read(cx);
+        let live = studio.live.as_ref().unwrap();
+        assert!(!live.busy && !live.cache_pending);
+        assert!(studio.session.units.iter().all(|u| u.id.0 != "razer:STALE"));
+        assert_eq!(studio.session.profile().name, "Draft");
+        assert!(studio.session.saved_profiles.contains_key("default"));
+    })
+    .unwrap();
     assert!(app.routing.paused() && !app.routing.running());
     assert_eq!(app.routing.snapshot().active.as_deref(), Some("default"));
     std::fs::remove_dir_all(dir).unwrap();
@@ -3212,4 +3228,85 @@ fn preferences_restore_focus_to_the_script_field_that_opened_them(cx: &mut TestA
         w.click("x", cx);
         assert!(view.read(cx).modules.call_focused(w, cx));
     });
+}
+
+#[gpui_kit::test]
+fn inventory_waits_for_the_editor_then_merges_the_latest_cache_once(cx: &mut TestAppContext) {
+    use super::{background::Event, live::State};
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-inventory-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
+    let (menu, updates) = async_channel::unbounded();
+    let (window, view) = mount(cx, 1060., 680.);
+    let mouse = "razer:B2222";
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.start_live(app.reader(), w, cx);
+            studio.menu = Some(menu.clone());
+            let live = studio.live.as_mut().unwrap();
+            let s = &mut studio.session;
+            live.update(s, reading(&["35ef:0012", mouse, "1532:00e8", "1532:0244", "1532:02eb"]));
+            s.select_slot(1);
+            live.docs.change(s, |s| s.profiles[0].name = "Draft".into());
+            s.native = true;
+            s.selected = s.controls().iter().position(|c| c.id.0 == "back").unwrap();
+            s.stage(super::native::Value::Button(neuron_devices::razer::mapping::Action::Disabled));
+            live.busy = true;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-d", cx);
+        view.update(cx, |studio, cx| {
+            assert!(studio.switcher.is_some());
+            // A scan started before the device chooser opened, and finishes while it is open.
+            studio.finish_inventory(0, app.reader().profile_store(), reading(&["razer:STALE"]), cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        let studio = view.read(cx);
+        assert!(studio.live.as_ref().unwrap().cache_pending);
+        assert_eq!(studio.session.units.len(), 5);
+        assert!(studio.session.device_ready());
+        assert!(updates.is_empty());
+        // The isolated reader has no connected devices. Its latest catalogue must win.
+        app.routing.create_profile("Latest").unwrap();
+        w.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        let studio = view.read(cx);
+        assert!(!studio.live.as_ref().unwrap().cache_pending);
+        assert!(matches!(updates.try_recv(), Ok(Event::Inventory)));
+        assert!(updates.is_empty());
+        let s = &studio.session;
+        assert_eq!(s.units.len(), 5);
+        assert!(s.units.iter().all(|u| u.reading.as_ref().unwrap().status == State::Disconnected));
+        assert_eq!(s.unit().id.0, mouse);
+        assert_eq!(s.profile().name, "Draft");
+        assert!(s.native_dirty() && studio.dirty(s.profile));
+        assert!(s.profiles.iter().any(|p| p.name == "Latest"));
+        w.press("cmd-,", cx);
+        view.update(cx, |studio, cx| {
+            for _ in 0..10 {
+                studio.inventory_changed(cx);
+            }
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(updates.is_empty());
+    cx.update_window(window, |_, w, cx| w.press("escape", cx)).unwrap();
+    cx.run_until_parked();
+    assert!(matches!(updates.try_recv(), Ok(Event::Inventory)));
+    assert!(updates.is_empty());
+    assert!(!app.routing.running());
+    std::fs::remove_dir_all(dir).unwrap();
 }

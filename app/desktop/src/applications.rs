@@ -189,7 +189,7 @@ impl Studio {
                     if let Some(tx) = &studio.menu {
                         let _ = tx.try_send(Event::Applications);
                     }
-                    studio.refresh_after_preference(cx);
+                    studio.inventory_changed(cx);
                 }
                 cx.notify();
             });

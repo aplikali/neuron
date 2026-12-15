@@ -165,7 +165,7 @@ impl Studio {
             self.shortcuts = None;
             w.focus(&self.focus, cx);
             // Inventory updates are deferred while choosing a device or profile.
-            self.read_inventory(false, cx);
+            self.inventory_changed(cx);
         }
         cx.notify();
     }

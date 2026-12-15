@@ -39,7 +39,9 @@ The signed bundle on macOS 13+ offers **Ouvrir à la connexion**. Enabling this 
 requires approval, follow the link to Login Items from the same menu. **Ouvrir Neuron**
 restores the editor. **Quitter Neuron** or ⌘Q stops the engine after checking for unsaved changes.
 The first inventory runs in the background. Return to the editor or press ⌘R for a new scan. The
-foreground window refreshes every 20 seconds. Scanning and previewing do not write to devices.
+foreground window refreshes every 20 seconds. While a chooser, dialog, simulation or save is
+active, the device list stays put. Once the editor is free, it picks up pending changes from
+the engine cache without waiting for the next scan. Scanning and previewing do not write to devices.
 
 ## Editor preferences
 

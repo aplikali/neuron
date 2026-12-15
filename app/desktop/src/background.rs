@@ -382,7 +382,7 @@ impl Studio {
                         }
                         Event::Inventory | Event::Changed(Change::Routing) => {}
                         Event::Changed(Change::Devices) => {
-                            studio.read_inventory(false, cx);
+                            studio.inventory_changed(cx);
                             return;
                         }
                         Event::ScriptOutput => {
