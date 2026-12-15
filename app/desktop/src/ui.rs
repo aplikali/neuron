@@ -60,7 +60,15 @@ pub fn bold(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
     text(s, size, color).font_weight(FontWeight::SEMIBOLD)
 }
 pub fn icon(name: &str, size: f32, color: u32) -> Svg {
-    svg().path(format!("icons/{name}.svg")).size(px(size)).flex_shrink_0().text_color(rgb(color))
+    let path = format!("icons/{name}.svg");
+    #[cfg(test)]
+    {
+        use std::{collections::HashSet, sync::LazyLock};
+        static ICONS: LazyLock<HashSet<SharedString>> =
+            LazyLock::new(|| assets::AllAssets.list("icons/").unwrap().into_iter().collect());
+        assert!(ICONS.contains(path.as_str()), "Missing icon: {path}");
+    }
+    svg().path(path).size(px(size)).flex_shrink_0().text_color(rgb(color))
 }
 pub fn line(t: Palette) -> Div {
     div().w_full().h(px(1.)).bg(rgb(t.stroke)).flex_shrink_0()

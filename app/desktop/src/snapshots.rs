@@ -72,6 +72,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "razer-native",
             "razer-profiles",
             "razer-preview",
+            "native-delete-menu",
             "native-actions",
             "native-save",
             "native-manage",
@@ -466,7 +467,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         let id = studio.session.unit().id.clone();
                         studio.session.finish_preview(&id, 3, token, Ok(razer_buttons(3)));
                     }
-                    "razer-preview" => {
+                    "razer-preview" => studio.open_op(editor::Op::ManageNative, w, cx),
+                    "native-delete-menu" => {
+                        studio.close_op(w, cx);
                         studio.preferences.light = false;
                         studio.theme = DARK;
                         Theme::change(ThemeMode::Dark, Some(w), cx);

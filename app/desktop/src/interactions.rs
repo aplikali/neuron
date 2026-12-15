@@ -925,7 +925,7 @@ fn create_duplicate_and_remove_layers_and_profiles(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).session.layer_count(), 3);
         w.click("layers", cx);
         w.click("manage-layers", cx);
-        w.click("op-trash-2", cx);
+        w.click("op-trash", cx);
         w.click("confirm-op", cx);
         assert_eq!(view.read(cx).session.layer_count(), 2);
         w.click("profiles", cx);
@@ -936,7 +936,7 @@ fn create_duplicate_and_remove_layers_and_profiles(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).session.layer_count(), 2);
         w.click("profiles", cx);
         w.click("manage-profile", cx);
-        w.click("op-trash-2", cx);
+        w.click("op-trash", cx);
         w.click("confirm-op", cx);
         assert_eq!(view.read(cx).session.profiles.len(), 2);
         assert!(view.read(cx).dirty(1));
@@ -1067,7 +1067,7 @@ fn layer_actions_preserve_target_and_block_removal(cx: &mut TestAppContext) {
         w.click(("option", 1usize), cx);
         w.click("layers", cx);
         w.click("manage-layers", cx);
-        w.click("op-trash-2", cx);
+        w.click("op-trash", cx);
         w.click("confirm-op", cx);
         assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Error(_))));
         assert_eq!(view.read(cx).session.layer_count(), 2);
@@ -1532,7 +1532,7 @@ fn live_controls_and_new_profile_do_not_activate_the_edit_target(cx: &mut TestAp
         w.click(("option", 1usize), cx);
         assert!(matches!(take(cx), Some(Cmd::Activate { from: 1, to: 2 })));
         w.click("manage-native", cx);
-        w.click("op-trash-2", cx);
+        w.click("op-trash", cx);
         w.press("enter", cx);
         assert!(take(cx).is_none());
         w.click("confirm-op", cx);

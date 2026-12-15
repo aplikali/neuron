@@ -111,7 +111,7 @@ impl Studio {
                         .h(px(36.))
                         .px(px(10.))
                         .hover(move |d| d.bg(rgb(t.hover)))
-                        .child(icon("trash-2", 15., t.sub))
+                        .child(icon("trash", 15., t.sub))
                         .child(text("Supprimer", 13., t.sub)),
                 );
             }
