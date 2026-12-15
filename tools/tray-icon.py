@@ -2,8 +2,8 @@
 """Draws the menu bar icon: Neuron's glyph (three dots joined in a triangle), black on transparent,
 36 x 36 pixels for an 18-point menu bar icon on a Retina screen. macOS tints it as a template image.
 
-Plain Python on purpose (no image library needed): `python3 tools/tray-icon.py`
-writes `app/src-tauri/icons/tray.png`.
+Run `python3 tools/tray-icon.py` to update `app/desktop/assets/tray.png`.
+Only the Python standard library is needed.
 """
 
 import math
@@ -15,7 +15,7 @@ SIZE = 36  # pixels
 SCALE = SIZE / 18  # the glyph is drawn on an 18-unit grid, as in the app
 SAMPLES = 4  # per pixel side, for anti-aliasing
 
-# The glyph of the popover's logo, on the 18-unit grid.
+# Neuron's glyph on the 18-unit grid.
 DOTS = [(9.0, 4.6), (4.2, 13.2), (13.8, 13.2)]
 DOT_RADIUS = 2.25
 LINE_WIDTH = 1.5
@@ -62,6 +62,6 @@ def png(width, height, raw):
 
 
 if __name__ == "__main__":
-    out = Path(__file__).resolve().parent.parent / "app" / "src-tauri" / "icons" / "tray.png"
+    out = Path(__file__).resolve().parent.parent / "app" / "desktop" / "assets" / "tray.png"
     out.write_bytes(png(SIZE, SIZE, render()))
     print(f"wrote {out}")

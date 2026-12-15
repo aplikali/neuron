@@ -33,7 +33,7 @@ After a safety stop, resume routing from Neuron and confirm the 15-second trial.
 | -------------------------------------- | ---------------------------------------------------------------------- |
 | `/pause`, `/resume`, `/toggle-pause`   | Pauses Neuron, resumes it, or switches between the two                 |
 | `/profile/<id>`                        | Puts a profile in use, named by its file name (see `layers.md`)        |
-| `/layer/<id>`                          | Puts a layer of the active profile in effect, as the popover does      |
+| `/layer/<id>`                          | Selects a layer in the active profile, as in the menu bar              |
 | `/device/<id>/dpi/up`, `down`, `cycle` | Moves a Razer mouse through its DPI stages, over USB                   |
 | `/device/<id>/profile/<n>`             | Puts profile `n` (from 1) of a Razer device in use, over Bluetooth too |
 | `/device/<id>/layer/<n>`               | Moves a Dygma keyboard to its layer `n` (from 1)                       |
