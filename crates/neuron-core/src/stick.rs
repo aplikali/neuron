@@ -105,6 +105,7 @@ impl Default for StickMapperConfig {
 #[derive(Clone, Debug, Default)]
 pub struct StickMapper {
     pub config: StickMapperConfig,
+    position: (f64, f64),
     direction: Direction,
     sector: Option<usize>,
 }
@@ -130,6 +131,11 @@ impl StickMapper {
         self.direction
     }
 
+    /// Most recent position after inversion and rotation, before the radial deadzone.
+    pub fn position(&self) -> (f64, f64) {
+        self.position
+    }
+
     /// Raw signed 16-bit axis values (-32768…32767, Y+ = up), as XInput and Razer report #11 send.
     pub fn update_raw(&mut self, raw_x: i16, raw_y: i16) -> Direction {
         self.update(Self::normalize(raw_x), Self::normalize(raw_y))
@@ -138,6 +144,7 @@ impl StickMapper {
     /// Normalized position, each axis in -1…1, Y+ = up.
     pub fn update(&mut self, input_x: f64, input_y: f64) -> Direction {
         let (x, y) = self.transform(input_x, input_y);
+        self.position = (x, y);
         let magnitude = (x * x + y * y).sqrt().min(1.0);
 
         let threshold = if self.sector.is_some() {
@@ -146,7 +153,8 @@ impl StickMapper {
             self.config.deadzone
         };
         if magnitude < threshold || magnitude <= 0.0 {
-            self.reset();
+            self.sector = None;
+            self.direction = Direction::NONE;
             return self.direction;
         }
 
@@ -165,6 +173,7 @@ impl StickMapper {
     }
 
     pub fn reset(&mut self) {
+        self.position = (0., 0.);
         self.sector = None;
         self.direction = Direction::NONE;
     }
@@ -209,6 +218,18 @@ mod tests {
     fn at(deg: f64) -> (f64, f64) {
         let (sin, cos) = deg.to_radians().sin_cos();
         (cos, sin)
+    }
+
+    #[test]
+    fn calibrated_position_survives_the_deadzone_until_reset() {
+        let config = StickMapperConfig { invert_x: true, rotation: 90., ..Default::default() };
+        let mut mapper = StickMapper::new(config);
+        assert_eq!(mapper.update(0.9, 0.), Direction::DOWN);
+        assert_eq!(mapper.update(0.1, -0.2), Direction::NONE);
+        let (x, y) = mapper.position();
+        assert!((x - 0.2).abs() < 1e-10 && (y + 0.1).abs() < 1e-10);
+        mapper.reset();
+        assert_eq!(mapper.position(), (0., 0.));
     }
 
     #[test]

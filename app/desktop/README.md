@@ -508,9 +508,16 @@ during a save.
 Open **Disposition → En direct** to check the physical stick on this keypad. Use a safe
 test profile first. **Bindings remain active** while you watch. Routing must be running
 with a stick binding in the active Neuron profile. The panel uses the existing reader
-and never opens a second USB interface. The arrows show motion after calibration on HID
-and XInput separately, and the grid shows the resulting direction. A dash means no
-direction on that channel. It does not prove that the interface is connected.
+and never opens a second USB interface.
+
+Each row shows the last X and Y values for HID or XInput, rounded to whole percentages
+after Neuron's rotation. Positive X points right and positive Y points up. With default
+settings, pushing forward on a keypad reporting positive X shows positive Y here.
+The bars show travel before the deadzone. Small movements can change the numbers while
+the arrow stays blank. Neuron uses the distance from the center to engage a direction,
+so two small axis values can cross the threshold together. The grid shows the resulting
+direction. A dash means no active direction. A channel that has sent no motion also
+shows zero on both axes. The panel updates at most about 30 times per second.
 
 Press and release the stick once. The center lights while held, and **Appuis** and
 **Relâchements** should each increase by one. The counters start at zero each time
