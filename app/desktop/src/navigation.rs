@@ -454,7 +454,8 @@ impl Studio {
         } else {
             format!("{} / {}", results.len(), library.count(s))
         };
-        let height = (library.count(s).min(7) * 42) as f32;
+        let automatic = settings && s.can_switch_automatically();
+        let height = (library.count(s).min(if automatic { 6 } else { 7 }) * 42) as f32;
         let mut list = col().id("options").max_h(px(height)).track_scroll(&p.scroll).overflow_y_scroll().gap(px(2.));
         if results.is_empty() {
             list = list.child(text("Aucun résultat", 14., t.dim).p(px(16.)));
@@ -641,16 +642,32 @@ impl Studio {
                 )
             })
             .when(settings, |d| d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))))
-            .when(settings && s.unit().can_rename, |d| {
-                d.child(line(t)).child(
-                    button("rename-device", "Renommer l’appareil", cx, Self::rename_device)
-                        .h(px(32.))
-                        .px(px(6.))
-                        .justify_start()
-                        .hover(move |d| d.bg(rgb(t.hover)))
-                        .child(icon("pen-line", 14., t.sub))
-                        .child(bold("Renommer l’appareil", 13., t.text)),
-                )
+            .when(settings && s.unit().identified, |d| {
+                d.child(line(t))
+                    .when(automatic, |d| {
+                        d.child(
+                            button("automatic-switching", "Changement automatique", cx, Self::open_switching)
+                                .h(px(32.))
+                                .px(px(6.))
+                                .justify_start()
+                                .hover(move |d| d.bg(rgb(t.hover)))
+                                .child(icon("arrow-left-right", 14., t.sub))
+                                .child(bold("Changement automatique", 13., t.text))
+                                .child(gap())
+                                .when(s.unit().switching != Default::default(), |d| {
+                                    d.child(icon("check", 14., t.accent))
+                                }),
+                        )
+                    })
+                    .child(
+                        button("rename-device", "Renommer l’appareil", cx, Self::rename_device)
+                            .h(px(32.))
+                            .px(px(6.))
+                            .justify_start()
+                            .hover(move |d| d.bg(rgb(t.hover)))
+                            .child(icon("pen-line", 14., t.sub))
+                            .child(bold("Renommer l’appareil", 13., t.text)),
+                    )
             })
             .when(
                 library == NativeProfiles && s.connected && s.can_create_slot() && self.page == Page::Configure,

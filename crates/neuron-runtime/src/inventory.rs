@@ -2,7 +2,7 @@
 use super::*;
 use neuron_io::{
     DeviceService,
-    config::{Config, Settings},
+    config::{Config, Settings, Switching},
     units,
 };
 use std::sync::Arc;
@@ -17,6 +17,7 @@ pub struct Reader {
 pub struct Inventory {
     pub devices: Vec<DeviceStatus>,
     pub units: Units,
+    pub switching: BTreeMap<String, Switching>,
     pub device_names: BTreeMap<String, String>,
     pub profiles: Vec<(ProfileId, Profile)>,
     pub originals: BTreeMap<ProfileId, Profile>,
@@ -99,6 +100,7 @@ impl Inventory {
             devices,
             units,
             originals,
+            switching: settings.devices,
             device_names: settings.device_names,
             profiles: ordered_profiles(&profiles),
             active: settings

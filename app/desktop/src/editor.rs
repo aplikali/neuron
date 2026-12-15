@@ -6,6 +6,7 @@ use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Op {
+    Automatic(switching::Draft),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
     CreateNative,
@@ -50,6 +51,7 @@ impl Op {
     }
     fn title(&self) -> &'static str {
         match self {
+            Automatic(_) => "Changement automatique",
             RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
             CreateNative => "Nouveau profil natif",
@@ -81,7 +83,7 @@ impl Op {
 impl Studio {
     pub(super) fn rename_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let unit = self.session.unit();
-        if self.page == Page::Configure && unit.can_rename && !self.is_saving() {
+        if self.page == Page::Configure && unit.identified && !self.is_saving() {
             self.open_op(RenameDevice(unit.id.clone()), w, cx);
         }
     }
@@ -143,7 +145,7 @@ impl Studio {
             return None;
         }
         if let RenameDevice(id) = op {
-            if self.session.units.get(self.session.slot).is_none_or(|u| u.id != *id || !u.can_rename) {
+            if self.session.units.get(self.session.slot).is_none_or(|u| u.id != *id || !u.identified) {
                 return Some("Sélectionne à nouveau l’appareil.");
             }
             if name.chars().any(char::is_control) {
@@ -180,13 +182,19 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if let Automatic(draft) = &op
+            && !draft.can_save(&self.session)
+        {
+            return;
+        }
         let name = self.draft_name.read(cx).value().trim().to_owned();
         if self.name_error(&op, &name).is_some() || self.unchanged_name(&op, &name) {
             return;
         }
         self.close_op(w, cx);
         match op {
-            RenameDevice(id) => return self.save_device_name(id, name, cx),
+            RenameDevice(id) => return self.save_preference(id, live::Preference::Name(name), cx),
+            Automatic(draft) => return self.save_preference(draft.id, live::Preference::Switching(draft.rule), cx),
             AddModule => return self.add_module(name, w, cx),
             DeleteModule => return self.write_module(true, w, cx),
             DiscardModule => return self.load_modules(true, w, cx),
@@ -450,8 +458,13 @@ impl Studio {
         }
         let name = self.draft_name.read(cx).value();
         let error = self.name_error(op, name.trim());
-        let enabled = error.is_none() && !self.unchanged_name(op, name.trim());
+        let mut enabled = error.is_none() && !self.unchanged_name(op, name.trim());
         let (confirm, detail) = match op {
+            Automatic(draft) => {
+                enabled = draft.can_save(s);
+                panel = panel.w(px(546.)).child(self.switching_panel(draft, cx));
+                ("Enregistrer", draft.hint(s, self.live.is_none()).into())
+            }
             RenameDevice(id) => {
                 let saved = s.device_names.contains_key(&id.0);
                 let device = s.units.iter().find(|u| u.id == *id).map(|u| u.name.clone()).unwrap_or_default();

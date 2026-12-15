@@ -63,8 +63,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "native-save",
             "native-manage",
             "native-activate",
+            "automatic-profiles",
             "defy-studio",
             "defy-activation",
+            "automatic-layers",
             "workspace-neuron",
             "workspace-devices",
             "naga",
@@ -340,13 +342,26 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
                     "native-activate" => {
-                        studio.close_library(w, cx);
+                        studio.open_switching(w, cx);
+                        studio.switching_key("down", cx);
+                        studio.switching_key("down", cx);
+                    }
+                    "automatic-profiles" => {
+                        studio.close_op(w, cx);
                         studio.session.select_slot(2);
                         studio.session.preview_layer(0);
                     }
                     "defy-studio" => studio.open_library(Library::DeviceSettings, w, cx),
                     "defy-activation" => {
-                        studio.close_library(w, cx);
+                        studio.open_switching(w, cx);
+                        studio.switching_key("down", cx);
+                        studio.switching_key("down", cx);
+                        studio.switching_key("right", cx);
+                        studio.switching_key("down", cx);
+                        studio.switching_key("down", cx);
+                    }
+                    "automatic-layers" => {
+                        studio.close_op(w, cx);
                         studio.session.select_slot(1);
                         studio.set_workspace(false, cx);
                     }
@@ -498,6 +513,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
     let mut result = neuron_runtime::Inventory {
         originals: Default::default(),
         units: Default::default(),
+        switching: Default::default(),
         device_names: Default::default(),
         devices,
         profiles: vec![(

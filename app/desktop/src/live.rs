@@ -134,7 +134,7 @@ pub(super) fn read_unit(
     names: Option<&BTreeMap<u8, String>>,
     known: &neuron_io::units::Units,
 ) -> Unit {
-    let can_rename = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
+    let identified = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
     let kind = Device::from_connection(&device.connection);
     let connection = match device.connection.as_str() {
         _ if device.bluetooth => "Bluetooth",
@@ -215,7 +215,8 @@ pub(super) fn read_unit(
     Unit {
         kind,
         id: DeviceId(device.id),
-        can_rename,
+        identified,
+        switching: Default::default(),
         name: reading.model.clone(),
         native_layer,
         last_key,
@@ -243,7 +244,16 @@ impl Session {
         }
     }
 
-    fn apply_device_name(&mut self, id: DeviceId, name: String) {
+    fn apply_preference(&mut self, id: DeviceId, preference: Preference) {
+        let name = match preference {
+            Preference::Switching(rule) => {
+                if let Some(unit) = self.units.iter_mut().find(|u| u.id == id) {
+                    unit.switching = rule;
+                }
+                return;
+            }
+            Preference::Name(name) => name,
+        };
         if name.is_empty() {
             self.device_names.remove(&id.0);
         } else {
@@ -258,7 +268,7 @@ pub struct Live {
     pub(super) preview_token: u64,
     loaded: bool,
     busy: bool,
-    refresh_after_rename: bool,
+    refresh_after_preference: bool,
     pub docs: documents::Documents,
     pub host: HostStatus,
     #[cfg(test)]
@@ -277,7 +287,7 @@ impl Live {
             preview_token: 0,
             loaded: false,
             busy: false,
-            refresh_after_rename: false,
+            refresh_after_preference: false,
             docs: Default::default(),
             host: HostStatus::Unknown,
             errors: vec![],
@@ -296,7 +306,8 @@ impl Live {
             .into_iter()
             .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
-                read_unit(d, names, &inventory.units)
+                let switching = inventory.switching.get(&d.id).copied().unwrap_or_default();
+                Unit { switching, ..read_unit(d, names, &inventory.units) }
             })
             .collect();
         for old in s.units.drain(..) {
@@ -358,17 +369,22 @@ impl Live {
     }
 }
 
+pub(super) enum Preference {
+    Name(String),
+    Switching(neuron_io::config::Switching),
+}
+
 impl Studio {
-    pub(super) fn save_device_name(&mut self, id: DeviceId, name: String, cx: &mut Context<Self>) {
+    pub(super) fn save_preference(&mut self, id: DeviceId, preference: Preference, cx: &mut Context<Self>) {
         if self.page != Page::Configure
             || self.is_saving()
-            || !self.session.unit().can_rename
+            || !self.session.unit().identified
             || self.session.unit().id != id
         {
             return;
         }
         let Some(live) = &mut self.live else {
-            self.session.apply_device_name(id, name);
+            self.session.apply_preference(id, preference);
             return;
         };
         let Some(reader) = live.reader.clone() else {
@@ -377,26 +393,30 @@ impl Studio {
         };
         // Discard any older inventory still in flight. No hardware scan is needed.
         live.docs.epoch += 1;
-        live.pending = Some("Enregistrement du nom…");
+        live.pending = Some("Enregistrement des réglages…");
         let task = cx.background_spawn(async move {
-            let result = reader.engine.routing.set_device_name(&id.0, &name);
-            (id, name, result)
+            let routing = &reader.engine.routing;
+            let result = match &preference {
+                Preference::Name(name) => routing.set_device_name(&id.0, name),
+                Preference::Switching(rule) => routing.set_device_switching(&id.0, *rule),
+            };
+            (id, preference, result)
         });
         cx.spawn(async move |view, cx| {
-            let (id, name, result) = task.await;
+            let (id, preference, result) = task.await;
             let _ = view.update(cx, |studio, cx| {
                 let Some(live) = &mut studio.live else { return };
                 live.pending = None;
                 match result {
                     Ok(()) => {
-                        studio.session.apply_device_name(id, name);
+                        studio.session.apply_preference(id, preference);
                         if let Some(tx) = &studio.menu {
                             let _ = tx.try_send(background::Event::Inventory);
                         }
                         // A scan may finish during the dialog, during the save,
                         // or after both. Read its cached result once it is ready.
                         if live.busy {
-                            live.refresh_after_rename = true;
+                            live.refresh_after_preference = true;
                         } else {
                             studio.read_inventory(false, cx);
                         }
@@ -512,7 +532,7 @@ impl Studio {
                     return;
                 };
                 live.busy = false;
-                let refresh = std::mem::take(&mut live.refresh_after_rename);
+                let refresh = std::mem::take(&mut live.refresh_after_preference);
                 if epoch == live.docs.epoch && !live.docs.saving && live.pending.is_none() {
                     live.host = store.host_status();
                 }
