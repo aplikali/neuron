@@ -11,6 +11,7 @@ fn available(unit: &Unit) -> bool {
                 && match unit.kind {
                     Device::Keyboard => true,
                     Device::Mouse | Device::Naga => r.mouse && (!r.bluetooth || r.razer.is_some()),
+                    Device::TartarusV2 => r.razer.is_some(),
                     _ => false,
                 }
         })
@@ -55,7 +56,7 @@ impl Studio {
                 _ => LayerMode::Toggle,
             };
             self.load_stored(p, unit, cx);
-        } else if self.can_hold() && !unit.reading.as_ref().unwrap().bluetooth {
+        } else if unit.kind.is_mouse() && self.can_hold() && !unit.reading.as_ref().unwrap().bluetooth {
             let initial = match p.command() {
                 Some(Command::DpiHold { dpi }) => dpi,
                 _ => 400,
@@ -75,15 +76,15 @@ impl Studio {
             return None;
         }
         match command {
-            Command::Dpi { .. } if r.mouse && !r.bluetooth => {}
-            Command::DpiHold { .. } if r.mouse && !r.bluetooth => {
+            Command::Dpi { .. } if unit.kind.is_mouse() && !r.bluetooth => {}
+            Command::DpiHold { .. } if unit.kind.is_mouse() && !r.bluetooth => {
                 let dpi = Self::read_dpi(p.dpi.as_ref()?, cx)?;
                 if !(100..=30_000).contains(&dpi) || dpi % 50 != 0 {
                     return None;
                 }
                 command = Command::DpiHold { dpi };
             }
-            Command::Profile { profile } if r.mouse && r.razer.as_ref()?.slots.iter().any(|s| s.number == profile) => {}
+            Command::Profile { profile } if r.razer.as_ref()?.slots.iter().any(|s| s.number == profile) => {}
             Command::Layer { layer, mode }
                 if unit.kind == Device::Keyboard
                     && mode != LayerMode::OneShot
@@ -148,7 +149,7 @@ impl Studio {
                 if self.session.units.iter().any(available) {
                     "Aucun appareil trouvé."
                 } else {
-                    "Connecte une souris Razer ou un Defy pour choisir une commande."
+                    "Connecte une souris Razer, un Tartarus V2 Pro ou un Defy."
                 },
                 13.,
                 t.sub,
@@ -236,8 +237,8 @@ impl Studio {
             .child(bold(title, 13., if on { t.accent } else { t.text }).truncate())
         };
         let mut body = col().id("device-commands").max_h(px(284.)).overflow_y_scroll().gap(px(9.));
-        if unit.kind.is_mouse() {
-            if !r.bluetooth {
+        if unit.kind != Device::Keyboard {
+            if unit.kind.is_mouse() && !r.bluetooth {
                 let mut steps = row().gap(px(6.)).flex_shrink_0();
                 for (i, (step, label)) in
                     [(DpiStep::Down, "Baisser"), (DpiStep::Up, "Monter"), (DpiStep::Cycle, "Cycle")]
@@ -263,12 +264,13 @@ impl Studio {
                             }),
                     );
                 }
-            } else {
+            } else if r.bluetooth {
                 body = body.child(text("En Bluetooth, seuls les profils natifs sont disponibles.", 13., t.sub));
             }
             if let Some(profiles) = &r.razer {
                 body = body.child(section("Profil natif", t));
-                for slots in profiles.slots.chunks(3) {
+                let columns = if unit.kind == Device::TartarusV2 { 2 } else { 3 };
+                for slots in profiles.slots.chunks(columns) {
                     body = body.child(row().gap(px(6.)).flex_shrink_0().children(slots.iter().map(|slot| {
                         option(
                             "device-profile",

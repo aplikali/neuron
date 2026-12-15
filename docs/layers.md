@@ -88,7 +88,7 @@ The runtime reads the active settings again after device changes and periodicall
       While inputs hold a mouse, the latest one held sets its DPI, and `dpi` steps do nothing. A mouse that switches
       profile meanwhile, with a `profile` command or otherwise, gets that profile's stages: the holds from before
       end, and their releases leave it alone;
-    - `profile`: put one of the profiles in a Razer mouse's memory in use, numbered from 1
+    - `profile`: select an onboard profile on a Razer mouse or Tartarus V2 Pro, numbered from 1
       (`{ "type": "profile", "profile": 2 }`), as its profile button does. The buttons it handles itself at the
       factory then do what that profile makes them do (see [Device models](#device-models));
     - `layer`: engage one of a Dygma keyboard's own layers, numbered from 1 as its software does

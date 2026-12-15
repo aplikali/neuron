@@ -86,8 +86,8 @@ pub enum Action {
     },
 }
 
-/// What an action can ask of a device, which carries it out itself: the DPI and the profiles of a
-/// Razer mouse, the layers and the macros of a Dygma keyboard. A device that cannot does nothing.
+/// A device action can change Razer mouse DPI, select a mouse or Tartarus V2 Pro profile,
+/// or use a Dygma keyboard's layers and macros. Unsupported commands do nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceCommand {
