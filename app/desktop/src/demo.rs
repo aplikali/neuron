@@ -50,7 +50,7 @@ pub fn unit(kind: Device) -> model::Unit {
             })
             .collect();
     }
-    let mut unit = live::read_unit(device, kind.name().into(), None);
+    let mut unit = live::read_unit(device, None, &Default::default());
     if let Some(read) = &mut unit.reading
         && let Some(p) = &mut read.razer
     {

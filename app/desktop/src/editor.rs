@@ -1,4 +1,4 @@
-//! Commands for the current Neuron profile. Only Save and confirmed Delete touch disk.
+//! Editor dialogs for profile drafts, local preferences and explicit writes.
 use super::*;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::Input;
@@ -6,6 +6,7 @@ use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Op {
+    RenameDevice(neuron_core::DeviceId),
     ManageNative,
     CreateNative,
     DeleteNative,
@@ -36,11 +37,20 @@ impl Op {
     pub fn needs_name(&self) -> bool {
         matches!(
             self,
-            AddModule | RenameNative | AddProfile | CopyProfile | RenameProfile | AddLayer | CopyLayer | RenameLayer
+            RenameDevice(_)
+                | AddModule
+                | RenameNative
+                | AddProfile
+                | CopyProfile
+                | RenameProfile
+                | AddLayer
+                | CopyLayer
+                | RenameLayer
         )
     }
     fn title(&self) -> &'static str {
         match self {
+            RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
             CreateNative => "Nouveau profil natif",
             DeleteNative => "Supprimer le profil natif",
@@ -69,6 +79,13 @@ impl Op {
 }
 
 impl Studio {
+    pub(super) fn rename_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let unit = self.session.unit();
+        if self.page == Page::Configure && unit.can_rename && !self.is_saving() {
+            self.open_op(RenameDevice(unit.id.clone()), w, cx);
+        }
+    }
+
     pub fn is_saving(&self) -> bool {
         self.live.as_ref().is_some_and(|l| l.docs.saving || l.pending.is_some())
     }
@@ -95,6 +112,7 @@ impl Studio {
         if op.needs_name() {
             let s = &self.session;
             let name = match op {
+                RenameDevice(ref id) => s.device_names.get(&id.0).cloned().unwrap_or_default(),
                 RenameNative => s.native_name(),
                 RenameProfile => s.profile().name.clone(),
                 CopyProfile => format!("{} — copie", s.profile().name),
@@ -117,8 +135,20 @@ impl Studio {
         w.focus(&self.focus, cx);
         cx.notify();
     }
+    fn unchanged_name(&self, op: &Op, name: &str) -> bool {
+        matches!(op, RenameDevice(id) if self.session.device_names.get(&id.0).map_or("", String::as_str) == name)
+    }
     fn name_error(&self, op: &Op, name: &str) -> Option<&'static str> {
         if !op.needs_name() {
+            return None;
+        }
+        if let RenameDevice(id) = op {
+            if self.session.units.get(self.session.slot).is_none_or(|u| u.id != *id || !u.can_rename) {
+                return Some("Sélectionne à nouveau l’appareil.");
+            }
+            if name.chars().any(char::is_control) {
+                return Some("Utilise un nom sur une seule ligne.");
+            }
             return None;
         }
         if name.is_empty() {
@@ -151,11 +181,12 @@ impl Studio {
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
         let name = self.draft_name.read(cx).value().trim().to_owned();
-        if self.name_error(&op, &name).is_some() {
+        if self.name_error(&op, &name).is_some() || self.unchanged_name(&op, &name) {
             return;
         }
         self.close_op(w, cx);
         match op {
+            RenameDevice(id) => return self.save_device_name(id, name, cx),
             AddModule => return self.add_module(name, w, cx),
             DeleteModule => return self.write_module(true, w, cx),
             DiscardModule => return self.load_modules(true, w, cx),
@@ -419,8 +450,23 @@ impl Studio {
         }
         let name = self.draft_name.read(cx).value();
         let error = self.name_error(op, name.trim());
-        let enabled = error.is_none();
+        let enabled = error.is_none() && !self.unchanged_name(op, name.trim());
         let (confirm, detail) = match op {
+            RenameDevice(id) => {
+                let saved = s.device_names.contains_key(&id.0);
+                let device = s.units.iter().find(|u| u.id == *id).map(|u| u.name.clone()).unwrap_or_default();
+                panel = panel
+                    .child(bold(device, 13., t.sub).truncate())
+                    .child(Input::new(&self.draft_name).aria_label("Nom de l’appareil"));
+                let help = if saved {
+                    "Vide le champ pour rétablir le nom du modèle."
+                } else if self.live.is_none() {
+                    "Mode démo · Ce nom reste en mémoire."
+                } else {
+                    "Ce nom s’affiche uniquement dans Neuron sur ce Mac."
+                };
+                (if saved && name.trim().is_empty() { "Rétablir" } else { "Enregistrer" }, error.unwrap_or(help).into())
+            }
             CreateNative => (
                 "Créer sur l’appareil",
                 format!(
@@ -509,8 +555,9 @@ impl Studio {
                 (label, error.unwrap_or(help).into())
             }
         };
-        panel = panel
-            .child(text(detail, 13., if !enabled && !name.is_empty() { t.accent } else { t.sub }).line_height(px(19.)));
+        panel = panel.child(
+            text(detail, 13., if error.is_some() && !name.is_empty() { t.accent } else { t.sub }).line_height(px(19.)),
+        );
         let mut footer = row().justify_end().gap(px(8.));
         if !matches!(op, Error(_) | SyncFailed(_)) {
             footer = footer.child(

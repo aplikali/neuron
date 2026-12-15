@@ -342,9 +342,15 @@ impl Studio {
             let color = if on { t.accent } else { t.sub };
             let glyph =
                 if u.kind.is_mouse() || u.reading.as_ref().is_some_and(|r| r.mouse) { "mouse" } else { "keyboard" };
-            let name = u.name.trim_start_matches("Razer ").trim_start_matches("Dygma ");
-            let (title, suffix) =
-                name.rsplit_once(" · ").filter(|(_, end)| u.id.0.ends_with(end)).unwrap_or((name, ""));
+            let name = u.name.as_str();
+            let (title, suffix) = name
+                .rsplit_once(" · ")
+                .filter(|(_, end)| {
+                    // A receiver's port is displayed in uppercase, unlike its address.
+                    u.id.0.contains('@')
+                        || (u.id.0.ends_with(end) && s.device_names.get(&u.id.0).is_none_or(|raw| raw != name))
+                })
+                .unwrap_or((name, ""));
             let (detail, available) = match &u.reading {
                 Some(r) if r.status == live::State::Ready => {
                     let info = match (r.active_name(), r.dpi) {
@@ -634,8 +640,17 @@ impl Studio {
                         ),
                 )
             })
-            .when(library == DeviceSettings, |d| {
-                d.child(line(t)).child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.)))
+            .when(settings, |d| d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))))
+            .when(settings && s.unit().can_rename, |d| {
+                d.child(line(t)).child(
+                    button("rename-device", "Renommer l’appareil", cx, Self::rename_device)
+                        .h(px(32.))
+                        .px(px(6.))
+                        .justify_start()
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("pen-line", 14., t.sub))
+                        .child(bold("Renommer l’appareil", 13., t.text)),
+                )
             })
             .when(
                 library == NativeProfiles && s.connected && s.can_create_slot() && self.page == Page::Configure,

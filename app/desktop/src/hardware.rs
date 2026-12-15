@@ -205,9 +205,11 @@ impl Studio {
         let t = self.theme;
         let s = &self.session;
         let unit = s.unit();
-        let name = unit.name.trim_start_matches("Razer ").trim_start_matches("Dygma ");
-        let mut title =
-            row().gap(px(6.)).child(bold(name.to_owned(), if width < 920. { 18. } else { 21. }, t.text).truncate());
+        let name = &unit.name;
+        let mut title = row()
+            .min_w_0()
+            .gap(px(6.))
+            .child(bold(name.to_owned(), if width < 920. { 18. } else { 21. }, t.text).min_w_0().truncate());
         let block = col().min_w_0().flex_1().gap(px(3.));
         let Some(r) = &unit.reading else { return block.child(title) };
         if self.page == Page::Configure
@@ -222,6 +224,14 @@ impl Studio {
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .tooltip(|w, cx| Tooltip::new("Réglages de l’appareil").build(w, cx))
                 .child(icon("settings", 16., t.sub)),
+            );
+        } else if self.page == Page::Configure && unit.can_rename {
+            title = title.child(
+                button("rename-device", "Renommer l’appareil", cx, Self::rename_device)
+                    .size(px(28.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(|w, cx| Tooltip::new("Renommer l’appareil").build(w, cx))
+                    .child(icon("pen-line", 15., t.sub)),
             );
         }
         let parts = r.status_parts();

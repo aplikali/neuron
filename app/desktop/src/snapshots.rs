@@ -21,6 +21,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "script-preview-error",
             "script-error",
             "settings",
+            "rename-device",
+            "device-renamed",
             "prepare-signal",
             "assignment",
             "action-search",
@@ -49,6 +51,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "defy-small",
             "defy-zoom",
             "native-small",
+            "named-twins",
             "connected",
             "connected-defy",
             "edit-layers",
@@ -166,7 +169,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
                     "settings" => {
-                        studio.close_library(w, cx);
+                        studio.rename_device(w, cx);
+                        studio.draft_name.update(cx, |f, cx| f.set_value("Basilisk blanche", w, cx));
+                    }
+                    "rename-device" => studio.confirm_op(w, cx),
+                    "device-renamed" => {
+                        studio.rename_device(w, cx);
+                        studio.draft_name.update(cx, |f, cx| f.set_value("", w, cx));
+                        studio.confirm_op(w, cx);
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "dpi_cycle").unwrap();
                         studio.popup = Some(point(w.viewport_size().width - px(225.), px(300.)));
@@ -273,6 +283,15 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "native-small" => {
                         studio.prepare_live();
                         studio.live.as_mut().unwrap().host = neuron_runtime::changes::HostStatus::Active;
+                        let mut data = reading(&["razer:A1111", "razer:B2222", "35ef:0012"]);
+                        data.device_names = [
+                            ("razer:A1111".into(), "Basilisk noire".into()),
+                            ("razer:B2222".into(), "Basilisk blanche".into()),
+                        ]
+                        .into();
+                        studio.live.as_mut().unwrap().update(&mut studio.session, data);
+                    }
+                    "named-twins" => {
                         let mut data = reading(&["razer:A1111", "razer:B2222", "35ef:0012"]);
                         let defy = &mut data.devices[2];
                         let count = neuron_devices::defy::LAYERS;
@@ -397,6 +416,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
             let keyboard = id == "35ef:0012";
             let mut d = DeviceStatus {
                 id: id.into(),
+                serial: id.strip_prefix("razer:").map(str::to_owned),
                 connection: if keyboard { id } else { "1532:00ab" }.into(),
                 name: if keyboard { "Defy" } else { "Basilisk V3 Pro" }.into(),
                 ..Default::default()
@@ -477,7 +497,8 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
         .collect();
     let mut result = neuron_runtime::Inventory {
         originals: Default::default(),
-        titles: neuron_runtime::device_titles(&devices, &Default::default()),
+        units: Default::default(),
+        device_names: Default::default(),
         devices,
         profiles: vec![(
             "office".into(),

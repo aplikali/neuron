@@ -947,6 +947,161 @@ fn keypad_slots_follow_the_active_profile_until_selected_and_survive_sleep(cx: &
 }
 
 #[gpui_kit::test]
+fn device_name_in_demo_keeps_the_preview_and_can_be_reset(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.input("Salon", cx);
+        w.press("escape", cx);
+        assert!(view.read(cx).session.device_names.is_empty());
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.input("  Razer blanche  ", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().name, "Razer blanche");
+        assert_eq!(s.native_number(), Some(2));
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+        assert_eq!(super::Library::Devices.results(s, "blanche basilisk"), [0]);
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.press("cmd-a", cx);
+        w.press("backspace", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).session.unit().name, "Basilisk V3 Pro");
+        assert!(view.read(cx).session.device_names.is_empty());
+        w.click(("unit", 1usize), cx);
+        w.click("device-settings", cx);
+        assert!(w.find("rename-device").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn device_name_follows_the_unit_across_scans_without_a_hardware_command(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-device-names-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let config = neuron_io::config::Config::new(dir.clone());
+    let mut settings = neuron_io::config::Settings { paused: true, ..Default::default() };
+    settings.units.met("razer:A1111", "1532:00ab", Some(1));
+    settings.units.met("razer:B2222", "1532:00ab", Some(2));
+    settings.units.met("razer:C3333", "1532:00aa", None);
+    settings.device_names.insert("1532:00aa".into(), "Câble".into());
+    config.save_settings(&settings).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events, Default::default());
+    assert!(app.routing.set_device_name("1532:00ab@2", "Port").is_err());
+    assert!(app.routing.set_device_name("1532:00ab", "Récepteur").is_err());
+    assert_eq!(app.reader().cached().device_names["razer:C3333"], "Câble");
+    app.routing.set_device_name("razer:C3333", "").unwrap();
+    assert!(app.reader().cached().device_names.is_empty());
+    let (window, view) = mount(cx, 1060., 680.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.reader = Some(app.reader());
+            live.update(&mut studio.session, reading(&["razer:A1111", "razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("unit", 1usize), cx);
+        assert_eq!(view.read(cx).session.unit().name, "Basilisk V3 Pro · 2222");
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        assert!(view.read(cx).draft_name.read(cx).value().is_empty());
+        w.input("Bureau", cx);
+        w.click("confirm-op", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = config.load_settings();
+    assert_eq!(saved.device_names, [("razer:B2222".into(), "Bureau".into())].into());
+    cx.update_window(window, |_, w, cx| {
+        let studio = view.read(cx);
+        assert_eq!(studio.session.units[0].name, "Basilisk V3 Pro");
+        assert_eq!(studio.session.unit().name, "Bureau");
+        assert!(!studio.dirty(0) && !studio.session.native_dirty());
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:B2222", "razer:A1111", "1532:00ab@3"]);
+            inv.devices[0].asleep = true;
+            inv.devices[0].serial = None;
+            inv.devices[0].location = Some(2);
+            inv.units = saved.units;
+            inv.device_names = saved.device_names;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).session.unit().name, "Bureau");
+        w.click("rename-device", cx);
+        w.press("cmd-a", cx);
+        w.press("backspace", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).session.unit().name, "Basilisk V3 Pro · 2222");
+        w.click(("unit", 2usize), cx);
+        assert!(w.try_find("rename-device").is_none() && w.try_find("device-settings").is_none());
+    })
+    .unwrap();
+    assert!(config.load_settings().device_names.is_empty());
+    assert!(app.routing.paused() && !app.routing.running());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn device_name_requires_the_serial_or_the_exact_receiver_port(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111"]);
+            inv.units.met("razer:B2222", "1532:00ab", Some(2));
+            inv.units.met("razer:A1111", "1532:00ab", Some(1));
+            // A lone silent receiver on a new port inherits the last seen serial.
+            let d = &mut inv.devices[0];
+            d.location = Some(3);
+            d.serial = None;
+            d.asleep = true;
+            assert_eq!(inv.units.on(&d.connection, d.location), Some(d.id.as_str()));
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("rename-device").is_none());
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:A1111"]);
+            inv.devices[0].location = Some(3);
+            inv.devices[0].serial = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find("rename-device").is_none());
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("unit", 0usize), cx);
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        assert_eq!(view.read(cx).session.unit().id.0, "razer:B2222");
+    });
+}
+
+#[gpui_kit::test]
 fn device_status_tracks_live_settings_independently_of_the_preview(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         let status = |cx: &App| view.read(cx).session.unit().reading.as_ref().unwrap().status_parts().join(" · ");
@@ -1475,6 +1630,17 @@ fn device_search_reveals_the_selected_unit_in_a_long_list(cx: &mut TestAppContex
         w.press("enter", cx);
         assert_eq!(view.read(cx).session.slot, 14);
         assert!(w.find(("unit", 14usize)).visible());
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.input("Partagée", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.unit().name, "Partagée");
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        w.press("cmd-a", cx);
+        w.press("backspace", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.unit().name, "Poste 8 · Basilisk V3 Pro");
         w.click("neuron", cx);
         w.click("native", cx);
         assert!(w.find(("unit", 14usize)).visible());
@@ -2080,7 +2246,7 @@ fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppCon
         view.update(cx, |studio, cx| {
             studio.prepare_live();
             let mut inv = reading(&["35ef:0012", "razer:A1111", "razer:B2222", "1532:0244", "1532:00ab@1"]);
-            inv.titles[2] = "Bureau".into();
+            inv.device_names.insert("razer:B2222".into(), "Bureau".into());
             inv.devices[2].bluetooth = true;
             inv.devices[2].connection = "068e:00ac".into();
             studio.live.as_mut().unwrap().update(&mut studio.session, inv);
@@ -2105,7 +2271,9 @@ fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppCon
         assert!(view.read(cx).dirty(0));
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
         view.update(cx, |studio, cx| {
-            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["35ef:0012", "razer:A1111"]));
+            let mut inv = reading(&["35ef:0012", "razer:A1111"]);
+            inv.device_names = studio.session.device_names.clone();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
             cx.notify();
         });
         // The last reading survives a disconnect, but not a fresh launch.

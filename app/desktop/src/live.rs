@@ -129,7 +129,12 @@ fn razer_controls(device: &DeviceStatus, model: &neuron_core::DeviceModel) -> Ve
         .collect()
 }
 
-pub(super) fn read_unit(device: DeviceStatus, title: String, names: Option<&BTreeMap<u8, String>>) -> Unit {
+pub(super) fn read_unit(
+    device: DeviceStatus,
+    names: Option<&BTreeMap<u8, String>>,
+    known: &neuron_io::units::Units,
+) -> Unit {
+    let can_rename = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
     let kind = Device::from_connection(&device.connection);
     let connection = match device.connection.as_str() {
         _ if device.bluetooth => "Bluetooth",
@@ -207,7 +212,45 @@ pub(super) fn read_unit(device: DeviceStatus, title: String, names: Option<&BTre
         layers,
         base,
     };
-    Unit { kind, id: DeviceId(device.id), name: title, native_layer, last_key, reading: Some(reading) }
+    Unit {
+        kind,
+        id: DeviceId(device.id),
+        can_rename,
+        name: reading.model.clone(),
+        native_layer,
+        last_key,
+        reading: Some(reading),
+    }
+}
+
+impl Session {
+    // Include disconnected units still visible in the rail. Never edit or save
+    // a serial suffix added solely to distinguish otherwise identical titles.
+    fn update_device_titles(&mut self) {
+        let titles = neuron_runtime::distinct_device_titles(self.units.iter().map(|u| {
+            let model = u.reading.as_ref().map_or(u.name.as_str(), |r| r.model.as_str());
+            let name = self
+                .device_names
+                .get(&u.id.0)
+                .map_or_else(|| model.trim_start_matches("Razer ").trim_start_matches("Dygma "), String::as_str);
+            (u.id.0.as_str(), name)
+        }));
+        for (u, title) in self.units.iter_mut().zip(titles) {
+            u.name = match neuron_io::units::split_address(&u.id.0) {
+                Some((_, Some(port))) => format!("{title} · {port:08X}"),
+                _ => title,
+            };
+        }
+    }
+
+    fn apply_device_name(&mut self, id: DeviceId, name: String) {
+        if name.is_empty() {
+            self.device_names.remove(&id.0);
+        } else {
+            self.device_names.insert(id.0, name);
+        }
+        self.update_device_titles();
+    }
 }
 
 pub struct Live {
@@ -215,6 +258,7 @@ pub struct Live {
     pub(super) preview_token: u64,
     loaded: bool,
     busy: bool,
+    refresh_after_rename: bool,
     pub docs: documents::Documents,
     pub host: HostStatus,
     #[cfg(test)]
@@ -233,6 +277,7 @@ impl Live {
             preview_token: 0,
             loaded: false,
             busy: false,
+            refresh_after_rename: false,
             docs: Default::default(),
             host: HostStatus::Unknown,
             errors: vec![],
@@ -249,10 +294,9 @@ impl Live {
         let mut units: Vec<_> = inventory
             .devices
             .into_iter()
-            .zip(inventory.titles)
-            .map(|(d, title)| {
+            .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
-                read_unit(d, title, names)
+                read_unit(d, names, &inventory.units)
             })
             .collect();
         for old in s.units.drain(..) {
@@ -300,6 +344,8 @@ impl Live {
             .or_else(|| units.iter().position(|u| u.kind != Device::Other))
             .unwrap_or(0);
         s.units = units;
+        s.device_names = inventory.device_names;
+        s.update_device_titles();
         s.selected = s.units.get(s.slot).map_or(0, |u| u.last_key);
         // The workspace is a navigation choice. A sleeping receiver must not
         // change it or route the next edit to a Neuron profile.
@@ -313,6 +359,56 @@ impl Live {
 }
 
 impl Studio {
+    pub(super) fn save_device_name(&mut self, id: DeviceId, name: String, cx: &mut Context<Self>) {
+        if self.page != Page::Configure
+            || self.is_saving()
+            || !self.session.unit().can_rename
+            || self.session.unit().id != id
+        {
+            return;
+        }
+        let Some(live) = &mut self.live else {
+            self.session.apply_device_name(id, name);
+            return;
+        };
+        let Some(reader) = live.reader.clone() else {
+            self.modal = Some(editor::Op::Error("Le moteur est indisponible.".into()));
+            return;
+        };
+        // Discard any older inventory still in flight. No hardware scan is needed.
+        live.docs.epoch += 1;
+        live.pending = Some("Enregistrement du nom…");
+        let task = cx.background_spawn(async move {
+            let result = reader.engine.routing.set_device_name(&id.0, &name);
+            (id, name, result)
+        });
+        cx.spawn(async move |view, cx| {
+            let (id, name, result) = task.await;
+            let _ = view.update(cx, |studio, cx| {
+                let Some(live) = &mut studio.live else { return };
+                live.pending = None;
+                match result {
+                    Ok(()) => {
+                        studio.session.apply_device_name(id, name);
+                        if let Some(tx) = &studio.menu {
+                            let _ = tx.try_send(background::Event::Inventory);
+                        }
+                        // A scan may finish during the dialog, during the save,
+                        // or after both. Read its cached result once it is ready.
+                        if live.busy {
+                            live.refresh_after_rename = true;
+                        } else {
+                            studio.read_inventory(false, cx);
+                        }
+                    }
+                    Err(error) => studio.modal = Some(editor::Op::Error(error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn prepare_live(&mut self) {
         self.live = Some(Live::new());
         self.session.connected = true;
@@ -320,6 +416,7 @@ impl Studio {
         self.session.slot = 0;
         self.session.layer = 0;
         self.session.units.clear();
+        self.session.device_names.clear();
         self.session.profiles.clear();
         self.session.saved_profiles.clear();
         self.session.profile = 0;
@@ -415,6 +512,7 @@ impl Studio {
                     return;
                 };
                 live.busy = false;
+                let refresh = std::mem::take(&mut live.refresh_after_rename);
                 if epoch == live.docs.epoch && !live.docs.saving && live.pending.is_none() {
                     live.host = store.host_status();
                 }
@@ -440,6 +538,9 @@ impl Studio {
                     }
                     studio.hovered = None;
                     studio.load_preview(cx);
+                }
+                if refresh {
+                    studio.read_inventory(false, cx);
                 }
                 cx.notify();
             });

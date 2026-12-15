@@ -885,7 +885,18 @@ impl Routing {
     /// Names the device `device`; an empty name gives it back its model's. Kept only once saved.
     pub fn set_device_name(&self, device: &str, name: &str) -> Result<(), String> {
         let mut state = self.state();
+        // A receiver may have acquired a serial since the editor opened.
+        if device.contains('@') || state.settings.units.on(device, None).is_some() {
+            return Err("L’identité de l’appareil a changé. Actualise la liste et réessaie.".into());
+        }
         let mut settings = state.settings.clone();
+        // Inventory also displays legacy names from an unambiguous connection.
+        // They must not reappear after an explicit rename or reset.
+        for (connection, unit) in settings.units.sole() {
+            if unit == device {
+                settings.device_names.remove(connection);
+            }
+        }
         match name.trim() {
             "" => settings.device_names.remove(device),
             name => settings.device_names.insert(device.to_string(), name.to_string()),
