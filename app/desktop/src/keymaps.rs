@@ -126,9 +126,19 @@ impl Studio {
         }
         let stick = s.keymaps().map(|m| m.stick).unwrap_or_default();
         let (mode, side, orientation) = labels(stick);
-        let mut heading = row().child(section("Stick", t));
+        let mut heading = row().gap(px(8.)).child(section("Stick", t)).child(gap());
+        if self.live.as_ref().is_some_and(|l| l.reader.is_some()) && s.device_ready() {
+            heading = heading.child(
+                button("observe-stick", "Observer le stick en direct", cx, Self::observe_stick)
+                    .h(px(23.))
+                    .px(px(6.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(dot(t.green))
+                    .child(bold("En direct", 12., t.sub)),
+            );
+        }
         if s.stick_slot().is_some() {
-            heading = heading.child(gap()).child(self.tune_stick_button("keymap-tune-stick", cx));
+            heading = heading.child(self.tune_stick_button("keymap-tune-stick", cx));
         }
         panel = panel.child(line(t)).child(heading);
         let description = if stick.mode == Some(StickMode::Analog) {
@@ -266,18 +276,21 @@ impl Studio {
                 )
             }
         };
-        panel.child(line(t)).child(
-            row().child(
-                button("back-keymaps", "Retour aux dispositions", cx, |s, w, cx| {
-                    s.open_op(editor::Op::TartarusKeymaps, w, cx)
-                })
-                .h(px(34.))
-                .px(px(12.))
-                .bg(rgb(t.raised))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .child(icon("chevron-left", 14., t.sub))
-                .child(bold("Retour aux dispositions", 13., t.text)),
-            ),
+        panel.child(line(t)).child(self.back_to_keymaps(cx))
+    }
+
+    pub fn back_to_keymaps(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        row().child(
+            button("back-keymaps", "Retour aux dispositions", cx, |s, w, cx| {
+                s.open_op(editor::Op::TartarusKeymaps, w, cx)
+            })
+            .h(px(34.))
+            .px(px(12.))
+            .bg(rgb(t.raised))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .child(icon("chevron-left", 14., t.sub))
+            .child(bold("Retour aux dispositions", 13., t.text)),
         )
     }
 }

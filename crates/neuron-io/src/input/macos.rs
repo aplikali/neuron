@@ -37,6 +37,7 @@ use neuron_devices::razer::tartarus::StickSide;
 
 #[path = "stick.rs"]
 mod stick;
+pub use stick::StickActivity;
 
 /// Called with every key and button event, from the tap thread: keep it quick.
 pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
@@ -250,6 +251,15 @@ impl InputService {
 
     pub fn set_stick_inputs(&self, inputs: BTreeMap<u32, (StickSide, StickTuning)>) {
         *self.shared.stick_inputs.lock().unwrap_or_else(PoisonError::into_inner) = inputs;
+    }
+
+    /// Subscribe to one port on the existing reader. The callback runs on the input
+    /// queue, so it must never block. Returning false ends the subscription.
+    pub fn observe_stick(&self, location: u32, send: impl Fn(StickActivity) -> bool + Send + 'static) -> bool {
+        let reader = self.stick.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(reader) = reader.as_ref() else { return false };
+        reader.observe(location, send);
+        true
     }
 
     /// Switches profile, releasing first what the previous one held down.

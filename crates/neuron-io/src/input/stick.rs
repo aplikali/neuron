@@ -10,7 +10,7 @@ use neuron_devices::razer::tartarus::StickSide;
 use std::{
     collections::HashMap,
     ffi::c_void,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
 pub(super) fn needed(profile: &Profile) -> bool {
@@ -101,6 +101,25 @@ impl Stick {
         (before != self.direction() || clicked != self.click).then_some((before, clicked))
     }
 
+    fn monitored_read(
+        &mut self,
+        location: u32,
+        source: u8,
+        bytes: &[u8],
+        monitor: &Mutex<Monitor>,
+    ) -> Option<(Direction, bool)> {
+        let channel = |stick: &Stick| stick.channels.get(usize::from(source)).map(StickMapper::direction);
+        let before = channel(self);
+        let clicked = self.click;
+        let change = self.read(source, bytes);
+        let lost = source == 2 || (source == 1 && bytes.is_empty());
+        // A channel can change even when the combined direction stays the same.
+        if lost || change.is_some() || before != channel(self) {
+            monitor.lock().unwrap_or_else(PoisonError::into_inner).update(location, self, clicked, lost);
+        }
+        change
+    }
+
     fn changes(
         &mut self,
         (before, clicked): (Direction, bool),
@@ -148,9 +167,77 @@ impl Stick {
     }
 }
 
+/// Digital state after calibration. No raw HID reports, mapped actions or other inputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StickActivity {
+    pub hid: Direction,
+    pub xinput: Direction,
+    pub direction: Direction,
+    pub pressed: bool,
+    pub presses: u32,
+    pub releases: u32,
+}
+
+struct Watch {
+    location: u32,
+    presses: u32,
+    releases: u32,
+    send: Box<dyn Fn(StickActivity) -> bool + Send>,
+}
+
+#[derive(Default)]
+struct Monitor {
+    // An already held input is visible on opening, without counting an extra press.
+    held: HashMap<u32, StickActivity>,
+    watch: Option<Watch>,
+}
+
+impl Monitor {
+    fn start(&mut self, location: u32, send: impl Fn(StickActivity) -> bool + Send + 'static) {
+        let initial = self.held.get(&location).copied().unwrap_or_default();
+        self.watch = send(initial).then(|| Watch { location, presses: 0, releases: 0, send: Box::new(send) });
+    }
+
+    fn update(&mut self, location: u32, stick: &Stick, previous_click: bool, lost: bool) {
+        let mut sample = StickActivity {
+            hid: stick.channels[0].direction(),
+            xinput: stick.channels[1].direction(),
+            direction: stick.direction(),
+            pressed: stick.click,
+            ..Default::default()
+        };
+        if stick.centered() && !stick.click {
+            self.held.remove(&location);
+        } else {
+            self.held.insert(location, sample);
+        }
+        let Some(watch) = self.watch.as_mut().filter(|w| w.location == location) else { return };
+        // A transport reset can release routed keys, but isn't a physical click release.
+        if lost {
+            self.watch = None;
+            return;
+        }
+        if previous_click != stick.click {
+            if stick.click {
+                watch.presses = watch.presses.saturating_add(1);
+            } else {
+                watch.releases = watch.releases.saturating_add(1);
+            }
+        }
+        sample.presses = watch.presses;
+        sample.releases = watch.releases;
+        if !(watch.send)(sample) {
+            self.watch = None;
+        }
+    }
+}
+
+type SharedMonitor = Arc<Mutex<Monitor>>;
+
 struct Context {
     shared: Arc<Shared>,
     sticks: HashMap<u32, Stick>,
+    monitor: SharedMonitor,
 }
 type Receive = unsafe extern "C" fn(*mut c_void, u32, u8, *const u8, usize);
 unsafe extern "C" {
@@ -161,6 +248,7 @@ unsafe extern "C" {
 pub(super) struct Reader {
     handle: *mut c_void,
     context: *mut Context,
+    monitor: SharedMonitor,
 }
 // SAFETY: stick.m owns a serial queue and synchronously detaches the Rust
 // context before drop returns. No other thread accesses the stick map.
@@ -171,10 +259,19 @@ impl Reader {
         if !super::input_monitoring_granted() {
             return None;
         }
-        let context = Box::into_raw(Box::new(Context { shared: shared.clone(), sticks: HashMap::new() }));
+        let monitor = SharedMonitor::default();
+        let context = Box::into_raw(Box::new(Context {
+            shared: shared.clone(),
+            sticks: HashMap::new(),
+            monitor: monitor.clone(),
+        }));
         // SAFETY: stable address until stop. A null result has no pending callbacks.
         let handle = unsafe { neuron_stick_start(context.cast(), receive) };
-        (!handle.is_null()).then_some(Self { handle, context })
+        (!handle.is_null()).then_some(Self { handle, context, monitor })
+    }
+
+    pub(super) fn observe(&self, location: u32, send: impl Fn(StickActivity) -> bool + Send + 'static) {
+        self.monitor.lock().unwrap_or_else(PoisonError::into_inner).start(location, send);
     }
 }
 impl Drop for Reader {
@@ -190,7 +287,7 @@ impl Drop for Reader {
 
 unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: *const u8, len: usize) {
     // SAFETY: stick.m serializes callbacks and keeps report bytes alive until return.
-    let Context { shared, sticks } = unsafe { &mut *ctx.cast::<Context>() };
+    let Context { shared, sticks, monitor } = unsafe { &mut *ctx.cast::<Context>() };
     if !shared.running.load(Ordering::Acquire) {
         return;
     }
@@ -203,7 +300,7 @@ unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: 
         .get(&location)
         .copied()
         .unwrap_or_default();
-    if let Some(before) = stick.read(source, bytes) {
+    if let Some(before) = stick.monitored_read(location, source, bytes, monitor) {
         let mut state = shared.state();
         let device = stick.held_by.take().unwrap_or_else(|| {
             let address = DeviceId::new(units::address("1532:02eb", Some(location)));
@@ -259,6 +356,64 @@ mod tests {
         usb[10..12].copy_from_slice(&x.to_le_bytes());
         usb[12..14].copy_from_slice(&y.to_le_bytes());
         usb
+    }
+
+    #[test]
+    fn monitoring_follows_one_port_and_counts_edges_even_when_motion_overlaps() {
+        let monitor = Mutex::new(Monitor::default());
+        let mut stick = Stick::default();
+        let mut other = Stick::default();
+        let hid_up = [11, 0xfb, 0x7f, 0xff, 0];
+        let usb_up = report(24000, 0, false);
+        let down = report(24000, 0, true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        stick.monitored_read(42, 0, &hid_up, &monitor);
+        monitor.lock().unwrap().start(42, move |a| tx.send(a).is_ok());
+        let first = rx.try_recv().unwrap();
+        assert_eq!(first.hid, Direction::UP);
+        assert_eq!(first.xinput, Direction::NONE);
+        other.monitored_read(7, 1, &down, &monitor);
+        other.monitored_read(7, 2, &[], &monitor);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(stick.monitored_read(42, 1, &usb_up, &monitor), None);
+        let both = rx.try_recv().unwrap();
+        assert_eq!((both.hid, both.xinput, both.direction), (Direction::UP, Direction::UP, Direction::UP));
+        for n in 1..=3 {
+            assert_eq!(stick.monitored_read(42, 1, &down, &monitor), Some((Direction::UP, false)));
+            assert_eq!(stick.monitored_read(42, 1, &down, &monitor), None);
+            let held = rx.try_recv().unwrap();
+            assert!(held.pressed);
+            assert_eq!((held.presses, held.releases), (n, n - 1));
+            assert!(rx.try_recv().is_err());
+            stick.monitored_read(42, 1, &usb_up, &monitor);
+            let released = rx.try_recv().unwrap();
+            assert!(!released.pressed);
+            assert_eq!((released.presses, released.releases), (n, n));
+        }
+        stick.monitored_read(42, 2, &[], &monitor);
+        assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+        assert!(monitor.lock().unwrap().held.is_empty());
+    }
+
+    #[test]
+    fn monitoring_reopens_with_no_history_and_ignores_a_transport_release() {
+        let monitor = Mutex::new(Monitor::default());
+        let mut stick = Stick { side: StickSide::Left, ..Default::default() };
+        let mut down = report(0, 0, false);
+        down[2] = 0x40;
+        let (tx, rx) = std::sync::mpsc::channel();
+        monitor.lock().unwrap().start(1, move |a| tx.send(a).is_ok());
+        assert_eq!(rx.try_recv().unwrap(), StickActivity::default());
+        stick.monitored_read(1, 1, &report(32000, 0, true), &monitor);
+        assert!(rx.try_recv().is_err());
+        stick.monitored_read(1, 1, &down, &monitor);
+        assert_eq!(rx.try_recv().unwrap().presses, 1);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        monitor.lock().unwrap().start(1, move |a| tx2.send(a).is_ok());
+        assert_eq!(rx2.try_recv().unwrap(), StickActivity { pressed: true, ..Default::default() });
+        stick.monitored_read(1, 1, &[], &monitor);
+        assert_eq!(rx2.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+        assert!(monitor.lock().unwrap().held.is_empty());
     }
 
     #[test]

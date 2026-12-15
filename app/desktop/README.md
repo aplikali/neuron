@@ -501,6 +501,19 @@ for each profile and keymap. Return to that pair to resume or discard its edits.
 profile can show the active keymap's keys, so native key editing requires an active profile
 and a known keymap. Leave both unchanged during a save.
 
+Open **Disposition → En direct** to check the physical stick on this keypad. Use a safe
+test profile first. **Bindings remain active** while you watch. Routing must be running
+with a stick binding in the active Neuron profile. The panel uses the existing reader
+and never opens a second USB interface. The arrows show motion after calibration on HID
+and XInput separately, and the grid shows the resulting direction. A dash means no
+direction on that channel. It does not prove that the interface is connected.
+
+Press and release the stick once. The center lights while held, and **Appuis** and
+**Relâchements** should each increase by one. The counters start at zero each time
+the panel opens. A click already held at opening can add a release without a new press.
+On interruption, close the panel and check the connection and active profile before
+reopening it. Neuron does not save a history of these signals.
+
 Choose **Affecter le clic dans Neuron**, assign a key such as B, save the Neuron profile and
 activate it. Press and release the physical stick in a blank document. **Tester** simulates
 the binding without checking what the keypad sends.

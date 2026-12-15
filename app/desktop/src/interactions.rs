@@ -1263,6 +1263,7 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     let (window, view) = mount(cx, 1060., 680.);
     let scan = |slot: u8| {
         let mut inv = reading(&["1532:02eb"]);
+        inv.devices[0].location = Some(42);
         inv.devices[0].onboard.as_mut().unwrap().active = slot;
         inv.stick_tuning = app.reader().cached().stick_tuning;
         inv
@@ -1283,6 +1284,10 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
         w.press("escape", cx);
         assert!(config.load_settings().stick_tuning.is_empty());
         w.click("keymaps", cx);
+        w.click("observe-stick", cx);
+        assert!(w.find("stick-unavailable").visible());
+        assert!(app.routing.paused() && !app.routing.running());
+        w.click("back-keymaps", cx);
         w.click("keymap-tune-stick", cx);
         w.click(("stick-mode", 0usize), cx);
         w.press("left", cx);
