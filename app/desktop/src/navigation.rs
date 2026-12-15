@@ -304,6 +304,17 @@ impl Studio {
                         .child(icon("file-code", 16., t.sub))
                         .child(bold("Scripts", 13., t.text))
                         .when(self.modules.dirty(cx), |d| d.child(gap()).child(dot(t.text))),
+                )
+                .child(
+                    button("preferences", "Réglages", cx, Self::open_preferences)
+                        .h(px(36.))
+                        .px(px(10.))
+                        .justify_start()
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("settings", 16., t.sub))
+                        .child(bold("Réglages", 13., t.text))
+                        .child(gap())
+                        .child(text("⌘,", 12., t.dim)),
                 );
         }
         let mut bottom = row().gap(px(6.)).pb(px(12.)).px(px(4.));
@@ -314,15 +325,11 @@ impl Studio {
             bottom = bottom.child(text("Mode démo", 12., t.sub));
         }
         sidebar.child(line(t)).child(bottom.child(gap()).child(tool(
-            if self.light { "moon" } else { "sun" },
+            if self.preferences.light { "moon" } else { "sun" },
             "Changer de thème",
             t,
             cx,
-            |s, w, cx| {
-                s.light = !s.light;
-                s.theme = if s.light { LIGHT } else { DARK };
-                Theme::change(if s.light { ThemeMode::Light } else { ThemeMode::Dark }, Some(w), cx);
-            },
+            |s, w, cx| s.toggle_preference(preferences::Setting::Appearance, w, cx),
         )))
     }
 

@@ -382,11 +382,24 @@ mod tests {
     }
 
     #[test]
+    fn resetting_scripts_hides_old_lists_before_initializing_new_modules() {
+        let (s, host) = scripts("reset-hud", &[("tools.js", "neuron.hud.text('ready')")]);
+        s.run(call("neuron.hud.list(['a'], 0)", "f13"));
+        s.reload();
+        s.run(call("neuron.hud.list(['b'], 0)", "f13"));
+        s.unload();
+        drop(s); // Join the script thread after it processes the unload.
+        assert_eq!(host.events(), ["text ready", "list a 0", "hide", "text ready", "list b 0", "hide"]);
+    }
+
+    #[test]
     fn unloaded_scripts_do_nothing_until_reloaded() {
         let (s, host) = scripts("unload", &[("count.js", "export function next() { neuron.type(\"n\"); }")]);
         s.unload();
         assert_eq!(s.run(call("count.next()", "f13")), vec![]);
-        assert!(host.events()[0].contains("count"), "{:?}", host.events());
+        let events = host.events();
+        assert_eq!(events[0], "hide");
+        assert!(events[1].contains("count"), "{events:?}");
         s.reload();
         assert_eq!(s.run(call("count.next()", "f13")), typed("n"));
     }

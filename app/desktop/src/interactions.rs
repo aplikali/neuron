@@ -277,7 +277,7 @@ fn compact_layout_and_keyboard_navigation(cx: &mut TestAppContext) {
         w.press("cmd-z", cx);
         assert!(view.read(cx).session.can_undo(true));
         w.click("sun", cx);
-        assert!(view.read(cx).light);
+        assert!(view.read(cx).preferences.light);
         w.press("cmd-3", cx);
         assert!(view.read(cx).modules.name() == "precision");
         w.press("cmd-1", cx);
@@ -653,7 +653,7 @@ fn explicit_save_and_external_change(cx: &mut TestAppContext) {
     ));
     std::fs::create_dir(&temp).unwrap();
     let (events, _) = async_channel::unbounded();
-    let engine = super::background::engine(temp.clone(), events, Default::default());
+    let engine = super::background::engine(temp.clone(), events, Default::default(), Default::default());
     let (handle, view) = mount(cx, 1060., 680.);
     cx.update_window(handle, |_, w, cx| {
         view.update(cx, |studio, cx| {
@@ -994,7 +994,7 @@ fn device_name_follows_the_unit_across_scans_without_a_hardware_command(cx: &mut
     settings.device_names.insert("1532:00aa".into(), "Câble".into());
     config.save_settings(&settings).unwrap();
     let (events, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), events, Default::default());
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
     assert!(app.routing.set_device_name("1532:00ab@2", "Port").is_err());
     assert!(app.routing.set_device_name("1532:00ab", "Récepteur").is_err());
     assert_eq!(app.reader().cached().device_names["razer:C3333"], "Câble");
@@ -2650,7 +2650,7 @@ fn global_shortcuts_save_to_an_isolated_catalogue_and_protect_external_edits(cx:
     ));
     fs::create_dir(&dir).unwrap();
     let (tx, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), tx, Default::default());
+    let app = super::background::engine(dir.clone(), tx, Default::default(), Default::default());
     let config = neuron_io::config::Config::new(dir.clone());
     let (window, view) = mount(cx, 1060., 680.);
     cx.update_window(window, |_, w, cx| {
@@ -2691,7 +2691,7 @@ fn global_shortcuts_save_to_an_isolated_catalogue_and_protect_external_edits(cx:
         w.press("escape", cx);
         fs::write(dir.join("shortcuts.json"), "broken").unwrap();
         let (events, _rx) = async_channel::unbounded();
-        let other = super::background::engine(dir.clone(), events, Default::default());
+        let other = super::background::engine(dir.clone(), events, Default::default(), Default::default());
         view.update(cx, |studio, _| studio.live.as_mut().unwrap().reader = Some(other.reader()));
         w.click("shortcuts", cx);
         assert!(w.try_find("shortcut-add").is_none());
@@ -2767,7 +2767,7 @@ fn script_library_writes_only_explicitly_and_rejects_stale_saves_and_deletes(cx:
     let config = neuron_io::config::Config::new(dir.clone());
     config.save_settings(&neuron_io::config::Settings { paused: true, ..Default::default() }).unwrap();
     let (events, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), events, Default::default());
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
     let (window, view) = mount(cx, 1060., 680.);
     let step = |cx: &mut TestAppContext, action: &dyn Fn(&mut Window, &mut App)| {
         cx.update_window(window, |_, w, cx| {
@@ -3015,7 +3015,7 @@ fn automatic_switching_saves_only_the_selected_unit_and_preserves_a_missing_slot
     settings.devices.insert("1532:00aa".into(), other);
     config.save_settings(&settings).unwrap();
     let (events, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), events, Default::default());
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
     assert!(app.routing.set_device_switching("1532:00ab", saved).is_err());
     assert!(app.routing.set_device_switching("1532:00ab@2", saved).is_err());
     assert_eq!(app.reader().cached().switching["razer:C3333"], other);
@@ -3109,7 +3109,7 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     settings.applications.insert("app.mail".into(), AppProfile { name: "Mail".into(), profile: "default".into() });
     config.save_settings(&settings).unwrap();
     let (events, _rx) = async_channel::unbounded();
-    let app = super::background::engine(dir.clone(), events, Default::default());
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
     let office = app.routing.create_profile("Office").unwrap();
     let (window, view) = mount(cx, 1060., 680.);
     cx.update_window(window, |_, w, cx| {
@@ -3160,4 +3160,56 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     assert!(app.routing.paused() && !app.routing.running());
     assert_eq!(app.routing.snapshot().active.as_deref(), Some("default"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn preferences_keep_the_draft_and_share_the_quick_theme(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        w.press("enter", cx);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).session.native_dirty());
+        w.click("preferences", cx);
+        w.press("enter", cx);
+        assert!(!view.read(cx).preferences.light);
+        w.click(("appearance", 1usize), cx);
+        w.click("notice-profile", cx);
+        w.press("down", cx);
+        w.press("space", cx);
+        w.press("escape", cx);
+        let p = &view.read(cx).preferences;
+        assert!(p.light && p.profiles && p.layers);
+        w.click("moon", cx);
+        w.press("cmd-,", cx);
+        assert!(w.find("notice-layer").visible());
+        w.press("up", cx);
+        w.press("enter", cx);
+        w.click("x", cx);
+        let p = &view.read(cx).preferences;
+        assert!(!p.light && p.profiles && !p.layers);
+        assert!(view.read(cx).session.native_dirty());
+    });
+}
+
+#[gpui_kit::test]
+fn preferences_restore_focus_to_the_script_field_that_opened_them(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("scripts", cx);
+        w.input("x", cx);
+        let editor = w.focused(cx).unwrap();
+        w.press("cmd-,", cx);
+        assert!(w.find("notice-profile").visible());
+        w.press("space", cx);
+        assert!(!view.read(cx).preferences.light);
+        w.press("escape", cx);
+        assert_eq!(w.focused(cx), Some(editor));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+
+        w.click("module-call", cx);
+        w.press("cmd-,", cx);
+        w.click("x", cx);
+        assert!(view.read(cx).modules.call_focused(w, cx));
+    });
 }

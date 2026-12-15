@@ -180,7 +180,7 @@ mod tests {
         ));
         std::fs::create_dir(&dir).unwrap();
         let (events, _) = async_channel::unbounded();
-        let app = crate::background::engine(dir.clone(), events, Default::default());
+        let app = crate::background::engine(dir.clone(), events, Default::default(), Default::default());
         let profiles = app.routing.profiles();
         let settings = std::fs::read(dir.join("settings.json")).unwrap();
         assert!(!app.routing.paused());
