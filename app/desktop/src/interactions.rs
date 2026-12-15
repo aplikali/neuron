@@ -1338,6 +1338,150 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tartarus_keymaps_refresh_in_place_without_moving_a_draft(cx: &mut TestAppContext) {
+    use super::{editor::Op, live::InventoryRead, native::Value};
+    use neuron_devices::razer::mapping::Action;
+    use neuron_runtime::HardwareCommand;
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let scan = |number| {
+            let mut inv = reading(&["1532:02eb"]);
+            inv.devices[0].keymaps.as_mut().unwrap().active = number;
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, scan(8));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            s.select(s.controls().iter().position(|c| c.id.0 == "key_2").unwrap());
+            s.stage(Value::Button(Action::Disabled));
+            assert_eq!(s.native_count(), 1);
+            cx.notify();
+        });
+        w.click("keymaps", cx);
+        w.click("refresh-keymaps", cx);
+        assert!(w.try_find("refresh-keymaps").is_none());
+        view.update(cx, |studio, cx| {
+            assert!(matches!(studio.modal, Some(Op::ReadingKeymaps(_))));
+            assert!(studio.live.as_ref().unwrap().busy);
+            studio.finish_keymaps(Ok(scan(1)), cx);
+            assert!(studio.modal == Some(Op::TartarusKeymaps));
+            let s = &studio.session;
+            assert_eq!(s.keymaps().unwrap().active, 1);
+            assert!(s.native_dirty() && s.native_save().is_none());
+        });
+        w.render_frame(cx);
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            assert!(matches!(studio.modal, Some(Op::ReadingKeymaps(_))));
+            studio.finish_keymaps(Ok(scan(8)), cx);
+            assert!(matches!(studio.session.native_save(), Some(HardwareCommand::Buttons { keymap: Some(8), .. })));
+        });
+        w.render_frame(cx);
+        w.press("cmd-r", cx);
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.finish_keymaps(Ok(scan(1)), cx);
+            assert!(studio.modal.is_none());
+            assert_eq!(studio.session.native_count(), 1);
+            let live = studio.live.as_ref().unwrap();
+            assert!(!live.busy && live.next_read == Some(InventoryRead::Cached));
+            assert!(live.test_command.is_none());
+            assert_eq!(live.test_scans, 0);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn tartarus_keymaps_refresh_handles_busy_stale_and_failed_reads(cx: &mut TestAppContext) {
+    use super::{editor::Op, live::InventoryRead};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, reading(&["1532:02eb"]));
+            live.busy = true;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("keymaps", cx);
+        assert!(w.try_find("refresh-keymaps").is_none());
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            assert!(studio.modal == Some(Op::TartarusKeymaps));
+            let live = studio.live.as_mut().unwrap();
+            assert!(live.busy);
+            live.busy = false;
+            live.docs.epoch = 7;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("refresh-keymaps", cx);
+        view.update(cx, |studio, cx| {
+            assert!(studio.modal == Some(Op::ReadingKeymaps(7)));
+            studio.live.as_mut().unwrap().docs.epoch += 1;
+            let mut outdated = reading(&["1532:02eb"]);
+            outdated.devices[0].keymaps.as_mut().unwrap().active = 2;
+            studio.finish_keymaps(Ok(outdated), cx);
+            assert_eq!(studio.session.keymaps().unwrap().active, 8);
+            assert!(studio.modal == Some(Op::TartarusKeymaps));
+            let live = studio.live.as_ref().unwrap();
+            assert!(!live.busy && live.next_read == Some(InventoryRead::Cached));
+        });
+        w.render_frame(cx);
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            assert!(studio.modal == Some(Op::ReadingKeymaps(8)));
+            studio.finish_keymaps(Err("Lecture refusée"), cx);
+            assert!(studio.modal == Some(Op::Error("Lecture refusée".into())));
+            assert!(!studio.live.as_ref().unwrap().busy);
+            assert_eq!(studio.session.keymaps().unwrap().active, 8);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn tartarus_keymaps_refresh_requires_a_port_and_rejects_a_replacement(cx: &mut TestAppContext) {
+    use super::editor::Op;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            inv.devices[0].location = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("keymaps", cx);
+        assert!(w.try_find("refresh-keymaps").is_none());
+        w.press("cmd-r", cx);
+        assert!(!view.read(cx).live.as_ref().unwrap().busy);
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["1532:02eb"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("keymaps", cx);
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            assert!(matches!(studio.modal, Some(Op::ReadingKeymaps(_))));
+            let mut inv = reading(&["1532:02eb"]);
+            inv.devices[0].id = "razer:REPLACEMENT".into();
+            studio.finish_keymaps(Ok(inv), cx);
+            assert!(matches!(studio.modal, Some(Op::Error(_))));
+            assert!(!studio.session.device_ready());
+            assert!(!studio.live.as_ref().unwrap().busy);
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_keymaps_keep_native_edits_on_their_original_selection(cx: &mut TestAppContext) {
     use neuron_devices::razer::mapping::Action;
     use neuron_runtime::HardwareCommand;

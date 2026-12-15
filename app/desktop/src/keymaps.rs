@@ -1,5 +1,6 @@
 //! Inspect the active keymap and compare stored stick settings without switching profiles.
 use super::*;
+use editor::Op;
 use gpui_kit::base::TestSupportExt;
 use neuron_devices::razer::tartarus::{Keymaps, Orientation, StickMode, StickSettings, StickSide, indicators};
 
@@ -79,13 +80,130 @@ impl Studio {
         .child(icon("chevron-right", 14., t.dim))
     }
 
+    // Keep a refresh on the selected USB port. A bare model ID would scan every twin.
+    fn keymap_address(&self) -> Option<&str> {
+        let unit = self.session.units.get(self.session.slot)?;
+        let address = unit.reading.as_ref()?.address.as_str();
+        let (_, Some(_)) = neuron_io::units::split_address(address)? else { return None };
+        (unit.kind == Device::TartarusV2 && self.session.device_ready() && self.live.is_some()).then_some(address)
+    }
+
+    pub(super) fn refresh_keymaps(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.modal != Some(Op::TartarusKeymaps) || self.is_saving() {
+            return;
+        }
+        let Some(address) = self.keymap_address().map(str::to_owned) else { return };
+        let Some(live) = &mut self.live else { return };
+        if live.busy {
+            return;
+        }
+        // Only this explicit read can update the panel. Normal inventory events stay deferred.
+        live.busy = true;
+        self.modal = Some(Op::ReadingKeymaps(live.docs.epoch));
+        cx.notify();
+        // Interaction tests supply the result without starting a transport.
+        if cfg!(test) {
+            return;
+        }
+        let Some(reader) = live.reader.clone() else {
+            live.busy = false;
+            self.modal = Some(Op::Error("Le moteur est indisponible.".into()));
+            return;
+        };
+        let task = cx.background_spawn(async move {
+            if !neuron_io::input::input_monitoring_granted() {
+                return Err("Autorise Neuron dans Surveillance de l’entrée, puis relance l’app.");
+            }
+            Ok(reader.refresh_device(Some(&address)))
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |studio, cx| studio.finish_keymaps(result, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn finish_keymaps(
+        &mut self,
+        result: Result<neuron_runtime::Inventory, &'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live else { return };
+        live.busy = false;
+        cx.notify();
+        // Escape or a new dialog can overtake the read. Never reopen it or disturb a draft.
+        let Some(Op::ReadingKeymaps(epoch)) = self.modal else {
+            self.inventory_changed(cx);
+            return;
+        };
+        // A newer save takes priority, just as it does for a full inventory read.
+        if epoch != live.docs.epoch {
+            self.modal = Some(Op::TartarusKeymaps);
+            self.inventory_changed(cx);
+            return;
+        }
+        let inventory = match result {
+            Ok(inventory) => inventory,
+            Err(error) => {
+                self.modal = Some(Op::Error(error.into()));
+                return;
+            }
+        };
+        let same_pad = self.keymap_address().is_some_and(|address| {
+            inventory
+                .devices
+                .iter()
+                .any(|d| d.id == self.session.unit().id.0 && d.address() == address && d.error.is_none() && !d.asleep)
+        });
+        self.modal = Some(if same_pad {
+            Op::TartarusKeymaps
+        } else {
+            Op::Error(
+                "Pavé indisponible ou remplacé. Vérifie la connexion, ferme ce message puis actualise avec ⌘R.".into(),
+            )
+        });
+        self.apply_inventory(inventory, cx);
+    }
+
     pub fn keymaps_panel(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
         let mut panel = col().gap(px(12.));
-        if let Some(maps) = s.keymaps() {
-            let active = s.unit().reading.as_ref().and_then(|r| r.active).unwrap_or_default();
-            panel = panel.child(text(format!("Profil actif {active}  ·  Disposition {}", maps.active), 13., t.sub));
+        let mut header = row().h(px(26.));
+        let active = s.unit().reading.as_ref().and_then(|r| r.active);
+        if let Some(active) = active {
+            let mut label = format!("Profil actif {active}");
+            if let Some(maps) = s.keymaps() {
+                label.push_str(&format!("  ·  Disposition {}", maps.active));
+            }
+            header = header.child(text(label, 13., t.sub));
+        } else {
+            header = header.child(text("Profil actif inconnu", 13., t.sub));
+        }
+        let targeted = self.keymap_address().is_some();
+        if targeted {
+            header = header.child(gap());
+            if self.live.as_ref().is_some_and(|l| l.busy) {
+                let label = if matches!(self.modal, Some(Op::ReadingKeymaps(_))) {
+                    "Lecture du pavé…"
+                } else {
+                    "Analyse en cours…"
+                };
+                header = header.child(text(label, 12., t.sub));
+            } else {
+                header = header.child(
+                    button("refresh-keymaps", "Actualiser le pavé", cx, Self::refresh_keymaps)
+                        .h(px(26.))
+                        .px(px(7.))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("refresh-cw", 13., t.sub))
+                        .child(bold("Actualiser", 12., t.sub))
+                        .child(text("⌘R", 12., t.dim)),
+                );
+            }
+        }
+        panel = panel.child(header);
+        if let (Some(maps), Some(active)) = (s.keymaps(), active) {
             let mut rows = col().gap(px(6.));
             for pair in maps.names.chunks(2) {
                 let mut cards = row().gap(px(8.));
@@ -118,10 +236,18 @@ impl Studio {
                 }
                 rows = rows.child(cards);
             }
-            panel = panel.child(rows)
-                .child(text("Si le bouton du milieu près du stick a gardé sa fonction d’origine, il change de disposition. Ferme ce panneau puis actualise avec ⌘R.",13.,t.sub).line_height(px(19.)));
+            panel = panel.child(rows);
         }
-        if let Some(reason) = s.keypad_blocked() {
+        if self.live.is_some() && !targeted {
+            panel = panel.child(text("Pour actualiser, ferme ce panneau puis appuie sur ⌘R.", 13., t.sub));
+        } else if targeted && s.keymaps().is_some() && active.is_some() {
+            panel = panel.child(text("Le bouton du milieu près du stick change de disposition s’il a gardé sa fonction d’origine. Actualise ensuite la lecture du pavé.",13.,t.sub).line_height(px(19.)));
+        }
+        if s.keymaps().is_none() && !targeted {
+            panel = panel.child(text("Disposition inconnue.", 13., t.text));
+        } else if active.is_some()
+            && let Some(reason) = s.keypad_blocked()
+        {
             panel = panel.child(text(reason, 13., t.text));
         }
         let stick = s.keymaps().map(|m| m.stick).unwrap_or_default();
@@ -151,7 +277,7 @@ impl Studio {
         panel = panel.child(bold(description,13.,t.text))
             .child(text("Si le clic ne répond pas, vérifie son affectation dans Synapse. Sauvegarde le profil avant d’essayer le mode Analogique pur, sans le réinitialiser.",13.,t.sub).line_height(px(19.)));
         let mut actions = row();
-        if self.live.is_some() && s.device_ready() && s.keymaps().is_some() && !s.unit().id.0.contains('@') {
+        if self.live.is_some() && s.device_ready() && s.keymaps().is_some() && active.is_some() {
             actions = actions.child(
                 button("compare-sticks", "Comparer les profils", cx, Self::compare_sticks)
                     .h(px(34.))
@@ -225,7 +351,7 @@ impl Studio {
         panel = match data {
             Comparison::Loading(_) => panel.child(text("Lecture des profils du pavé…", 13., t.sub)),
             Comparison::Failed => {
-                panel.child(text("Lecture impossible. Ferme ce panneau puis actualise le pavé avec ⌘R.", 13., t.text))
+                panel.child(text("Lecture impossible. Reviens aux dispositions et actualise avec ⌘R.", 13., t.text))
             }
             Comparison::Ready(settings) => {
                 let active = self.session.unit().reading.as_ref().and_then(|r| r.active);
@@ -268,7 +394,7 @@ impl Studio {
                 }
                 panel.child(table).child(
                     text(
-                        "L’affectation et l’orientation s’appliquent en mode analogique pur. Après un changement sur le pavé, ferme ce panneau et actualise avec ⌘R.",
+                        "L’affectation et l’orientation s’appliquent en mode analogique pur. Après un changement sur le pavé, reviens aux dispositions et actualise avec ⌘R.",
                         13.,
                         t.sub,
                     )

@@ -656,18 +656,23 @@ impl Studio {
         if blocked || epoch != live.docs.epoch || live.next_read.is_some() {
             live.next_read.get_or_insert(InventoryRead::Cached);
         } else {
-            let previous = self.session.slot;
-            live.update(&mut self.session, inventory);
-            if let Some(tx) = &self.menu {
-                let _ = tx.try_send(background::Event::Inventory);
-            }
-            if previous != self.session.slot {
-                self.device_scroll.scroll_to_item(self.session.slot);
-            }
-            self.hovered = None;
-            self.load_preview(cx);
+            self.apply_inventory(inventory, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn apply_inventory(&mut self, inventory: Inventory, cx: &mut Context<Self>) {
+        let Some(live) = &mut self.live else { return };
+        let previous = self.session.slot;
+        live.update(&mut self.session, inventory);
+        if let Some(tx) = &self.menu {
+            let _ = tx.try_send(background::Event::Inventory);
+        }
+        if previous != self.session.slot {
+            self.device_scroll.scroll_to_item(self.session.slot);
+        }
+        self.hovered = None;
+        self.load_preview(cx);
     }
 
     pub fn routing_button(&self, cx: &Context<Self>) -> Div {
