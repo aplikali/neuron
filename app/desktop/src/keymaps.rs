@@ -126,7 +126,11 @@ impl Studio {
         }
         let stick = s.keymaps().map(|m| m.stick).unwrap_or_default();
         let (mode, side, orientation) = labels(stick);
-        panel = panel.child(line(t)).child(section("Stick", t));
+        let mut heading = row().child(section("Stick", t));
+        if s.stick_slot().is_some() {
+            heading = heading.child(gap()).child(self.tune_stick_button("keymap-tune-stick", cx));
+        }
+        panel = panel.child(line(t)).child(heading);
         let description = if stick.mode == Some(StickMode::Analog) {
             format!("{mode}  ·  Affectation : {side}  ·  Orientation : {orientation}")
         } else if stick.mode.is_none() {

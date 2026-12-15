@@ -18,6 +18,7 @@ pub struct Inventory {
     pub devices: Vec<DeviceStatus>,
     pub units: Units,
     pub switching: BTreeMap<String, Switching>,
+    pub stick_tuning: BTreeMap<String, BTreeMap<u8, neuron_io::config::StickTuning>>,
     pub device_names: BTreeMap<String, String>,
     pub profiles: Vec<(ProfileId, Profile)>,
     pub originals: BTreeMap<ProfileId, Profile>,
@@ -106,6 +107,7 @@ impl Inventory {
             units,
             originals,
             switching: settings.devices,
+            stick_tuning: settings.stick_tuning,
             device_names: settings.device_names,
             profiles: ordered_profiles(&profiles),
             active: settings

@@ -271,6 +271,7 @@ pub struct Unit {
     pub id: DeviceId,
     pub identified: bool,
     pub switching: neuron_io::config::Switching,
+    pub stick_tuning: neuron_io::config::StickTuning,
     pub shared_switching: bool,
     pub native_layer: usize,
     pub last_key: usize,

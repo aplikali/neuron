@@ -9,6 +9,7 @@ pub enum Op {
     Preferences { cursor: Option<preferences::Row>, return_to: FocusHandle },
     Applications(applications::Draft),
     Automatic(switching::Draft),
+    Stick(stick::Draft),
     TartarusKeymaps,
     TartarusSticks(keymaps::Comparison),
     Sensitivity(hardware::Sensitivity),
@@ -61,6 +62,7 @@ impl Op {
             Preferences { .. } => "Réglages",
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
+            Stick(_) => "Stick dans Neuron",
             TartarusKeymaps => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
@@ -214,6 +216,9 @@ impl Studio {
         {
             return;
         }
+        if matches!(&op, Stick(draft) if !draft.can_save(&self.session)) {
+            return;
+        }
         let name = self.draft_name.read(cx).value().trim().to_owned();
         if self.name_error(&op, &name).is_some() || self.unchanged_name(&op, &name) {
             return;
@@ -224,6 +229,7 @@ impl Studio {
             Applications(draft) => return self.save_applications(draft, cx),
             RenameDevice(id) => return self.save_preference(live::Preference::Name(id, name), cx),
             Automatic(draft) => return self.save_preference(live::Preference::Switching(draft), cx),
+            Stick(draft) => return self.save_preference(live::Preference::Stick(draft), cx),
             AddModule => return self.add_module(name, w, cx),
             DeleteModule => return self.write_module(true, w, cx),
             DiscardModule => return self.load_modules(true, w, cx),
@@ -563,6 +569,11 @@ impl Studio {
                 enabled = draft.dirty();
                 panel = panel.w(px(484.)).child(self.applications_panel(draft, cx));
                 ("Enregistrer", draft.hint().into())
+            }
+            Stick(draft) => {
+                enabled = draft.can_save(s);
+                panel = panel.w(px(490.)).child(self.stick_panel(draft, cx));
+                ("Enregistrer", draft.hint(s).into())
             }
             Automatic(draft) if !draft.available(s) => {
                 enabled = false;

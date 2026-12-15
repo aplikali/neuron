@@ -214,7 +214,11 @@ impl Studio {
                     .when(self.control_lit(i), |d| d.border_1().border_color(rgb(t.accent))),
             );
         }
-        let mut pad = panel().child(section(if v2 { "Stick" } else { "Pavé directionnel" }, t)).child(
+        let mut heading = row().child(section(if v2 { "Stick" } else { "Pavé directionnel" }, t));
+        if v2 && self.page == Page::Configure && self.session.stick_slot().is_some() {
+            heading = heading.child(gap()).child(self.tune_stick_button("tune-stick", cx));
+        }
+        let mut pad = panel().child(heading).child(
             col()
                 .items_center()
                 .gap(px(5.))

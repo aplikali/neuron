@@ -1193,6 +1193,92 @@ fn stale_native_replies_and_deleted_slots_do_not_replace_the_current_preview(cx:
 }
 
 #[gpui_kit::test]
+fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
+    use super::editor::Op;
+    use neuron_io::config::{Config, Settings, StickTuning, StickTurn};
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-stick-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::new(dir.clone());
+    config.save_settings(&Settings { paused: true, ..Default::default() }).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
+    let (window, view) = mount(cx, 1060., 680.);
+    let scan = |slot: u8| {
+        let mut inv = reading(&["1532:02eb"]);
+        inv.devices[0].onboard.as_mut().unwrap().active = slot;
+        inv.stick_tuning = app.reader().cached().stick_tuning;
+        inv
+    };
+    let expected = StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 25 };
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.reader = Some(app.reader());
+            live.update(&mut studio.session, scan(1));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find("tune-stick").visible());
+        w.click("tune-stick", cx);
+        w.click(("stick-turn", 2usize), cx);
+        w.press("escape", cx);
+        assert!(config.load_settings().stick_tuning.is_empty());
+        w.click("keymaps", cx);
+        w.click("keymap-tune-stick", cx);
+        w.click(("stick-mode", 0usize), cx);
+        w.press("left", cx);
+        w.press("down", cx);
+        w.press("right", cx);
+        w.press("down", cx);
+        w.press("left", cx);
+        let Some(Op::Stick(draft)) = &view.read(cx).modal else { panic!() };
+        assert_eq!(draft.tuning, expected);
+        assert!(w.find("confirm-op").visible());
+        assert!(config.load_settings().stick_tuning.is_empty());
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(config.load_settings().stick_tuning["1532:02eb"], [(1, expected)].into());
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            let live = studio.live.as_mut().unwrap();
+            assert!(live.test_command.is_none());
+            let s = &mut studio.session;
+            let mut unknown = scan(1);
+            unknown.devices[0].id = "razer:UNKNOWN".into();
+            unknown.devices[0].serial = None;
+            unknown.stick_tuning.insert("razer:UNKNOWN".into(), [(1, expected)].into());
+            live.update(s, unknown);
+            assert!(!s.units[0].identified);
+            assert_eq!(s.units[0].stick_tuning, StickTuning::default());
+            live.update(s, scan(4));
+            assert_eq!(s.unit().stick_tuning, StickTuning::default());
+            live.update(s, scan(1));
+            assert_eq!(s.unit().stick_tuning, expected);
+            assert!(!s.native_dirty());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("tune-stick", cx);
+        w.click("reset-stick", cx);
+        w.click("confirm-op", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(config.load_settings().stick_tuning.is_empty());
+    assert!(app.routing.paused() && !app.routing.running());
+    assert!(app.routing.set_stick_tuning("1532:02eb@1234", 1, expected).is_err());
+    assert!(app.routing.set_stick_tuning("1532:02eb", 0, expected).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
 fn tartarus_keymaps_keep_native_edits_on_their_original_selection(cx: &mut TestAppContext) {
     use neuron_devices::razer::mapping::Action;
     use neuron_runtime::HardwareCommand;

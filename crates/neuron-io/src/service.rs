@@ -7,7 +7,7 @@
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ use neuron_devices::razer::tartarus::{self, StickSettings};
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
 
-use crate::config::Config;
+use crate::config::{Config, Settings, StickTuning};
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiChange, DpiRequest, Holds};
 use crate::onboard::ProfileSwitch;
@@ -143,6 +143,29 @@ struct Identities {
     present: BTreeMap<String, String>,
     /// What the scans last read at each address, named by unit.
     read: BTreeMap<String, DeviceStatus>,
+}
+
+impl Identities {
+    fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (tartarus::StickSide, StickTuning)> {
+        let unambiguous = self.read.values().filter(|d| d.connection == "1532:02eb").count() == 1;
+        self.read
+            .values()
+            .filter_map(|d| {
+                if d.connection != "1532:02eb" {
+                    return None;
+                }
+                let side = d.keymaps.as_ref().and_then(|k| k.stick.side).unwrap_or_default();
+                let tuning = settings
+                    .stick_tuning
+                    .get(&d.id)
+                    .filter(|_| (d.id == d.connection && unambiguous) || self.known.confirmed(d))
+                    .and_then(|slots| slots.get(&d.onboard.as_ref()?.active))
+                    .copied()
+                    .unwrap_or_default();
+                Some((d.location?, (side, tuning)))
+            })
+            .collect()
+    }
 }
 
 /// Handle to the device thread. Cheap to clone; every clone talks to the same thread.
@@ -509,12 +532,8 @@ impl DeviceService {
 
     /// XInput reports identify a USB port. Use the complete inventory even
     /// after a partial scan, so updating a mouse cannot reset a keypad.
-    pub fn left_sticks(&self) -> BTreeSet<u32> {
-        self.identities()
-            .read
-            .values()
-            .filter_map(|d| (d.keymaps.as_ref()?.stick.side == Some(tartarus::StickSide::Left)).then_some(d.location?))
-            .collect()
+    pub fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (tartarus::StickSide, StickTuning)> {
+        self.identities().stick_inputs(settings)
     }
 
     /// What the last scans read of each device, without asking any, each unit where it is listed:
@@ -873,4 +892,46 @@ fn ensure_api(api: &mut Option<HidApi>) -> Result<&HidApi, String> {
         None => *api = Some(HidApi::new().map_err(|e| e.to_string())?),
     }
     Ok(api.as_ref().expect("just set"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::onboard::OnboardStatus;
+    use tartarus::{Keymaps, StickSide};
+
+    #[test]
+    fn stick_inputs_follow_each_keypads_active_slot_and_usb_location() {
+        let keypad = |serial: &str, location, active, side| DeviceStatus {
+            id: format!("razer:{serial}"),
+            serial: Some(serial.into()),
+            connection: "1532:02eb".into(),
+            location: Some(location),
+            onboard: Some(OnboardStatus { slots: 4, profiles: vec![1, 4], active, items: vec![], buttons: vec![] }),
+            keymaps: Some(Keymaps {
+                active: 1,
+                names: vec![],
+                stick: StickSettings { side: Some(side), ..Default::default() },
+            }),
+            ..Default::default()
+        };
+        let mut ids = Identities::default();
+        let mut settings = Settings::default();
+        let tuning = StickTuning { cardinal_only: true, ..Default::default() };
+        settings.stick_tuning.insert("razer:LEFT".into(), [(4, tuning)].into());
+        let a = keypad("LEFT", 1, 4, StickSide::Left);
+        let b = keypad("R2222", 2, 4, StickSide::Right);
+        let address = a.address();
+        ids.read.insert(address.clone(), a);
+        ids.read.insert(b.address(), b);
+        let inputs = ids.stick_inputs(&settings);
+        assert_eq!(inputs[&1], (StickSide::Left, tuning));
+        assert_eq!(inputs[&2], (StickSide::Right, StickTuning::default()));
+        ids.read.insert(address.clone(), keypad("LEFT", 1, 1, StickSide::Right));
+        assert_eq!(ids.stick_inputs(&settings)[&1], (StickSide::Right, StickTuning::default()));
+        let mut unknown = keypad("LEFT", 1, 4, StickSide::Left);
+        unknown.serial = None;
+        ids.read.insert(address, unknown);
+        assert_eq!(ids.stick_inputs(&settings)[&1], (StickSide::Left, StickTuning::default()));
+    }
 }

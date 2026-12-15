@@ -98,6 +98,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-v2-small",
             "tartarus-keymaps",
             "tartarus-sticks",
+            "tartarus-tuning",
             "tartarus-small",
             "tartarus-shortcut",
             "defy-thumb",
@@ -144,6 +145,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.update(|w, cx| {
                     if name == "device-macro" {
                         w.click(("device-macro", 2usize), cx);
+                    }
+                    if name == "tartarus-tuning" {
+                        w.click(("stick-mode", 0usize), cx);
+                        w.click(("stick-turn", 1usize), cx);
+                        w.click("stick-less", cx);
                     }
                     if name == "device-tartarus-profiles" {
                         w.click(("device-profile", 3usize), cx);
@@ -588,7 +594,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "tartarus-keymaps" => {
                         studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)
                     }
-                    "tartarus-sticks" => {
+                    "tartarus-sticks" => studio.open_stick(w, cx),
+                    "tartarus-tuning" => {
                         studio.close_op(w, cx);
                         studio.session.select_slot(1);
                     }
@@ -811,6 +818,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
         originals: Default::default(),
         units: Default::default(),
         switching: Default::default(),
+        stick_tuning: Default::default(),
         device_names: Default::default(),
         devices,
         profiles: vec![(
