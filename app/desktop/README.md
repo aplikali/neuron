@@ -81,6 +81,38 @@ They may be incomplete.
 
 ### Recover a trusted copy on this Mac
 
+Quit Neuron from the menu bar and hold **⌥ Option** while opening the app. You can also
+launch the recovery screen explicitly from the repository root.
+
+```sh
+open target/release/Neuron.app --args --restore
+```
+
+Recovery reserves the same local port as the engine and refuses to proceed if another
+instance is running. It skips permission prompts, device access and input routing. The demo
+and screenshot modes take precedence and never open the real recovery screen.
+
+1. Select a dated local copy with the mouse or ↑/↓ and Enter. **Voir la sauvegarde** reveals
+   the folder in Finder. Inspect it before proceeding, especially the scripts and device
+   profile choices. Restored scripts can run during the next input trial.
+2. Review the files to add, replace and remove. Files absent from the backup are removed
+   within the four categories above. Unrelated files stay in place. Press Escape to return.
+3. If you trust the copy, check **Je fais confiance à cette sauvegarde** and choose
+   **Restaurer** (Space, then Enter). Leave the files alone until the operation finishes.
+4. **Voir la copie de secours** reveals a fresh backup of any previous configuration.
+   To undo, select that copy in recovery. Quit and reopen normally for a new 15-second trial.
+
+Recovery checks the saved JSON, compiles JavaScript modules without running them and
+refuses symbolic links or changes since the preview. It cannot verify script behavior,
+device memory or the origin of a folder. There is no integrity manifest, so check the
+removals carefully if files may be missing. If installation fails, Neuron attempts to put
+the original files back. A forced quit or power loss can interrupt a multi-file restore.
+Reopen recovery and inspect the safety copy before starting routing again.
+
+### Manual recovery and rollback
+
+Use this procedure if you need to salvage individual files from a damaged copy.
+
 1. Inspect the saved files first. JavaScript modules can run on launch, and settings can
    switch device profiles when routing starts. Only use a backup you trust. Check that the
    referenced slots still contain the expected profiles or layers on each device. If you have

@@ -267,7 +267,12 @@ impl Studio {
         if let Some(Err(error)) = &p.backup {
             panel.child(text(error.clone(), 12., t.sub))
         } else {
-            panel.child(text("Les brouillons et la mémoire des appareils sont exclus.", 12., t.dim))
+            panel.child(
+                col()
+                    .gap(px(4.))
+                    .child(text("Les brouillons et la mémoire des appareils sont exclus.", 12., t.dim))
+                    .child(text("Pour restaurer, maintiens ⌥ au lancement de Neuron.", 12., t.dim)),
+            )
         }
     }
 }

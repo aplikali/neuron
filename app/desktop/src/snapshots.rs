@@ -91,6 +91,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "inventory-awake",
             "configuration-backup",
             "configuration-saved",
+            "recovery-list",
+            "recovery-review",
+            "recovery-done",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
         for name in scenes.into_iter().skip_while(|name| focused && *name != "workspace-devices") {
@@ -493,7 +496,18 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.preference_key("up", false, w, cx);
                         studio.preferences.backup = Some(Ok("backups/neuron-demo".into()));
                     }
-                    "configuration-saved" => cx.quit(),
+                    "configuration-saved" => {
+                        studio.close_op(w, cx);
+                        studio.live = None;
+                        studio.toggle_preference(preferences::Setting::Appearance, w, cx);
+                        studio.startup = Some(recovery::example("list"));
+                    }
+                    "recovery-list" => studio.startup = Some(recovery::example("review")),
+                    "recovery-review" => {
+                        studio.toggle_preference(preferences::Setting::Appearance, w, cx);
+                        studio.startup = Some(recovery::example("done"));
+                    }
+                    "recovery-done" => cx.quit(),
                     _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();

@@ -1,4 +1,6 @@
 //! A local copy of saved files, independent of onboard hardware backups.
+pub(super) mod restore;
+
 use super::{Config, utc};
 use std::collections::BTreeMap;
 use std::fs;
@@ -8,11 +10,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Config {
     pub fn backup_configuration(&self) -> io::Result<PathBuf> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
-        self.publish_backup(now.as_secs(), saved_files(self.dir())?)
+        self.backup_snapshot(&saved_files(self.dir())?)
     }
 
-    fn publish_backup(&self, seconds: u64, files: BTreeMap<PathBuf, Vec<u8>>) -> io::Result<PathBuf> {
+    fn backup_snapshot(&self, files: &Files) -> io::Result<PathBuf> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
+        self.publish_backup(now.as_secs(), files)
+    }
+
+    fn publish_backup(&self, seconds: u64, files: &Files) -> io::Result<PathBuf> {
         if files.is_empty() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "Aucun fichier enregistré à sauvegarder."));
         }
@@ -28,34 +34,15 @@ impl Config {
             if dest.try_exists()? {
                 continue;
             }
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(&staging) {
+            match private_directory(&staging) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 result => result?,
             }
             // Only publish complete copies. Another editor or the background
             // engine may have saved a change while the files were being copied.
             let result = (|| {
-                for (relative, bytes) in &files {
-                    let path = staging.join(relative);
-                    fs::create_dir_all(path.parent().unwrap())?;
-                    let mut file = fs::File::create_new(path)?;
-                    file.write_all(bytes)?;
-                    file.sync_all()?;
-                }
-                // Flush directory entries from the leaves up before publishing the copy.
-                #[cfg(unix)]
-                for dir in [staging.join("profiles"), staging.join("scripts"), staging.clone()] {
-                    if directory(&dir)? {
-                        fs::File::open(dir)?.sync_all()?;
-                    }
-                }
-                if saved_files(self.dir())? != files {
+                write_files(&staging, files)?;
+                if saved_files(self.dir())? != *files {
                     return Err(io::Error::other("La configuration a changé. Réessaie."));
                 }
                 fs::rename(&staging, &dest)
@@ -70,9 +57,39 @@ impl Config {
     }
 }
 
+fn private_directory(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+type Files = BTreeMap<PathBuf, Vec<u8>>;
+
+fn write_files(staging: &Path, files: &Files) -> io::Result<()> {
+    for (relative, bytes) in files {
+        let path = staging.join(relative);
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut file = fs::File::create_new(path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    // Flush directory entries from the leaves up before publishing the copy.
+    #[cfg(unix)]
+    for dir in [staging.join("profiles"), staging.join("scripts"), staging.to_owned()] {
+        if directory(&dir)? {
+            fs::File::open(dir)?.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
 // Limit the copy to the same file names and extensions the configuration loaders use.
 // Preserve the original bytes even when a file is damaged or from a newer version.
-fn saved_files(root: &Path) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
+fn saved_files(root: &Path) -> io::Result<Files> {
     let mut files = BTreeMap::new();
     for file in ["settings.json", "shortcuts.json"] {
         let path = root.join(file);
@@ -142,7 +159,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, data).unwrap();
         }
-        let first = config.publish_backup(0, saved_files(home.path()).unwrap()).unwrap();
+        let first = config.publish_backup(0, &saved_files(home.path()).unwrap()).unwrap();
         assert_eq!(first, home.path().join("backups/neuron-1970-01-01-000000"));
         assert_eq!(saved_files(&first).unwrap(), saved_files(home.path()).unwrap());
         assert_eq!(fs::read_dir(&first).unwrap().count(), 4);
@@ -150,7 +167,7 @@ mod tests {
             assert_eq!(fs::read_dir(first.join(folder)).unwrap().count(), 1);
         }
         fs::remove_file(home.path().join("shortcuts.json")).unwrap();
-        let second = config.publish_backup(0, saved_files(home.path()).unwrap()).unwrap();
+        let second = config.publish_backup(0, &saved_files(home.path()).unwrap()).unwrap();
         assert_eq!(second, home.path().join("backups/neuron-1970-01-01-000000-2"));
         assert!(!second.join("shortcuts.json").exists());
         assert_eq!(fs::read(first.join("shortcuts.json")).unwrap(), b"\xff");
@@ -167,7 +184,7 @@ mod tests {
         fs::write(interrupted.join("settings.json"), b"unfinished").unwrap();
         fs::create_dir(&reserved).unwrap();
         fs::write(home.path().join("settings.json"), b"{}").unwrap();
-        let copy = config.publish_backup(0, saved_files(home.path()).unwrap()).unwrap();
+        let copy = config.publish_backup(0, &saved_files(home.path()).unwrap()).unwrap();
         assert_eq!(copy, backups.join("neuron-1970-01-01-000000-3"));
         assert_eq!(fs::read(copy.join("settings.json")).unwrap(), b"{}");
         assert_eq!(fs::read(interrupted.join("settings.json")).unwrap(), b"unfinished");
@@ -182,7 +199,7 @@ mod tests {
         fs::write(&path, b"{}").unwrap();
         let snapshot = saved_files(home.path()).unwrap();
         fs::write(&path, br#"{"paused":true}"#).unwrap();
-        assert!(config.publish_backup(0, snapshot).is_err());
+        assert!(config.publish_backup(0, &snapshot).is_err());
         assert_eq!(fs::read_dir(home.path().join("backups")).unwrap().count(), 0);
         assert!(config.load_settings().paused);
     }

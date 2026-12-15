@@ -6,6 +6,7 @@ use neuron_runtime::Engine;
 use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
 
 pub(super) enum Startup {
+    Recovery(Box<recovery::Recovery>),
     Monitoring,
     Accessibility,
     Ready,
@@ -20,7 +21,7 @@ pub(super) struct Trial {
 }
 
 pub(super) fn marker(dir: &std::path::Path) -> PathBuf {
-    dir.join(".input-confirmed-v1")
+    dir.join(neuron_io::config::INPUT_CONFIRMATION)
 }
 
 fn preflight(monitoring: bool, accessibility: bool, confirmed: bool) -> Option<Startup> {
@@ -66,6 +67,7 @@ impl Studio {
         use Startup::*;
         let t = self.theme;
         let (title, details, action) = match state {
+            Recovery(recovery) => return recovery.panel(t, cx),
             Monitoring => (
                 "Surveillance de l’entrée",
                 "Pour lire tes appareils, autorise Neuron dans Confidentialité et sécurité → Surveillance de l’entrée. Si nécessaire, ajoute Neuron.app avec le bouton +. Le clavier et la souris restent sous le contrôle de macOS.",
@@ -132,6 +134,9 @@ impl Studio {
     }
 
     pub(super) fn continue_startup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.startup, Some(Startup::Recovery(_))) {
+            return;
+        }
         match self.startup.take() {
             Some(Startup::Confirm(trial)) => {
                 let running =
