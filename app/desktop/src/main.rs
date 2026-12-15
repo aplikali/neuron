@@ -54,6 +54,13 @@ enum Page {
     Scripts,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlFocus {
+    None,
+    Physical,
+    Offboard(Key),
+}
+
 // Render the device bodies and their hit masks together, away from the UI thread.
 // The device list, profiles and list view remain usable while this is in flight.
 struct DeviceArt {
@@ -101,7 +108,7 @@ struct Studio {
     action_search: Entity<InputState>,
     action_cursor: Option<(SharedString, usize)>,
     before_test: bool,
-    key_focus: bool,
+    key_focus: ControlFocus,
     demo_active: usize,
     art: Option<DeviceArt>,
     show_thumb: bool,
@@ -204,7 +211,7 @@ impl Studio {
             action_search,
             action_cursor: None,
             before_test: false,
-            key_focus: false,
+            key_focus: ControlFocus::None,
             demo_active: 1,
             logo: renderer.render_single_frame(include_bytes!("../assets/mark.svg"), 1.).unwrap(),
             filter,
@@ -234,7 +241,7 @@ impl Studio {
         if self.page == Page::Test && page != Page::Test {
             self.session.native = self.before_test;
         }
-        self.key_focus = false;
+        self.key_focus = ControlFocus::None;
         self.page = page;
         self.session.test_mode(page == Page::Test);
         self.picker = None;
@@ -248,7 +255,7 @@ impl Studio {
         self.session.test_mode(self.page == Page::Test);
     }
     fn reset_device_view(&mut self) {
-        self.key_focus = false;
+        self.key_focus = ControlFocus::None;
         self.show_thumb = false;
         self.input_scroll = ScrollHandle::new();
         self.zoom = 100;
@@ -256,6 +263,7 @@ impl Studio {
     }
     fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         self.popup = None;
+        self.key_focus = ControlFocus::None;
         if self.page != Page::Configure {
             return;
         }
@@ -373,7 +381,7 @@ impl Studio {
         } else if self.popup.is_some() && key.key == "escape" {
             self.close_inspector(w, cx);
         } else if self.popup.is_some()
-            && (self.session.can_edit() || self.session.native_editable())
+            && self.can_inspect()
             && matches!(key.key.as_str(), "up" | "down" | "left" | "right" | "enter")
         {
             match key.key.as_str() {
@@ -467,9 +475,13 @@ impl Studio {
         } else if self.page == Page::Configure && matches!(key.key.as_str(), "left" | "right" | "up" | "down") {
             self.step_control(matches!(key.key.as_str(), "left" | "up"));
         } else if self.page == Page::Configure && key.key == "enter" {
-            self.pick_control(self.session.selected, w, cx);
-            if let Some(center) = self.control_center.get() {
-                self.popup = Some(center);
+            if let Some(key) = self.offboard_key() {
+                self.open_inspector(Some(key), w, cx);
+            } else {
+                self.pick_control(self.session.selected, w, cx);
+                if let Some(center) = self.control_center.get() {
+                    self.popup = Some(center);
+                }
             }
         } else {
             return;

@@ -133,7 +133,8 @@ pub fn keyboard() -> Vec<Control> {
 }
 
 pub fn key_label(key: Key) -> String {
-    match key.name().unwrap_or("") {
+    let Some(name) = key.name() else { return key.to_string() };
+    match name {
         "left_shift" => "⇧",
         "right_shift" => "⇧ D",
         "left_alt" => "⌥",
@@ -386,7 +387,9 @@ impl Session {
         &self.controls()[self.selected]
     }
     pub fn input(&self, index: usize, layer: usize) -> Option<InputId> {
-        let signal = self.signal(index)?;
+        self.signal_input(self.signal(index)?, layer)
+    }
+    fn signal_input(&self, signal: Signal, layer: usize) -> Option<InputId> {
         Some(self.profiles.get(self.profile)?.binding_input(layer, &self.unit().id, signal, self.legacy_input(signal)))
     }
     fn legacy_input(&self, signal: Signal) -> Option<&InputId> {
@@ -533,11 +536,19 @@ impl Session {
     pub fn can_undo(&self, redo: bool) -> bool {
         !(if redo { &self.future } else { &self.history }).is_empty()
     }
+    #[cfg(any(test, feature = "snapshots"))]
     pub fn edit(&mut self, after: Option<Action>) {
-        if !self.can_edit() {
-            return;
+        if self.can_edit() {
+            self.edit_signal(self.signal(self.selected).unwrap(), after);
         }
-        let before = self.resolve(self.selected, self.layer).filter(|(l, _)| *l == self.layer).map(|(_, a)| a.clone());
+    }
+    pub(super) fn edit_signal(&mut self, signal: Signal, after: Option<Action>) {
+        let input = self.signal_input(signal, self.layer).unwrap();
+        let before = self
+            .profile()
+            .lookup(self.layer, &self.unit().id, &input)
+            .filter(|(l, _)| *l == self.layer)
+            .map(|(_, a)| a.clone());
         if before == after {
             return;
         }
@@ -548,18 +559,17 @@ impl Session {
             selected: self.selected,
             native_layer: self.unit().native_layer,
             slot_number: self.native_number(),
-            signal: self.signal(self.selected).unwrap(),
+            signal,
             before,
             after: after.clone(),
         });
         self.future.clear();
-        self.write(after);
+        self.write(signal, after);
     }
-    pub(super) fn write(&mut self, action: Option<Action>) {
-        let Some(signal) = self.signal(self.selected) else { return };
+    pub(super) fn write(&mut self, signal: Signal, action: Option<Action>) {
         // Removing the signal must not expose a shadowed legacy binding in this layer.
         let previous =
-            if action.is_none() { self.legacy_input(signal).cloned() } else { self.input(self.selected, self.layer) };
+            if action.is_none() { self.legacy_input(signal).cloned() } else { self.signal_input(signal, self.layer) };
         self.write_signal(signal, previous, action);
     }
     fn write_signal(&mut self, signal: Signal, previous: Option<InputId>, action: Option<Action>) {
@@ -717,7 +727,7 @@ mod tests {
         let keys = s.profiles[s.profile].layers[0].devices.entry(id).or_default();
         keys.insert(old, Action::Disabled);
         keys.insert(signal.into(), Action::keys(&[Key::A]));
-        s.write(None);
+        s.write(s.signal(s.selected).unwrap(), None);
         assert!(s.resolve(s.selected, 0).is_none());
     }
     #[test]

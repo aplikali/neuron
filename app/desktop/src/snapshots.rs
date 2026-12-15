@@ -42,6 +42,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "devices",
             "picker",
             "keyboard",
+            "defy-offboard",
+            "defy-offboard-edit",
             "native",
             "native-superkey",
             "native-superkey-layer",
@@ -130,6 +132,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "native-superkey" {
                         w.click(("native-choice", 0usize), cx);
+                    }
+                    if name == "defy-offboard-edit" {
+                        w.click(("offboard-key", Key::F17.usage() as usize), cx);
                     }
                     if name == "native-superkey-layer" {
                         w.click(("native-choice", 1usize), cx);
@@ -273,6 +278,32 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.select_slot(1);
                     }
                     "keyboard" => {
+                        let s = &mut studio.session;
+                        let id = s.unit().id.clone();
+                        let layers = &mut s.profiles[s.profile].layers;
+                        layers[0]
+                            .devices
+                            .entry(id.clone())
+                            .or_default()
+                            .insert("key:f17".into(), Binding::keys(&[Key::LEFT_SHIFT, Key::E]));
+                        layers[1]
+                            .devices
+                            .entry(id)
+                            .or_default()
+                            .insert("key:f18".into(), Binding::Media { media: neuron_core::MediaKey::PlayPause });
+                        s.layer = 1;
+                        studio.list = true;
+                    }
+                    "defy-offboard" => {}
+                    "defy-offboard-edit" => {
+                        studio.close_inspector(w, cx);
+                        studio.list = false;
+                        let s = &mut studio.session;
+                        let id = s.unit().id.clone();
+                        let layers = &mut s.profiles[s.profile].layers;
+                        layers[0].devices.get_mut(&id).unwrap().remove(&"key:f17".into());
+                        layers[1].devices.get_mut(&id).unwrap().remove(&"key:f18".into());
+                        s.layer = 0;
                         studio.session.native = true;
                         studio.session.preview_layer(1);
                     }

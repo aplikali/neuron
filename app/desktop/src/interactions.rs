@@ -47,6 +47,117 @@ fn simulated_activation_and_native_drafts_never_require_a_live_host(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn offboard_defy_bindings_follow_every_layer_and_native_draft(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Key};
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            s.select_slot(1);
+            let id = s.unit().id.clone();
+            let layers = &mut s.profiles[s.profile].layers;
+            layers[0].devices.entry(id.clone()).or_default().insert("key:f17".into(), Action::Disabled);
+            layers[1].devices.entry(id).or_default().insert("key:f18".into(), Action::Disabled);
+            assert_eq!(s.offboard_keys(), [Key::F17]);
+            s.layer = 1;
+            assert_eq!(s.offboard_keys(), [Key::F17, Key::F18]);
+            s.native = true;
+            assert!(s.offboard_keys().is_empty());
+            s.preview_layer(2);
+            s.stage(super::native::Value::Key(KeymapKey::Keys { keys: vec![Key::F17] }));
+            s.preview_layer(0);
+            s.native = false;
+            assert_eq!(s.offboard_keys(), [Key::F18]);
+            s.undo_native(false);
+            assert_eq!(s.offboard_keys(), [Key::F17, Key::F18]);
+            s.test_mode(true);
+            assert!(s.offboard_keys().is_empty());
+            s.test_mode(false);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("offboard", cx);
+        let row = ("offboard-key", Key::F17.usage() as usize);
+        assert_eq!(view.read(cx).offboard_key(), Some(Key::F17));
+        w.press("down", cx);
+        assert_eq!(view.read(cx).offboard_key(), Some(Key::F18));
+        w.press("down", cx);
+        assert_eq!(view.read(cx).offboard_key(), None);
+        assert_eq!(view.read(cx).session.selected, 0);
+        w.press("up", cx);
+        w.press("up", cx);
+        w.press("enter", cx);
+        w.click("record", cx);
+        w.press("shift-e", cx);
+        w.click("apply", cx);
+        let binding = |cx: &App| {
+            let s = &view.read(cx).session;
+            s.profile().lookup(1, &s.unit().id, &"key:f17".into()).map(|(i, a)| (i, a.clone()))
+        };
+        assert_eq!(binding(cx), Some((1, Action::keys(&[Key::LEFT_SHIFT, Key::E]))));
+        w.click(row, cx);
+        w.click("kind-rotate-ccw", cx);
+        w.click("apply", cx);
+        assert_eq!(binding(cx), Some((0, Action::Disabled)));
+        w.press("cmd-z", cx);
+        assert_eq!(binding(cx).unwrap().0, 1);
+    });
+}
+
+#[gpui_kit::test]
+fn offboard_defy_edits_keep_their_source_in_the_profile_draft(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand, Key, Layer};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012", "razer:A1111"]);
+            inv.profiles[0].1.layers =
+                vec![Layer::new("base", "Base").bind("35ef:0012", "key:f17", Action::Disabled).bind(
+                    "35ef:0012",
+                    "key:w",
+                    Action::Disabled,
+                )];
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let before = view.read(cx).session.profile().clone();
+        assert_eq!(view.read(cx).session.offboard_keys(), [Key::F17]);
+        w.click("offboard", cx);
+        let row = ("offboard-key", Key::F17.usage() as usize);
+        w.click(row, cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 0usize), cx);
+        w.click("change-target", cx);
+        w.input("basilisk", cx);
+        w.press("enter", cx);
+        w.click(("device-profile", 3usize), cx);
+        w.click("apply", cx);
+        let mut edited = before.clone();
+        let bindings = edited.layers[0].devices.get_mut(&"35ef:0012".into()).unwrap();
+        bindings.insert(
+            "key:f17".into(),
+            Action::Device { device: "razer:A1111".into(), command: DeviceCommand::Profile { profile: 3 } },
+        );
+        assert_eq!(view.read(cx).session.profile(), &edited);
+        assert!(view.read(cx).dirty(0));
+        w.click(row, cx);
+        w.click("kind-rotate-ccw", cx);
+        w.click("apply", cx);
+        assert!(w.try_find(row).is_none());
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.profile(), &edited);
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.profile(), &before);
+        assert!(!view.read(cx).dirty(0));
+        w.press("cmd-shift-z", cx);
+        assert_eq!(view.read(cx).session.profile(), &edited);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn edit_cancel_undo_and_test_across_devices(cx: &mut TestAppContext) {
     with_studio(cx, 1260., 800., |view, w, cx| {
         w.press("enter", cx);

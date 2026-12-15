@@ -1,10 +1,10 @@
 //! Separate undo logs per physical unit and onboard slot. Each patch retains the
 //! original firmware assignment even when an inventory scan replaces the view.
 use super::*;
-use neuron_core::{DeviceId, LayerMode};
+use neuron_core::{DeviceId, InputId, LayerMode, Signal};
 use neuron_devices::{defy::KeymapKey as K, razer::mapping::Action as R};
 use neuron_runtime::{ButtonChange, HardwareCommand, KeyChange};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -19,6 +19,13 @@ pub struct ButtonSuggestion {
 }
 
 impl Value {
+    pub(super) fn signal(&self) -> Option<Signal> {
+        match self {
+            Self::Button(a) => a.signal(),
+            Self::Key(k) => neuron_devices::defy::signal(k.code().ok()?),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Self::Button(b) => live::action_name(b),
@@ -200,6 +207,42 @@ impl Session {
     }
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
+    }
+    /// Profile inputs that no position on any known Defy layer can currently edit.
+    pub(super) fn offboard_keys(&self) -> Vec<Key> {
+        if !self.can_configure_neuron() || self.unit().kind != Device::Keyboard {
+            return vec![];
+        }
+        let mut keys = BTreeSet::new();
+        for layer in self.neuron_layers().iter().take(self.layer + 1) {
+            if let Some(bindings) = layer.devices.get(&self.unit().id) {
+                for id in bindings.keys() {
+                    if let Ok(signal @ Signal::Key(key)) = id.0.parse::<Signal>()
+                        && InputId::from(signal) == *id
+                    {
+                        keys.insert(key);
+                    }
+                }
+            }
+        }
+        if keys.is_empty() {
+            return vec![];
+        }
+        let draft = self.draft();
+        let layers = self.native_layers();
+        for layer in 0..layers.len().max(1) {
+            let controls = layers.get(layer).map_or_else(|| self.controls(), |(_, c)| c.as_slice());
+            for c in controls {
+                let signal = match draft.and_then(|d| d.current.get(&(layer, c.position))) {
+                    Some(patch) => patch.now.signal(),
+                    None => c.signal,
+                };
+                if let Some(Signal::Key(k)) = signal {
+                    keys.remove(&k);
+                }
+            }
+        }
+        keys.into_iter().collect()
     }
     /// Propose only a model signal that another button cannot already send in
     /// this slot. Include chords, both layers, and the edits saved together.
