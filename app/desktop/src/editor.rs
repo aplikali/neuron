@@ -6,6 +6,7 @@ use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Op {
+    Applications(applications::Draft),
     Automatic(switching::Draft),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
@@ -51,6 +52,7 @@ impl Op {
     }
     fn title(&self) -> &'static str {
         match self {
+            Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
             RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
@@ -182,6 +184,9 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if matches!(&op, Applications(draft) if !draft.dirty()) {
+            return;
+        }
         if let Automatic(draft) = &op
             && !draft.can_save(&self.session)
         {
@@ -193,6 +198,7 @@ impl Studio {
         }
         self.close_op(w, cx);
         match op {
+            Applications(draft) => return self.save_applications(draft, cx),
             RenameDevice(id) => return self.save_preference(live::Preference::Name(id, name), cx),
             Automatic(draft) => return self.save_preference(live::Preference::Switching(draft), cx),
             AddModule => return self.add_module(name, w, cx),
@@ -419,6 +425,22 @@ impl Studio {
             };
             panel = panel.child(text(label, 13., t.sub).truncate()).child(line(t));
             let mut actions = col().gap(px(3.));
+            if *op == Profiles
+                && let Some(live) = &self.live
+                && live.reader.is_some()
+                && s.saved_profiles.contains_key(live.docs.id(s.profile))
+            {
+                actions = actions.child(
+                    button("link-applications", "Applications liées", cx, Self::open_applications)
+                        .justify_start()
+                        .gap(px(12.))
+                        .px(px(10.))
+                        .h(px(39.))
+                        .hover(move |d| d.bg(rgb(t.raised)))
+                        .child(icon("app-window", 16., t.text))
+                        .child(bold("Applications liées", 13., t.text)),
+                );
+            }
             for (id, action) in items {
                 let color = if matches!(action, DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Discard) {
                     t.accent
@@ -460,6 +482,11 @@ impl Studio {
         let error = self.name_error(op, name.trim());
         let mut enabled = error.is_none() && !self.unchanged_name(op, name.trim());
         let (confirm, detail) = match op {
+            Applications(draft) => {
+                enabled = draft.dirty();
+                panel = panel.w(px(484.)).child(self.applications_panel(draft, cx));
+                ("Enregistrer", draft.hint().into())
+            }
             Automatic(draft) if !draft.available(s) => {
                 enabled = false;
                 ("Enregistrer", "Sélectionne à nouveau l’appareil.".into())

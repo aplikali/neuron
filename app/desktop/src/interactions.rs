@@ -3094,3 +3094,70 @@ fn automatic_switching_saves_only_the_selected_unit_and_preserves_a_missing_slot
     assert!(app.routing.paused() && !app.routing.running());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui_kit::test]
+fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: &mut TestAppContext) {
+    use neuron_io::config::{AppProfile, Config, Settings};
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-apps-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::new(dir.clone());
+    let mut settings = Settings { paused: true, ..Default::default() };
+    settings.applications.insert("app.mail".into(), AppProfile { name: "Mail".into(), profile: "default".into() });
+    config.save_settings(&settings).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events, Default::default());
+    let office = app.routing.create_profile("Office").unwrap();
+    let (window, view) = mount(cx, 1060., 680.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            live.reader = Some(app.reader());
+            live.update(&mut studio.session, reading(&["razer:B2222"]));
+            live.busy = true; // An inventory scan started before the dialog opened.
+            live.docs.change(&mut studio.session, |s| s.profiles[0].name = "Draft".into());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("link-applications", cx);
+        w.click(("application", 0usize), cx);
+        w.press("escape", cx);
+        assert_eq!(config.load_settings().applications, settings.applications);
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("link-applications", cx);
+        w.press("space", cx);
+        w.press("space", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).modal.is_some());
+        w.press("down", cx);
+        w.press("space", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(config.load_settings().applications["app.mail"].profile, office);
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(view.read(cx).live.as_ref().unwrap().refresh_after_preference);
+        assert!(view.read(cx).dirty(0));
+        assert_eq!(view.read(cx).session.profile().name, "Draft");
+        w.click("profiles", cx);
+        w.click("manage-profile", cx);
+        w.click("link-applications", cx);
+        w.click(("application", 0usize), cx);
+        w.click("confirm-op", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(config.load_settings().applications.is_empty());
+    assert!(app.routing.paused() && !app.routing.running());
+    assert_eq!(app.routing.snapshot().active.as_deref(), Some("default"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

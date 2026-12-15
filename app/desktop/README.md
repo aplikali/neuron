@@ -62,6 +62,30 @@ Neuron never infers Hypershift from a device event. Internal actions and chords 
 bind. Transparent Defy keys use the keyboard reading. A newly staged transparent key needs a fresh
 reading after it is written before Neuron can resolve it. See [layers](../../docs/layers.md).
 
+## Application profiles
+
+Open the apps you want to link. Choose a saved Neuron profile with ⌘P, then **Gérer le profil →
+Applications liées**. Check one or more apps and choose **Enregistrer**. Use ↑ and ↓ to move,
+Space to toggle, Return to save and Escape to cancel. A linked app stays in the list after it closes.
+Selecting an app already linked to another profile shows which association will be replaced.
+Uncheck it and save to remove the link. Unlink a profile's apps before deleting it.
+
+While a linked app is in front, Neuron uses the saved version of its profile across all devices.
+Switching to an unlinked regular app or the Neuron editor restores the manual profile. Other
+macOS accessory apps, such as temporary launchers, leave the current profile in place.
+Selecting a different profile overrides the rule until the next app change. Selecting the
+checked profile again leaves the manual choice intact. Focus changes preserve the default
+on disk, editor drafts, pause state and onboard profiles.
+
+Every actual profile change releases held outputs, including remapped drags, resets layers
+and restarts script modules without their old timers. Switching between apps that use the
+same profile preserves these states. If settings changed independently on disk, Neuron
+refuses to overwrite them. Restart Neuron to pick up the external changes before retrying.
+
+The menu bar app listens to macOS activation notifications only while links exist. It matches bundle
+identifiers, so all windows of an app share one rule. Neuron stores the linked app names, bundle
+identifiers and profile IDs locally in `settings.json`. It does not read window titles.
+
 ## Global shortcuts
 
 Choose **Raccourcis** in the sidebar. The list is shared across devices and layers. Search the

@@ -21,9 +21,12 @@ use crate::units::Units;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Profile in use. When unset or gone, the first profile by name.
+    /// Manual profile. When unset or gone, the first profile by name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_profile: Option<ProfileId>,
+    /// Temporary profile choices keyed by application bundle identifier.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub applications: BTreeMap<String, AppProfile>,
     /// Routing paused: every device behaves according to its neutral configuration.
     pub paused: bool,
     /// What Neuron does with each device's profiles when routing starts and stops, by device id
@@ -42,6 +45,12 @@ pub struct Settings {
     /// Where Neuron has met each physical unit (`units`).
     #[serde(skip_serializing_if = "Units::is_empty")]
     pub units: Units,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppProfile {
+    pub name: String,
+    pub profile: ProfileId,
 }
 
 impl Settings {
@@ -767,8 +776,17 @@ mod tests {
         units.met("razer:PM2414H26300793", "068e:00ac", None);
         units.met("razer:PM2524H29500804", "1532:00ab", Some(0x0214_4140));
         let device_names = [("razer:PM2524H29500804".to_string(), "Gauche".to_string())].into();
-        let settings =
-            Settings { active_profile: Some("desk".into()), paused: true, devices, layer_names, device_names, units };
+        let applications =
+            [("org.example.mail".into(), AppProfile { name: "Mail".into(), profile: "desk".into() })].into();
+        let settings = Settings {
+            active_profile: Some("desk".into()),
+            applications,
+            paused: true,
+            devices,
+            layer_names,
+            device_names,
+            units,
+        };
         config.save_settings(&settings).unwrap();
         assert_eq!(config.load_settings(), settings);
         let file = fs::read_to_string(dir.0.join("settings.json")).unwrap();
@@ -783,6 +801,7 @@ mod tests {
         // Written before devices had settings.
         fs::write(dir.0.join("settings.json"), r#"{ "paused": false }"#).unwrap();
         assert_eq!(config.load_settings().devices, BTreeMap::new());
+        assert!(config.load_settings().applications.is_empty());
         fs::write(dir.0.join("settings.json"), "nope").unwrap();
         assert_eq!(config.load_settings(), Settings::default());
     }

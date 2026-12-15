@@ -268,8 +268,8 @@ pub struct Live {
     pub(super) reader: Option<Reader>,
     pub(super) preview_token: u64,
     loaded: bool,
-    busy: bool,
-    refresh_after_preference: bool,
+    pub(super) busy: bool,
+    pub(super) refresh_after_preference: bool,
     pub docs: documents::Documents,
     pub host: HostStatus,
     #[cfg(test)]
@@ -436,13 +436,7 @@ impl Studio {
                         if let Some(tx) = &studio.menu {
                             let _ = tx.try_send(background::Event::Inventory);
                         }
-                        // A scan may finish during the dialog, during the save,
-                        // or after both. Read its cached result once it is ready.
-                        if live.busy {
-                            live.refresh_after_preference = true;
-                        } else {
-                            studio.read_inventory(false, cx);
-                        }
+                        studio.refresh_after_preference(cx);
                     }
                     Err(error) => studio.modal = Some(preference.failed(error)),
                 }
@@ -450,6 +444,17 @@ impl Studio {
             });
         })
         .detach();
+    }
+
+    // A scan may finish during the dialog, during the save, or after both.
+    // Read its cached result once it is ready, without starting another scan.
+    pub(super) fn refresh_after_preference(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = &mut self.live else { return };
+        if live.busy {
+            live.refresh_after_preference = true;
+        } else {
+            self.read_inventory(false, cx);
+        }
     }
 
     pub(super) fn prepare_live(&mut self) {

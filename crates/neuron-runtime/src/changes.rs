@@ -44,14 +44,13 @@ impl ProfileStore {
         let app = self.engine.as_ref().ok_or("Moteur indisponible.")?;
         let routing = &app.routing;
         routing.sync_profile(id, change == ProfileChange::Removed)?;
-        if change == ProfileChange::Activate {
+        let switch = change == ProfileChange::Activate && routing.active_id().as_deref() != Some(id);
+        if switch {
             routing.select(id);
         }
         app.notify();
-        let active = routing.snapshot().active.as_deref() == Some(id);
-        if (change == ProfileChange::Activate && !active)
-            || (active && self.config.load_settings().active_profile.as_deref() != Some(id))
-        {
+        let active = routing.active_id().as_deref() == Some(id);
+        if switch && (!active || self.config.load_settings().active_profile.as_deref() != Some(id)) {
             return Err("Activation non confirmée dans les réglages. Actualise les profils.".into());
         }
         Ok(active)
@@ -60,11 +59,12 @@ impl ProfileStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn saves_reach_the_running_catalogue_without_a_reload() {
-        use neuron_core::{Action, Key, LayerEngine, Output};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn isolated_engine() -> (std::path::PathBuf, Arc<crate::Engine>) {
+        use neuron_core::Output;
         use neuron_script::{Host, Scripts};
-        use std::sync::Arc;
         // A temporary config, no HID scan, no OS input service and no real event posting.
         struct Silent;
         impl Host for Silent {
@@ -75,14 +75,113 @@ mod tests {
             fn log(&self, _: String) {}
             fn error(&self, _: String) {}
         }
-        let dir = std::env::temp_dir().join(format!(
-            "neuron-story-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        // Parallel tests can start on the same clock tick. Claim each directory exclusively.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("neuron-story-{}-{id}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create test directory: {e}"),
+            }
+        };
+        std::fs::create_dir(dir.join("scripts")).unwrap();
         let scripts = Arc::new(Scripts::start(dir.join("scripts"), Arc::new(Silent)));
         let app = crate::Engine::new(dir.clone(), scripts, |_| {});
+        (dir, app)
+    }
+
+    #[test]
+    fn application_profiles_follow_focus_without_replacing_the_manual_profile() {
+        use neuron_io::config::{AppProfile, Config};
+        let (dir, app) = isolated_engine();
+        let config = Config::new(dir.clone());
+        let routing = &app.routing;
+        let store = app.reader().profile_store();
+        let game = routing.create_profile("Game").unwrap();
+        let work = routing.create_profile("Work").unwrap();
+        let link = |profile: &String| AppProfile { name: profile.clone(), profile: profile.clone() };
+        let links: std::collections::BTreeMap<_, _> =
+            [("com.example.game".into(), link(&game)), ("com.example.work".into(), link(&work))].into();
+        routing.save_applications(&Default::default(), links.clone()).unwrap();
+        assert!(routing.save_applications(&Default::default(), Default::default()).is_err());
+        assert_eq!(config.load_settings().applications, links);
+        let saved = config.load_settings();
+        let mut external = saved.clone();
+        external.device_names.insert("test".into(), "Edited elsewhere".into());
+        config.save_settings(&external).unwrap();
+        assert!(routing.save_applications(&links, Default::default()).is_err());
+        assert_eq!(config.load_settings(), external);
+        config.save_settings(&saved).unwrap();
+        assert!(routing.set_frontmost(Some("com.example.game".into())));
+        assert_eq!(routing.snapshot().active, Some(game.clone()));
+        assert_eq!(app.reader().cached().active, Some(game.clone()));
+        assert_eq!(config.load_settings().active_profile.as_deref(), Some("default"));
+        let original = config.load_profile(&game).unwrap();
+        assert!(!routing.select(&game));
+        assert!(store.sync(&game, ProfileChange::Activate, Some(&original)).unwrap());
+        assert_eq!(config.load_settings().active_profile.as_deref(), Some("default"));
+        assert!(store.sync(&game, ProfileChange::Saved, Some(&original)).unwrap());
+        assert!(store.delete(&game, &original).is_err());
+        assert!(routing.delete_profile(&game).is_err());
+        assert!(routing.set_frontmost(Some("com.example.work".into())));
+        assert_eq!(routing.snapshot().active, Some(work.clone()));
+        assert!(routing.set_frontmost(Some("com.example.other".into())));
+        assert_eq!(routing.active_id().as_deref(), Some("default"));
+
+        assert!(routing.set_frontmost(Some("com.example.game".into())));
+        assert!(routing.select("default"));
+        assert!(!routing.set_frontmost(Some("com.example.game".into())));
+        assert_eq!(routing.active_id().as_deref(), Some("default"));
+        routing.set_frontmost(None);
+        assert!(routing.set_frontmost(Some("com.example.game".into())));
+        assert!(routing.select(&work));
+        routing.set_frontmost(None);
+        assert_eq!(routing.active_id(), Some(work.clone()));
+        assert_eq!(config.load_settings().active_profile, Some(work.clone()));
+        assert!(routing.set_frontmost(Some("com.example.game".into())));
+        routing.save_applications(&links, Default::default()).unwrap();
+        assert_eq!(routing.active_id(), Some(work.clone()));
+        routing.save_applications(&Default::default(), links).unwrap();
+        assert_eq!(routing.active_id(), Some(game.clone()));
+        routing.toggle_pause();
+        assert!(routing.paused());
+        assert_eq!(routing.active_id(), Some(work.clone()));
+        routing.toggle_pause();
+        assert!(!routing.paused() && !routing.running());
+        assert_eq!(routing.active_id(), Some(game));
+        routing.safety_pause();
+        assert!(!routing.set_frontmost(None));
+        assert!(!routing.set_frontmost(Some("com.example.game".into())));
+        assert_eq!(routing.active_id(), Some(work));
+        assert!(routing.paused() && !routing.running());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_profiles_do_not_inherit_missing_application_targets() {
+        use neuron_io::config::{AppProfile, Config};
+        let (dir, app) = isolated_engine();
+        let routing = &app.routing;
+        let id = routing.create_profile("Game").unwrap();
+        let link = AppProfile { name: "Game".into(), profile: id.clone() };
+        routing.save_applications(&Default::default(), [("example.game".into(), link)].into()).unwrap();
+        let config = Config::new(dir.clone());
+        let profile = config.load_profile(&id).unwrap();
+        config.delete_profile(&id).unwrap();
+        routing.sync_profile(&id, true).unwrap();
+        assert!(!routing.set_frontmost(Some("example.game".into())));
+        assert_ne!(app.reader().profile_store().save(None, &profile).unwrap(), id);
+        assert_ne!(routing.create_profile("Game").unwrap(), id);
+        assert_eq!(routing.active_id().as_deref(), Some("default"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saves_reach_the_running_catalogue_without_a_reload() {
+        use neuron_core::{Action, Key, LayerEngine, Output};
+        let (dir, app) = isolated_engine();
         let routing = &app.routing;
         let store = app.reader().profile_store();
         let (id, original) = routing.profiles().pop().unwrap();

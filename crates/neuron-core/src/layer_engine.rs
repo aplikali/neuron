@@ -921,6 +921,19 @@ mod tests {
         e.press(&naga(), &i("side_1"));
         assert_eq!(e.set_profile(profile()), vec![Output::KeyUp(key("f1"))]);
         assert_eq!(e.current_layer(), 0);
+        assert_eq!(e.release(&naga(), &i("side_1")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("ring_click")), Reaction::default());
+    }
+
+    #[test]
+    fn switching_profiles_releases_a_remapped_drag_once() {
+        let mut e = LayerEngine::new(Profile {
+            name: "Drag".into(),
+            layers: vec![Layer::new("base", "Base").bind(DEFY, "thumb_1", Action::Button { button: 1 })],
+        });
+        assert_eq!(e.press(&defy(), &i("thumb_1")), outputs(&[Output::ButtonDown(1)]));
+        assert_eq!(e.set_profile(profile()), vec![Output::ButtonUp(1)]);
+        assert_eq!(e.release(&defy(), &i("thumb_1")), Reaction::default());
     }
 
     // --- Shortcuts -----------------------------------------------------------------------------

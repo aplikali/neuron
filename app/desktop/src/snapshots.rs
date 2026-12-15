@@ -53,6 +53,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "native-small",
             "named-twins",
             "connected",
+            "profile-apps",
+            "profile-transfer",
             "connected-defy",
             "edit-layers",
             "draft",
@@ -307,7 +309,39 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         onboard.profiles = (1..=onboard.slots).collect();
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
-                    "connected" => studio.session.select_slot(2),
+                    "connected" => {
+                        use neuron_io::config::AppProfile;
+                        studio.session.saved_profiles.insert("creative".into(), "Création".into());
+                        let links = [
+                            ("mail".into(), AppProfile { name: "Mail".into(), profile: "office".into() }),
+                            ("safari".into(), AppProfile { name: "Safari".into(), profile: "office".into() }),
+                            ("figma".into(), AppProfile { name: "Figma".into(), profile: "creative".into() }),
+                        ]
+                        .into();
+                        let open = ["Calendrier", "Figma", "Finder", "Notes", "Safari", "Slack"]
+                            .into_iter()
+                            .map(|name| (name.to_lowercase(), name.to_string()))
+                            .collect();
+                        let draft = applications::Draft::new("office".into(), links, open);
+                        studio.open_op(editor::Op::Applications(draft), w, cx);
+                    }
+                    "profile-apps" => {
+                        studio.light = false;
+                        studio.theme = DARK;
+                        Theme::change(ThemeMode::Dark, Some(w), cx);
+                        for _ in 0..4 {
+                            studio.application_key("down", false, cx);
+                        }
+                        studio.application_key("space", false, cx);
+                    }
+                    "profile-transfer" => {
+                        studio.light = true;
+                        studio.theme = LIGHT;
+                        Theme::change(ThemeMode::Light, Some(w), cx);
+                        studio.close_op(w, cx);
+                        studio.session.saved_profiles.remove("creative");
+                        studio.session.select_slot(2);
+                    }
                     "connected-defy" => studio.open_op(editor::Op::Layers, w, cx),
                     "edit-layers" => {
                         studio.close_op(w, cx);

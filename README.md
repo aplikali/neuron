@@ -28,7 +28,8 @@ Windows support, sharing the same configuration, is planned.
   mapping, or Defy layer leaves the hardware alone. The gear next to the device name controls the active
   slot and supported DPI settings.
 - Create, duplicate, rename and delete Neuron profiles and layers. Save a draft with ⌘S. An active profile
-  updates immediately. Other profiles stay inactive until selected. See the [editor guide](app/desktop).
+  updates immediately. Link a saved profile to macOS apps to use it while one of them is in front.
+  See the [editor guide](app/desktop#application-profiles).
 - Razer control protocol (90-byte feature reports), onboard profiles and button mappings. The device page edits
   the profiles in the Naga's and the Basilisk's memory, button by button on the normal and the Hypershift layer
   (keys with modifiers, media keys, mouse buttons, DPI, profile, Hypershift, scrolling or nothing), creates,
