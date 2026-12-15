@@ -141,12 +141,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 match name {
                     "mouse" => {
                         studio.toggle_preference(preferences::Setting::Profile, w, cx);
-                        studio.open_op(editor::Op::Preferences(None), w, cx);
+                        studio.open_preferences(w, cx);
                     }
                     "preferences-dark" => {
                         studio.toggle_preference(preferences::Setting::Appearance, w, cx);
                         studio.toggle_preference(preferences::Setting::Layer, w, cx);
-                        studio.open_op(editor::Op::Preferences(None), w, cx);
+                        studio.open_preferences(w, cx);
                     }
                     "preferences-light" => {
                         studio.toggle_preference(preferences::Setting::Appearance, w, cx);

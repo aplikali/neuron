@@ -43,8 +43,9 @@ foreground window refreshes every 20 seconds. Scanning and previewing do not wri
 
 ## Editor preferences
 
-Open **Réglages** in the sidebar or press ⌘, (Command-comma). Use ↑ and ↓ to choose a row,
-Space or Return to change it, and Escape to close. Changes apply immediately. The sidebar
+Open **Réglages** in the sidebar or press ⌘, (Command-comma) in the editor. Close any open
+dialog, picker or shortcut panel first. Use ↑ and ↓ to choose a row, Space or Return to change
+it, and Escape to close. Changes apply immediately. The sidebar
 sun or moon changes the same theme. Neuron remembers the theme and both notice preferences
 in macOS user defaults on this Mac. The demo keeps them in memory only.
 
@@ -52,7 +53,8 @@ Profile and layer notices are off by default. Enable either to briefly show the 
 near the bottom of the screen while routing runs, even with the editor hidden. A profile
 change can reset the layer and shows at most the profile notice. Returning to the base layer
 within a profile counts as a layer change. Editing a draft, pausing and resuming are silent.
-Script messages and lists take priority over these notices. Safety alerts take priority over both.
+Script messages and lists take priority over these notices. Reloading or unloading scripts
+clears their output from the screen. Safety alerts take priority over both.
 
 ## One device, two editing targets
 

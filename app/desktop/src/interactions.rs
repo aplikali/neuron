@@ -3171,6 +3171,8 @@ fn preferences_keep_the_draft_and_share_the_quick_theme(cx: &mut TestAppContext)
         w.click("apply", cx);
         assert!(view.read(cx).session.native_dirty());
         w.click("preferences", cx);
+        w.press("enter", cx);
+        assert!(!view.read(cx).preferences.light);
         w.click(("appearance", 1usize), cx);
         w.click("notice-profile", cx);
         w.press("down", cx);
@@ -3187,5 +3189,27 @@ fn preferences_keep_the_draft_and_share_the_quick_theme(cx: &mut TestAppContext)
         let p = &view.read(cx).preferences;
         assert!(!p.light && p.profiles && !p.layers);
         assert!(view.read(cx).session.native_dirty());
+    });
+}
+
+#[gpui_kit::test]
+fn preferences_restore_focus_to_the_script_field_that_opened_them(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("scripts", cx);
+        w.input("x", cx);
+        let editor = w.focused(cx).unwrap();
+        w.press("cmd-,", cx);
+        assert!(w.find("notice-profile").visible());
+        w.press("space", cx);
+        assert!(!view.read(cx).preferences.light);
+        w.press("escape", cx);
+        assert_eq!(w.focused(cx), Some(editor));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+
+        w.click("module-call", cx);
+        w.press("cmd-,", cx);
+        w.click("x", cx);
+        assert!(view.read(cx).modules.call_focused(w, cx));
     });
 }

@@ -75,6 +75,11 @@ impl Preferences {
 }
 
 impl Studio {
+    pub(super) fn open_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let return_to = w.focused(cx).unwrap_or_else(|| self.focus.clone());
+        self.open_op(editor::Op::Preferences { cursor: None, return_to }, w, cx);
+    }
+
     pub(super) fn load_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.preferences = Preferences::load(NSUserDefaults::standardUserDefaults());
         self.apply_theme(w, cx);
@@ -87,7 +92,7 @@ impl Studio {
     }
 
     pub(super) fn toggle_preference(&mut self, setting: Setting, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(editor::Op::Preferences(cursor)) = &mut self.modal {
+        if let Some(editor::Op::Preferences { cursor, .. }) = &mut self.modal {
             *cursor = Some(setting);
         }
         self.preferences.toggle(setting);
@@ -97,7 +102,7 @@ impl Studio {
     }
 
     pub(super) fn preference_key(&mut self, key: &str, held: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor::Op::Preferences(cursor)) = &mut self.modal else { return };
+        let Some(editor::Op::Preferences { cursor, .. }) = &mut self.modal else { return };
         match key {
             "up" => {
                 *cursor = Some(match cursor {
@@ -114,8 +119,11 @@ impl Studio {
                 })
             }
             _ if !held => {
-                let setting = *cursor.get_or_insert(Appearance);
-                self.toggle_preference(setting, w, cx);
+                if let Some(setting) = *cursor {
+                    self.toggle_preference(setting, w, cx);
+                } else {
+                    *cursor = Some(Appearance);
+                }
             }
             _ => {}
         }

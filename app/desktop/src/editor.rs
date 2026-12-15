@@ -6,7 +6,7 @@ use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Op {
-    Preferences(Option<preferences::Setting>),
+    Preferences { cursor: Option<preferences::Setting>, return_to: FocusHandle },
     Applications(applications::Draft),
     Automatic(switching::Draft),
     RenameDevice(neuron_core::DeviceId),
@@ -53,7 +53,7 @@ impl Op {
     }
     fn title(&self) -> &'static str {
         match self {
-            Preferences(_) => "Réglages",
+            Preferences { .. } => "Réglages",
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
             RenameDevice(_) => "Renommer l’appareil",
@@ -137,8 +137,10 @@ impl Studio {
         cx.notify();
     }
     pub fn close_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.modal = None;
-        w.focus(&self.focus, cx);
+        match self.modal.take() {
+            Some(Preferences { return_to, .. }) => w.focus(&return_to, cx),
+            _ => w.focus(&self.focus, cx),
+        }
         cx.notify();
     }
     fn unchanged_name(&self, op: &Op, name: &str) -> bool {
@@ -200,7 +202,7 @@ impl Studio {
         }
         self.close_op(w, cx);
         match op {
-            Preferences(_) => return,
+            Preferences { .. } => return,
             Applications(draft) => return self.save_applications(draft, cx),
             RenameDevice(id) => return self.save_preference(live::Preference::Name(id, name), cx),
             Automatic(draft) => return self.save_preference(live::Preference::Switching(draft), cx),
@@ -392,7 +394,7 @@ impl Studio {
             cx,
             Self::close_op,
         )));
-        if let Preferences(cursor) = op {
+        if let Preferences { cursor, .. } = op {
             return frame.child(panel.w(px(448.)).child(self.preferences_panel(*cursor, cx)));
         }
         if matches!(op, ManageNative | Profiles | Layers) {

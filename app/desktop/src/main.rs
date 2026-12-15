@@ -298,7 +298,8 @@ impl Studio {
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
                 self.close_op(w, cx);
-            } else if matches!(op, editor::Op::Preferences(_))
+            } else if matches!(op, editor::Op::Preferences { .. })
+                && key.modifiers == Modifiers::default()
                 && matches!(key.key.as_str(), "up" | "down" | "space" | "enter")
             {
                 self.preference_key(&key.key, ev.is_held, w, cx);
@@ -361,7 +362,7 @@ impl Studio {
                 return;
             }
         } else if key.modifiers.platform && key.key == "," && self.popup.is_none() {
-            self.open_op(editor::Op::Preferences(None), w, cx);
+            self.open_preferences(w, cx);
         } else if self.popup.is_some() && key.key == "escape" {
             self.close_inspector(w, cx);
         } else if self.popup.is_some()

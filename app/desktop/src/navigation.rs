@@ -306,7 +306,7 @@ impl Studio {
                         .when(self.modules.dirty(cx), |d| d.child(gap()).child(dot(t.text))),
                 )
                 .child(
-                    button("preferences", "Réglages", cx, |s, w, cx| s.open_op(editor::Op::Preferences(None), w, cx))
+                    button("preferences", "Réglages", cx, Self::open_preferences)
                         .h(px(36.))
                         .px(px(10.))
                         .justify_start()

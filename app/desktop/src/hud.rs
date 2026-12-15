@@ -132,7 +132,7 @@ impl Hud {
 
     pub fn hide(&self) {
         let mut state = self.state();
-        if state.shown.is_some_and(|source| source != Source::Script) {
+        if state.shown != Some(Source::Script) && state.pending.is_none() {
             return;
         }
         state.generation += 1;
@@ -279,7 +279,17 @@ fn text_view(mtm: MainThreadMarker, text: &str) -> (Retained<NSView>, NSSize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Content, Source::*, State};
+    use super::{Content, Hud, Source::*, State};
+
+    #[test]
+    fn resetting_scripts_leaves_routing_and_safety_messages_alone() {
+        let hud = Hud::default();
+        for source in [Notice, Safety] {
+            let generation = hud.state().start_message(source).unwrap();
+            hud.hide();
+            assert_eq!(hud.state().generation, generation);
+        }
+    }
 
     #[test]
     fn notices_yield_to_script_output_and_safety_alerts() {

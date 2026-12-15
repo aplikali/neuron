@@ -58,9 +58,12 @@ pub(crate) fn run(dir: &Path, host: &Arc<dyn Host>, inbox: &Receiver<Job>, pendi
                     host.post(unsent.0);
                 }
             }
-            Some(Job::Reload) => engine = Engine::load(Some(dir), host.clone()),
-            // Without modules, nothing runs: no call does anything and no timer fires.
-            Some(Job::Unload) => engine = Engine::load(None, host.clone()),
+            Some(job @ (Job::Reload | Job::Unload)) => {
+                // Discard the old list before new module initializers can draw their own HUD.
+                host.hud_hide();
+                let modules = matches!(job, Job::Reload).then_some(dir);
+                engine = Engine::load(modules, host.clone());
+            }
             Some(Job::Stop) => return,
         }
     }
