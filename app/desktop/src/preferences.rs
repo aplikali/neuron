@@ -12,6 +12,12 @@ pub enum Setting {
 }
 use Setting::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Toggle(Setting),
+    Backup,
+}
+
 impl Setting {
     fn key(self) -> &'static str {
         match self {
@@ -29,12 +35,19 @@ pub(super) struct Preferences {
     pub light: bool,
     pub profiles: bool,
     pub layers: bool,
+    pub(super) backup: Option<Result<std::path::PathBuf, String>>,
 }
 
 impl Preferences {
     fn load(defaults: Retained<NSUserDefaults>) -> Self {
         let get = |setting: Setting| defaults.boolForKey(&NSString::from_str(setting.key()));
-        Self { light: get(Appearance), profiles: get(Profile), layers: get(Layer), defaults: Some(defaults) }
+        Self {
+            light: get(Appearance),
+            profiles: get(Profile),
+            layers: get(Layer),
+            defaults: Some(defaults),
+            backup: None,
+        }
     }
 
     fn toggle(&mut self, setting: Setting) {
@@ -76,6 +89,7 @@ impl Preferences {
 
 impl Studio {
     pub(super) fn open_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.preferences.backup = None;
         let return_to = w.focused(cx).unwrap_or_else(|| self.focus.clone());
         self.open_op(editor::Op::Preferences { cursor: None, return_to }, w, cx);
     }
@@ -93,7 +107,7 @@ impl Studio {
 
     pub(super) fn toggle_preference(&mut self, setting: Setting, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor::Op::Preferences { cursor, .. }) = &mut self.modal {
-            *cursor = Some(setting);
+            *cursor = Some(Row::Toggle(setting));
         }
         self.preferences.toggle(setting);
         if setting == Appearance {
@@ -102,34 +116,65 @@ impl Studio {
     }
 
     pub(super) fn preference_key(&mut self, key: &str, held: bool, w: &mut Window, cx: &mut Context<Self>) {
+        use Row::{Backup, Toggle};
         let Some(editor::Op::Preferences { cursor, .. }) = &mut self.modal else { return };
         match key {
             "up" => {
                 *cursor = Some(match cursor {
-                    Some(Layer) => Profile,
-                    Some(Profile) => Appearance,
-                    _ => Layer,
+                    Some(Toggle(Layer)) => Toggle(Profile),
+                    Some(Toggle(Profile)) => Toggle(Appearance),
+                    Some(Backup) => Toggle(Layer),
+                    _ if self.live.is_some() => Backup,
+                    _ => Toggle(Layer),
                 })
             }
             "down" => {
                 *cursor = Some(match cursor {
-                    Some(Appearance) => Profile,
-                    Some(Profile) => Layer,
-                    _ => Appearance,
+                    Some(Toggle(Appearance)) => Toggle(Profile),
+                    Some(Toggle(Profile)) => Toggle(Layer),
+                    Some(Toggle(Layer)) if self.live.is_some() => Backup,
+                    _ => Toggle(Appearance),
                 })
             }
-            _ if !held => {
-                if let Some(setting) = *cursor {
-                    self.toggle_preference(setting, w, cx);
-                } else {
-                    *cursor = Some(Appearance);
-                }
-            }
+            _ if !held => match *cursor {
+                Some(Toggle(setting)) => self.toggle_preference(setting, w, cx),
+                Some(Backup) => self.configuration_backup(cx),
+                None => *cursor = Some(Toggle(Appearance)),
+            },
             _ => {}
         }
     }
 
-    pub(super) fn preferences_panel(&self, cursor: Option<Setting>, cx: &Context<Self>) -> Div {
+    fn configuration_backup(&mut self, cx: &mut Context<Self>) {
+        if self.is_saving() {
+            return;
+        }
+        let Some(live) = &mut self.live else { return };
+        let Some(reader) = live.reader.clone() else { return };
+        if let Some(Ok(path)) = &self.preferences.backup {
+            cx.reveal_path(path);
+            return;
+        }
+        if let Some(editor::Op::Preferences { cursor, .. }) = &mut self.modal {
+            *cursor = Some(Row::Backup);
+        }
+        self.preferences.backup = None;
+        live.pending = Some("Sauvegarde en cours…");
+        let task = cx.background_spawn(async move { reader.backup_configuration() });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |studio, cx| {
+                if let Some(live) = &mut studio.live {
+                    live.pending = None;
+                }
+                studio.preferences.backup = Some(result.map_err(|e| e.to_string()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn preferences_panel(&self, cursor: Option<Row>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
         let mut themes = row().gap(px(10.));
@@ -159,7 +204,7 @@ impl Studio {
         let mut panel = col()
             .gap(px(12.))
             .child(section("Apparence", t))
-            .child(themes.when(cursor == Some(Appearance), |d| d.rounded(px(9.)).bg(rgb(t.hover))))
+            .child(themes.when(cursor == Some(Row::Toggle(Appearance)), |d| d.rounded(px(9.)).bg(rgb(t.hover))))
             .child(line(t).my(px(5.)))
             .child(section("Afficher à l’écran", t));
         for (setting, id, label, detail, on) in [
@@ -174,7 +219,7 @@ impl Studio {
                     .justify_start()
                     .bg(rgb(t.raised))
                     .border_1()
-                    .border_color(rgb(if cursor == Some(setting) { t.dim } else { t.stroke }))
+                    .border_color(rgb(if cursor == Some(Row::Toggle(setting)) { t.dim } else { t.stroke }))
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .child(col().gap(px(2.)).child(bold(label, 13., t.text)).child(text(detail, 12., t.sub)))
                     .child(gap())
@@ -190,15 +235,34 @@ impl Studio {
                     ),
             );
         }
-        panel.child(text(
-            if p.defaults.is_some() {
-                "Les réglages s’appliquent immédiatement sur ce Mac."
-            } else {
-                "En mode démo, ces réglages sont temporaires."
-            },
-            12.,
-            t.dim,
-        ))
+        if self.live.is_none() {
+            return panel.child(text("En mode démo, ces réglages sont temporaires.", 12., t.dim));
+        }
+        let (label, detail) = match &p.backup {
+            Some(Ok(_)) => ("Sauvegarde créée", "Afficher dans le Finder"),
+            Some(Err(_)) => ("Réessayer la sauvegarde", "Aucune copie créée"),
+            None if self.is_saving() => ("Sauvegarde en cours…", "Copie des fichiers enregistrés"),
+            None => ("Créer une sauvegarde", "Profils, raccourcis, scripts et réglages enregistrés"),
+        };
+        let done = matches!(p.backup, Some(Ok(_)));
+        panel = panel.child(line(t).my(px(5.))).child(section("Configuration Neuron", t)).child(
+            button("config-backup", if done { detail } else { label }, cx, |s, _, cx| s.configuration_backup(cx))
+                .h(px(58.))
+                .px(px(11.))
+                .justify_start()
+                .bg(rgb(t.raised))
+                .border_1()
+                .border_color(rgb(if cursor == Some(Row::Backup) { t.dim } else { t.stroke }))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(col().gap(px(2.)).child(bold(label, 13., t.text)).child(text(detail, 12., t.sub)))
+                .child(gap())
+                .child(if done { icon("check", 17., t.green) } else { icon("copy", 16., t.sub) }),
+        );
+        if let Some(Err(error)) = &p.backup {
+            panel.child(text(error.clone(), 12., t.sub))
+        } else {
+            panel.child(text("Les brouillons et la mémoire des appareils sont exclus.", 12., t.dim))
+        }
     }
 }
 

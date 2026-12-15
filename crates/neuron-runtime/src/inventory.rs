@@ -27,6 +27,10 @@ pub struct Inventory {
 }
 
 impl Reader {
+    pub fn backup_configuration(&self) -> std::io::Result<std::path::PathBuf> {
+        self.config.backup_configuration()
+    }
+
     /// Read both layers of one onboard slot without changing the profile in use.
     /// Clones share the scan's device service and its unit-to-receiver resolution.
     pub fn razer_buttons(&self, unit: &str, slot: u8) -> Result<Vec<ButtonActions>, String> {

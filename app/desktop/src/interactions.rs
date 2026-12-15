@@ -3340,3 +3340,62 @@ fn inventory_waits_for_the_editor_then_merges_the_latest_cache_once(cx: &mut Tes
     assert!(!app.routing.running());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui_kit::test]
+fn configuration_backup_retries_without_saving_a_draft_or_starting_routing(cx: &mut TestAppContext) {
+    use neuron_io::config::{Config, Settings};
+    let dir = std::env::temp_dir().join(format!(
+        "neuron-backup-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::new(dir.clone());
+    config.save_settings(&Settings { paused: true, ..Default::default() }).unwrap();
+    let (events, _rx) = async_channel::unbounded();
+    let app = super::background::engine(dir.clone(), events, Default::default(), Default::default());
+    let saved = config.load_profile("default").unwrap();
+    let (window, view) = mount(cx, 1060., 680.);
+    let backups = dir.join("backups");
+    std::fs::write(&backups, b"do not replace").unwrap();
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.start_live(app.reader(), w, cx);
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, app.reader().cached());
+            live.docs.change(&mut studio.session, |s| s.profiles[0].name = "Draft".into());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-,", cx);
+        assert!(w.find("config-backup").visible());
+        w.press("up", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&backups).unwrap(), b"do not replace");
+    std::fs::remove_file(&backups).unwrap();
+    cx.update_window(window, |_, w, cx| {
+        assert!(matches!(view.read(cx).preferences.backup, Some(Err(_))));
+        w.render_frame(cx);
+        w.click("config-backup", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        let studio = view.read(cx);
+        let path = studio.preferences.backup.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(path.parent(), Some(backups.as_path()));
+        assert_eq!(Config::new(path).load_profile("default").unwrap(), saved);
+        assert_eq!(studio.session.profile().name, "Draft");
+        assert!(studio.dirty(0) && !studio.is_saving());
+        w.press("escape", cx);
+        w.press("cmd-,", cx);
+        assert!(view.read(cx).preferences.backup.is_none());
+    })
+    .unwrap();
+    assert_eq!(config.load_profile("default").unwrap(), saved);
+    assert!(app.routing.paused() && !app.routing.running());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -6,6 +6,8 @@
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
 //! enough to make a new profile.
 
+mod backup;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};

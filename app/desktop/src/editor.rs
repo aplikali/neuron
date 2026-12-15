@@ -6,7 +6,7 @@ use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Op {
-    Preferences { cursor: Option<preferences::Setting>, return_to: FocusHandle },
+    Preferences { cursor: Option<preferences::Row>, return_to: FocusHandle },
     Applications(applications::Draft),
     Automatic(switching::Draft),
     RenameDevice(neuron_core::DeviceId),
@@ -395,7 +395,12 @@ impl Studio {
             Self::close_op,
         )));
         if let Preferences { cursor, .. } = op {
-            return frame.child(panel.w(px(448.)).child(self.preferences_panel(*cursor, cx)));
+            return frame.child(
+                panel
+                    .w(px(448.))
+                    .child(self.preferences_panel(*cursor, cx))
+                    .when(self.is_saving(), |p| p.child(div().absolute().inset_0().occlude())),
+            );
         }
         if matches!(op, ManageNative | Profiles | Layers) {
             let mut items = vec![];
