@@ -12,12 +12,24 @@ const ACTIONS: [(Kind, &str, &str); 9] = [
     (Kind::Off, "circle-slash", "Désactiver"),
 ];
 
-fn summary<T>(ids: Option<&[T]>, name: impl Fn(&T) -> String, all: &str, plural: &str) -> String {
+fn summary<T>(ids: Option<&[T]>, name: impl Fn(&T) -> String, all: &str, plural: &str, expand: bool) -> String {
     match ids {
         None => all.into(),
         Some([]) => "Aucune sélection".into(),
         Some([id]) => name(id),
+        Some(many) if expand => {
+            let names = many.iter().map(name).collect::<Vec<_>>().join(", ");
+            format!("{} {plural} ({names})", many.len())
+        }
         Some(many) => format!("{} {plural}", many.len()),
+    }
+}
+
+fn source_title(unit: &model::Unit) -> String {
+    if unit.reading.as_ref().is_some_and(|r| r.status == live::State::Disconnected) {
+        format!("{} (déconnecté)", unit.name)
+    } else {
+        unit.name.clone()
     }
 }
 
@@ -31,27 +43,32 @@ fn toggle<T: PartialEq>(ids: &mut Option<Vec<T>>, id: T) {
 }
 
 impl Studio {
-    fn profile_scope(&self, ids: Option<&[String]>) -> String {
+    fn profile_scope(&self, ids: Option<&[String]>, expand: bool) -> String {
         summary(
             ids,
             |id| self.session.saved_profiles.get(id).cloned().unwrap_or_else(|| "Profil indisponible".into()),
             "Tous les profils",
             "profils",
+            expand,
         )
     }
 
-    fn device_scope(&self, ids: Option<&[DeviceId]>) -> String {
+    fn missing_source(&self, id: &str) -> String {
+        self.session
+            .device_names
+            .get(id)
+            .map_or_else(|| "Appareil déconnecté".into(), |name| format!("{name} (déconnecté)"))
+    }
+
+    fn device_scope(&self, ids: Option<&[DeviceId]>, expand: bool) -> String {
         summary(
             ids,
             |id| {
-                self.session
-                    .units
-                    .iter()
-                    .find(|u| &u.id == id)
-                    .map_or_else(|| "Appareil déconnecté".into(), |u| u.name.clone())
+                self.session.units.iter().find(|u| &u.id == id).map_or_else(|| self.missing_source(&id.0), source_title)
             },
             "Tous les appareils",
             "appareils",
+            expand,
         )
     }
 
@@ -165,22 +182,25 @@ impl Studio {
     fn shortcut_list(&self, p: &Panel, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let query = navigation::searchable(self.filter.read(cx).value().trim());
+        let filtering = !query.is_empty();
         let mut list = col().id("shortcut-list").h(px(338.)).overflow_y_scroll().gap(px(5.));
         let mut count = 0;
         for (i, item) in p.saved.shortcuts.iter().enumerate() {
             let keys = combination(item.key, item.modifiers);
             let name = self.shortcut_label(&item.action, item.profiles.as_deref());
             let on = trigger_name(item.on);
-            let profiles = self.profile_scope(item.profiles.as_deref());
-            let devices = self.device_scope(item.devices.as_deref());
-            if !query.is_empty()
-                && !navigation::searchable(&format!("{keys} {on} {name} {profiles} {devices}")).contains(&query)
-            {
-                continue;
+            let profiles = self.profile_scope(item.profiles.as_deref(), filtering);
+            let devices = self.device_scope(item.devices.as_deref(), filtering);
+            if filtering {
+                let terms = navigation::searchable(&format!("{keys} {on} {name} {profiles} {devices}"));
+                if !query.split_whitespace().all(|word| terms.contains(word)) {
+                    continue;
+                }
             }
+            let scope = format!("{profiles}  ·  {devices}");
             count += 1;
             list = list.child(
-                button(("shortcut", i), format!("{keys} · {on} · {name}"), cx, move |s, w, cx| {
+                button(("shortcut", i), format!("{keys} · {on} · {name} · {scope}"), cx, move |s, w, cx| {
                     s.edit_shortcut(Some(i), w, cx)
                 })
                 .h(px(62.))
@@ -189,6 +209,10 @@ impl Studio {
                 .justify_start()
                 .bg(rgb(t.raised))
                 .hover(move |d| d.bg(rgb(t.hover)))
+                .when(filtering, |row| {
+                    let detail = scope.clone();
+                    row.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                })
                 .child(
                     col().w(px(144.)).gap(px(2.)).child(bold(keys, 15., t.text).truncate()).child(text(on, 12., t.sub)),
                 )
@@ -199,7 +223,7 @@ impl Studio {
                         .min_w_0()
                         .gap(px(2.))
                         .child(bold(name, 14., t.text).truncate())
-                        .child(text(format!("{profiles}  ·  {devices}"), 12., t.sub).truncate()),
+                        .child(text(scope, 12., t.sub).truncate()),
                 )
                 .child(icon("chevron-right", 15., t.dim)),
             );
@@ -269,8 +293,8 @@ impl Studio {
         let kind = inspector::kind(e.action.as_ref());
         let mut scopes = row().gap(px(10.));
         for (id, step, label, glyph) in [
-            ("shortcut-profiles", Step::Profiles, self.profile_scope(e.profiles.as_deref()), "layers"),
-            ("shortcut-devices", Step::Devices, self.device_scope(e.devices.as_deref()), "cpu"),
+            ("shortcut-profiles", Step::Profiles, self.profile_scope(e.profiles.as_deref(), false), "layers"),
+            ("shortcut-devices", Step::Devices, self.device_scope(e.devices.as_deref(), false), "cpu"),
         ] {
             scopes = scopes.child(
                 button(id, label.clone(), cx, move |s, _, _| s.change_shortcut(|e| e.step = step))
@@ -420,7 +444,7 @@ impl Studio {
                 .units
                 .iter()
                 .filter(|u| !u.id.0.contains('@'))
-                .map(|u| (u.id.0.clone(), u.name.clone()))
+                .map(|u| (u.id.0.clone(), source_title(u)))
                 .collect()
         } else {
             self.session.saved_profiles.iter().map(|(id, name)| (id.clone(), name.clone())).collect()
@@ -432,8 +456,8 @@ impl Studio {
         };
         for id in &ids {
             if !entries.iter().any(|(key, _)| key == *id) {
-                let name = if devices { "Appareil déconnecté" } else { "Profil indisponible" };
-                entries.push(((*id).clone(), name.into()));
+                let name = if devices { self.missing_source(id) } else { "Profil indisponible".into() };
+                entries.push(((*id).clone(), name));
             }
         }
         for (i, (id, name)) in entries.into_iter().enumerate() {
