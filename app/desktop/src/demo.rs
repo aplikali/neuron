@@ -5,6 +5,25 @@ use neuron_core::Signal;
 use neuron_devices::{defy, razer::mapping::Action};
 use neuron_runtime::{ButtonActions, DeviceKind, DeviceStatus, OnboardStatus};
 
+pub fn stored_actions() -> neuron_runtime::StoredActions {
+    let chord = |names: &[&str]| defy::KeymapKey::Keys {
+        keys: names.iter().map(|name| Key::from_name(name).unwrap()).collect(),
+    };
+    neuron_runtime::StoredActions {
+        superkeys: 2,
+        macros: vec![
+            vec![chord(&["left_gui", "c"]), chord(&["left_gui", "tab"]), chord(&["left_gui", "v"])],
+            vec![
+                chord(&["left_gui", "a"]),
+                chord(&["left_gui", "c"]),
+                chord(&["right"]),
+                chord(&["enter"]),
+                chord(&["left_gui", "v"]),
+            ],
+        ],
+    }
+}
+
 pub fn unit(kind: Device) -> model::Unit {
     let mut device = DeviceStatus {
         id: kind.id().into(),

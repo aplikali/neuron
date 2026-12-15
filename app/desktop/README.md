@@ -288,7 +288,9 @@ includes access to shell commands.
 **Commander un appareil** assigns a command to a Neuron input. For example, choose a Defy key,
 search for your Basilisk and choose **Cycle** to advance through its DPI presets. A mouse can also
 switch to a specific onboard profile. Bluetooth only supports profile switching. A Defy can change
-layers or play a stored macro. Choose **Maintenir** to hold a DPI value or layer until release.
+layers or play a stored macro. Selecting a macro previews its keys in order, including held
+modifiers and omitting pauses. The preview does not run the macro.
+Choose **Maintenir** to hold a DPI value or layer until release.
 Wheel ticks only offer commands that complete on press.
 
 Editing the draft and using **Tester** leave the hardware unchanged. A disconnected target keeps
@@ -356,7 +358,8 @@ Stick directions use the same Neuron layers as the keys. Stick click needs XInpu
   The first Bluetooth mouse slot is protected.
 - On the Defy, select a layer (⇧⌘L) and a physical key. Assign keys, media, layer actions,
   transparency or disable the key. **Superkeys et macros** reads the keyboard on demand and lets you
-  assign a stored action by number. Its definition stays on the Defy. **…** lets you name layers locally.
+  preview a macro's keys before assigning a stored action by number. Its definition stays on the Defy.
+  **…** lets you name layers locally.
 - White dots indicate unsaved changes. Undo, redo and discard apply to one Razer profile
   or the full Defy keymap. Drafts are held in memory across scans and device switches.
   **Écrire sur l’appareil** (⌘S) asks for confirmation before writing the edited profile's

@@ -70,7 +70,7 @@ impl Drop for ShortcutSuspension {
 pub struct Picker {
     pub(super) kind: Kind,
     pub(super) native: Option<native::Value>,
-    pub(super) stored: Option<Result<(usize, usize), String>>,
+    pub(super) stored: Option<Result<neuron_runtime::StoredActions, String>>,
     loading: Option<Task<()>>,
     modifiers: [bool; 4],
     key: Option<Key>,
@@ -88,6 +88,34 @@ pub struct Picker {
     pub(super) layer_mode: LayerMode,
 }
 impl Picker {
+    pub(super) fn macro_preview(&self, number: u8, t: Palette) -> Option<Div> {
+        let stored = self.stored.as_ref()?.as_ref().ok()?;
+        let steps = stored.macros.get(usize::from(number.checked_sub(1)?))?;
+        let preview = row().gap(px(12.)).child(section("Touches", t));
+        if steps.is_empty() {
+            return Some(preview.child(text("Aucune touche à afficher", 13., t.sub)));
+        }
+        let caps = row()
+            .id(("macro-preview", usize::from(number)))
+            .test_support()
+            .flex_1()
+            .flex_wrap()
+            .gap(px(5.))
+            .max_h(px(59.))
+            .overflow_y_scroll()
+            .children(steps.iter().map(|step| {
+                bold(native::Value::Key(step.clone()).label(), 13., t.text)
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(5.))
+                    .bg(rgb(t.raised))
+                    .border_1()
+                    .border_color(rgb(t.stroke))
+            }));
+        Some(preview.child(caps))
+    }
+
     fn new(kind: Kind) -> Self {
         Self {
             kind,
@@ -285,7 +313,7 @@ impl Studio {
                 });
             }));
         } else if self.live.is_none() {
-            picker.stored = Some(Ok((2, 2)));
+            picker.stored = Some(Ok(demo::stored_actions()));
         } else {
             picker.stored = Some(Err("Clavier indisponible.".into()));
         }

@@ -1864,6 +1864,10 @@ fn stored_defy_actions_and_razer_media_use_the_right_firmware_format(cx: &mut Te
         w.press("enter", cx);
         w.click("native-cpu", cx);
         w.click(("native-choice", 2usize), cx);
+        assert!(w.find(("macro-preview", 1usize)).visible());
+        w.click(("native-choice", 0usize), cx);
+        assert!(w.try_find(("macro-preview", 1usize)).is_none());
+        w.click(("native-choice", 2usize), cx);
         w.click("apply", cx);
         let s = &view.read(cx).session;
         assert_eq!(s.native_change(s.selected), Some(&Value::Key(KeymapKey::Macro { number: 1 })));
@@ -2370,10 +2374,17 @@ fn device_command_defy_layers_macros_and_wheel_limits(cx: &mut TestAppContext) {
         w.press("enter", cx);
         w.click("kind-cpu", cx);
         w.click(("device-macro", 2usize), cx);
+        assert!(w.find(("macro-preview", 2usize)).visible());
         w.click(("device-mode", 1usize), cx);
         w.click("apply", cx);
         let s = &view.read(cx).session;
         assert_eq!(s.visible_binding(s.selected), Some(&expected(DeviceCommand::Macro { number: 2 })));
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        assert!(w.find(("macro-preview", 2usize)).visible());
+        w.click("change-target", cx);
+        assert!(w.try_find(("macro-preview", 2usize)).is_none());
+        w.press("escape", cx);
         view.update(cx, |studio, cx| {
             let s = &mut studio.session;
             s.selected = (0..s.controls().len()).find(|&i| matches!(s.signal(i), Some(Signal::Wheel(_)))).unwrap();
@@ -2395,6 +2406,36 @@ fn device_command_defy_layers_macros_and_wheel_limits(cx: &mut TestAppContext) {
             s.visible_binding(s.selected),
             Some(&expected(DeviceCommand::Layer { layer: 1, mode: LayerMode::MoveTo }))
         );
+    });
+}
+
+#[gpui_kit::test]
+fn macro_preview_keeps_empty_slots_and_limits_long_sequences(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let p = studio.picker.as_mut().unwrap();
+            let mut stored = super::demo::stored_actions();
+            stored.macros[0].clear();
+            let long = stored.macros[1].iter().cycle().take(50).cloned().collect();
+            stored.macros.resize(9, vec![]);
+            stored.macros.push(long);
+            p.stored = Some(Ok(stored));
+            assert!(p.macro_preview(0, studio.theme).is_none());
+            assert!(p.macro_preview(1, studio.theme).is_some());
+            assert!(p.macro_preview(11, studio.theme).is_none());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("device-macro", 10usize), cx);
+        let preview = w.find(("macro-preview", 10usize)).bounds();
+        assert!(w.find(("device-macro", 10usize)).visible());
+        assert!(preview.size.height <= px(60.) && preview.size.height > px(30.), "{preview:?}");
+        assert!(w.find("apply").bounds().bottom() <= w.viewport_size().height);
+        w.click(("device-layer", 1usize), cx);
+        assert!(w.try_find(("macro-preview", 10usize)).is_none());
     });
 }
 
