@@ -5,6 +5,7 @@ pub mod analog;
 pub mod ble;
 pub mod mapping;
 pub mod report;
+pub mod tartarus;
 
 pub const VENDOR_ID: u16 = 0x1532;
 

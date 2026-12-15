@@ -28,6 +28,13 @@ use crate::scan::{DeviceStatus, razer_serial, scan_with};
 use crate::units::{self, Units};
 use crate::{defy_layer, onboard, razer_buttons};
 
+struct ButtonSave {
+    config: Config,
+    changes: Vec<ButtonChange>,
+    unit: Option<String>,
+    keymap: Option<u8>,
+}
+
 enum Request {
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
     SetDpi {
@@ -68,7 +75,7 @@ enum Request {
         device: String,
         profile: u8,
         /// The buttons to write, and the unit that must be at the address (`unit_there`).
-        save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
+        save: Option<ButtonSave>,
         reply: mpsc::Sender<Result<ProfileButtons, String>>,
     },
     /// Makes a button a Razer device handles itself send its signal in the profile in use, at the
@@ -256,9 +263,12 @@ impl DeviceService {
                         }
                         Request::Buttons { device, profile, save, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| match save {
-                                Some((config, changes, unit)) => {
+                                Some(ButtonSave { config, changes, unit, keymap }) => {
                                     unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
                                     Usb::open(api, &device).and_then(|mut usb| {
+                                        if let Some(number) = keymap {
+                                            usb.expect_keymap(profile, number)?;
+                                        }
                                         razer_buttons::save(&mut usb, &device, &config, profile, &changes)
                                     })
                                 }
@@ -602,23 +612,32 @@ impl DeviceService {
         config: Config,
         changes: Vec<ButtonChange>,
     ) -> Result<ProfileButtons, String> {
+        self.save_buttons_in_keymap(device, profile, config, changes, None)
+    }
+
+    /// The desktop editor supplies the live Tartarus keymap captured by the draft.
+    pub fn save_buttons_in_keymap(
+        &self,
+        device: &str,
+        profile: u8,
+        config: Config,
+        changes: Vec<ButtonChange>,
+        keymap: Option<u8>,
+    ) -> Result<ProfileButtons, String> {
         let unit = units::split_address(device).is_none().then(|| device.to_string());
-        let result = self.ask_buttons(&self.address(device)?, profile, Some((config, changes, unit)));
+        let result =
+            self.ask_buttons(&self.address(device)?, profile, Some(ButtonSave { config, changes, unit, keymap }));
         // A save refused halfway may have written some buttons already.
         self.changed(device);
         result
     }
 
-    fn ask_buttons(
-        &self,
-        at: &str,
-        profile: u8,
-        save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
-    ) -> Result<ProfileButtons, String> {
+    fn ask_buttons(&self, at: &str, profile: u8, save: Option<ButtonSave>) -> Result<ProfileButtons, String> {
         if razer_ble::is_bluetooth(at) {
             let at = at.to_string();
             return self.bluetooth.run(move |link| match save {
-                Some((config, changes, unit)) => {
+                Some(ButtonSave { keymap: Some(_), .. }) => Err("Invalid keypad connection".into()),
+                Some(ButtonSave { config, changes, unit, .. }) => {
                     unit_there(razer_ble::serial(link, &at), &at, unit.as_deref())?;
                     razer_buttons::save(&mut BluetoothMemory::new(link, &at)?, &at, &config, profile, &changes)
                 }

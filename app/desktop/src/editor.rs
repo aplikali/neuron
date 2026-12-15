@@ -9,6 +9,7 @@ pub enum Op {
     Preferences { cursor: Option<preferences::Row>, return_to: FocusHandle },
     Applications(applications::Draft),
     Automatic(switching::Draft),
+    TartarusKeymaps,
     Sensitivity(hardware::Sensitivity),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
@@ -59,6 +60,7 @@ impl Op {
             Preferences { .. } => "Réglages",
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
+            TartarusKeymaps => "Dispositions du Tartarus",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
@@ -263,7 +265,7 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) => (),
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -419,6 +421,9 @@ impl Studio {
         }
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
+        }
+        if *op == TartarusKeymaps {
+            return frame.child(panel.w(px(520.)).child(self.keymaps_panel(cx)));
         }
         if matches!(op, ManageNative | Profiles | Layers) {
             let mut items = vec![];
@@ -594,7 +599,9 @@ impl Studio {
                 ),
             ),
             SaveNative => {
-                let target = if s.native_profiles().is_some() {
+                let target = if let Some((_, _, Some(n))) = s.target() {
+                    format!("{} · {} · Disposition {n}", s.unit().name, s.native_name())
+                } else if s.native_profiles().is_some() {
                     format!("{} · {}", s.unit().name, s.native_name())
                 } else {
                     format!("{} · Toutes les couches modifiées", s.unit().name)

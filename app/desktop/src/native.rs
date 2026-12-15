@@ -1,4 +1,4 @@
-//! Separate undo logs per physical unit and onboard slot. Each patch retains the
+//! Separate undo logs per physical unit, onboard slot and Tartarus keymap. Each patch retains the
 //! original firmware assignment even when an inventory scan replaces the view.
 use super::*;
 use neuron_core::{DeviceId, InputId, LayerMode, Signal};
@@ -70,7 +70,7 @@ impl Value {
 }
 
 // Slot zero denotes the Defy keymap, saved as a single unit across all layers.
-pub type Target = (DeviceId, u8);
+pub type Target = (DeviceId, u8, Option<u8>);
 type Location = (usize, usize); // layer index, physical position or Razer button number
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Patch {
@@ -118,7 +118,7 @@ impl Draft {
     pub fn removes_click(&self) -> bool {
         self.current.get(&(0, 1)).is_some_and(|p| matches!(&p.now,Value::Button(a) if *a!=R::MouseButton{button:1}))
     }
-    fn command(&self, slot: u8) -> Option<HardwareCommand> {
+    fn command(&self, slot: u8, keymap: Option<u8>) -> Option<HardwareCommand> {
         if self.current.is_empty() {
             return None;
         }
@@ -138,7 +138,11 @@ impl Draft {
                 _ => return None,
             }
         }
-        Some(if slot == 0 { HardwareCommand::Keys(keys) } else { HardwareCommand::Buttons { slot, changes: buttons } })
+        Some(if slot == 0 {
+            HardwareCommand::Keys(keys)
+        } else {
+            HardwareCommand::Buttons { slot, keymap, changes: buttons }
+        })
     }
 }
 impl Session {
@@ -146,7 +150,28 @@ impl Session {
         let unit = self.units.get(self.slot)?;
         let r = unit.reading.as_ref()?;
         let n = if unit.kind == Device::Keyboard { 0 } else { r.razer.as_ref()?.shown().number };
-        Some((unit.id.clone(), n))
+        if self.keypad_blocked().is_some() {
+            return None;
+        }
+        Some((unit.id.clone(), n, r.keymaps.as_ref().map(|m| m.active)))
+    }
+
+    // Firmware 1.02 can return the live keymap's actions even for an inactive profile.
+    pub fn keypad_blocked(&self) -> Option<&'static str> {
+        let u = self.units.get(self.slot)?;
+        if u.kind != Device::TartarusV2 {
+            return None;
+        }
+        let r = u.reading.as_ref()?;
+        if r.keymaps.is_none() {
+            return Some("Disposition inconnue. Actualise le pavé avec ⌘R avant de modifier ses touches.");
+        }
+        if self.native_number() != r.active {
+            return Some(
+                "Les touches peuvent refléter la disposition active. Active ce profil dans les réglages du pavé pour le modifier.",
+            );
+        }
+        None
     }
     pub fn draft(&self) -> Option<&Draft> {
         self.drafts.get(&self.target()?)
@@ -257,6 +282,7 @@ impl Session {
     pub fn suggested_button(&self) -> Option<ButtonSuggestion> {
         let p = self.native_profiles()?;
         if !self.can_configure_neuron()
+            || self.keypad_blocked().is_some()
             || self.signal(self.selected).is_some()
             || self.native_change(self.selected).is_some()
             || matches!(self.original(self.selected)?, Value::Button(R::Unknown { .. }))
@@ -292,6 +318,7 @@ impl Session {
     pub fn native_editable(&self) -> bool {
         self.native
             && self.device_ready()
+            && self.keypad_blocked().is_none()
             && self.native_profiles().is_none_or(|p| p.shown().state == razer::Load::Ready)
             && self.original(self.selected).is_some()
     }
@@ -319,6 +346,7 @@ impl Session {
         if !self.can_save_native() {
             return None;
         }
-        self.draft()?.command(self.target()?.1)
+        let (_, slot, keymap) = self.target()?;
+        self.draft()?.command(slot, keymap)
     }
 }

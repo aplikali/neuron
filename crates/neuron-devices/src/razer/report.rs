@@ -85,6 +85,7 @@ pub struct Reply {
     pub transaction_id: u8,
     pub class: u8,
     pub id: u8,
+    pub size: u8,
     pub args: [u8; ARGS_LEN],
 }
 
@@ -99,8 +100,14 @@ impl Reply {
             transaction_id: report[1],
             class: report[6],
             id: report[7],
+            size: report[5],
             args: report[8..88].try_into().ok()?,
         })
+    }
+
+    /// Exclude report padding. A missing setting is different from a zero setting.
+    pub fn payload(&self) -> Option<&[u8]> {
+        self.args.get(..usize::from(self.size))
     }
 
     /// Devices sometimes answer one command late: only accept the reply to *this* command.
@@ -361,6 +368,7 @@ mod tests {
         assert_eq!(raw[88], 0xfc);
         let reply = Reply::parse(&raw).unwrap();
         assert_eq!(reply.status, Status::Ok);
+        assert_eq!(reply.payload().unwrap().len(), 10);
         assert!(reply.answers(&commands::button_mapping(1, 0x6A)));
         assert!(!reply.answers(&commands::dpi()));
         raw[88] ^= 0xff;

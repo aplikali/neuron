@@ -67,6 +67,9 @@ pub struct DeviceStatus {
     pub layer_codes: Vec<Vec<u16>>,
     /// The device's profiles, for a device whose model knows its buttons.
     pub onboard: Option<OnboardStatus>,
+    /// Only the active Tartarus V2 Pro profile. Keep custom keymap names out of scan logs.
+    #[serde(skip)]
+    pub keymaps: Option<razer::tartarus::Keymaps>,
     pub asleep: bool,
     /// Connected over Bluetooth, where a Razer device takes its vendor service's requests
     /// (`razer_ble`) instead of control reports: its buttons are not read.
@@ -197,7 +200,13 @@ fn razer_status(
     }
     s.polling_hz = ok(commands::polling_rate()).and_then(|r| decode::polling_rate_hz(&r));
     if let Some(model) = model {
+        let keypad = razer::holds_keys(pid);
+        let start = keypad.then(|| onboard::live_keymap(&control)).flatten();
         s.onboard = onboard::status(&control, model, onboard::Keymap::of(pid));
+        if let (Some(keymap), Some(o)) = (start, &s.onboard) {
+            s.keymaps = razer::tartarus::read(o.active, |c| Some(ok(c)?.payload()?.to_vec()))
+                .filter(|m| m.active == keymap && onboard::check_keymap(&control, o.active, keymap).is_ok());
+        }
     }
     if s.kind.is_none() {
         s.kind = Some(if s.name.contains("Tartarus") { DeviceKind::Keypad } else { DeviceKind::Other });

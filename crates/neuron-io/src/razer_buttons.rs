@@ -62,6 +62,7 @@ pub(crate) trait ProfileMemory {
 pub(crate) struct Usb {
     control: RazerControl,
     keymap: Keymap,
+    expected: Option<u8>,
     buttons: Vec<u8>,
 }
 
@@ -69,7 +70,16 @@ impl Usb {
     pub(crate) fn open(api: &HidApi, device: &str) -> Result<Usb, String> {
         let control = open(api, device)?;
         let (keymap, buttons) = buttons(&control, device)?;
-        Ok(Usb { control, keymap, buttons })
+        Ok(Usb { control, keymap, buttons, expected: None })
+    }
+
+    pub(crate) fn expect_keymap(&mut self, profile: u8, number: u8) -> Result<(), String> {
+        if self.keymap != Keymap::Keys {
+            return Err(STALE.into());
+        }
+        crate::onboard::check_keymap(&self.control, profile, number)?;
+        self.expected = Some(number);
+        Ok(())
     }
 }
 
@@ -79,11 +89,15 @@ impl ProfileMemory for Usb {
     }
 
     fn records(&mut self, profile: u8) -> Result<Vec<(u8, [Record; 2])>, String> {
-        records(&self.control, self.keymap, profile, &self.buttons)
+        let records = records(&self.control, self.keymap, profile, &self.buttons)?;
+        if let Some(number) = self.expected {
+            crate::onboard::check_keymap(&self.control, profile, number)?;
+        }
+        Ok(records)
     }
 
     fn write(&mut self, record: &Record) -> Result<(), String> {
-        write_record(&self.control, self.keymap, record)
+        write_record(&self.control, self.keymap, record, self.expected)
     }
 }
 

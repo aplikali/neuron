@@ -35,6 +35,7 @@ pub struct Reading {
     pub issue: Option<String>,
     pub model: String,
     pub razer: Option<razer::Profiles>,
+    pub keymaps: Option<neuron_devices::razer::tartarus::Keymaps>,
     pub active: Option<u8>,
     pub codes: Vec<Vec<u16>>,
     pub mouse: bool,
@@ -205,6 +206,7 @@ pub(super) fn read_unit(
         issue: device.error,
         model: device.name,
         razer,
+        keymaps: device.keymaps,
         active: device.onboard.as_ref().map(|o| o.active).or_else(|| device.active_layer.map(|i| i as u8 + 1)),
         codes: device.layer_codes,
         mouse: device.kind == Some(neuron_runtime::DeviceKind::Mouse),
@@ -347,7 +349,9 @@ impl Live {
                 {
                     let same = read.address == old_read.address;
                     if let Some(profiles) = &mut read.razer {
-                        profiles.restore(previous, same && old_read.status == State::Ready);
+                        let same_map =
+                            read.keymaps.as_ref().map(|m| m.active) == old_read.keymaps.as_ref().map(|m| m.active);
+                        profiles.restore(previous, same && same_map && old_read.status == State::Ready);
                     } else if same && read.status == State::Sleeping {
                         // A sleeping receiver cannot list its slots. Retain the last
                         // preview but do not attempt a read until the next live scan.
@@ -718,6 +722,23 @@ impl Studio {
         let s = &self.session;
         let r = s.unit().reading.as_ref().unwrap();
         let t = self.theme;
+        if s.native
+            && s.unit().kind == Device::TartarusV2
+            && s.device_ready()
+            && matches!(s.control().signal, Some(Signal::Stick(_) | Signal::StickClick))
+        {
+            return pane
+                .child(
+                    text(
+                        "Affecte les directions et le clic dans Neuron. Le mode du stick se règle dans Synapse.",
+                        13.,
+                        t.sub,
+                    )
+                    .p(px(8.))
+                    .line_height(px(19.)),
+                )
+                .child(self.disposition("stick-keymaps", cx));
+        }
         if let Some(suggestion) = s.suggested_button() {
             let layer = &s.native_layers()[s.unit().native_layer].0;
             let name = action_name(&suggestion.action);
@@ -758,6 +779,10 @@ impl Studio {
             r.status.label()
         } else if s.unit().id.0.contains('@') {
             "Cet appareil n’est pas encore identifié."
+        } else if s.native
+            && let Some(reason) = s.keypad_blocked()
+        {
+            reason
         } else if s.native_profiles().is_some_and(|p| p.shown().state != razer::Load::Ready) {
             "Lecture du profil incomplète."
         } else if s.native {

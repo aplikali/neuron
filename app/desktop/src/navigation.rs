@@ -370,7 +370,7 @@ impl Studio {
                 Some(r) => (r.status.label().to_owned(), false),
                 None => (manufacturer(u.kind).to_owned(), true),
             };
-            let modified = s.drafts.iter().any(|((id, _), draft)| *id == u.id && draft.count() > 0);
+            let modified = s.drafts.iter().any(|((id, ..), draft)| *id == u.id && draft.count() > 0);
             let tooltip = format!("{} · {detail}", u.name);
             list =
                 list.child(
@@ -508,10 +508,10 @@ impl Studio {
                 NativeLayers | DeviceSettings | Layers => String::new(),
             };
             let modified = match library {
-                Devices => s.drafts.iter().any(|((id, _), draft)| *id == s.units[i].id && draft.count() > 0),
+                Devices => s.drafts.iter().any(|((id, ..), draft)| *id == s.units[i].id && draft.count() > 0),
                 NativeProfiles => {
                     let slot = s.native_profiles().unwrap().slots[i].number;
-                    s.drafts.get(&(s.unit().id.clone(), slot)).is_some_and(|d| d.count() > 0)
+                    s.drafts.iter().any(|((id, n, _), d)| *id == s.unit().id && *n == slot && d.count() > 0)
                 }
                 Profiles => self.dirty(i),
                 NativeLayers => s.draft().is_some_and(|d| d.touches_layer(i)),
@@ -649,6 +649,9 @@ impl Studio {
                 )
             })
             .when(settings, |d| d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))))
+            .when(settings && s.unit().kind == Device::TartarusV2, |d| {
+                d.child(self.disposition("settings-keymaps", cx))
+            })
             .when(settings && s.unit().identified, |d| {
                 d.child(line(t))
                     .when(automatic, |d| {

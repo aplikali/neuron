@@ -441,19 +441,29 @@ scan times, connection types, errors and counts. No diagnostics are printed by d
 
 ### Tartarus V2 Pro stick
 
-Select **Neuron → Clic du stick**, assign a key such as B, save the Neuron profile and activate
-it. Press and release the physical stick in a blank document. **Tester** simulates the binding
-without checking what the keypad sends.
+The keypad has four onboard profiles. Each has up to eight keymaps (**Dispositions**).
+A Neuron layer is a separate software mapping. Open **Disposition** above the stick or in
+the keypad's **Réglages** to see the last reading, including the active profile, keymap,
+indicator colors and detected stick mode. All three lights off means keymap 8 on firmware
+1.02. A Synapse profile name may differ from its onboard slot number.
 
-If only the directions work, click the gear beside the keypad name and check **Profil actif**
-in **Réglages**. A slot marked **Aperçu** is only a preview. The keypad can send motion over HID while
-the click arrives separately as the XInput right thumb button. Without that button event,
-Neuron has no click to map.
+If the middle round button beside the stick still has its original assignment, use it to
+cycle keymaps. Close the panel and press ⌘R to refresh. Neuron keeps a separate native draft
+for each profile and keymap. Return to that pair to resume or discard its edits. An inactive
+profile can show the active keymap's keys, so native key editing requires an active profile
+and a known keymap. Leave both unchanged during a save.
 
-On one keypad, the same binding worked on onboard profile 2 across multiple keymap presets
-and failed on profile 1. The cause is still unknown. To compare slots, keep the same Neuron
-profile and layer active, note the original slot and switch back after testing.
-See the [read-only comparison](../../docs/layers.md#tartarus-v2-pro-stick-reports).
+Choose **Affecter le clic dans Neuron**, assign a key such as B, save the Neuron profile and
+activate it. Press and release the physical stick in a blank document. **Tester** simulates
+the binding without checking what the keypad sends.
+
+If only the directions work, the keypad may be sending HID motion without the XInput right
+thumb button. In Synapse 4, back up the profile, select the intended profile and keymap,
+then open **Personnaliser → Stick**. In directional mode, check whether the center action is
+**Désactiver**. Try **Analogique pur** (leftmost icon) and sync the intended onboard slot.
+Avoid resetting the entire profile, which also replaces custom key assignments. Reconnect
+to the Mac, refresh and test again. Neuron reads the mode but cannot change it, select a
+keymap or infer the center assignment. See the [read-only comparison](../../docs/layers.md#tartarus-v2-pro-stick-reports).
 
 ## Demo
 

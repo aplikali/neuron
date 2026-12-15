@@ -11,7 +11,7 @@ pub enum HardwareCommand {
     Create,
     Delete(u8),
     Rename { slot: u8, name: String },
-    Buttons { slot: u8, changes: Vec<ButtonChange> },
+    Buttons { slot: u8, keymap: Option<u8>, changes: Vec<ButtonChange> },
     Keys(Vec<KeyChange>),
 }
 
@@ -51,8 +51,15 @@ impl HardwareCommand {
                 mouse && holds(slot) && o.active != *slot && o.profiles.len() > 1 && !(d.bluetooth && *slot == 1)
             }
             Self::Rename { slot, .. } => holds(slot),
-            Self::Buttons { slot, changes } => {
-                matches!(d.kind, Some(DeviceKind::Mouse | DeviceKind::Keypad)) && holds(slot) && !changes.is_empty()
+            Self::Buttons { slot, keymap, changes } => {
+                let target = match d.kind {
+                    Some(DeviceKind::Mouse) => keymap.is_none(),
+                    Some(DeviceKind::Keypad) => {
+                        o.active == *slot && d.keymaps.as_ref().is_some_and(|m| Some(m.active) == *keymap)
+                    }
+                    _ => false,
+                };
+                target && holds(slot) && !changes.is_empty()
             }
             Self::Keys(changes) => {
                 d.kind == Some(DeviceKind::Keyboard)
@@ -126,8 +133,8 @@ impl Reader {
                     .map_err(|e| format!("Profil supprimé, mais son nom local subsiste. {e}"))?;
             }
             HardwareCommand::Rename { slot, name } => self.engine.routing.set_layer_name(id, slot, &name)?,
-            HardwareCommand::Buttons { slot, changes } => {
-                self.devices.save_buttons(id, slot, self.config.clone(), changes)?;
+            HardwareCommand::Buttons { slot, keymap, changes } => {
+                self.devices.save_buttons_in_keymap(id, slot, self.config.clone(), changes, keymap)?;
             }
             HardwareCommand::Keys(changes) => {
                 self.devices.save_keymap(id, self.config.clone(), changes)?;
@@ -160,8 +167,34 @@ mod tests {
         assert!(!Create.takes_profile_control());
         assert!(!Rename { slot: 1, name: "Office".into() }.takes_profile_control());
         assert!(!Dpi(DpiStep::Up).takes_profile_control());
-        assert!(!Buttons { slot: 1, changes: vec![] }.takes_profile_control());
+        assert!(!Buttons { slot: 1, keymap: None, changes: vec![] }.takes_profile_control());
         assert!(!Keys(vec![]).takes_profile_control());
+    }
+
+    #[test]
+    fn tartarus_button_changes_require_the_live_profile_and_keymap() {
+        use neuron_devices::razer::{mapping::Action, tartarus::Keymaps};
+        let mut d = device(DeviceKind::Keypad);
+        let edit = |slot, keymap| Buttons {
+            slot,
+            keymap,
+            changes: vec![ButtonChange {
+                button: 2,
+                hypershift: false,
+                was: Action::Disabled,
+                action: Action::Hypershift,
+            }],
+        };
+        assert!(edit(3, None).validate(&d).is_err());
+        assert!(edit(3, Some(8)).validate(&d).is_err());
+        d.keymaps = Some(Keymaps { active: 8, names: vec![(8, "Default".into())], stick: None });
+        assert!(edit(3, Some(8)).validate(&d).is_ok());
+        assert!(edit(1, Some(8)).validate(&d).is_err());
+        assert!(edit(3, Some(1)).validate(&d).is_err());
+        assert!(edit(3, None).validate(&d).is_err());
+        d.kind = Some(DeviceKind::Mouse);
+        assert!(edit(3, Some(8)).validate(&d).is_err());
+        assert!(edit(3, None).validate(&d).is_ok());
     }
 
     #[test]
@@ -194,7 +227,7 @@ mod tests {
         assert!(Create.validate(&d).is_ok());
         assert!(Delete(1).validate(&d).is_ok());
         assert!(Delete(3).validate(&d).is_err());
-        assert!(Buttons { slot: 3, changes: vec![] }.validate(&d).is_err());
+        assert!(Buttons { slot: 3, keymap: None, changes: vec![] }.validate(&d).is_err());
         d.onboard.as_mut().unwrap().profiles.push(2);
         assert!(Create.validate(&d).is_err());
         d.dpi_stages = vec![800, 1600];
