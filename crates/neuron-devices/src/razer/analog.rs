@@ -1,5 +1,5 @@
 //! Razer "analog" input report #11 (0x0B), sent by the Tartarus V2 Pro on its composite keyboard
-//! interface when the thumbstick is not in XInput mode.
+//! interface. Motion can arrive here while XInput carries only the stick click.
 //!
 //! Payload: triples `(element id, value high byte, value low byte)` with a big-endian i16 value,
 //! terminated by a zero element id. Absent elements are at rest (0). Stick axes are 0xFB (X) and

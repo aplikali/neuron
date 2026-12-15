@@ -389,7 +389,8 @@ between **Dessus** and the 2, 6 and 12 button side views without changing hardwa
 on the drawing or its label. Each Tartarus has enlarged thumb controls beside the device, with
 separate wheel controls on the Pro. The Tartarus Pro has fixed signals and only
 shows the Neuron editor. The Tartarus V2 Pro exposes its fixed onboard profile slots and a thumbstick.
-Stick directions use the same Neuron layers as the keys. Stick click needs XInput.
+Stick directions use the same Neuron layers as the keys. See [Tartarus V2 Pro stick](#tartarus-v2-pro-stick)
+if directions work but the click does not.
 
 - On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
   number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
@@ -437,6 +438,22 @@ has not identified itself may be shown by USB port until a fresh scan reads its 
 
 For diagnostics, launch the bundle executable from a terminal with `--diagnostics` to print
 scan times, connection types, errors and counts. No diagnostics are printed by default.
+
+### Tartarus V2 Pro stick
+
+Select **Neuron → Clic du stick**, assign a key such as B, save the Neuron profile and activate
+it. Press and release the physical stick in a blank document. **Tester** simulates the binding
+without checking what the keypad sends.
+
+If only the directions work, click the gear beside the keypad name and check **Profil actif**
+in **Réglages**. A slot marked **Aperçu** is only a preview. The keypad can send motion over HID while
+the click arrives separately as the XInput right thumb button. Without that button event,
+Neuron has no click to map.
+
+On one keypad, the same binding worked on onboard profile 2 across multiple keymap presets
+and failed on profile 1. The cause is still unknown. To compare slots, keep the same Neuron
+profile and layer active, note the original slot and switch back after testing.
+See the [read-only comparison](../../docs/layers.md#tartarus-v2-pro-stick-reports).
 
 ## Demo
 
