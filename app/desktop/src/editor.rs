@@ -9,6 +9,7 @@ pub enum Op {
     Preferences { cursor: Option<preferences::Row>, return_to: FocusHandle },
     Applications(applications::Draft),
     Automatic(switching::Draft),
+    Sensitivity(hardware::Sensitivity),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
     CreateNative,
@@ -58,6 +59,7 @@ impl Op {
             Preferences { .. } => "Réglages",
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
+            Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
             CreateNative => "Nouveau profil natif",
@@ -193,6 +195,13 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if let Sensitivity(draft) = &op {
+            if let Some(change) = draft.change(&self.session, cx) {
+                self.close_op(w, cx);
+                self.run(Cmd::SetDpi(change), cx);
+            }
+            return;
+        }
         if matches!(&op, Applications(draft) if !draft.dirty()) {
             return;
         }
@@ -516,6 +525,37 @@ impl Studio {
         let error = self.name_error(op, name.trim());
         let mut enabled = error.is_none() && !self.unchanged_name(op, name.trim());
         let (confirm, detail) = match op {
+            Sensitivity(draft) => {
+                let r = s.unit().reading.as_ref().unwrap();
+                enabled = draft.change(s, cx).is_some();
+                let mut fields = row().gap(px(8.));
+                if let Some(y) = &draft.y {
+                    fields = fields
+                        .child(bold("X", 13., t.sub))
+                        .child(Input::new(&draft.x).aria_label("DPI X"))
+                        .child(bold("Y", 13., t.sub))
+                        .child(Input::new(y).aria_label("DPI Y"));
+                } else {
+                    fields = fields.child(Input::new(&draft.x).aria_label("Sensibilité en DPI"));
+                }
+                panel = panel
+                    .child(
+                        bold(
+                            format!(
+                                "{} · {} · Palier {}",
+                                s.unit().name,
+                                r.active_name().unwrap_or_default(),
+                                r.stage.unwrap_or_default()
+                            ),
+                            13.,
+                            t.sub,
+                        )
+                        .truncate(),
+                    )
+                    .child(fields.child(bold("DPI", 13., t.sub)))
+                    .child(text("De 100 à 30 000 DPI, par pas de 50.", 12., t.dim));
+                ("Appliquer", "Ce réglage prend effet immédiatement, jusqu’au changement de profil. Les paliers enregistrés restent intacts.".into())
+            }
             Applications(draft) => {
                 enabled = draft.dirty();
                 panel = panel.w(px(484.)).child(self.applications_panel(draft, cx));

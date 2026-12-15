@@ -1,4 +1,4 @@
-//! The DPI of a Razer mouse, for the `dpi` and `dpi_hold` commands of `device` actions. Everything
+//! Live mouse sensitivity, preset steps and held DPI. Everything
 //! goes to profile 0, the volatile copy of the profile in use: a change takes effect at once and
 //! never writes to the device's memory. It stays while the mouse sleeps, and the profile's own
 //! stages come back when the device switches profile.
@@ -9,11 +9,34 @@ use hidapi::HidApi;
 use neuron_core::DpiStep;
 use neuron_devices::razer::{
     self,
-    report::{commands, commands::LIVE, decode},
+    report::{Command, Reply, commands, commands::LIVE, decode},
 };
 
 use crate::onboard::{self, ids, read_dpi_stages, write_dpi_stages};
 use crate::razer::RazerControl;
+
+/// A one-time edit of the active stage, with the values seen when the editor opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DpiChange {
+    pub profile: u8,
+    pub stage: u8,
+    pub before: (u16, u16),
+    pub after: (u16, u16),
+}
+
+impl DpiChange {
+    pub fn valid(&self) -> bool {
+        self.before != self.after
+            && [self.after.0, self.after.1].into_iter().all(|n| (100..=30_000).contains(&n) && n % 50 == 0)
+    }
+
+    fn check(&self, profile: u8, stage: u8, axes: (u16, u16)) -> Result<(), String> {
+        if !self.valid() || (profile, stage, axes) != (self.profile, self.stage, self.before) {
+            return Err("Le profil ou la sensibilité a changé. Vérifie les réglages de la souris.".into());
+        }
+        Ok(())
+    }
+}
 
 /// What a `dpi` or `dpi_hold` command asks of a mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +107,7 @@ pub(crate) fn apply(
                 }
                 held.before = Some((active, read_dpi_stages(&control, LIVE)?));
             }
-            set_dpi(&control, dpi)
+            set_dpi(&control, (dpi, dpi))
         }
         DpiRequest::Release(dpi) => {
             let Some(held) = holds.0.get_mut(unit) else { return Ok(()) };
@@ -98,7 +121,7 @@ pub(crate) fn apply(
                         holds.0.remove(unit);
                         return Ok(());
                     }
-                    set_dpi(&control, dpi)
+                    set_dpi(&control, (dpi, dpi))
                 }
             }
         }
@@ -149,12 +172,38 @@ fn move_stage(control: &RazerControl, step: DpiStep) -> Result<(), String> {
     write_dpi_stages(control, LIVE, table)
 }
 
-/// Sets the DPI on both axes, and checks it took.
-fn set_dpi(control: &RazerControl, dpi: u16) -> Result<(), String> {
-    control.call(&commands::set_dpi(LIVE, dpi, dpi), 1).map_err(|e| format!("DPI: {e}"))?;
+/// Run on the device thread so a Neuron hold cannot start between checking and applying.
+pub(crate) fn set_current(
+    api: &HidApi,
+    holds: &mut Holds,
+    unit: &str,
+    device: &str,
+    change: DpiChange,
+) -> Result<(), String> {
+    if holds.0.get(unit).is_some_and(|held| !held.dpis.is_empty()) {
+        return Err("Relâche la commande de maintien des DPI avant de régler la sensibilité.".into());
+    }
+    let control = open(api, device)?;
+    put_back(&control, holds, unit)?;
+    let stage = read_dpi_stages(&control, LIVE)?[1];
+    change.check(active_profile(&control)?, stage, current(&control)?)?;
+    set_dpi(&control, change.after)
+}
+
+fn current(control: &RazerControl) -> Result<(u16, u16), String> {
     let reply = control.call(&commands::dpi(), 1).map_err(|e| format!("DPI: {e}"))?;
-    if decode::dpi(&reply) != (dpi, dpi) {
-        return Err(format!("the mouse did not take {dpi} DPI"));
+    Ok(decode::dpi(&reply))
+}
+
+/// Sets just the live stage and checks both axes.
+fn set_dpi(control: &RazerControl, axes: (u16, u16)) -> Result<(), String> {
+    write_live_dpi(axes, |cmd| control.call(cmd, 1).map_err(|e| format!("DPI: {e}")))
+}
+
+fn write_live_dpi((x, y): (u16, u16), mut call: impl FnMut(&Command) -> Result<Reply, String>) -> Result<(), String> {
+    call(&commands::set_dpi(LIVE, x, y))?;
+    if decode::dpi(&call(&commands::dpi())?) != (x, y) {
+        return Err(format!("La souris n’a pas confirmé le réglage de {x} × {y} DPI."));
     }
     Ok(())
 }
@@ -171,6 +220,36 @@ fn next_stage(stage: u8, count: u8, step: DpiStep) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_dpi_requires_the_same_active_profile_stage_and_both_axes() {
+        let change = DpiChange { profile: 3, stage: 2, before: (1600, 800), after: (2400, 800) };
+        assert!(change.check(3, 2, (1600, 800)).is_ok());
+        assert!(change.check(1, 2, (1600, 800)).is_err());
+        assert!(change.check(3, 1, (1600, 800)).is_err());
+        assert!(change.check(3, 2, (1600, 900)).is_err());
+        assert!(DpiChange { after: (100, 30_000), ..change }.valid());
+        for after in [(1600, 800), (50, 800), (2401, 800), (2400, 30_050)] {
+            assert!(!DpiChange { after, ..change }.valid());
+        }
+    }
+
+    #[test]
+    fn live_dpi_writes_once_and_requires_exact_readback_on_both_axes() {
+        use neuron_devices::razer::report::{ARGS_LEN, Status};
+        for (x, y) in [(2400u16, 800u16), (1600, 800), (2400, 850)] {
+            let mut calls = vec![];
+            let result = write_live_dpi((2400, 800), |cmd| {
+                calls.push((cmd.id, cmd.args.clone()));
+                let mut args = [0; ARGS_LEN];
+                args[1..3].copy_from_slice(&x.to_be_bytes());
+                args[3..5].copy_from_slice(&y.to_be_bytes());
+                Ok(Reply { status: Status::Ok, transaction_id: 0, class: cmd.class, id: cmd.id, args })
+            });
+            assert_eq!(calls, [(0x05, vec![0, 0x09, 0x60, 0x03, 0x20, 0, 0]), (0x85, vec![0])]);
+            assert_eq!(result.is_ok(), (x, y) == (2400, 800));
+        }
+    }
 
     #[test]
     fn the_latest_hold_still_on_wins() {

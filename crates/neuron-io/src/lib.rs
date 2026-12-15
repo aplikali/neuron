@@ -33,6 +33,7 @@ pub mod service;
 pub mod units;
 
 pub use defy_layer::{KeyChange, KeymapStatus, is_dygma};
+pub use dpi::DpiChange;
 pub use onboard::{OnboardStatus, SetupItem};
 pub use razer_buttons::{ButtonActions, ButtonChange, ProfileButtons};
 pub use scan::{DeviceKind, DeviceStatus};

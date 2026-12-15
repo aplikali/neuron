@@ -5,6 +5,8 @@ use neuron_core::Signal;
 use neuron_devices::{defy, razer::mapping::Action};
 use neuron_runtime::{ButtonActions, DeviceKind, DeviceStatus, OnboardStatus};
 
+pub const DPI_STAGES: [u16; 5] = [400, 800, 1600, 3200, 6400];
+
 pub fn stored_actions() -> neuron_runtime::StoredActions {
     let chord = |names: &[&str]| defy::KeymapKey::Keys {
         keys: names.iter().map(|name| Key::from_name(name).unwrap()).collect(),
@@ -51,7 +53,8 @@ pub fn unit(kind: Device) -> model::Unit {
         device.battery = Some(86);
         device.polling_hz = Some(1000);
         device.dpi = Some(1600);
-        device.dpi_stages = vec![400, 800, 1600, 3200, 6400];
+        device.live_dpi_y = Some(1600);
+        device.dpi_stages = DPI_STAGES.to_vec();
         device.dpi_stage = Some(3);
         device.onboard =
             Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons: buttons(1) });

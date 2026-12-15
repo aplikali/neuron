@@ -1428,6 +1428,85 @@ fn device_status_tracks_live_settings_independently_of_the_preview(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn direct_dpi_edits_the_active_stage_only_on_confirmation(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).modal.is_some());
+        w.input("2400", cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(1600));
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        for invalid in ["50", "2451", "30050", "2400x"] {
+            w.press("cmd-a", cx);
+            w.input(invalid, cx);
+            w.press("enter", cx);
+            w.click("confirm-op", cx);
+            assert!(view.read(cx).modal.is_some());
+        }
+        w.press("cmd-a", cx);
+        w.input("2 400", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).modal.is_none());
+        let s = &view.read(cx).session;
+        let r = s.unit().reading.as_ref().unwrap();
+        assert_eq!((r.active, r.stage, r.dpi, r.live_dpi_y), (Some(1), Some(3), Some(2400), Some(2400)));
+        assert_eq!(r.stages, [400, 800, 2400, 3200, 6400]);
+        assert_eq!(s.native_number(), Some(2));
+        assert!(!s.native_dirty());
+        w.click("device-settings", cx);
+        w.click("dpi-up", cx);
+        assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(3200));
+        w.click("dpi-down", cx);
+        assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(2400));
+        w.click(("option", 1usize), cx);
+        let r = view.read(cx).session.unit().reading.as_ref().unwrap();
+        assert_eq!((r.active, r.dpi), (Some(2), Some(1600)));
+    });
+}
+
+#[gpui_kit::test]
+fn direct_dpi_preserves_distinct_axes_and_requires_live_stages(cx: &mut TestAppContext) {
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].live_dpi_y = Some(800);
+            inv.devices[0].dpi_stage = Some(1);
+            inv.devices[0].dpi_stages = vec![1600];
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        assert!(w.find("confirm-op").visible());
+        w.input("2400", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("confirm-op", cx);
+        view.update(cx, |studio, cx| {
+            let Some(Cmd::SetDpi(change)) = studio.live.as_mut().unwrap().test_command.take() else { panic!() };
+            assert_eq!((change.profile, change.stage), (1, 1));
+            assert_eq!(change.before, (1600, 800));
+            assert_eq!(change.after, (2400, 800));
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].live_dpi_y = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find("dpi-edit").is_none());
+        assert!(w.find("dpi-up").visible());
+    });
+}
+
+#[gpui_kit::test]
 fn dpi_only_settings_and_read_only_bluetooth(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         let id = "razer:B2222";
@@ -1457,6 +1536,7 @@ fn dpi_only_settings_and_read_only_bluetooth(cx: &mut TestAppContext) {
         w.render_frame(cx);
         w.click("device-settings", cx);
         assert!(w.try_find("dpi-up").is_none());
+        assert!(w.try_find("dpi-edit").is_none());
         assert!(w.find(("option", 0usize)).visible());
         let parts = view.read(cx).session.unit().reading.as_ref().unwrap().status_parts();
         assert_eq!(parts.iter().filter(|v| v.ends_with(" DPI")).count(), 1);

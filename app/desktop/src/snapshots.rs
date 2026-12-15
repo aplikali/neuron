@@ -104,6 +104,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-side",
             "inventory-asleep",
             "inventory-awake",
+            "dpi-settings",
+            "dpi-current",
             "device-targets",
             "device-tartarus-profiles",
             "configuration-backup",
@@ -605,6 +607,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         mouse.asleep = true;
                         mouse.onboard = None;
                         mouse.dpi = None;
+                        mouse.live_dpi_y = None;
                         mouse.dpi_stages.clear();
                         mouse.dpi_stage = None;
                         let live = studio.live.as_mut().unwrap();
@@ -619,7 +622,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         data.devices[0].battery = Some(86);
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
-                    "inventory-awake" => {
+                    "inventory-awake" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "dpi-settings" => {
+                        studio.edit_dpi(w, cx);
+                        let Some(editor::Op::Sensitivity(draft)) = &studio.modal else { panic!() };
+                        draft.x.update(cx, |f, cx| f.set_value("2400", w, cx));
+                    }
+                    "dpi-current" => {
+                        studio.close_op(w, cx);
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
                         studio.open_picker(inspector::Kind::Device, w, cx);
@@ -734,6 +744,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
             } else {
                 d.kind = Some(neuron_runtime::DeviceKind::Mouse);
                 d.dpi = Some(1600);
+                d.live_dpi_y = Some(1600);
                 d.dpi_stages = vec![800, 1600, 3200];
                 d.dpi_stage = Some(2);
                 d.onboard = Some(OnboardStatus {

@@ -46,6 +46,9 @@ pub struct DeviceStatus {
     pub battery_right: Option<u8>,
     pub charging: Option<bool>,
     pub dpi: Option<u16>,
+    /// Second axis for direct sensitivity edits, only with a readable live stage table.
+    #[serde(skip)]
+    pub live_dpi_y: Option<u16>,
     pub dpi_stage: Option<u8>,
     pub dpi_stages: Vec<u16>,
     pub polling_hz: Option<u16>,
@@ -172,12 +175,16 @@ fn razer_status(
         s.charging = ok(commands::charging()).map(|r| decode::charging(&r));
     }
     if let Some(r) = ok(commands::dpi()) {
-        s.dpi = Some(decode::dpi(&r).0);
+        let (x, y) = decode::dpi(&r);
+        s.dpi = Some(x);
         s.kind = Some(DeviceKind::Mouse);
         // The stages in use, from the volatile copy of the profile in use, whose stage `dpi`
         // actions may have moved; else from the profile in use, the first one when the device
         // does not say.
         let live = ok(commands::dpi_stages(commands::LIVE)).filter(|r| r.args[0] == commands::LIVE && r.args[2] > 0);
+        if live.as_ref().is_some_and(|r| r.args[2] <= 5 && (1..=r.args[2]).contains(&r.args[1])) {
+            s.live_dpi_y = Some(y);
+        }
         let stages = live.or_else(|| {
             let profile = ok(commands::active_profile()).map_or(commands::VARSTORE, |r| decode::active_profile(&r));
             ok(commands::dpi_stages(profile))

@@ -332,7 +332,10 @@ impl Studio {
                 && (op.needs_name()
                     || matches!(
                         op,
-                        editor::Op::Automatic(_) | editor::Op::Applications(_) | editor::Op::RemoveBinding(_)
+                        editor::Op::Automatic(_)
+                            | editor::Op::Applications(_)
+                            | editor::Op::RemoveBinding(_)
+                            | editor::Op::Sensitivity(_)
                     ))
             {
                 self.confirm_op(w, cx);
