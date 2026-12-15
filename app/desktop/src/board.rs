@@ -148,6 +148,7 @@ impl Studio {
         let width = f32::from(w.viewport_size().width) - NAV;
         let height = f32::from(w.viewport_size().height) - BAR - 142. - if self.page == Page::Test { 44. } else { 0. };
         let list = self.list || s.unit().kind == Device::Other;
+        let offboard = s.offboard_keys();
         let scene = if s.controls().is_empty()
             && let Some(p) = s.native_profiles()
         {
@@ -177,7 +178,7 @@ impl Studio {
         } else if s.controls().is_empty() {
             text("Aucune commande disponible pour cet appareil", 14., t.dim).into_any_element()
         } else if list {
-            self.list_view(cx).into_any_element()
+            self.list_view(&offboard, cx).into_any_element()
         } else if s.unit().kind == Device::Keyboard {
             self.keyboard_view(width, height, cx).into_any_element()
         } else if let Some(art) = &self.art {
@@ -199,6 +200,7 @@ impl Studio {
             footer = footer.child(
                 button(id, label, cx, move |s, _, _| {
                     s.list = list;
+                    s.key_focus = ControlFocus::None;
                     s.hovered = None;
                 })
                 .aria_selected(on)
@@ -208,6 +210,21 @@ impl Studio {
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .child(icon(id, 15., color))
                 .child(bold(label, 12., color)),
+            );
+        }
+        if !list && let Some(&first) = offboard.first() {
+            footer = footer.child(
+                button("offboard", "Afficher les affectations hors schéma", cx, move |s, _, _| {
+                    s.list = true;
+                    s.input_scroll = ScrollHandle::new();
+                    s.hovered = None;
+                    s.key_focus = ControlFocus::Offboard(first);
+                })
+                .px(px(12.))
+                .h(px(32.))
+                .hover(move |d| d.bg(rgb(t.raised)))
+                .child(icon("keyboard", 15., t.sub))
+                .child(bold("Hors schéma", 12., t.sub)),
             );
         }
         footer = footer.child(gap());
@@ -259,9 +276,10 @@ impl Studio {
             .child(footer)
     }
 
-    fn list_view(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn list_view(&self, offboard: &[Key], cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let s = &self.session;
+        let focused = matches!(self.key_focus, ControlFocus::Offboard(key) if offboard.contains(&key));
         let mut list = col()
             .id(("inputs", s.slot))
             .size_full()
@@ -269,6 +287,48 @@ impl Studio {
             .track_scroll(&self.input_scroll)
             .px(px(24.))
             .gap(px(3.));
+        if !offboard.is_empty() {
+            list = list.child(
+                row()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .px(px(14.))
+                    .gap(px(8.))
+                    .child(section("Hors schéma", t).w(px(132.)))
+                    .child(text("Ces touches ne sont pas modifiables sur le schéma du Defy.", 13., t.sub)),
+            );
+            for &key in offboard {
+                let input = neuron_core::Signal::Key(key).into();
+                let Some((layer, action)) = s.profile().lookup(s.layer, &s.unit().id, &input) else { continue };
+                let source = if layer == s.layer {
+                    s.layer_name(layer).to_string()
+                } else {
+                    format!("Hérité de {}", s.layer_name(layer))
+                };
+                let name = model::key_label(key);
+                let label = s.action_label(action);
+                let on = self.key_focus == ControlFocus::Offboard(key);
+                list = list.child(
+                    button(
+                        ("offboard-key", key.usage() as usize),
+                        format!("{name} · {source} · {label}"),
+                        cx,
+                        move |studio, w, cx| studio.open_inspector(Some(key), w, cx),
+                    )
+                    .aria_selected(on)
+                    .children(on.then(|| self.anchor()))
+                    .justify_start()
+                    .px(px(14.))
+                    .h(px(42.))
+                    .bg(rgb(if on { t.tint } else { t.panel }))
+                    .hover(move |d| d.bg(rgb(t.raised)))
+                    .child(bold(name, 13., if on { t.accent } else { t.text }).w(px(132.)))
+                    .child(text(source, 13., t.sub).truncate().flex_1())
+                    .child(bold(label, 13., t.text).truncate().flex_1())
+                    .child(icon("chevron-right", 14., t.dim)),
+                );
+            }
+        }
         list = list.child(
             row()
                 .h(px(34.))
@@ -284,7 +344,7 @@ impl Studio {
             let on = self.control_selected(i);
             list = list.child(
                 button(("input", i), c.name.clone(), cx, move |s, w, cx| s.pick_control(i, w, cx))
-                    .children(self.control_anchor(i))
+                    .children((!focused && i == s.selected).then(|| self.anchor()))
                     .aria_selected(on)
                     .justify_start()
                     .px(px(14.))
@@ -308,10 +368,25 @@ impl Studio {
 
     // Anchor Enter to the rendered control even after zooming or scrolling.
     pub(super) fn control_anchor(&self, index: usize) -> Option<impl IntoElement + use<>> {
-        (index == self.session.selected).then(|| {
-            let center = self.control_center.clone();
-            canvas(move |bounds, _, _| center.set(Some(bounds.center())), |_, _, _, _| {}).absolute().inset_0()
-        })
+        (index == self.session.selected).then(|| self.anchor())
+    }
+
+    fn anchor(&self) -> impl IntoElement + use<> {
+        let center = self.control_center.clone();
+        canvas(move |bounds, _, _| center.set(Some(bounds.center())), |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    pub(super) fn reconcile_list_focus(&mut self) {
+        let ControlFocus::Offboard(key) = self.key_focus else { return };
+        let keys = self.session.offboard_keys();
+        if let Err(index) = keys.binary_search(&key) {
+            if let Some(&next) = keys.get(index).or_else(|| keys.last()) {
+                self.key_focus = ControlFocus::Offboard(next);
+            } else {
+                self.key_focus = ControlFocus::Physical;
+                self.input_scroll.scroll_to_item(self.session.selected + 1);
+            }
+        }
     }
 
     pub(super) fn step_control(&mut self, reverse: bool) {
@@ -320,10 +395,27 @@ impl Studio {
             return;
         }
         self.popup = None;
-        self.key_focus = true;
         let kind = self.session.unit().kind;
-        if !self.list
-            && kind == Device::Mouse
+        if self.list || kind == Device::Other {
+            let extra = self.session.offboard_keys();
+            let current = extra
+                .iter()
+                .position(|&k| self.key_focus == ControlFocus::Offboard(k))
+                .unwrap_or(extra.len() + self.session.selected);
+            let total = n + extra.len();
+            let next = (current + if reverse { total - 1 } else { 1 }) % total;
+            if let Some(&key) = extra.get(next) {
+                self.key_focus = ControlFocus::Offboard(key);
+                self.input_scroll.scroll_to_item(next + 1);
+            } else {
+                self.session.selected = next - extra.len();
+                self.key_focus = ControlFocus::Physical;
+                self.input_scroll.scroll_to_item(next + 1 + usize::from(!extra.is_empty()));
+            }
+            return;
+        }
+        self.key_focus = ControlFocus::Physical;
+        if kind == Device::Mouse
             && self.show_thumb
             && let Some(art) = &self.art
             && art.basilisk_side.contains(&self.session)
@@ -337,17 +429,16 @@ impl Studio {
         // The Naga's top view and each plate form separate navigation groups.
         for _ in 0..n {
             self.session.selected = (self.session.selected + step) % n;
-            if self.list || kind != Device::Naga || self.selected_side().map(|side| side.count) == plate {
+            if kind != Device::Naga || self.selected_side().map(|side| side.count) == plate {
                 break;
             }
-        }
-        if self.list || kind == Device::Other {
-            self.input_scroll.scroll_to_item(self.session.selected + 1);
         }
     }
 
     pub(super) fn control_selected(&self, i: usize) -> bool {
-        self.session.selected == i && (self.key_focus || self.popup.is_some())
+        self.session.selected == i
+            && (self.key_focus == ControlFocus::Physical
+                || (self.popup.is_some() && self.key_focus == ControlFocus::None))
     }
 
     pub(super) fn control_lit(&self, i: usize) -> bool {
@@ -393,7 +484,7 @@ impl Studio {
                             s.show_plate(n);
                         }
                     }
-                    s.key_focus = false;
+                    s.key_focus = ControlFocus::None;
                     s.hovered = None;
                 })
                 .aria_selected(on)

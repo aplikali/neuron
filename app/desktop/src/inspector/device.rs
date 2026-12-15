@@ -37,7 +37,7 @@ impl Studio {
         if let Some(edit) = self.shortcut_edit() {
             return edit.hold();
         }
-        !matches!(self.session.signal(self.session.selected), None | Some(Signal::Wheel(_)))
+        !matches!(self.inspected_signal(), None | Some(Signal::Wheel(_)))
     }
 
     pub(super) fn set_target(&self, p: &mut Picker, id: DeviceId, w: &mut Window, cx: &mut Context<Self>) {
@@ -135,6 +135,7 @@ impl Studio {
 
     pub(crate) fn choose_target(&mut self, id: DeviceId, w: &mut Window, cx: &mut Context<Self>) {
         let mut p = Picker::new(Kind::Device);
+        p.offboard = self.offboard_key();
         self.set_target(&mut p, id, w, cx);
         self.picker = Some(p);
         cx.notify();
@@ -183,7 +184,7 @@ impl Studio {
         let name = unit.map_or("Appareil déconnecté", |u| u.name.as_str());
         let mut panel = col().gap(px(12.)).child(
             button("change-target", "Changer d’appareil", cx, |s, w, cx| {
-                s.picker = Some(Picker::new(Kind::Device));
+                s.picker = Some(Picker { offboard: s.offboard_key(), ..Picker::new(Kind::Device) });
                 s.search.update(cx, |field, cx| {
                     field.set_value("", w, cx);
                     field.focus(w, cx);

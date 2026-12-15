@@ -23,8 +23,7 @@ impl Session {
     }
     pub fn signal(&self, i: usize) -> Option<Signal> {
         let signal = match self.native_change(i) {
-            Some(native::Value::Button(a)) => a.signal()?,
-            Some(native::Value::Key(k)) => neuron_devices::defy::signal(k.code().ok()?)?,
+            Some(value) => value.signal()?,
             None => self.controls().get(i)?.signal?,
         };
         neuron_runtime::observable(&signal).then_some(signal)

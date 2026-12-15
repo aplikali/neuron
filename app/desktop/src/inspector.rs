@@ -3,7 +3,7 @@ mod menu;
 mod script;
 use super::*;
 use gpui_kit::component::input::{Input, Textarea, TextareaState};
-use neuron_core::{LayerMode, MediaKey};
+use neuron_core::{LayerMode, MediaKey, Signal};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -69,6 +69,7 @@ impl Drop for ShortcutSuspension {
 
 pub struct Picker {
     pub(super) kind: Kind,
+    offboard: Option<Key>,
     pub(super) native: Option<native::Value>,
     pub(super) stored: Option<Result<neuron_runtime::StoredActions, String>>,
     loading: Option<Task<()>>,
@@ -156,6 +157,7 @@ impl Picker {
     fn new(kind: Kind) -> Self {
         Self {
             kind,
+            offboard: None,
             native: None,
             stored: None,
             loading: None,
@@ -273,10 +275,11 @@ impl Studio {
         let current = if let Some(edit) = self.shortcut_edit() {
             edit.action.as_ref()
         } else {
-            if !s.can_edit() && !s.native_editable() {
+            if !self.can_inspect() {
                 return;
             }
-            if s.native { None } else { s.resolve(s.selected, s.layer).map(|(_, a)| a) }
+            picker.offboard = self.offboard_key();
+            if s.native { None } else { self.inspected_binding(s.layer).map(|(_, a)| a) }
         };
         if let Some(a) = current
             && self::kind(Some(a)) == kind
@@ -500,7 +503,7 @@ impl Studio {
                 Some(b)
             }
         };
-        if self.shortcuts.is_none() && !self.session.can_edit() {
+        if self.shortcuts.is_none() && !self.can_inspect() {
             return;
         }
         if let Some(Binding::Script { code }) = &binding
@@ -517,10 +520,13 @@ impl Studio {
             if let Some(binding) = binding {
                 self.set_shortcut_action(binding);
             }
-        } else if let Some(live) = &mut self.live {
-            live.docs.change(&mut self.session, |s| s.write(binding));
-        } else {
-            self.session.edit(binding);
+        } else if let Some(signal) = self.inspected_signal() {
+            if let Some(live) = &mut self.live {
+                live.docs.change(&mut self.session, |s| s.write(signal, binding));
+            } else {
+                self.session.edit_signal(signal, binding);
+            }
+            self.reconcile_list_focus();
         }
         self.close_picker(w, cx);
     }
@@ -528,20 +534,55 @@ impl Studio {
         if i >= self.session.controls().len() {
             return;
         }
-        self.key_focus = false;
+        self.key_focus = ControlFocus::None;
         self.session.select(i);
         if self.page == Page::Configure {
-            self.popup = Some(w.mouse_position());
-            self.hovered = None;
-            self.action_cursor = None;
-            if self.session.can_edit() || self.session.native_editable() {
-                self.action_search.update(cx, |field, cx| {
-                    field.set_value("", w, cx);
-                    field.focus(w, cx);
-                });
-            } else {
-                w.focus(&self.focus, cx);
+            self.open_inspector(None, w, cx);
+        }
+    }
+    // The picker keeps its source even when the user changes a command's destination.
+    pub(super) fn offboard_key(&self) -> Option<Key> {
+        if let Some(p) = &self.picker {
+            return p.offboard;
+        }
+        match self.key_focus {
+            ControlFocus::Offboard(key)
+                if self.list && (self.popup.is_some() || self.session.offboard_keys().contains(&key)) =>
+            {
+                Some(key)
             }
+            _ => None,
+        }
+    }
+    pub(super) fn can_inspect(&self) -> bool {
+        let s = &self.session;
+        match self.offboard_key() {
+            Some(key) => s.offboard_keys().contains(&key),
+            None => s.can_edit() || s.native_editable(),
+        }
+    }
+    fn inspected_signal(&self) -> Option<Signal> {
+        self.offboard_key().map(Signal::Key).or_else(|| self.session.signal(self.session.selected))
+    }
+    fn inspected_binding(&self, layer: usize) -> Option<(usize, &Binding)> {
+        let s = &self.session;
+        match self.offboard_key() {
+            Some(k) => s.profile().lookup(layer, &s.unit().id, &Signal::Key(k).into()),
+            None => s.resolve(s.selected, layer),
+        }
+    }
+    pub(super) fn open_inspector(&mut self, key: Option<Key>, w: &mut Window, cx: &mut Context<Self>) {
+        self.popup = Some(w.mouse_position());
+        self.key_focus = key.map_or(ControlFocus::None, ControlFocus::Offboard);
+        self.hovered = None;
+        self.action_cursor = None;
+        if self.can_inspect() {
+            self.action_search.update(cx, |field, cx| {
+                field.set_value("", w, cx);
+                field.focus(w, cx);
+            });
+        } else {
+            w.focus(&self.focus, cx);
         }
     }
     pub fn inspector(&self, pos: Point<Pixels>, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -563,7 +604,9 @@ impl Studio {
         };
         let space = if s.native { 450. } else { 550. };
         let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - space).max(BAR + 80.));
-        let title = if s.unit().kind == Device::Keyboard && s.native {
+        let title = if let Some(key) = self.offboard_key() {
+            format!("{} · Hors schéma", model::key_label(key))
+        } else if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
         } else {
             c.name.clone()
@@ -592,7 +635,7 @@ impl Studio {
                 cx,
                 Self::close_inspector,
             )));
-        let resolved = s.resolve(s.selected, s.layer);
+        let resolved = self.inspected_binding(s.layer);
         let scope = if s.native {
             if s.native_profiles().is_some() {
                 format!("{} · {}", s.native_name(), s.layer_name(s.active_layer()))
@@ -604,7 +647,9 @@ impl Studio {
         } else {
             "Neuron".into()
         };
-        let shown = if !s.native && s.signal(s.selected).is_none() {
+        let shown = if let Some(k) = self.offboard_key() {
+            resolved.map_or_else(|| model::key_label(k), |(_, a)| s.action_label(a))
+        } else if !s.native && s.signal(s.selected).is_none() {
             "Géré par l’appareil".into()
         } else {
             s.visible_label(s.selected)
@@ -624,7 +669,7 @@ impl Studio {
                     })
                 }),
         );
-        if !s.can_edit() && !s.native_editable() {
+        if !self.can_inspect() {
             return self.live_inspector(pane, cx);
         }
         let active = (!s.native).then(|| kind(resolved.filter(|(l, _)| *l == s.layer).map(|(_, a)| a)));
@@ -740,12 +785,13 @@ impl Studio {
                 if let Some(edit) = shortcut {
                     format!("Raccourcis   /   {}", edit.combination())
                 } else {
-                    format!("{}   /   {}   /   {}", s.unit().name, s.profile().layers[s.layer].name, s.control().name)
+                    let name = p.offboard.map_or_else(|| s.control().name.clone(), model::key_label);
+                    format!("{}   /   {}   /   {}", s.unit().name, s.profile().layers[s.layer].name, name)
                 },
                 13.,
                 t.sub,
             ));
-        if shortcut.is_none() && s.signal(s.selected) == Some(neuron_core::Signal::Button(1)) {
+        if shortcut.is_none() && self.inspected_signal() == Some(Signal::Button(1)) {
             panel = panel.child(text(
                 if self.live.is_some() {
                     "Clic principal · Vérifie que tu gardes un moyen de cliquer avant de recharger ce profil."
@@ -923,6 +969,12 @@ impl Studio {
         }
         let result = match p.kind {
             Kind::Off => Some("Désactivé".into()),
+            Kind::Inherit if p.offboard.is_some() => Some(
+                s.layer
+                    .checked_sub(1)
+                    .and_then(|l| self.inspected_binding(l))
+                    .map_or_else(|| model::key_label(p.offboard.unwrap()), |(_, a)| s.action_label(a)),
+            ),
             Kind::Inherit => {
                 Some(if s.layer == 0 { s.native_label(s.selected) } else { s.display(s.selected, s.layer - 1) })
             }
