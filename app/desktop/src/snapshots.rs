@@ -798,6 +798,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                     let (slots, profiles) =
                         if kind == Device::TartarusV2 { (4, vec![1, 2, 3, 4]) } else { (5, vec![1, 2]) };
                     if kind == Device::TartarusV2 {
+                        d.location = Some(42);
                         d.keymaps = Some(neuron_devices::razer::tartarus::Keymaps {
                             active: 8,
                             names: [

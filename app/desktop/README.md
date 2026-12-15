@@ -39,9 +39,9 @@ The signed bundle on macOS 13+ offers **Ouvrir à la connexion**. Enabling this 
 requires approval, follow the link to Login Items from the same menu. **Ouvrir Neuron**
 restores the editor. **Quitter Neuron** or ⌘Q stops the engine after checking for unsaved changes.
 The first inventory runs in the background. Return to the editor or press ⌘R for a new scan. The
-foreground window refreshes every 20 seconds. While a chooser, dialog, simulation or save is
-active, the device list stays put. Once the editor is free, it picks up pending changes from
-the engine cache without waiting for the next scan. If you request a refresh during a read,
+foreground window refreshes every 20 seconds. Automatic updates wait while a chooser, dialog,
+simulation or save is active. Once the editor is free, it picks up pending changes from
+the engine cache without waiting for the next scan. If you request a full scan during a read,
 Neuron runs one scan afterward, even if you pressed ⌘R several times. Scanning and previewing
 do not write to devices.
 
@@ -496,10 +496,14 @@ stick and triggers do not drive these bindings. If Synapse maps WASD to the same
 axes as the physical stick, their XInput reports cannot distinguish the two sources.
 
 If the middle round button beside the stick still has its original assignment, use it to
-cycle keymaps. Close the panel and press ⌘R to refresh. Neuron keeps a separate native draft
-for each profile and keymap. Return to that pair to resume or discard its edits. An inactive
-profile can show the active keymap's keys, so native key editing requires an active profile
-and a known keymap. Leave both unchanged during a save.
+cycle keymaps. In **Disposition**, click **Actualiser** or press ⌘R to read the selected
+keypad again without closing the panel. This requires an identified USB port. If the
+button is unavailable, close the panel and press ⌘R for a full scan.
+
+Neuron keeps a separate native draft for each profile and keymap. Return to that pair to
+resume or discard its edits. An inactive profile can show the active keymap's keys, so
+native key editing requires an active profile and a known keymap. Leave both unchanged
+during a save.
 
 Open **Disposition → En direct** to check the physical stick on this keypad. Use a safe
 test profile first. **Bindings remain active** while you watch. Routing must be running

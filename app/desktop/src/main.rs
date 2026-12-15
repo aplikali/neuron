@@ -323,6 +323,10 @@ impl Studio {
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
                 self.close_op(w, cx);
+            } else if *op == editor::Op::TartarusKeymaps && key.modifiers.platform && key.key == "r" {
+                if !ev.is_held {
+                    self.refresh_keymaps(w, cx);
+                }
             } else if matches!(op, editor::Op::Bindings(_)) && matches!(key.key.as_str(), "up" | "down" | "enter") {
                 self.binding_key(&key.key, ev.is_held, w, cx);
             } else if matches!(op, editor::Op::Preferences { .. })
