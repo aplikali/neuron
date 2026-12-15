@@ -71,9 +71,16 @@ Selecting an app already linked to another profile shows which association will 
 Uncheck it and save to remove the link. Unlink a profile's apps before deleting it.
 
 While a linked app is in front, Neuron uses the saved version of its profile across all devices.
-Switching to an unlinked app restores the manually selected profile. Selecting a profile explicitly
-overrides the rule until the next app change. Focus changes leave the default on disk, editor
-drafts, pause state and onboard profiles alone.
+Switching to an unlinked regular app or the Neuron editor restores the manual profile. Other
+macOS accessory apps, such as temporary launchers, leave the current profile in place.
+Selecting a different profile overrides the rule until the next app change. Selecting the
+checked profile again leaves the manual choice intact. Focus changes preserve the default
+on disk, editor drafts, pause state and onboard profiles.
+
+Every actual profile change releases held outputs, including remapped drags, resets layers
+and restarts script modules without their old timers. Switching between apps that use the
+same profile preserves these states. If settings changed independently on disk, Neuron
+refuses to overwrite them. Restart Neuron to pick up the external changes before retrying.
 
 The menu bar app listens to macOS activation notifications only while links exist. It matches bundle
 identifiers, so all windows of an app share one rule. Neuron stores the linked app names, bundle

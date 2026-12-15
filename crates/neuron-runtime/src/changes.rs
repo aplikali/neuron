@@ -44,14 +44,13 @@ impl ProfileStore {
         let app = self.engine.as_ref().ok_or("Moteur indisponible.")?;
         let routing = &app.routing;
         routing.sync_profile(id, change == ProfileChange::Removed)?;
-        if change == ProfileChange::Activate {
+        let switch = change == ProfileChange::Activate && routing.active_id().as_deref() != Some(id);
+        if switch {
             routing.select(id);
         }
         app.notify();
         let active = routing.active_id().as_deref() == Some(id);
-        if change == ProfileChange::Activate
-            && (!active || self.config.load_settings().active_profile.as_deref() != Some(id))
-        {
+        if switch && (!active || self.config.load_settings().active_profile.as_deref() != Some(id)) {
             return Err("Activation non confirmée dans les réglages. Actualise les profils.".into());
         }
         Ok(active)
@@ -113,6 +112,9 @@ mod tests {
         assert_eq!(app.reader().cached().active, Some(game.clone()));
         assert_eq!(config.load_settings().active_profile.as_deref(), Some("default"));
         let original = config.load_profile(&game).unwrap();
+        assert!(!routing.select(&game));
+        assert!(store.sync(&game, ProfileChange::Activate, Some(&original)).unwrap());
+        assert_eq!(config.load_settings().active_profile.as_deref(), Some("default"));
         assert!(store.sync(&game, ProfileChange::Saved, Some(&original)).unwrap());
         assert!(store.delete(&game, &original).is_err());
         assert!(routing.delete_profile(&game).is_err());
@@ -135,12 +137,37 @@ mod tests {
         routing.save_applications(&links, Default::default()).unwrap();
         assert_eq!(routing.active_id(), Some(work.clone()));
         routing.save_applications(&Default::default(), links).unwrap();
+        assert_eq!(routing.active_id(), Some(game.clone()));
+        routing.toggle_pause();
+        assert!(routing.paused());
+        assert_eq!(routing.active_id(), Some(work.clone()));
+        routing.toggle_pause();
+        assert!(!routing.paused() && !routing.running());
         assert_eq!(routing.active_id(), Some(game));
         routing.safety_pause();
         assert!(!routing.set_frontmost(None));
         assert!(!routing.set_frontmost(Some("com.example.game".into())));
         assert_eq!(routing.active_id(), Some(work));
         assert!(routing.paused() && !routing.running());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_profiles_do_not_inherit_missing_application_targets() {
+        use neuron_io::config::{AppProfile, Config};
+        let (dir, app) = isolated_engine();
+        let routing = &app.routing;
+        let id = routing.create_profile("Game").unwrap();
+        let link = AppProfile { name: "Game".into(), profile: id.clone() };
+        routing.save_applications(&Default::default(), [("example.game".into(), link)].into()).unwrap();
+        let config = Config::new(dir.clone());
+        let profile = config.load_profile(&id).unwrap();
+        config.delete_profile(&id).unwrap();
+        routing.sync_profile(&id, true).unwrap();
+        assert!(!routing.set_frontmost(Some("example.game".into())));
+        assert_ne!(app.reader().profile_store().save(None, &profile).unwrap(), id);
+        assert_ne!(routing.create_profile("Game").unwrap(), id);
+        assert_eq!(routing.active_id().as_deref(), Some("default"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

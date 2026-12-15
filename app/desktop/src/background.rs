@@ -361,11 +361,15 @@ impl Studio {
                         Event::Applications => {
                             observer = (!routing.applications().is_empty())
                                 .then(|| super::applications::Observer::new(focus_events.clone()));
-                            routing.set_frontmost(observer.as_ref().and_then(|o| o.frontmost()));
+                            if let Some(observer) = &observer {
+                                observer.update(routing);
+                            } else {
+                                routing.set_frontmost(None);
+                            }
                         }
                         Event::Frontmost => {
                             let Some(observer) = &observer else { return };
-                            if !routing.set_frontmost(observer.frontmost()) {
+                            if !observer.update(routing) {
                                 return;
                             }
                         }

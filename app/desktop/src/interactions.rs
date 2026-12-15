@@ -3118,6 +3118,7 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
             let live = studio.live.as_mut().unwrap();
             live.reader = Some(app.reader());
             live.update(&mut studio.session, reading(&["razer:B2222"]));
+            live.busy = true; // An inventory scan started before the dialog opened.
             live.docs.change(&mut studio.session, |s| s.profiles[0].name = "Draft".into());
             cx.notify();
         });
@@ -3131,6 +3132,8 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
         w.click("profiles", cx);
         w.click("manage-profile", cx);
         w.click("link-applications", cx);
+        w.press("space", cx);
+        w.press("space", cx);
         w.press("enter", cx);
         assert!(view.read(cx).modal.is_some());
         w.press("down", cx);
@@ -3142,6 +3145,7 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     assert_eq!(config.load_settings().applications["app.mail"].profile, office);
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
+        assert!(view.read(cx).live.as_ref().unwrap().refresh_after_preference);
         assert!(view.read(cx).dirty(0));
         assert_eq!(view.read(cx).session.profile().name, "Draft");
         w.click("profiles", cx);

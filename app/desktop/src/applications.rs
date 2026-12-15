@@ -29,8 +29,17 @@ impl Observer {
         Self(token)
     }
 
-    pub fn frontmost(&self) -> Option<String> {
-        Some(NSWorkspace::sharedWorkspace().frontmostApplication()?.bundleIdentifier()?.to_string())
+    pub fn update(&self, routing: &neuron_runtime::routing::Routing) -> bool {
+        let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return false };
+        // A transient panel should not end a drag or drop a layer. Neuron is
+        // itself an accessory, but its editor should use the manual profile.
+        if app == objc2_app_kit::NSRunningApplication::currentApplication() {
+            return routing.set_frontmost(None);
+        }
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            return false;
+        }
+        routing.set_frontmost(app.bundleIdentifier().map(|id| id.to_string()))
     }
 }
 
@@ -141,8 +150,8 @@ impl Studio {
             return;
         }
         if key == "space" {
-            if !held && let Some(i) = draft.cursor {
-                draft.toggle(i);
+            if !held {
+                draft.toggle(draft.cursor.unwrap_or(0));
             }
         } else {
             let i = if key == "down" {
@@ -176,8 +185,11 @@ impl Studio {
                 if let Err(e) = result {
                     draft.error = Some(e);
                     studio.modal = Some(editor::Op::Applications(draft));
-                } else if let Some(tx) = &studio.menu {
-                    let _ = tx.try_send(Event::Applications);
+                } else {
+                    if let Some(tx) = &studio.menu {
+                        let _ = tx.try_send(Event::Applications);
+                    }
+                    studio.refresh_after_preference(cx);
                 }
                 cx.notify();
             });

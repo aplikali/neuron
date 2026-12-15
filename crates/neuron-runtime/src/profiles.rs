@@ -100,7 +100,10 @@ impl ProfileStore {
             self.config.save_profile(id, &self.for_known_units(profile)).map_err(|e| e.to_string())?;
             return Ok(id.into());
         }
-        let mut taken = Vec::new();
+        // A missing file may still be linked to an app. Don't silently attach its
+        // old links to an unrelated new profile with the same name.
+        let mut taken: Vec<_> =
+            self.config.load_settings().applications.into_values().map(|link| link.profile).collect();
         loop {
             let id = profiles.new_id(&profile.name, &taken);
             match self.config.create_profile(&id, profile) {

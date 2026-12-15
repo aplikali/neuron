@@ -421,6 +421,10 @@ impl Routing {
             state.status = Status::Failed("aucun profil lisible".into());
             return;
         };
+        // Unit tests can exercise pause/resume without requesting input access or installing a tap.
+        if cfg!(test) {
+            return;
+        }
         if state.require_monitoring && (!input_monitoring_granted() || !accessibility_granted(false)) {
             Self::pause_for_safety(state);
             return;
@@ -591,11 +595,12 @@ impl Routing {
         true
     }
 
-    /// An explicit selection also supersedes any automatic choice until focus moves.
+    /// Choosing a different profile overrides the app until focus moves. Selecting
+    /// the checked item again must not make a temporary profile permanent.
     pub fn select(&self, id: &str) -> bool {
         let mut state = self.state();
         let previous = state.active_id().cloned();
-        if !state.profiles.valid.contains_key(id) {
+        if previous.as_deref() == Some(id) || !state.profiles.valid.contains_key(id) {
             return false;
         }
         if state.settings.active_profile.as_deref() != Some(id) {
@@ -713,7 +718,8 @@ impl Routing {
     }
 
     /// The editor has already persisted the profile. Read only the requested entry into the
-    /// live catalogue. Never write it back, reload scripts or interrupt another profile.
+    /// live catalogue. A restored file can make a missing application target active
+    /// again. Only a change of effective profile reloads scripts here.
     pub fn sync_profile(&self, id: &str, removed: bool) -> Result<(), String> {
         let mut state = self.state();
         // Enumerate the folder so a command can only refer to an actual profile ID.
@@ -752,7 +758,7 @@ impl Routing {
     pub fn create_profile(&self, name: &str) -> Result<ProfileId, String> {
         let mut state = self.state();
         let profile = Profile { name: name.to_string(), layers: vec![Layer::new("base", "Base")] };
-        let mut taken = Vec::new();
+        let mut taken: Vec<_> = state.settings.applications.values().map(|link| link.profile.clone()).collect();
         let id = loop {
             let id = state.profiles.new_id(name, &taken);
             match self.config.create_profile(&id, &profile) {
