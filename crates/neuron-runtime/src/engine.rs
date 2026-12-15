@@ -383,8 +383,14 @@ mod tests {
 
         let state = pending.switched.into_inner().unwrap().unwrap();
         assert!(!state.waiting.contains_key("mouse"));
-        assert!(!state.started.contains_key("mouse"));
         assert_eq!(state.waiting["other"].from, Some(2));
+
+        // On pause, only the other device has a previous slot for stop_device to restore.
+        let pause = to_stop(&rules, &state.started, true);
+        let restore = |id: &str| (pause[id].switching.stop, state.started.get(id).copied());
+        assert!(matches!(restore("mouse"), (OnStop::Previous, None)));
+        assert!(matches!(restore("other"), (OnStop::Previous, Some(Started { from: 2, to: 3 }))));
+
         let next = to_start(&rules, &state.started);
         assert_eq!(next["mouse"].from, None);
         assert_eq!(next["other"].from, Some(2));
