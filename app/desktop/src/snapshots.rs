@@ -12,6 +12,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "preferences-dark",
             "preferences-light",
             "shortcuts",
+            "shortcut-search",
             "shortcut-edit",
             "shortcut-actions",
             "script-library",
@@ -145,6 +146,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if name == "profile-binding-filter" {
                         w.input("naga", cx);
                     }
+                    if name == "shortcut-search" {
+                        w.input("creation defy", cx);
+                    }
                     if name == "native-superkey-layer" {
                         w.click(("native-choice", 1usize), cx);
                     }
@@ -202,9 +206,13 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "preferences-light" => {
                         studio.toggle_preference(preferences::Setting::Appearance, w, cx);
                         studio.close_op(w, cx);
+                        let item = &mut studio.demo_shortcuts.shortcuts[1];
+                        item.profiles = Some(vec!["Gaming".into(), "Création".into()]);
+                        item.devices = Some(studio.session.units.iter().take(2).map(|u| u.id.clone()).collect());
                         studio.open_shortcuts(w, cx);
                     }
-                    "shortcuts" => studio.edit_shortcut(Some(0), w, cx),
+                    "shortcuts" => {}
+                    "shortcut-search" => studio.edit_shortcut(Some(0), w, cx),
                     "shortcut-edit" => studio.change_shortcut(|e| e.step = shortcuts::Step::Action),
                     "shortcut-actions" => {
                         studio.shortcuts = None;

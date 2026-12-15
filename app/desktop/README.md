@@ -182,8 +182,12 @@ identifiers and profile IDs locally in `settings.json`. It does not read window 
 
 ## Global shortcuts
 
-Choose **Raccourcis** in the sidebar. The list is shared across devices and layers. Search the
-list, edit an existing shortcut or click **Nouveau**. Choose a key manually or use **Capturer**.
+Choose **Raccourcis** in the sidebar. The list is shared across devices and layers. Search by
+key, trigger, action or any explicitly selected profile or source device. Combine words in any
+order. For example, `creation defy` matches a shortcut scoped to **Création** and **Defy**
+even when it includes other profiles and devices.
+
+Edit an existing shortcut or click **Nouveau**. Choose a key manually or use **Capturer**.
 For a modifier on its own, such as a double Shift, use the key list. During capture, Neuron
 suspends its shortcuts until the key is captured, the picker closes or the window loses focus.
 

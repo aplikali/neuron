@@ -3055,6 +3055,43 @@ fn global_shortcuts_capture_scope_and_save_independently_of_native_drafts(cx: &m
 }
 
 #[gpui_kit::test]
+fn global_shortcuts_search_every_selected_profile_and_device(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, _| {
+            let item = &mut studio.demo_shortcuts.shortcuts[1];
+            item.profiles = Some(vec!["Gaming".into(), "Création".into(), "missing-profile".into()]);
+            item.devices = Some(vec![
+                studio.session.units[0].id.clone(),
+                studio.session.units[1].id.clone(),
+                neuron_core::DeviceId("razer:PRIVATE".into()),
+            ]);
+        });
+        w.click("shortcuts", cx);
+        for (query, found) in [
+            ("missing-profile", false),
+            ("private", false),
+            ("profil indisponible deconnecte", true),
+            ("3 profils", true),
+            ("gaming basilisk", true),
+            ("creation f13", false),
+            ("DEFY creation double", true),
+        ] {
+            w.press("cmd-a", cx);
+            w.input(query, cx);
+            w.render_frame(cx);
+            assert!(w.try_find(("shortcut", 0usize)).is_none(), "{query}");
+            assert_eq!(w.try_find(("shortcut", 1usize)).is_some(), found, "{query}");
+        }
+        w.click(("shortcut", 1usize), cx);
+        w.click(("shortcut-on", 1usize), cx);
+        w.click("shortcut-save", cx);
+        let items = &view.read(cx).demo_shortcuts.shortcuts;
+        assert_eq!(items[0].on, neuron_core::Trigger::Press);
+        assert_eq!(items[1].on, neuron_core::Trigger::Release);
+    });
+}
+
+#[gpui_kit::test]
 fn global_shortcuts_held_escape_only_closes_the_picker(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         w.click("shortcuts", cx);
