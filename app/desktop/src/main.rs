@@ -351,8 +351,8 @@ impl Studio {
             }
             self.navigate(&key.key, w, cx);
         } else if let Some(picker) = &self.picker {
-            // Let Escape dismiss the editor's popup before closing the draft.
-            if picker.searching_script(cx) || (key.key == "escape" && picker.completing_script(cx)) {
+            // Let the editor close its search panel before closing the draft.
+            if picker.searching_script(cx) {
                 return;
             }
             if key.key == "escape" {

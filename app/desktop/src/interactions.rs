@@ -2811,7 +2811,9 @@ fn script_completion_keeps_the_action_draft_until_validation(cx: &mut TestAppCon
         w.render_frame(cx);
         assert!(w.find("completion-menu").visible());
         w.press("escape", cx);
-        assert!(!view.read(cx).picker.as_ref().unwrap().completing_script(cx));
+        w.render_frame(cx);
+        assert!(w.try_find("completion-menu").is_none());
+        assert!(view.read(cx).picker.is_some());
         w.input("hud.text('Été 🎮 ' + event.", cx);
     })
     .unwrap();
@@ -2864,6 +2866,11 @@ fn script_completion_in_modules_preserves_surrounding_code(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
+        w.press("cmd-z", cx);
+        w.press("cmd-a", cx);
+        w.press("cmd-c", cx);
+        assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "export function show() {\n  neuron.hud.te}");
+        w.press("cmd-shift-z", cx);
         w.input("('Voilà')\n}", cx);
         w.press("cmd-enter", cx);
         assert!(view.read(cx).modules.dirty(cx));
@@ -2887,6 +2894,13 @@ fn script_completion_in_modules_preserves_surrounding_code(cx: &mut TestAppConte
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         assert!(w.try_find("completion-menu").is_none());
+        w.press("backspace", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("completion-menu").visible());
     })
     .unwrap();
 }
