@@ -12,6 +12,7 @@ mod face;
 mod hardware;
 mod hud;
 mod inspector;
+mod keymaps;
 mod keypad;
 mod layers;
 mod live;

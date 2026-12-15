@@ -1193,6 +1193,62 @@ fn stale_native_replies_and_deleted_slots_do_not_replace_the_current_preview(cx:
 }
 
 #[gpui_kit::test]
+fn tartarus_keymaps_keep_native_edits_on_their_original_selection(cx: &mut TestAppContext) {
+    use neuron_devices::razer::mapping::Action;
+    use neuron_runtime::HardwareCommand;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let scan = |number: Option<u8>| {
+            let mut inv = reading(&["1532:02eb"]);
+            let maps = &mut inv.devices[0].keymaps;
+            if let Some(n) = number {
+                maps.as_mut().unwrap().active = n;
+            } else {
+                *maps = None;
+            }
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, scan(Some(8)));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("keymaps", cx);
+        for i in 1..=8usize {
+            assert!(w.find(("keymap", i)).visible());
+        }
+        assert!(w.find("bind-stick").visible());
+        w.click("bind-stick", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "stick_click");
+        assert!(view.read(cx).popup.is_some());
+        w.press("escape", cx);
+        w.click("native", cx);
+        view.update(cx, |studio, cx| {
+            let live = studio.live.as_mut().unwrap();
+            let s = &mut studio.session;
+            s.select(s.controls().iter().position(|c| c.id.0 == "key_2").unwrap());
+            s.stage(super::native::Value::Button(Action::Disabled));
+            assert!(matches!(s.native_save(), Some(HardwareCommand::Buttons { slot: 1, keymap: Some(8), .. })));
+            live.update(s, scan(Some(1)));
+            assert_eq!(s.native_count(), 0);
+            assert!(s.native_dirty());
+            assert!(s.native_save().is_none());
+            live.update(s, scan(None));
+            assert!(s.keypad_blocked().is_some() && s.target().is_none());
+            live.update(s, scan(Some(8)));
+            assert_eq!(s.native_count(), 1);
+            s.undo_native(false);
+            assert!(!s.native_dirty());
+            cx.notify();
+        });
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        assert!(view.read(cx).session.keypad_blocked().is_some());
+        assert!(view.read(cx).session.target().is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn keypad_slots_follow_the_active_profile_until_selected_and_survive_sleep(cx: &mut TestAppContext) {
     use super::{razer::Load, snapshots::razer_buttons};
     with_studio(cx, 1060., 680., |view, w, cx| {
@@ -1694,7 +1750,8 @@ fn prepare_signal_stages_only_the_previewed_button_and_layer(cx: &mut TestAppCon
         assert!(matches!(view.read(cx).modal, Some(Op::SaveNative)));
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
         w.click("confirm-op", cx);
-        let Some(HardwareCommand::Buttons { slot, changes }) = &view.read(cx).live.as_ref().unwrap().test_command
+        let Some(HardwareCommand::Buttons { slot, changes, keymap: None }) =
+            &view.read(cx).live.as_ref().unwrap().test_command
         else {
             panic!("expected a simulated write")
         };
@@ -1823,7 +1880,7 @@ fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) 
         w.click("confirm-op", cx);
         view.update(cx, |studio, cx| {
             let cmd = studio.live.as_mut().unwrap().test_command.take().unwrap();
-            let Cmd::Buttons { slot, changes } = &cmd else { panic!() };
+            let Cmd::Buttons { slot, changes, keymap: None } = &cmd else { panic!() };
             assert_eq!((*slot, changes.len()), (1, 2));
             assert_eq!(changes[0].was, R::MouseButton { button: 4 });
             assert_eq!(changes[0].action, R::Disabled);
@@ -1920,7 +1977,7 @@ fn activating_another_slot_keeps_the_edited_button_and_undo_log(cx: &mut TestApp
             assert_eq!(s.native_number(), Some(1));
             assert_eq!(s.native_profiles().unwrap().active, 3);
             assert!(!s.can_delete_slot());
-            let Some(Cmd::Buttons { slot: 1, changes }) = s.native_save() else { panic!() };
+            let Some(Cmd::Buttons { slot: 1, changes, keymap: None }) = s.native_save() else { panic!() };
             assert_eq!(changes[0].button, 14);
             cx.notify();
         });

@@ -65,6 +65,9 @@ impl live::Reading {
             let state = if self.razer.is_some() { "Actif" } else { "Active" };
             parts.push(format!("{state} · {active}"));
         }
+        if let Some(maps) = &self.keymaps {
+            parts.push(format!("Disposition {}", maps.active));
+        }
         if let Some(dpi) = self.dpi {
             parts.push(self.dpi_label(dpi));
         }
@@ -253,10 +256,11 @@ impl Studio {
         if result.is_ok() {
             match command {
                 Cmd::Keys(_) => {
-                    s.drafts.remove(&(id.clone(), 0));
+                    s.drafts.remove(&(id.clone(), 0, None));
                 }
                 Cmd::Delete(slot) | Cmd::Buttons { slot, .. } => {
-                    s.drafts.remove(&(id.clone(), slot));
+                    let map = if let Cmd::Buttons { keymap, .. } = command { keymap } else { None };
+                    s.drafts.remove(&(id.clone(), slot, map));
                     if let Some(unit) = s.units.iter_mut().find(|u| u.id == id)
                         && let Some(p) = unit.reading.as_mut().and_then(|r| r.razer.as_mut())
                         && slot != p.active

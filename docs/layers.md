@@ -58,13 +58,40 @@ cargo run --locked -p neuron-io --example razerget -- 1532:02eb \
   02:b6:50:01 02:b6:50:02 02:b9:50:01 02:b9:50:02 02:b1:50:01 02:b1:50:02 05:84:01
 ```
 
-In this comparison, after the echoed slot number, `02/B6` returned `01` on both slots.
-`02/B9` returned `01` on slot 1 and `00` on slot 2. For `02/B1`, the probe showed only zeros
-after the slot number on slot 1 and `04 00 12 1F 20 21` on slot 2. It trims trailing zeros
-after the fourth byte of each reply. The last four bytes on slot 2 match the keypad positions for
-W, A, S and D. The meaning of these fields is unverified. To identify a setting, compare the
-same slot before and after changing only that setting in Synapse and repeat the physical click
-test. Do not derive write commands from these observations.
+The following observations apply to firmware 1.02. The first byte of these replies echoes
+the onboard profile slot. Slot zero reads the live state.
+
+| GET | Observation |
+| --- | --- |
+| `02/B2` | Count followed by keymap numbers, observed as `08 01 02 03 04 05 06 07 08`. |
+| `02/B5` | Request a profile and keymap. Both numbers are echoed. The label starts at argument offset 20. |
+| `02/B6` | Selected keymap. Both the live copy and active slot 1 followed the physical selector through 1, 2, 4, 5, 1 and 8. Intermediate selections were skipped. |
+| `02/B9` | Observed stick modes: `00` analog, `01` four directions, `02` eight directions. This byte does not establish the center button assignment. |
+
+For B6 and B9 the request size was `50` hex. Byte 5 of each 90-byte reply declared `02`
+bytes of payload. For example, with all lights off B6 returned `00 08` live and `01 08`
+on the active profile. With orange and green lit the pair was `00 04` and `01 04`, while
+inactive slot 2 still returned `02 01`. The editor reads B9 live because the scope of
+the stored mode across keymaps has not been established.
+
+The initial comparison showed keymap 1 on both slots. Synapse showed four directions and a
+disabled click on the profile without XInput clicks. The analog profile sent clicks. After a
+Synapse reset the first slot changed from `01` to `00` in B9 and clicks worked again. The reset
+also changed other assignments. B1 still showed zeros after the slot, so the sequence
+`04 00 12 1F 20 21` on the second slot is not required for clicks. After selecting eight
+directions in Synapse on a profile labeled Profile4, both the live B9 and **hardware slot 1**
+returned `02`, while slot 4 returned `00`. Confirm the actual slot from the device.
+
+The [indicator chart](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTARUSV2PRO-00000747-en.pdf#page=7)
+uses orange, green, blue, orange + green, orange + blue, green + blue, all on and all off in
+that order. Changing the live keymap also changed key records read for an inactive slot even
+though that slot's B6 stayed at 1. The desktop editor therefore restricts native key edits to
+the active profile and checks the live selector before and after each write. These checks cannot
+make the USB sequence atomic. Do not switch profiles or keymaps during a save.
+
+No keymap selector or stick mode write is implemented. Before adding one, verify the actual
+Synapse transaction for a single change and its reversal, including the destination slot,
+keymap, center button and unrelated assignments. Never infer a write from a GET number.
 
 ### Compatibility
 

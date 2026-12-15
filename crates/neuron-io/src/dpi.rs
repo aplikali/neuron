@@ -245,7 +245,7 @@ mod tests {
                 let mut args = [0; ARGS_LEN];
                 args[1..3].copy_from_slice(&x.to_be_bytes());
                 args[3..5].copy_from_slice(&y.to_be_bytes());
-                Ok(Reply { status: Status::Ok, transaction_id: 0, class: cmd.class, id: cmd.id, args })
+                Ok(Reply { status: Status::Ok, transaction_id: 0, class: cmd.class, id: cmd.id, size: cmd.size, args })
             });
             assert_eq!(calls, [(0x05, vec![0, 0x09, 0x60, 0x03, 0x20, 0, 0]), (0x85, vec![0])]);
             assert_eq!(result.is_ok(), (x, y) == (2400, 800));

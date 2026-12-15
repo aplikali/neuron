@@ -47,7 +47,7 @@ settings after each check. Leave the primary click untouched.
 | --- | --- |
 | Basilisk V3 Pro | On USB and HyperSpeed, enter 2400 DPI and verify the reading. Try a preset step, then reapply 2400 and try a DPI hold. Either action may restore a preset value. Record both readings. On Bluetooth, check profile switching and the absence of direct DPI editing. |
 | Naga V3 Pro | Check the matching side view and button mappings for each available plate. Verify that changing the active profile updates the displayed mappings. |
-| Tartarus V2 Pro | Assign a Basilisk side button to another existing keypad profile, save the Neuron profile and press the button. Verify the new slot and switch back to the original. Check stick directions, diagonals, release and XInput click. |
+| Tartarus V2 Pro | Assign a Basilisk side button to another existing keypad profile, save the Neuron profile and press the button. Verify the new slot and switch back to the original. Check the active keymap and indicator colors, including keymap 8 with all lights off. Refresh after changing the keymap and verify that a native draft stays on its original keymap. Check stick directions, diagonals, release and XInput click. |
 | Tartarus Pro | Verify fixed key and wheel signals in the Neuron editor. It has no onboard profile selector. |
 | Dygma Defy | Check wired and wireless operation, layer switching and the preview of stored macros and superkey gestures. Previewing a sequence must never play it. |
 

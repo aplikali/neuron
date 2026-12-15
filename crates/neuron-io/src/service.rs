@@ -28,6 +28,13 @@ use crate::scan::{DeviceStatus, razer_serial, scan_with};
 use crate::units::{self, Units};
 use crate::{defy_layer, onboard, razer_buttons};
 
+struct ButtonSave {
+    config: Config,
+    changes: Vec<ButtonChange>,
+    unit: Option<String>,
+    keymap: Option<u8>,
+}
+
 enum Request {
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
     SetDpi {
@@ -68,7 +75,7 @@ enum Request {
         device: String,
         profile: u8,
         /// The buttons to write, and the unit that must be at the address (`unit_there`).
-        save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
+        save: Option<ButtonSave>,
         reply: mpsc::Sender<Result<ProfileButtons, String>>,
     },
     /// Makes a button a Razer device handles itself send its signal in the profile in use, at the
@@ -79,7 +86,7 @@ enum Request {
         unit: Option<String>,
         input: String,
         /// The profile the page showed in use, and the button's action there, as the page read it.
-        seen: (u8, Action),
+        seen: (u8, Action, Option<u8>),
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
@@ -256,9 +263,10 @@ impl DeviceService {
                         }
                         Request::Buttons { device, profile, save, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| match save {
-                                Some((config, changes, unit)) => {
+                                Some(ButtonSave { config, changes, unit, keymap }) => {
                                     unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
                                     Usb::open(api, &device).and_then(|mut usb| {
+                                        usb.expect_keymap(profile, keymap)?;
                                         razer_buttons::save(&mut usb, &device, &config, profile, &changes)
                                     })
                                 }
@@ -271,10 +279,11 @@ impl DeviceService {
                         Request::Reveal { device, reply, .. } if defy_layer::is_dygma(&device) => {
                             let _ = reply.send(Err("Neuron edits the profiles of Razer devices".into()));
                         }
-                        Request::Reveal { device, unit, input, seen: (profile, action), config, reply } => {
+                        Request::Reveal { device, unit, input, seen: (profile, action, keymap), config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
                                 unit_there(razer_serial(api, &device), &device, unit.as_deref())?;
                                 Usb::open(api, &device).and_then(|mut usb| {
+                                    usb.expect_keymap(profile, keymap)?;
                                     razer_buttons::reveal(&mut usb, &device, &config, &input, profile, &action)
                                 })
                             });
@@ -602,23 +611,56 @@ impl DeviceService {
         config: Config,
         changes: Vec<ButtonChange>,
     ) -> Result<ProfileButtons, String> {
+        let at = self.address(device)?;
+        let keymap = self.scanned_keymap(&at, profile);
+        self.save_buttons_at(device, &at, profile, config, changes, keymap)
+    }
+
+    // Older callers have no keymap in their draft. Require the active selection
+    // from the last scan and recheck it on the device thread before writing.
+    fn scanned_keymap(&self, at: &str, profile: u8) -> Option<u8> {
+        let identities = self.identities();
+        let read = identities.read.get(at)?;
+        if read.onboard.as_ref()?.active != profile {
+            return None;
+        }
+        Some(read.keymaps.as_ref()?.active)
+    }
+
+    /// The desktop editor supplies the live Tartarus keymap captured by the draft.
+    pub fn save_buttons_in_keymap(
+        &self,
+        device: &str,
+        profile: u8,
+        config: Config,
+        changes: Vec<ButtonChange>,
+        keymap: Option<u8>,
+    ) -> Result<ProfileButtons, String> {
+        self.save_buttons_at(device, &self.address(device)?, profile, config, changes, keymap)
+    }
+
+    fn save_buttons_at(
+        &self,
+        device: &str,
+        at: &str,
+        profile: u8,
+        config: Config,
+        changes: Vec<ButtonChange>,
+        keymap: Option<u8>,
+    ) -> Result<ProfileButtons, String> {
         let unit = units::split_address(device).is_none().then(|| device.to_string());
-        let result = self.ask_buttons(&self.address(device)?, profile, Some((config, changes, unit)));
+        let result = self.ask_buttons(at, profile, Some(ButtonSave { config, changes, unit, keymap }));
         // A save refused halfway may have written some buttons already.
         self.changed(device);
         result
     }
 
-    fn ask_buttons(
-        &self,
-        at: &str,
-        profile: u8,
-        save: Option<(Config, Vec<ButtonChange>, Option<String>)>,
-    ) -> Result<ProfileButtons, String> {
+    fn ask_buttons(&self, at: &str, profile: u8, save: Option<ButtonSave>) -> Result<ProfileButtons, String> {
         if razer_ble::is_bluetooth(at) {
             let at = at.to_string();
             return self.bluetooth.run(move |link| match save {
-                Some((config, changes, unit)) => {
+                Some(ButtonSave { keymap: Some(_), .. }) => Err("Invalid keypad connection".into()),
+                Some(ButtonSave { config, changes, unit, .. }) => {
                     unit_there(razer_ble::serial(link, &at), &at, unit.as_deref())?;
                     razer_buttons::save(&mut BluetoothMemory::new(link, &at)?, &at, &config, profile, &changes)
                 }
@@ -659,7 +701,7 @@ impl DeviceService {
             })?;
         }
         let (reply, answer) = mpsc::channel();
-        let seen = (profile, action);
+        let seen = (profile, action, self.scanned_keymap(at, profile));
         let input = input.to_string();
         self.ask(Request::Reveal { device: at.to_string(), unit, input, seen, config, reply }, answer)
     }

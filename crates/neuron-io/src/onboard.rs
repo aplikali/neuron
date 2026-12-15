@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use neuron_core::{DeviceModel, InputDef, InputId, Sends, Signal};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
 use neuron_devices::razer::report::{Status, commands, decode};
+use neuron_devices::razer::tartarus;
 use serde::Serialize;
 
 use crate::razer::{Error, RazerControl};
@@ -158,9 +159,26 @@ fn analog_points(control: &RazerControl, record: &Record) -> Result<Option<[u8; 
     Err(Error::NoReply)
 }
 
+pub(crate) fn live_keymap(control: &RazerControl) -> Option<u8> {
+    let reply = control.call(&tartarus::selected(commands::LIVE), 0).ok()?;
+    tartarus::selection(commands::LIVE, reply.payload()?)
+}
+
+pub(crate) fn check_keymap(control: &RazerControl, profile: u8, keymap: u8) -> Result<(), String> {
+    if !tartarus::matches_live(profile, keymap, |c| Some(control.call(&c, 0).ok()?.payload()?.to_vec())) {
+        return Err("Profil ou disposition du Tartarus modifiés ou illisibles. Actualise avec ⌘R.".into());
+    }
+    Ok(())
+}
+
 /// Writes `record`, on the layer its mode byte names, and checks that the device keeps its action,
 /// and an analog key its points.
-pub(crate) fn write_record(control: &RazerControl, keymap: Keymap, record: &Record) -> Result<(), String> {
+pub(crate) fn write_record(
+    control: &RazerControl,
+    keymap: Keymap,
+    record: &Record,
+    expected: Option<u8>,
+) -> Result<(), String> {
     let failed = |e: Error| format!("button {:#04x}: {e}", record[1]);
     let mut record = *record;
     // A keypad holds Hypershift as type 0x11 where a mouse holds 0x0C (`Action::Hypershift`).
@@ -177,7 +195,10 @@ pub(crate) fn write_record(control: &RazerControl, keymap: Keymap, record: &Reco
         (Keymap::Keys, Some(points)) => commands::set_analog_key_mapping(record, points),
         (Keymap::Keys, None) => commands::set_key_mapping(record),
     };
-    control.call(&command, 1).map_err(failed)?;
+    if let Some(n) = expected {
+        check_keymap(control, record[0], n)?;
+    }
+    control.call(&command, u32::from(expected.is_none())).map_err(failed)?;
     thread::sleep(Duration::from_millis(40));
     let stored = read_record_on(control, keymap, record[0], record[1], record[2] != 0).map_err(failed)?;
     if ButtonRecord::from_bytes(&stored).action != ButtonRecord::from_bytes(record).action {
@@ -185,6 +206,9 @@ pub(crate) fn write_record(control: &RazerControl, keymap: Keymap, record: &Reco
     }
     if points.is_some() && analog_points(control, record).map_err(failed)? != points {
         return Err(format!("key {:#04x} did not keep its actuation and release points", record[1]));
+    }
+    if let Some(n) = expected {
+        check_keymap(control, record[0], n)?;
     }
     Ok(())
 }

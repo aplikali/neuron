@@ -96,6 +96,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus",
             "tartarus-v2",
             "tartarus-v2-small",
+            "tartarus-keymaps",
             "tartarus-small",
             "tartarus-shortcut",
             "defy-thumb",
@@ -582,7 +583,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "naga-12" => studio.session.select_slot(1),
                     "tartarus" => studio.session.select_slot(2),
                     "tartarus-v2" => w.resize(size(px(1060.), px(680.))),
-                    "tartarus-v2-small" => studio.session.select_slot(1),
+                    "tartarus-v2-small" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
+                    "tartarus-keymaps" => {
+                        studio.close_op(w, cx);
+                        studio.session.select_slot(1);
+                    }
                     "tartarus-small" => {
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "key_20").unwrap();
@@ -739,6 +744,26 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                         .collect();
                     let (slots, profiles) =
                         if kind == Device::TartarusV2 { (4, vec![1, 2, 3, 4]) } else { (5, vec![1, 2]) };
+                    if kind == Device::TartarusV2 {
+                        d.keymaps = Some(neuron_devices::razer::tartarus::Keymaps {
+                            active: 8,
+                            names: [
+                                "Default",
+                                "FPS Rapid Trigger",
+                                "High Sensitivity",
+                                "Controller",
+                                "Default",
+                                "Default",
+                                "Default",
+                                "Default",
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, name)| (i as u8 + 1, name.into()))
+                            .collect(),
+                            stick: Some(neuron_devices::razer::tartarus::StickMode::EightWay),
+                        });
+                    }
                     d.onboard = Some(OnboardStatus { slots, profiles, active: 1, items: vec![], buttons });
                 }
             } else {

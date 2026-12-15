@@ -214,7 +214,7 @@ impl Studio {
                     .when(self.control_lit(i), |d| d.border_1().border_color(rgb(t.accent))),
             );
         }
-        let mut pad = panel().child(section(if v2 { "Stick analogique" } else { "Pavé directionnel" }, t)).child(
+        let mut pad = panel().child(section(if v2 { "Stick" } else { "Pavé directionnel" }, t)).child(
             col()
                 .items_center()
                 .gap(px(5.))
@@ -231,6 +231,9 @@ impl Studio {
         );
         if v2 {
             pad = pad.child(row().mt(px(4.)).child(self.detail_button("stick_click", "●", cx)));
+            if self.page == Page::Configure && self.session.device_ready() {
+                return col().gap(px(12.)).child(self.disposition("keymaps", cx)).child(pad);
+            }
             return pad;
         }
         let wheel = panel().child(section("Molette", t)).child(
