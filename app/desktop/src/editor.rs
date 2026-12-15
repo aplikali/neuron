@@ -193,8 +193,8 @@ impl Studio {
         }
         self.close_op(w, cx);
         match op {
-            RenameDevice(id) => return self.save_preference(id, live::Preference::Name(name), cx),
-            Automatic(draft) => return self.save_preference(draft.id, live::Preference::Switching(draft.rule), cx),
+            RenameDevice(id) => return self.save_preference(live::Preference::Name(id, name), cx),
+            Automatic(draft) => return self.save_preference(live::Preference::Switching(draft), cx),
             AddModule => return self.add_module(name, w, cx),
             DeleteModule => return self.write_module(true, w, cx),
             DiscardModule => return self.load_modules(true, w, cx),
@@ -460,6 +460,10 @@ impl Studio {
         let error = self.name_error(op, name.trim());
         let mut enabled = error.is_none() && !self.unchanged_name(op, name.trim());
         let (confirm, detail) = match op {
+            Automatic(draft) if !draft.available(s) => {
+                enabled = false;
+                ("Enregistrer", "Sélectionne à nouveau l’appareil.".into())
+            }
             Automatic(draft) => {
                 enabled = draft.can_save(s);
                 panel = panel.w(px(546.)).child(self.switching_panel(draft, cx));

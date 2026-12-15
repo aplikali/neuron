@@ -8,6 +8,7 @@ use neuron_io::config::{OnStart, OnStop, Switching};
 pub struct Draft {
     pub id: DeviceId,
     pub rule: Switching,
+    pub error: Option<String>,
     stop: bool,
 }
 
@@ -51,6 +52,7 @@ fn options(s: &Session, stop: bool) -> Vec<(OnStop, String)> {
 
 impl Draft {
     fn select(&mut self, stop: bool, value: OnStop) {
+        self.error = None;
         self.stop = stop;
         if stop {
             self.rule.stop = value;
@@ -63,8 +65,12 @@ impl Draft {
         }
     }
 
+    pub fn available(&self, s: &Session) -> bool {
+        s.can_switch_automatically() && s.unit().id == self.id
+    }
+
     pub fn can_save(&self, s: &Session) -> bool {
-        if !s.can_switch_automatically() || s.unit().id != self.id {
+        if !self.available(s) {
             return false;
         }
         let saved = s.unit().switching;
@@ -76,10 +82,14 @@ impl Draft {
             })
     }
 
-    pub fn hint(&self, s: &Session, demo: bool) -> &'static str {
-        if demo {
+    pub fn hint(&self, s: &Session, demo: bool) -> &str {
+        if let Some(error) = &self.error {
+            error
+        } else if demo {
             "Mode démo · Ces choix restent en mémoire."
-        } else if self.rule.stop == OnStop::Previous {
+        } else if s.unit().shared_switching {
+            "Une ancienne règle s’applique aussi à cette connexion partagée. Ces choix ne la remplacent pas."
+        } else if self.rule.stop == OnStop::Previous && matches!(self.rule.start, OnStart::Profile(_)) {
             if s.unit().kind == Device::Keyboard {
                 "Neuron rétablit la couche précédente si celle qu’il a activée est toujours en cours."
             } else {
@@ -97,12 +107,15 @@ impl Studio {
             return;
         }
         let unit = self.session.unit();
-        let draft = Draft { id: unit.id.clone(), rule: unit.switching, stop: false };
+        let draft = Draft { id: unit.id.clone(), rule: unit.switching, stop: false, error: None };
         self.open_op(Op::Automatic(draft), w, cx);
     }
 
     pub(super) fn switching_key(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(Op::Automatic(draft)) = &mut self.modal else { return };
+        if !draft.available(&self.session) {
+            return;
+        }
         match key {
             "left" | "right" => draft.stop = key == "right",
             "up" | "down" => {

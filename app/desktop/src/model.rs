@@ -270,6 +270,7 @@ pub struct Unit {
     pub id: DeviceId,
     pub identified: bool,
     pub switching: neuron_io::config::Switching,
+    pub shared_switching: bool,
     pub native_layer: usize,
     pub last_key: usize,
     pub reading: Option<crate::live::Reading>,

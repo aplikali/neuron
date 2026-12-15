@@ -217,6 +217,7 @@ pub(super) fn read_unit(
         id: DeviceId(device.id),
         identified,
         switching: Default::default(),
+        shared_switching: false,
         name: reading.model.clone(),
         native_layer,
         last_key,
@@ -244,15 +245,15 @@ impl Session {
         }
     }
 
-    fn apply_preference(&mut self, id: DeviceId, preference: Preference) {
-        let name = match preference {
-            Preference::Switching(rule) => {
-                if let Some(unit) = self.units.iter_mut().find(|u| u.id == id) {
-                    unit.switching = rule;
+    fn apply_preference(&mut self, preference: Preference) {
+        let (id, name) = match preference {
+            Preference::Switching(draft) => {
+                if let Some(unit) = self.units.iter_mut().find(|u| u.id == draft.id) {
+                    unit.switching = draft.rule;
                 }
                 return;
             }
-            Preference::Name(name) => name,
+            Preference::Name(id, name) => (id, name),
         };
         if name.is_empty() {
             self.device_names.remove(&id.0);
@@ -307,7 +308,11 @@ impl Live {
             .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
                 let switching = inventory.switching.get(&d.id).copied().unwrap_or_default();
-                Unit { switching, ..read_unit(d, names, &inventory.units) }
+                // Inventory already migrates connection rules with just one known owner.
+                let shared_switching = d.id != d.connection
+                    && inventory.switching.contains_key(&d.connection)
+                    && inventory.units.iter().any(|m| m.connection == d.connection && m.unit != d.id);
+                Unit { switching, shared_switching, ..read_unit(d, names, &inventory.units) }
             })
             .collect();
         for old in s.units.drain(..) {
@@ -370,25 +375,43 @@ impl Live {
 }
 
 pub(super) enum Preference {
-    Name(String),
-    Switching(neuron_io::config::Switching),
+    Name(DeviceId, String),
+    Switching(switching::Draft),
+}
+
+impl Preference {
+    fn id(&self) -> &DeviceId {
+        match self {
+            Self::Name(id, _) => id,
+            Self::Switching(draft) => &draft.id,
+        }
+    }
+
+    fn failed(self, error: String) -> editor::Op {
+        match self {
+            Self::Switching(mut draft) => {
+                draft.error = Some(error);
+                editor::Op::Automatic(draft)
+            }
+            Self::Name(..) => editor::Op::Error(error),
+        }
+    }
 }
 
 impl Studio {
-    pub(super) fn save_preference(&mut self, id: DeviceId, preference: Preference, cx: &mut Context<Self>) {
+    pub(super) fn save_preference(&mut self, preference: Preference, cx: &mut Context<Self>) {
         if self.page != Page::Configure
             || self.is_saving()
-            || !self.session.unit().identified
-            || self.session.unit().id != id
+            || self.session.units.get(self.session.slot).is_none_or(|u| !u.identified || &u.id != preference.id())
         {
             return;
         }
         let Some(live) = &mut self.live else {
-            self.session.apply_preference(id, preference);
+            self.session.apply_preference(preference);
             return;
         };
         let Some(reader) = live.reader.clone() else {
-            self.modal = Some(editor::Op::Error("Le moteur est indisponible.".into()));
+            self.modal = Some(preference.failed("Le moteur est indisponible.".into()));
             return;
         };
         // Discard any older inventory still in flight. No hardware scan is needed.
@@ -397,19 +420,19 @@ impl Studio {
         let task = cx.background_spawn(async move {
             let routing = &reader.engine.routing;
             let result = match &preference {
-                Preference::Name(name) => routing.set_device_name(&id.0, name),
-                Preference::Switching(rule) => routing.set_device_switching(&id.0, *rule),
+                Preference::Name(id, name) => routing.set_device_name(&id.0, name),
+                Preference::Switching(draft) => routing.set_device_switching(&draft.id.0, draft.rule),
             };
-            (id, preference, result)
+            (preference, result)
         });
         cx.spawn(async move |view, cx| {
-            let (id, preference, result) = task.await;
+            let (preference, result) = task.await;
             let _ = view.update(cx, |studio, cx| {
                 let Some(live) = &mut studio.live else { return };
                 live.pending = None;
                 match result {
                     Ok(()) => {
-                        studio.session.apply_preference(id, preference);
+                        studio.session.apply_preference(preference);
                         if let Some(tx) = &studio.menu {
                             let _ = tx.try_send(background::Event::Inventory);
                         }
@@ -421,7 +444,7 @@ impl Studio {
                             studio.read_inventory(false, cx);
                         }
                     }
-                    Err(error) => studio.modal = Some(editor::Op::Error(error)),
+                    Err(error) => studio.modal = Some(preference.failed(error)),
                 }
                 cx.notify();
             });
