@@ -2784,8 +2784,11 @@ fn device_command_tartarus_v2_offers_only_reported_profiles(cx: &mut TestAppCont
         w.press("enter", cx);
         w.click("kind-cpu", cx);
         // The fixed-signal Tartarus Pro and sleeping Naga are not targets.
+        assert!(w.find(("target", 1usize)).visible());
         assert!(w.try_find(("target", 2usize)).is_none());
         w.input("tartarus", cx);
+        assert!(w.find(("target", 0usize)).visible());
+        assert!(w.try_find(("target", 1usize)).is_none());
         w.press("enter", cx);
         for n in 1..=4usize {
             assert!(w.find(("device-profile", n)).visible());

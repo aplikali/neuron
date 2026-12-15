@@ -269,7 +269,7 @@ impl Studio {
             }
             if let Some(profiles) = &r.razer {
                 body = body.child(section("Profil natif", t));
-                let columns = if profiles.slots.len() == 4 { 2 } else { 3 };
+                let columns = if unit.kind == Device::TartarusV2 { 2 } else { 3 };
                 for slots in profiles.slots.chunks(columns) {
                     body = body.child(row().gap(px(6.)).flex_shrink_0().children(slots.iter().map(|slot| {
                         option(

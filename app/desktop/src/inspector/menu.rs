@@ -57,7 +57,7 @@ fn choices(s: &Session, query: &str) -> Vec<Choice> {
         add(Edit(Text), "type", "Saisir du texte", "ecrire");
         add(Edit(Layer), "layers", "Couche Neuron", "layer maintenir basculer");
         add(Edit(Profile), "arrow-left-right", "Changer de profil Neuron", "");
-        add(Edit(Device), "cpu", "Commander un appareil", "dpi profil natif macro defy tartarus v2 pro");
+        add(Edit(Device), "cpu", "Commander un appareil", "dpi profil natif macro defy tartarus pave");
         add(Edit(Script), "file-code", "Associer un script", "javascript js");
     } else if s.unit().kind == model::Device::Keyboard {
         add(Edit(Layer), "layers", "Couche du clavier", "layer maintenir basculer");

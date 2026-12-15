@@ -123,12 +123,12 @@ fn active_profile(control: &RazerControl) -> Result<u8, String> {
     Ok(decode::active_profile(&reply))
 }
 
-/// Opens the control channel of the Razer mouse `device`, for a command: never another device's.
+/// Opens the control channel for the specified Razer mouse or keypad.
 pub(crate) fn open(api: &HidApi, device: &str) -> Result<RazerControl, String> {
     let (vendor, product) = ids(device)?;
     // Other devices do not speak the Razer protocol: nothing to send them.
     if vendor != razer::VENDOR_ID {
-        return Err("Neuron sends this command to Razer mice only".into());
+        return Err("Neuron sends this command to Razer devices only".into());
     }
     // A mouse the press just woke up may still answer "asleep" for a moment: the calls that follow
     // ask again.
