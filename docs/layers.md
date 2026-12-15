@@ -150,8 +150,9 @@ capture USB traffic, open the keypad or replay commands. Keep raw captures outsi
 repository and never upload them. They can contain keystrokes and other private data.
 
 1. Use a backed-up spare profile. Note the firmware, hardware slot, keymap, stick settings
-   and center click assignment. Identify the bus and device numbers of the single
-   `1532:02eb` keypad in Windows. The tool cannot verify the model from these numbers.
+   and center click assignment. Identify the single `1532:02eb` keypad in Windows.
+   In [Wireshark's USB details](https://www.wireshark.org/docs/dfref/u/usb.html), read
+   `usb.bus_id` and `usb.device_address`. The tool cannot verify the model from these numbers.
 2. Limit [USBPcap 1.5 or later](https://desowin.org/usbpcap/captureformat.html) to that device.
    Record one reversible adjustment in Synapse, such as changing only the orientation in
    pure analog mode. Stop recording. In a separate capture, restore the original value.
@@ -167,11 +168,17 @@ python3 -I -B tools/probes/tartarus_reports.py --bus 3 --device 9 change.pcap un
 ```
 
 Only share the printed table and counts, the settings before and after, firmware, slot and
-keymap. The table counts outbound class `02` requests by interface, command and two argument
-bytes (hex). It excludes reads, replies and interrupt traffic. It only shows pairs in the
-ranges 0–4 and 0–8 with zero padding. Other matching requests contribute only to a count.
-The byte meanings are unknown. A difference cannot establish the command order, device
-acceptance or persistence. An empty comparison can mean the device uses another format.
+keymap. The table counts outbound class `02` requests by interface, command, declared size
+and first two argument bytes. The command, size and bytes are hexadecimal. Some Razer
+commands declare the full 80-byte buffer, so the tool reports sizes `02` and `50` separately.
+It excludes reads, replies and interrupt traffic.
+
+The first two values must fit 0–4 and 0–8 and every remaining argument byte must be zero.
+These limits cover the live copy, four hardware slots and eight keymaps without assuming
+what either byte means. Other matching requests and invalid checksums are counted separately
+without showing their contents. If either file has no comparable request, the tool prints the
+counts and exits with an error. Check the target and file format. Synapse may use a different
+request format. A difference cannot establish command order, device acceptance or persistence.
 
 ### Compatibility
 

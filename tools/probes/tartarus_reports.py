@@ -60,37 +60,42 @@ def request(packet, bus, device):
     # Mirror neuron-devices/src/razer/report.rs. Never print an arbitrary payload.
     if report[0] or any(report[2:5]) or report[89] or report[5] > 80:
         return None
-    if reduce(operator.xor, report[2:88]) != report[88]:
-        raise ValueError("Invalid checksum on a class 02 request.")
     return interface, report
 
 
 def summarize(stream, bus, device):
     pairs = Counter()
     hidden = 0
+    invalid = 0
     for packet in packets(stream):
         result = request(packet, bus, device)
         if result is None:
             continue
         interface, report = result
-        # Only expose two small values with zero padding. Their meaning is unknown.
-        if report[5] != 2 or report[8] > 4 or report[9] > 8 or any(report[10:88]):
+        if reduce(operator.xor, report[2:88]) != report[88]:
+            invalid += 1
+            continue
+        # Some class 02 commands declare the entire argument buffer (report.rs).
+        # Bound both forms to the live/slot and keymap ranges without assuming meaning.
+        if report[5] not in (2, 0x50) or report[8] > 4 or report[9] > 8 or any(report[10:88]):
             hidden += 1
             continue
-        pairs[interface, report[7], report[8], report[9]] += 1
-    return pairs, hidden
+        pairs[interface, report[7], report[5], report[8], report[9]] += 1
+    return pairs, hidden, invalid
 
 
 def compare(change, undo):
-    left, hidden_left = change
-    right, hidden_right = undo
+    left, hidden_left, invalid_left = change
+    right, hidden_right, invalid_right = undo
     print("Other class 02 requests withheld (change / undo):", hidden_left, "/", hidden_right)
+    print("Invalid checksums skipped (change / undo):", invalid_left, "/", invalid_right)
     if not left or not right:
-        raise ValueError("No comparable two-byte requests in one or both files. Check the target and format.")
-    print("interface  command  byte0  byte1  change  undo")
+        raise ValueError("No comparable requests in one or both files. Check the target and format.")
+    print("interface  command  size  byte0  byte1  change  undo")
     for key in sorted(left.keys() | right.keys()):
-        interface, command, first, second = key
-        print(f"{interface:9d}    02/{command:02X}     {first:02X}     {second:02X}  {left[key]:6d}  {right[key]:4d}")
+        interface, command, size, first, second = key
+        print(f"{interface:9d}    02/{command:02X}    {size:02X}     {first:02X}     {second:02X}"
+              f"  {left[key]:6d}  {right[key]:4d}")
 
 
 def main():
