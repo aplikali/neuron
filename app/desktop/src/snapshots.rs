@@ -212,7 +212,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_shortcuts(w, cx);
                     }
                     "shortcuts" => {}
-                    "shortcut-search" => studio.edit_shortcut(Some(0), w, cx),
+                    "shortcut-search" => {
+                        studio.filter.update(cx, |f, cx| f.set_value("", w, cx));
+                        studio.edit_shortcut(Some(0), w, cx);
+                    }
                     "shortcut-edit" => studio.change_shortcut(|e| e.step = shortcuts::Step::Action),
                     "shortcut-actions" => {
                         studio.shortcuts = None;

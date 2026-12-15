@@ -25,6 +25,14 @@ fn summary<T>(ids: Option<&[T]>, name: impl Fn(&T) -> String, all: &str, plural:
     }
 }
 
+fn source_title(unit: &model::Unit) -> String {
+    if unit.reading.as_ref().is_some_and(|r| r.status == live::State::Disconnected) {
+        format!("{} (déconnecté)", unit.name)
+    } else {
+        unit.name.clone()
+    }
+}
+
 fn toggle<T: PartialEq>(ids: &mut Option<Vec<T>>, id: T) {
     let list = ids.get_or_insert_default();
     if list.contains(&id) {
@@ -45,15 +53,18 @@ impl Studio {
         )
     }
 
+    fn missing_source(&self, id: &str) -> String {
+        self.session
+            .device_names
+            .get(id)
+            .map_or_else(|| "Appareil déconnecté".into(), |name| format!("{name} (déconnecté)"))
+    }
+
     fn device_scope(&self, ids: Option<&[DeviceId]>, expand: bool) -> String {
         summary(
             ids,
             |id| {
-                self.session
-                    .units
-                    .iter()
-                    .find(|u| &u.id == id)
-                    .map_or_else(|| "Appareil déconnecté".into(), |u| u.name.clone())
+                self.session.units.iter().find(|u| &u.id == id).map_or_else(|| self.missing_source(&id.0), source_title)
             },
             "Tous les appareils",
             "appareils",
@@ -180,13 +191,13 @@ impl Studio {
             let on = trigger_name(item.on);
             let profiles = self.profile_scope(item.profiles.as_deref(), filtering);
             let devices = self.device_scope(item.devices.as_deref(), filtering);
-            let scope = format!("{profiles}  ·  {devices}");
             if filtering {
-                let terms = navigation::searchable(&format!("{keys} {on} {name} {scope}"));
+                let terms = navigation::searchable(&format!("{keys} {on} {name} {profiles} {devices}"));
                 if !query.split_whitespace().all(|word| terms.contains(word)) {
                     continue;
                 }
             }
+            let scope = format!("{profiles}  ·  {devices}");
             count += 1;
             list = list.child(
                 button(("shortcut", i), format!("{keys} · {on} · {name} · {scope}"), cx, move |s, w, cx| {
@@ -433,7 +444,7 @@ impl Studio {
                 .units
                 .iter()
                 .filter(|u| !u.id.0.contains('@'))
-                .map(|u| (u.id.0.clone(), u.name.clone()))
+                .map(|u| (u.id.0.clone(), source_title(u)))
                 .collect()
         } else {
             self.session.saved_profiles.iter().map(|(id, name)| (id.clone(), name.clone())).collect()
@@ -445,8 +456,8 @@ impl Studio {
         };
         for id in &ids {
             if !entries.iter().any(|(key, _)| key == *id) {
-                let name = if devices { "Appareil déconnecté" } else { "Profil indisponible" };
-                entries.push(((*id).clone(), name.into()));
+                let name = if devices { self.missing_source(id) } else { "Profil indisponible".into() };
+                entries.push(((*id).clone(), name));
             }
         }
         for (i, (id, name)) in entries.into_iter().enumerate() {

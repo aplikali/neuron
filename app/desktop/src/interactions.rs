@@ -3058,18 +3058,25 @@ fn global_shortcuts_capture_scope_and_save_independently_of_native_drafts(cx: &m
 fn global_shortcuts_search_every_selected_profile_and_device(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         view.update(cx, |studio, _| {
+            studio.session.device_names.insert("razer:PRIVATE".into(), "Atelier".into());
+            studio.session.units[0].reading.as_mut().unwrap().status = super::live::State::Disconnected;
             let item = &mut studio.demo_shortcuts.shortcuts[1];
             item.profiles = Some(vec!["Gaming".into(), "Création".into(), "missing-profile".into()]);
             item.devices = Some(vec![
                 studio.session.units[0].id.clone(),
                 studio.session.units[1].id.clone(),
                 neuron_core::DeviceId("razer:PRIVATE".into()),
+                neuron_core::DeviceId("razer:UNKNOWN".into()),
             ]);
         });
         w.click("shortcuts", cx);
+        let compact = w.find(("shortcut", 1usize));
+        assert!(compact.label().unwrap().ends_with("3 profils  ·  4 appareils"));
         for (query, found) in [
             ("missing-profile", false),
             ("private", false),
+            ("unknown", false),
+            ("atelier deconnecte", true),
             ("profil indisponible deconnecte", true),
             ("3 profils", true),
             ("gaming basilisk", true),
@@ -3082,7 +3089,14 @@ fn global_shortcuts_search_every_selected_profile_and_device(cx: &mut TestAppCon
             assert!(w.try_find(("shortcut", 0usize)).is_none(), "{query}");
             assert_eq!(w.try_find(("shortcut", 1usize)).is_some(), found, "{query}");
         }
+        let expanded = w.find(("shortcut", 1usize));
+        let label = expanded.label().unwrap();
+        assert!(label.contains("Gaming, Création, Profil indisponible"));
+        assert!(label.contains("Basilisk V3 Pro (déconnecté), Defy, Atelier (déconnecté), Appareil déconnecté"));
         w.click(("shortcut", 1usize), cx);
+        w.click("shortcut-devices", cx);
+        assert_eq!(w.find(("scope", 2usize)).label(), Some("Atelier (déconnecté)"));
+        w.click("shortcut-back", cx);
         w.click(("shortcut-on", 1usize), cx);
         w.click("shortcut-save", cx);
         let items = &view.read(cx).demo_shortcuts.shortcuts;
