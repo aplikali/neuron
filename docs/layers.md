@@ -241,9 +241,9 @@ draws any of them, as the keyboard plays it on top of the layers on now (a key t
 layer 0's): the layer the keyboard is on, or the one picked in the menu next to the device's. Otherwise it draws
 the default layer. A profile binds the keys the keyboard sends, so a binding made on one layer's drawing applies
 wherever the keyboard sends that key, on any of its layers. If the selected Neuron layer binds or inherits a
-key absent from every known Defy layer, use **Hors schéma** below the drawing to edit or remove that binding
-in **Liste**. The example includes legacy
-physical IDs (`side_1`, `key_16`) alongside signal bindings.
+key absent from every known Defy layer or unavailable to macOS, use **Hors schéma** below the drawing to
+edit or remove that binding in **Liste**. The example includes legacy physical IDs (`side_1`, `key_16`)
+alongside signal bindings.
 
 A device model:
 

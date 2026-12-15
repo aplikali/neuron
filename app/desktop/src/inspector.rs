@@ -526,6 +526,7 @@ impl Studio {
             } else {
                 self.session.edit_signal(signal, binding);
             }
+            self.reconcile_list_focus();
         }
         self.close_picker(w, cx);
     }

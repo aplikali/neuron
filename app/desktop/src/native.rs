@@ -237,8 +237,16 @@ impl Session {
                     Some(patch) => patch.now.signal(),
                     None => c.signal,
                 };
-                if let Some(Signal::Key(k)) = signal {
+                // Only hide bindings that can be edited on the diagram. A key
+                // such as F21 can exist in the keymap without a macOS key code.
+                if let Some(sig @ Signal::Key(k)) = signal
+                    && keys.contains(&k)
+                    && neuron_runtime::observable(&sig)
+                {
                     keys.remove(&k);
+                    if keys.is_empty() {
+                        return vec![];
+                    }
                 }
             }
         }

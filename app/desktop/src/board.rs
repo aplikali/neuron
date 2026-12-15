@@ -279,6 +279,7 @@ impl Studio {
     fn list_view(&self, offboard: &[Key], cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let s = &self.session;
+        let focused = matches!(self.key_focus, ControlFocus::Offboard(key) if offboard.contains(&key));
         let mut list = col()
             .id(("inputs", s.slot))
             .size_full()
@@ -294,7 +295,7 @@ impl Studio {
                     .px(px(14.))
                     .gap(px(8.))
                     .child(section("Hors schéma", t).w(px(132.)))
-                    .child(text("Ces touches sont absentes des couches du Defy.", 13., t.sub)),
+                    .child(text("Ces touches ne sont pas modifiables sur le schéma du Defy.", 13., t.sub)),
             );
             for &key in offboard {
                 let input = neuron_core::Signal::Key(key).into();
@@ -315,6 +316,7 @@ impl Studio {
                         move |studio, w, cx| studio.open_inspector(Some(key), w, cx),
                     )
                     .aria_selected(on)
+                    .children(on.then(|| self.anchor()))
                     .justify_start()
                     .px(px(14.))
                     .h(px(42.))
@@ -342,7 +344,7 @@ impl Studio {
             let on = self.control_selected(i);
             list = list.child(
                 button(("input", i), c.name.clone(), cx, move |s, w, cx| s.pick_control(i, w, cx))
-                    .children(self.control_anchor(i))
+                    .children((!focused && i == s.selected).then(|| self.anchor()))
                     .aria_selected(on)
                     .justify_start()
                     .px(px(14.))
@@ -366,10 +368,25 @@ impl Studio {
 
     // Anchor Enter to the rendered control even after zooming or scrolling.
     pub(super) fn control_anchor(&self, index: usize) -> Option<impl IntoElement + use<>> {
-        (index == self.session.selected).then(|| {
-            let center = self.control_center.clone();
-            canvas(move |bounds, _, _| center.set(Some(bounds.center())), |_, _, _, _| {}).absolute().inset_0()
-        })
+        (index == self.session.selected).then(|| self.anchor())
+    }
+
+    fn anchor(&self) -> impl IntoElement + use<> {
+        let center = self.control_center.clone();
+        canvas(move |bounds, _, _| center.set(Some(bounds.center())), |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    pub(super) fn reconcile_list_focus(&mut self) {
+        let ControlFocus::Offboard(key) = self.key_focus else { return };
+        let keys = self.session.offboard_keys();
+        if let Err(index) = keys.binary_search(&key) {
+            if let Some(&next) = keys.get(index).or_else(|| keys.last()) {
+                self.key_focus = ControlFocus::Offboard(next);
+            } else {
+                self.key_focus = ControlFocus::Physical;
+                self.input_scroll.scroll_to_item(self.session.selected + 1);
+            }
+        }
     }
 
     pub(super) fn step_control(&mut self, reverse: bool) {

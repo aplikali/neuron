@@ -263,7 +263,6 @@ impl Studio {
     }
     fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         self.popup = None;
-        self.key_focus = ControlFocus::None;
         if self.page != Page::Configure {
             return;
         }
@@ -279,6 +278,8 @@ impl Studio {
         }
         if self.session.slot != slot {
             self.reset_device_view();
+        } else {
+            self.reconcile_list_focus();
         }
         self.device_scroll.scroll_to_item(self.session.slot);
         self.load_preview(cx);
@@ -479,9 +480,9 @@ impl Studio {
                 self.open_inspector(Some(key), w, cx);
             } else {
                 self.pick_control(self.session.selected, w, cx);
-                if let Some(center) = self.control_center.get() {
-                    self.popup = Some(center);
-                }
+            }
+            if let Some(center) = self.control_center.get() {
+                self.popup = Some(center);
             }
         } else {
             return;
