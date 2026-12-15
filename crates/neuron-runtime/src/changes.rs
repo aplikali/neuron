@@ -60,6 +60,7 @@ impl ProfileStore {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn isolated_engine() -> (std::path::PathBuf, Arc<crate::Engine>) {
         use neuron_core::Output;
@@ -74,12 +75,18 @@ mod tests {
             fn log(&self, _: String) {}
             fn error(&self, _: String) {}
         }
-        let dir = std::env::temp_dir().join(format!(
-            "neuron-story-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        // Parallel tests can start on the same clock tick. Claim each directory exclusively.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("neuron-story-{}-{id}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create test directory: {e}"),
+            }
+        };
+        std::fs::create_dir(dir.join("scripts")).unwrap();
         let scripts = Arc::new(Scripts::start(dir.join("scripts"), Arc::new(Silent)));
         let app = crate::Engine::new(dir.clone(), scripts, |_| {});
         (dir, app)
