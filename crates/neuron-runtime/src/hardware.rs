@@ -1,11 +1,13 @@
 //! Only explicit UI commands reach this module. Scanning and previewing never write.
 use super::{ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
 use neuron_core::{DeviceCommand, DpiStep};
+use neuron_io::DpiChange;
 
 #[derive(Clone, Debug)]
 pub enum HardwareCommand {
     Activate { from: u8, to: u8 },
     Dpi(DpiStep),
+    SetDpi(DpiChange),
     Create,
     Delete(u8),
     Rename { slot: u8, name: String },
@@ -34,6 +36,16 @@ impl HardwareCommand {
         let holds = |n: &u8| (1..=o.slots).contains(n) && o.profiles.contains(n);
         let valid = match self {
             Self::Activate { from, to } => o.active == *from && holds(to),
+            Self::SetDpi(change) => {
+                mouse
+                    && !d.bluetooth
+                    && change.valid()
+                    && change.profile == o.active
+                    && holds(&o.active)
+                    && d.dpi_stage == Some(change.stage)
+                    && (1..=d.dpi_stages.len()).contains(&usize::from(change.stage))
+                    && d.dpi.zip(d.live_dpi_y) == Some(change.before)
+            }
             Self::Create => mouse && o.profiles.len() < o.slots as usize,
             Self::Delete(slot) => {
                 mouse && holds(slot) && o.active != *slot && o.profiles.len() > 1 && !(d.bluetooth && *slot == 1)
@@ -101,6 +113,7 @@ impl Reader {
                     .ok_or("La sélection active a changé sur l’appareil. Réessaie.")?;
             }
             HardwareCommand::Dpi(step) => self.devices.run_command(id, DeviceCommand::Dpi { step })?,
+            HardwareCommand::SetDpi(change) => self.devices.set_current_dpi(id, address, change)?,
             HardwareCommand::Create => return self.devices.edit_profiles(id, None).map(Some),
             HardwareCommand::Delete(slot) => {
                 if self.devices.active_profile(id)? == slot {
@@ -149,6 +162,27 @@ mod tests {
         assert!(!Dpi(DpiStep::Up).takes_profile_control());
         assert!(!Buttons { slot: 1, changes: vec![] }.takes_profile_control());
         assert!(!Keys(vec![]).takes_profile_control());
+    }
+
+    #[test]
+    fn direct_dpi_requires_a_matching_live_mouse_reading() {
+        let mut d = device(DeviceKind::Mouse);
+        d.dpi_stages = vec![800, 1600, 3200];
+        d.dpi_stage = Some(2);
+        d.dpi = Some(1600);
+        let cmd = SetDpi(DpiChange { profile: 3, stage: 2, before: (1600, 1600), after: (2400, 2400) });
+        assert!(cmd.validate(&d).is_err());
+        d.live_dpi_y = Some(1600);
+        assert!(cmd.validate(&d).is_ok());
+        assert!(!cmd.takes_profile_control());
+        d.bluetooth = true;
+        assert!(cmd.validate(&d).is_err());
+        d.bluetooth = false;
+        d.kind = Some(DeviceKind::Keypad);
+        assert!(cmd.validate(&d).is_err());
+        d.kind = Some(DeviceKind::Mouse);
+        d.dpi_stage = Some(1);
+        assert!(cmd.validate(&d).is_err());
     }
 
     #[test]

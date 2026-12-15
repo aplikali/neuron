@@ -20,7 +20,7 @@ use neuron_devices::razer::mapping::Action;
 
 use crate::config::Config;
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
-use crate::dpi::{self, DpiRequest, Holds};
+use crate::dpi::{self, DpiChange, DpiRequest, Holds};
 use crate::razer_ble::{self, BluetoothMemory, BluetoothService};
 use crate::razer_buttons::{ButtonChange, ProfileButtons, Usb};
 use crate::scan::{DeviceStatus, razer_serial, scan_with};
@@ -29,6 +29,12 @@ use crate::{defy_layer, onboard, razer_buttons};
 
 enum Request {
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
+    SetDpi {
+        device: String,
+        unit: String,
+        change: DpiChange,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     /// Carries out a `device` action, or ends a command that lasts while its input is held. Nobody
     /// waits for it, unless another program asked for it (`reply`).
     Command {
@@ -157,6 +163,15 @@ impl DeviceService {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
                             };
+                            let _ = reply.send(result);
+                        }
+                        Request::SetDpi { device, unit, change, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| {
+                                if unit.starts_with("razer:") {
+                                    unit_there(razer_serial(api, &device), &device, Some(&unit))?;
+                                }
+                                dpi::set_current(api, &mut holds, &unit, &device, change)
+                            });
                             let _ = reply.send(result);
                         }
                         Request::Command { device, unit, command, release, at, reply } => {
@@ -490,6 +505,16 @@ impl DeviceService {
         if matches!(command, DeviceCommand::Profile { .. }) && !release {
             self.changed(device);
         }
+    }
+
+    /// Direct sensitivity edits only apply to the mouse on the connection the editor showed.
+    pub fn set_current_dpi(&self, id: &str, address: &str, change: DpiChange) -> Result<(), String> {
+        let (device, unit) = self.reach(id)?;
+        if unit != id || device != address || razer_ble::is_bluetooth(&device) || !change.valid() {
+            return Err("Vérifie la connexion et les réglages de la souris.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::SetDpi { device, unit, change, reply }, answer)
     }
 
     /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and

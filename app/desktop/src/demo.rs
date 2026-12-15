@@ -51,6 +51,7 @@ pub fn unit(kind: Device) -> model::Unit {
         device.battery = Some(86);
         device.polling_hz = Some(1000);
         device.dpi = Some(1600);
+        device.live_dpi_y = Some(1600);
         device.dpi_stages = vec![400, 800, 1600, 3200, 6400];
         device.dpi_stage = Some(3);
         device.onboard =

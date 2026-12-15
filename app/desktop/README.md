@@ -336,8 +336,20 @@ DPI, connection, battery and polling rate when available. Hover for the full rea
 Open **Réglages** (the gear beside the device name) to switch profiles or layers.
 Choosing a profile or layer in the active list switches the hardware immediately, even in the Neuron editor.
 **Aperçu** marks the slot being edited when it differs from the active one.
-On supported USB and HyperSpeed mice, **−** and **+** step through the active DPI presets.
-The change affects the live copy. Switching profiles restores the new profile's own presets.
+
+On supported USB and HyperSpeed mice, **−** and **+** move between DPI presets.
+To use 2400 DPI between the 1600 and 3200 presets, click the value beside **Sensibilité**,
+type `2400` and choose **Appliquer**. This sets the mouse's current sensitivity immediately,
+even when you are previewing a different profile. The range is 100 to 30,000 in steps of 50.
+If the mouse reports different X and Y values, you can edit them separately.
+Neuron checks the active profile, stage and sensitivity before applying and reads both axes
+back afterwards. Direct entry needs a readable live stage table and active profile.
+
+The stored presets stay intact. A preset step, a profile switch or the end of a DPI hold
+can restore a preset value. In the demo, stepping away and back returns to 1600 DPI.
+For a change only while a button is held, use **Maintenir les DPI** instead.
+Adding, removing or overwriting presets in an existing onboard profile still needs hardware
+verification. Creating a new profile can already copy the current live stages to its new slot.
 
 To tell two identical mice apart, choose **Renommer l’appareil** in the gear menu.
 If the device has no active controls, use the pencil beside its name. The name is local

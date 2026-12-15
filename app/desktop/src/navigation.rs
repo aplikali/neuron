@@ -361,7 +361,7 @@ impl Studio {
             let (detail, available) = match &u.reading {
                 Some(r) if r.status == live::State::Ready => {
                     let info = match (r.active_name(), r.dpi) {
-                        (Some(active), Some(dpi)) => format!("{active} · {dpi} DPI"),
+                        (Some(active), Some(dpi)) => format!("{active} · {}", r.dpi_label(dpi)),
                         (Some(active), None) => format!("{active} · {}", r.connection),
                         _ => r.connection.to_owned(),
                     };

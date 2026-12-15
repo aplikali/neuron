@@ -3,7 +3,42 @@
 use super::*;
 use editor::Op;
 use neuron_core::{DeviceId, DpiStep};
+use neuron_io::DpiChange;
 use neuron_runtime::{HardwareCommand as Cmd, Inventory};
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Sensitivity {
+    id: DeviceId,
+    profile: u8,
+    stage: u8,
+    before: (u16, u16),
+    pub x: Entity<InputState>,
+    pub y: Option<Entity<InputState>>,
+}
+
+impl Sensitivity {
+    pub fn available(&self, s: &Session) -> bool {
+        s.units.get(s.slot).is_some_and(|unit| {
+            unit.id == self.id
+                && unit.identified
+                && unit.reading.as_ref().and_then(live::Reading::editable_dpi)
+                    == Some((self.profile, self.stage, self.before))
+        })
+    }
+
+    pub fn change(&self, s: &Session, cx: &App) -> Option<DpiChange> {
+        if !self.available(s) {
+            return None;
+        }
+        let x = Studio::read_dpi(&self.x, cx)?;
+        let y = match &self.y {
+            Some(field) => Studio::read_dpi(field, cx)?,
+            None => x,
+        };
+        let change = DpiChange { profile: self.profile, stage: self.stage, before: self.before, after: (x, y) };
+        change.valid().then_some(change)
+    }
+}
 
 impl live::Reading {
     pub fn choices(&self) -> Vec<(u8, &str)> {
@@ -31,13 +66,31 @@ impl live::Reading {
             parts.push(format!("{state} · {active}"));
         }
         if let Some(dpi) = self.dpi {
-            parts.push(format!("{dpi} DPI"));
+            parts.push(self.dpi_label(dpi));
         }
         parts.extend_from_slice(&self.stats);
         parts
     }
     pub fn adjustable_dpi(&self) -> Option<u16> {
-        self.dpi.filter(|_| self.can_step(DpiStep::Up) || self.can_step(DpiStep::Down))
+        self.dpi.filter(|_| self.editable_dpi().is_some() || self.can_step(DpiStep::Up) || self.can_step(DpiStep::Down))
+    }
+    pub fn dpi_label(&self, dpi: u16) -> String {
+        match self.live_dpi_y {
+            Some(y) if y != dpi => format!("{dpi} × {y} DPI"),
+            _ => format!("{dpi} DPI"),
+        }
+    }
+    fn editable_dpi(&self) -> Option<(u8, u8, (u16, u16))> {
+        let stage = self.stage?;
+        if self.bluetooth
+            || !self.mouse
+            || self.status != live::State::Ready
+            || self.active_name().is_none()
+            || !(1..=self.stages.len()).contains(&usize::from(stage))
+        {
+            return None;
+        }
+        Some((self.active?, stage, (self.dpi?, self.live_dpi_y?)))
     }
     pub fn can_step(&self, step: DpiStep) -> bool {
         if self.bluetooth || !self.mouse || self.status != live::State::Ready {
@@ -73,6 +126,27 @@ impl Session {
 }
 
 impl Studio {
+    pub fn edit_dpi(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let unit = self.session.unit();
+        let Some((profile, stage, before)) = unit.reading.as_ref().and_then(live::Reading::editable_dpi) else {
+            return;
+        };
+        if !unit.identified || self.page != Page::Configure || self.is_saving() {
+            return;
+        }
+        let x = Self::dpi_field(before.0, w, cx);
+        let y = (before.0 != before.1).then(|| Self::dpi_field(before.1, w, cx));
+        self.open_op(
+            Op::Sensitivity(Sensitivity { id: unit.id.clone(), profile, stage, before, x: x.clone(), y }),
+            w,
+            cx,
+        );
+        x.update(cx, |field, cx| {
+            field.focus(w, cx);
+            field.select_all(w, cx);
+        });
+    }
+
     pub fn activate(&mut self, to: u8, cx: &mut Context<Self>) {
         let Some(from) = self.session.unit().reading.as_ref().and_then(|r| r.active) else { return };
         if from != to {
@@ -89,6 +163,12 @@ impl Studio {
             match command {
                 Cmd::Activate { to, .. } => {
                     r.active = Some(to);
+                    if r.mouse
+                        && let Some(i) = r.stage.and_then(|n| n.checked_sub(1))
+                    {
+                        r.dpi = r.stages.get(usize::from(i)).copied();
+                        r.live_dpi_y = r.dpi;
+                    }
                     if let Some(p) = &mut r.razer {
                         p.active = to;
                     }
@@ -98,6 +178,12 @@ impl Studio {
                     let n = if step == DpiStep::Up { stage + 1 } else { stage - 1 };
                     r.stage = Some(n);
                     r.dpi = Some(r.stages[n as usize - 1]);
+                    r.live_dpi_y = r.dpi;
+                }
+                Cmd::SetDpi(change) => {
+                    // The demo keeps the original presets when setting current sensitivity.
+                    r.dpi = Some(change.after.0);
+                    r.live_dpi_y = Some(change.after.1);
                 }
                 _ => {}
             }
@@ -111,6 +197,7 @@ impl Studio {
         let text = match command {
             Cmd::Activate { .. } => "Activation sur l’appareil…",
             Cmd::Dpi(_) => "Changement de palier DPI…",
+            Cmd::SetDpi(_) => "Réglage de la sensibilité…",
             Cmd::Create => "Création du profil sur l’appareil…",
             Cmd::Delete(_) => "Sauvegarde et suppression du profil…",
             Cmd::Rename { .. } => "Enregistrement du nom…",
@@ -271,13 +358,26 @@ impl Studio {
             .tooltip(move |w, cx| Tooltip::new(desc).build(w, cx))
             .child(icon(icon_name, 15., t.sub))
         };
+        let value = bold(r.dpi_label(dpi), 13., t.text);
+        let edit = self.session.unit().identified && r.editable_dpi().is_some();
         row().px(px(5.)).child(bold("Sensibilité", 13., t.sub)).child(gap()).child(
             row()
-                .gap(px(6.))
+                .gap(px(3.))
                 .bg(rgb(t.raised))
                 .rounded(px(8.))
                 .child(step("dpi-down", "minus", "Palier DPI précédent", DpiStep::Down))
-                .child(bold(format!("{dpi} DPI"), 13., t.text))
+                .child(if edit {
+                    button("dpi-edit", "Régler la sensibilité", cx, Self::edit_dpi)
+                        .h(px(30.))
+                        .px(px(4.))
+                        .gap(px(5.))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(value)
+                        .child(icon("pen-line", 13., t.sub))
+                        .into_any_element()
+                } else {
+                    value.into_any_element()
+                })
                 .child(step("dpi-up", "plus", "Palier DPI suivant", DpiStep::Up)),
         )
     }

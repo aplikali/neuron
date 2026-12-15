@@ -139,7 +139,7 @@ pub mod commands {
     pub fn dpi() -> Command {
         Command::new(0x04, 0x85, 0x07, &[LIVE])
     }
-    /// Sets the DPI of the stage in use of `profile` (openrazer sets it this way in profile 0).
+    /// Sets current sensitivity (OpenRazer uses profile 0). The stage table has a separate command.
     pub fn set_dpi(profile: u8, x: u16, y: u16) -> Command {
         let ([x1, x2], [y1, y2]) = (x.to_be_bytes(), y.to_be_bytes());
         Command::new(0x04, 0x05, 0x07, &[profile, x1, x2, y1, y2, 0x00, 0x00])
