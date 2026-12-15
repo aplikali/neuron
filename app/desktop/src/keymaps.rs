@@ -1,7 +1,33 @@
-//! Inspect only the active hardware profile. The physical selector remains in control.
+//! Inspect the active keymap and compare stored stick settings without switching profiles.
 use super::*;
 use gpui_kit::base::TestSupportExt;
-use neuron_devices::razer::tartarus::{Keymaps, StickMode, indicators};
+use neuron_devices::razer::tartarus::{Keymaps, Orientation, StickMode, StickSettings, StickSide, indicators};
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Comparison {
+    Loading(u64),
+    Ready(Vec<StickSettings>),
+    Failed,
+}
+
+fn labels(stick: StickSettings) -> (&'static str, &'static str, &'static str) {
+    let side = match stick.side {
+        Some(StickSide::Left) => "Gauche",
+        Some(StickSide::Right) => "Droit",
+        None => "Inconnue",
+    };
+    let orientation = match stick.orientation {
+        Some(Orientation::Default) => "Par défaut",
+        Some(Orientation::Rotated) => "Pivoté",
+        None => "Inconnue",
+    };
+    match stick.mode {
+        Some(StickMode::Analog) => ("Analogique pur", side, orientation),
+        Some(StickMode::FourWay) => ("4 directions", "—", "—"),
+        Some(StickMode::EightWay) => ("8 directions", "—", "—"),
+        None => ("Inconnu", "Inconnue", "Inconnue"),
+    }
+}
 
 fn indicator_label(n: u8) -> String {
     let colors = indicators(n)
@@ -98,35 +124,150 @@ impl Studio {
         if let Some(reason) = s.keypad_blocked() {
             panel = panel.child(text(reason, 13., t.text));
         }
-        let mode = match s.keymaps().and_then(|m| m.stick) {
-            Some(StickMode::Analog) => "Stick · Analogique pur",
-            Some(StickMode::FourWay) => "Stick · 4 directions",
-            Some(StickMode::EightWay) => "Stick · 8 directions",
-            None => "Stick · Mode inconnu",
+        let stick = s.keymaps().map(|m| m.stick).unwrap_or_default();
+        let (mode, side, orientation) = labels(stick);
+        panel = panel.child(line(t)).child(section("Stick", t));
+        let description = if stick.mode == Some(StickMode::Analog) {
+            format!("{mode}  ·  Affectation : {side}  ·  Orientation : {orientation}")
+        } else if stick.mode.is_none() {
+            "Mode inconnu".to_owned()
+        } else {
+            mode.to_owned()
         };
-        panel = panel.child(line(t)).child(section(mode,t))
-            .child(text("Si le clic ne répond pas, vérifie dans Synapse qu’il n’est pas désactivé. Neuron attend le clic du stick droit (XInput).",13.,t.text).line_height(px(19.)))
-            .child(text("Sauvegarde le profil dans Synapse, puis essaie Personnaliser → Stick → Analogique pur sur la disposition concernée. Évite de réinitialiser le profil entier.",13.,t.sub).line_height(px(19.)));
+        panel = panel.child(bold(description,13.,t.text))
+            .child(text("Si le clic ne répond pas, vérifie son affectation dans Synapse. Sauvegarde le profil avant d’essayer le mode Analogique pur, sans le réinitialiser.",13.,t.sub).line_height(px(19.)));
+        let mut actions = row();
+        if s.device_ready() && s.keymaps().is_some() && !s.unit().id.0.contains('@') {
+            actions = actions.child(
+                button("compare-sticks", "Comparer les profils", cx, Self::compare_sticks)
+                    .h(px(34.))
+                    .px(px(12.))
+                    .bg(rgb(t.raised))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(bold("Comparer les profils", 13., t.text)),
+            );
+        }
         if !s.profiles.is_empty()
             && s.device_ready()
             && s.native_profiles().is_some_and(|p| p.shown().state == razer::Load::Ready)
             && let Some(i) = s.controls().iter().position(|c| c.id.0 == "stick_click")
         {
-            panel = panel.child(
-                row().justify_end().child(
-                    button("bind-stick", "Affecter le clic dans Neuron", cx, move |studio, w, cx| {
-                        studio.close_op(w, cx);
-                        studio.set_workspace(false, cx);
-                        studio.pick_control(i, w, cx);
-                    })
-                    .h(px(34.))
-                    .px(px(12.))
-                    .bg(rgb(t.text))
-                    .hover(|d| d.opacity(0.9))
-                    .child(bold("Affecter le clic dans Neuron", 13., t.bg)),
-                ),
+            actions = actions.child(gap()).child(
+                button("bind-stick", "Affecter le clic dans Neuron", cx, move |studio, w, cx| {
+                    studio.close_op(w, cx);
+                    studio.set_workspace(false, cx);
+                    studio.pick_control(i, w, cx);
+                })
+                .h(px(34.))
+                .px(px(12.))
+                .bg(rgb(t.text))
+                .hover(|d| d.opacity(0.9))
+                .child(bold("Affecter le clic dans Neuron", 13., t.bg)),
             );
         }
-        panel
+        panel.child(actions)
+    }
+}
+
+impl Studio {
+    fn compare_sticks(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let s = &self.session;
+        let (Some(live), Some(maps)) = (&mut self.live, s.keymaps()) else { return };
+        let unit = s.unit();
+        let Some(reading) = &unit.reading else { return };
+        let Some(active) = reading.active else { return };
+        let (id, address, keymap) = (unit.id.0.clone(), reading.address.clone(), maps.active);
+        live.preview_token += 1;
+        let token = live.preview_token;
+        let reader = live.reader.clone();
+        self.open_op(editor::Op::TartarusSticks(Comparison::Loading(token)), w, cx);
+        // Snapshot and interaction fixtures supply the completion without a transport.
+        let Some(reader) = reader else { return };
+        let task = cx.background_spawn(async move { reader.tartarus_sticks(&id, &address, active, keymap) });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |studio, cx| {
+                studio.finish_comparison(token, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn finish_comparison(
+        &mut self,
+        token: u64,
+        result: Result<Vec<StickSettings>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal == Some(editor::Op::TartarusSticks(Comparison::Loading(token))) {
+            self.modal = Some(editor::Op::TartarusSticks(result.map_or(Comparison::Failed, Comparison::Ready)));
+            cx.notify();
+        }
+    }
+
+    pub fn sticks_panel(&self, data: &Comparison, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut panel = col().gap(px(14.));
+        panel = match data {
+            Comparison::Loading(_) => panel.child(text("Lecture des profils du pavé…", 13., t.sub)),
+            Comparison::Failed => {
+                panel.child(text("Lecture impossible. Ferme ce panneau puis actualise le pavé avec ⌘R.", 13., t.text))
+            }
+            Comparison::Ready(settings) => {
+                let active = self.session.unit().reading.as_ref().and_then(|r| r.active);
+                let mut table = col().gap(px(5.)).child(
+                    row()
+                        .px(px(12.))
+                        .h(px(26.))
+                        .child(bold("Profil", 12., t.sub).flex_1())
+                        .child(bold("Mode", 12., t.sub).w(px(136.)))
+                        .child(bold("Affectation", 12., t.sub).w(px(112.)))
+                        .child(bold("Orientation", 12., t.sub).w(px(100.))),
+                );
+                for &stick in settings {
+                    let n = stick.profile;
+                    let on = Some(n) == active;
+                    let (mode, side, orientation) = labels(stick);
+                    table = table.child(
+                        row()
+                            .id(("stick-profile", usize::from(n)))
+                            .test_support()
+                            .aria_label(format!("Profil {n} · {mode} · {side} · {orientation}"))
+                            .aria_selected(on)
+                            .px(px(11.))
+                            .h(px(44.))
+                            .rounded(px(9.))
+                            .border_1()
+                            .border_color(rgb(if on { t.green } else { t.stroke }))
+                            .when(on, |d| d.bg(rgb(t.tint)))
+                            .child(
+                                row()
+                                    .flex_1()
+                                    .gap(px(8.))
+                                    .child(bold(format!("Profil {n}"), 13., t.text))
+                                    .when(on, |d| d.child(text("Actif", 12., t.green))),
+                            )
+                            .child(text(mode, 13., t.text).w(px(136.)))
+                            .child(text(side, 13., t.text).w(px(112.)))
+                            .child(text(orientation, 13., t.text).w(px(100.))),
+                    );
+                }
+                panel.child(table)
+                    .child(text("L’affectation et l’orientation s’appliquent en mode analogique pur. En mode pivoté, pousser vers le haut donne gauche et pousser vers la droite donne haut.",13.,t.sub).line_height(px(19.)))
+            }
+        };
+        panel.child(line(t)).child(
+            row().child(
+                button("back-keymaps", "Retour aux dispositions", cx, |s, w, cx| {
+                    s.open_op(editor::Op::TartarusKeymaps, w, cx)
+                })
+                .h(px(34.))
+                .px(px(12.))
+                .bg(rgb(t.raised))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(icon("chevron-left", 14., t.sub))
+                .child(bold("Retour aux dispositions", 13., t.text)),
+            ),
+        )
     }
 }

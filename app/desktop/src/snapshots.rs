@@ -97,6 +97,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-v2",
             "tartarus-v2-small",
             "tartarus-keymaps",
+            "tartarus-sticks",
             "tartarus-small",
             "tartarus-shortcut",
             "defy-thumb",
@@ -585,6 +586,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "tartarus-v2" => w.resize(size(px(1060.), px(680.))),
                     "tartarus-v2-small" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
                     "tartarus-keymaps" => {
+                        studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)
+                    }
+                    "tartarus-sticks" => {
                         studio.close_op(w, cx);
                         studio.session.select_slot(1);
                     }
@@ -673,6 +677,26 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
 }
 
 // Simulated inventory shared by screenshots and interaction tests.
+pub(super) fn sticks() -> Vec<neuron_devices::razer::tartarus::StickSettings> {
+    use neuron_devices::razer::tartarus::{Orientation, StickMode, StickSettings, StickSide};
+    vec![
+        StickSettings {
+            profile: 1,
+            mode: Some(StickMode::Analog),
+            side: Some(StickSide::Right),
+            orientation: Some(Orientation::Default),
+        },
+        StickSettings { profile: 2, mode: Some(StickMode::FourWay), ..Default::default() },
+        StickSettings { profile: 3, mode: Some(StickMode::EightWay), ..Default::default() },
+        StickSettings {
+            profile: 4,
+            mode: Some(StickMode::Analog),
+            side: Some(StickSide::Left),
+            orientation: Some(Orientation::Rotated),
+        },
+    ]
+}
+
 pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
     use neuron_core::{Key, Layer, Profile, Signal};
     use neuron_runtime::{DeviceStatus, OnboardStatus};
@@ -761,7 +785,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                             .enumerate()
                             .map(|(i, name)| (i as u8 + 1, name.into()))
                             .collect(),
-                            stick: Some(neuron_devices::razer::tartarus::StickMode::EightWay),
+                            stick: sticks()[0],
                         });
                     }
                     d.onboard = Some(OnboardStatus { slots, profiles, active: 1, items: vec![], buttons });

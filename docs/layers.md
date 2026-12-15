@@ -26,8 +26,8 @@ finds the device behind each one and posts what the engine decides; device model
   (`wheel:up`). The key name refers to a HID usage. A firmware-only function such as switching DPI sends
   no assignable signal. The editor excludes chords and unsupported key codes. A chord can still contain
   individual events that already have bindings. On the Tartarus V2 Pro, the four stick directions use
-  `stick:up`, `stick:right`, `stick:down` and `stick:left`. Neuron maps the XInput right thumb
-  button to `stick:click` when the active onboard profile sends it.
+  `stick:up`, `stick:right`, `stick:down` and `stick:left`. Neuron maps the selected XInput
+  thumb button to `stick:click` when the active onboard profile sends it.
   Neuron opens the read-only stick transport only for profiles with stick bindings. Each interface
   uses the calibrated 90° rotation. Diagonals press two directions and disconnect releases them.
 - **Assignment**. Within each Neuron layer the key is the pair of device ID and signal. Every control
@@ -67,8 +67,10 @@ the onboard profile slot. Slot zero reads the live state.
 | `02/B5` | Request a profile and keymap. Both numbers are echoed. The label starts at argument offset 20. |
 | `02/B6` | Selected keymap. Both the live copy and active slot 1 followed the physical selector through 1, 2, 4, 5, 1 and 8. Intermediate selections were skipped. |
 | `02/B9` | Observed stick modes: `00` analog, `01` four directions, `02` eight directions. This byte does not establish the center button assignment. |
+| `02/C4` | Analog stick assignment. Observed `00` right and `01` left. |
+| `02/C5` | Analog orientation. Observed `00` default and `01` rotated. |
 
-For B6 and B9 the request size was `50` hex. Byte 5 of each 90-byte reply declared `02`
+For B6, B9, C4 and C5 the request size was `50` hex. Byte 5 of each 90-byte reply declared `02`
 bytes of payload. For example, with all lights off B6 returned `00 08` live and `01 08`
 on the active profile. With orange and green lit the pair was `00 04` and `01 04`, while
 inactive slot 2 still returned `02 01`. The editor reads B9 live because the scope of
@@ -81,6 +83,35 @@ also changed other assignments. B1 still showed zeros after the slot, so the seq
 `04 00 12 1F 20 21` on the second slot is not required for clicks. After selecting eight
 directions in Synapse on a profile labeled Profile4, both the live B9 and **hardware slot 1**
 returned `02`, while slot 4 returned `00`. Confirm the actual slot from the device.
+
+To compare analog settings, quit Neuron and connect a single keypad. Check that the active
+slot and live keymap match at both ends of this read-only sequence. Only interpret C4 and C5
+when the corresponding B9 is zero. The example prints at least four argument bytes, including
+padding. Use only the echoed slot and the following value for these four GETs.
+
+```sh
+cargo run --locked -p neuron-io --example razerget -- 1532:02eb \
+  05:84:01 02:b6:50:00 02:b9:50:00 02:c4:50:00 02:c5:50:00 \
+  02:b9:50:01 02:c4:50:01 02:c5:50:01 02:b9:50:04 02:c4:50:04 02:c5:50:04 \
+  02:b6:50:00 05:84:01
+```
+
+In the analog comparison, slots 1 and 4 both reported keymap 1. The C4/C5 pair was
+`00/00` on slot 1 (right, default) and `01/01` on slot 4 (left, rotated). Changing just
+the orientation of Profile4 to default in Synapse produced `01/00` on slot 4. Slot 1
+separately reported eight directions after reconnection. With hardware slot 4 active, the
+live pair matched slot 4. A 20-second check recorded six press/release pairs on the left
+thumb button, positive left X for forward motion, no right input and no HID motion.
+This confirms differences between slots. The scope within a slot across keymaps is unknown.
+
+In the observed USB reports the [XInput](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_gamepad)
+left button uses mask `40` in byte 2 with axes at offsets 6 and 8. The right button uses
+`80` with axes at 10 and 12. Neuron selects one pair per USB location after a scan and
+defaults to right when the live analog assignment is unavailable. It ignores triggers and
+the other stick so controller emulation on those channels stays separate. The direction
+mapper keeps its existing calibration. [Razer's rotated layout](https://www.razer.com/blog/new-razer-tartarus-v2-pro-thumbstick-options-guided-by-your-feedback)
+maps physical up to left and right to up. Motion in that mode still needs a hardware
+check before applying any additional software rotation.
 
 The [indicator chart](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTARUSV2PRO-00000747-en.pdf#page=7)
 uses orange, green, blue, orange + green, orange + blue, green + blue, all on and all off in
