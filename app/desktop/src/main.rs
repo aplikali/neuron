@@ -28,6 +28,7 @@ mod recovery;
 mod scripts;
 mod shortcuts;
 mod startup;
+mod stick;
 mod switching;
 use navigation::{Library, Switcher};
 mod ui;
@@ -334,6 +335,7 @@ impl Studio {
                     || matches!(
                         op,
                         editor::Op::Automatic(_)
+                            | editor::Op::Stick(_)
                             | editor::Op::Applications(_)
                             | editor::Op::RemoveBinding(_)
                             | editor::Op::Sensitivity(_)
@@ -342,6 +344,11 @@ impl Studio {
                 self.confirm_op(w, cx);
             } else if matches!(op, editor::Op::Applications(_)) && matches!(key.key.as_str(), "up" | "down" | "space") {
                 self.application_key(&key.key, ev.is_held, cx);
+            } else if matches!(op, editor::Op::Stick(_))
+                && key.modifiers == Modifiers::default()
+                && matches!(key.key.as_str(), "left" | "right" | "up" | "down")
+            {
+                self.stick_key(&key.key, cx);
             } else if matches!(op, editor::Op::Automatic(_))
                 && matches!(key.key.as_str(), "left" | "right" | "up" | "down")
             {

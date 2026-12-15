@@ -223,6 +223,7 @@ pub(super) fn read_unit(
         id: DeviceId(device.id),
         identified,
         switching: Default::default(),
+        stick_tuning: Default::default(),
         shared_switching: false,
         name: reading.model.clone(),
         native_layer,
@@ -253,6 +254,14 @@ impl Session {
 
     fn apply_preference(&mut self, preference: Preference) {
         let (id, name) = match preference {
+            Preference::Stick(draft) => {
+                if let Some(unit) = self.units.iter_mut().find(|u| u.id == draft.id)
+                    && unit.reading.as_ref().and_then(|r| r.active) == Some(draft.slot)
+                {
+                    unit.stick_tuning = draft.tuning;
+                }
+                return;
+            }
             Preference::Switching(draft) => {
                 if let Some(unit) = self.units.iter_mut().find(|u| u.id == draft.id) {
                     unit.switching = draft.rule;
@@ -326,11 +335,17 @@ impl Live {
             .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
                 let switching = inventory.switching.get(&d.id).copied().unwrap_or_default();
+                let stick_tuning = inventory
+                    .stick_tuning
+                    .get(&d.id)
+                    .and_then(|slots| slots.get(&d.onboard.as_ref()?.active))
+                    .copied()
+                    .unwrap_or_default();
                 // Inventory already migrates connection rules with just one known owner.
                 let shared_switching = d.id != d.connection
                     && inventory.switching.contains_key(&d.connection)
                     && inventory.units.iter().any(|m| m.connection == d.connection && m.unit != d.id);
-                Unit { switching, shared_switching, ..read_unit(d, names, &inventory.units) }
+                Unit { switching, shared_switching, stick_tuning, ..read_unit(d, names, &inventory.units) }
             })
             .collect();
         self.known = inventory.units;
@@ -397,6 +412,7 @@ impl Live {
 
 pub(super) enum Preference {
     Name(DeviceId, String),
+    Stick(stick::Draft),
     Switching(switching::Draft),
 }
 
@@ -404,12 +420,17 @@ impl Preference {
     fn id(&self) -> &DeviceId {
         match self {
             Self::Name(id, _) => id,
+            Self::Stick(draft) => &draft.id,
             Self::Switching(draft) => &draft.id,
         }
     }
 
     fn failed(self, error: String) -> editor::Op {
         match self {
+            Self::Stick(mut draft) => {
+                draft.error = Some(error);
+                editor::Op::Stick(draft)
+            }
             Self::Switching(mut draft) => {
                 draft.error = Some(error);
                 editor::Op::Automatic(draft)
@@ -442,6 +463,7 @@ impl Studio {
             let routing = &reader.engine.routing;
             let result = match &preference {
                 Preference::Name(id, name) => routing.set_device_name(&id.0, name),
+                Preference::Stick(draft) => routing.set_stick_tuning(&draft.id.0, draft.slot, draft.tuning),
                 Preference::Switching(draft) => routing.set_device_switching(&draft.id.0, draft.rule),
             };
             (preference, result)

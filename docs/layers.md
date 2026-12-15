@@ -29,7 +29,8 @@ finds the device behind each one and posts what the engine decides; device model
   `stick:up`, `stick:right`, `stick:down` and `stick:left`. Neuron maps the selected XInput
   thumb button to `stick:click` when the active onboard profile sends it.
   Neuron opens the read-only stick transport only for profiles with stick bindings. Each interface
-  uses the calibrated 90° rotation. Diagonals press two directions and disconnect releases them.
+  uses the calibrated 90° rotation. By default diagonals press two directions. Disconnect
+  releases held directions and click.
 - **Assignment**. Within each Neuron layer the key is the pair of device ID and signal. Every control
   that emits the same signal on that device uses the same assignment, including across onboard profiles.
   The same signal from a different device has an independent assignment.
@@ -41,6 +42,15 @@ signals to display and edit. To hold a shared Neuron layer, assign a distinct si
 control and bind that signal to a Neuron `hold` action.
 
 ### Tartarus V2 Pro stick reports
+
+The [local stick controls](../app/desktop/README.md#tartarus-v2-pro-stick) apply an optional
+turn after calibration, a radial dead zone and a choice of four or eight directions.
+Neuron resolves the USB location, physical unit and active onboard slot from the latest
+scan. Local settings are stored under `stick_tuning` by unit and slot in `settings.json`.
+The mapper keeps both channels on the same settings through a held gesture. Release occurs
+five percentage points below the activation threshold. In four-way mode, deflected XInput
+axes take priority over simultaneous HID motion so the two sources cannot form a diagonal.
+The firmware orientation reading alone never adds a software turn.
 
 On firmware 1.02, HID report 11 carried motion (elements `FB` and `FC`) on two onboard profiles.
 On slot 2, three stick clicks also produced three XInput press/release pairs. In reports

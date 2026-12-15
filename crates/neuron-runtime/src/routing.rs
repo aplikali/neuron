@@ -10,7 +10,7 @@ use neuron_core::{
     Action, DeviceId, DeviceModel, InputId, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Sends, Shortcuts,
     Signal,
 };
-use neuron_io::config::{AppProfile, Config, ProfileId, Profiles, Settings, Switching};
+use neuron_io::config::{AppProfile, Config, ProfileId, Profiles, Settings, StickTuning, Switching};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted};
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
@@ -483,7 +483,7 @@ impl Routing {
             Ok(service) => {
                 // Events name the units Neuron has met.
                 service.set_units(state.units());
-                service.set_left_sticks(state.devices.left_sticks());
+                service.set_stick_inputs(state.devices.stick_inputs(&state.settings));
                 state.service = Some(service);
                 state.status = Status::Active;
             }
@@ -957,6 +957,44 @@ impl Routing {
         Ok(())
     }
 
+    /// Software mapping for a specific onboard slot. Saving never activates that slot.
+    pub fn set_stick_tuning(&self, device: &str, slot: u8, tuning: StickTuning) -> Result<(), String> {
+        let mut state = self.state();
+        state.check_device_id(device)?;
+        if !(1..=4).contains(&slot) || !(StickTuning::MIN..=StickTuning::MAX).contains(&tuning.deadzone) {
+            return Err("Vérifie le profil et la zone morte.".into());
+        }
+        let mut settings = state.settings.clone();
+        if self.config.load_settings() != settings {
+            return Err("Les réglages ont changé sur le disque. Relance Neuron avant de réessayer.".into());
+        }
+        // A setting stored before the serial was known must not reappear after reset.
+        let mut remove = |id: &str| {
+            if let Some(slots) = settings.stick_tuning.get_mut(id) {
+                slots.remove(&slot);
+                if slots.is_empty() {
+                    settings.stick_tuning.remove(id);
+                }
+            }
+        };
+        for (connection, unit) in settings.units.sole() {
+            if unit == device {
+                remove(connection);
+            }
+        }
+        if tuning == StickTuning::default() {
+            remove(device);
+        } else {
+            settings.stick_tuning.entry(device.to_string()).or_default().insert(slot, tuning);
+        }
+        self.config.save_settings(&settings).map_err(|e| e.to_string())?;
+        state.settings = settings;
+        if let Some(service) = &state.service {
+            service.set_stick_inputs(state.devices.stick_inputs(&state.settings));
+        }
+        Ok(())
+    }
+
     /// The names given to each keyboard's own layers and each mouse's own profiles, by device id and
     /// number from 1.
     pub fn layer_names(&self) -> BTreeMap<String, BTreeMap<u8, String>> {
@@ -1065,7 +1103,7 @@ impl Routing {
             state.settings_of.insert(device, setting);
         }
         if let Some(service) = &state.service {
-            service.set_left_sticks(state.devices.left_sticks());
+            service.set_stick_inputs(state.devices.stick_inputs(&state.settings));
             if changed {
                 service.set_models(state.models_as_set());
             }

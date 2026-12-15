@@ -449,6 +449,26 @@ the keypad's **Réglages** to see the last reading, including the active profile
 indicator colors and detected stick mode. All three lights off means keymap 8 on firmware
 1.02. A Synapse profile name may differ from its onboard slot number.
 
+Open **Régler dans Neuron** beside the stick or inside **Disposition**. These local settings
+apply to all Neuron direction bindings for this keypad and its **active onboard profile**,
+across keymaps and Neuron profiles. The panel shows the slot it will save, even when the
+editor previews another slot. After switching on the keypad, refresh with ⌘R first.
+
+- **4 directions** picks one direction at a time. **8 directions** (default) combines
+  two adjacent bindings for a diagonal.
+- **Rotation supplémentaire** turns the directions Neuron receives. For example, choose
+  **90° à droite** if pushing forward currently activates Left and you want Up instead.
+  Leave it at **Aucune** when the directions already match.
+- **Zone morte** controls the deflection needed to start a direction. The default is 30%.
+  Adjust it from 10% to 60% in steps of five percentage points. Raise it for drift or lower
+  it for a lighter touch.
+
+Use ↑/↓ to select a row and ←/→ to adjust it. **Enregistrer** or Return saves to
+`settings.json` on this Mac. Escape cancels. **Par défaut** followed by **Enregistrer**
+removes the override for this slot. Center the stick to finish a held gesture before testing
+a change. These controls need motion reports. They leave the click, Synapse settings and
+controller output unchanged.
+
 Choose **Comparer les profils** to read the stick settings of the occupied hardware slots.
 The highlighted row identifies the active slot. Opening this panel never switches profiles.
 Only **Analogique pur** uses **Affectation** (left or right controller stick) and **Orientation**

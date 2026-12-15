@@ -145,7 +145,9 @@ impl StickMapper {
         });
         if !stays {
             let score = |s: usize| angular_distance(angle, center(s)) - self.half_width(s);
-            self.sector = (0..8).min_by(|&a, &b| score(a).total_cmp(&score(b)));
+            // A zero-width diagonal can otherwise win an exact 45° tie.
+            let step = if self.config.diagonal_width <= 0.0 { 2 } else { 1 };
+            self.sector = (0..8).step_by(step).min_by(|&a, &b| score(a).total_cmp(&score(b)));
         }
         self.direction = self.sector.map_or(Direction::NONE, |s| SECTOR_DIRECTIONS[s]);
         self.direction
@@ -263,6 +265,10 @@ mod tests {
     fn diagonal_width_zero_disables_diagonals() {
         let mut m = StickMapper::new(StickMapperConfig { diagonal_width: 0.0, ..Default::default() });
         assert_eq!(m.update(0.75, 0.66), Direction::RIGHT);
+        for (x, y) in [(1., 1.), (-1., 1.), (-1., -1.), (1., -1.)] {
+            m.reset();
+            assert_eq!(m.update(x, y).0.count_ones(), 1);
+        }
     }
 
     #[test]

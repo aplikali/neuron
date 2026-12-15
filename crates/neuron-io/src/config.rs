@@ -42,6 +42,9 @@ pub struct Settings {
     /// creates on a Razer mouse have no name area.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layer_names: BTreeMap<String, BTreeMap<u8, String>>,
+    /// Local direction mapping by keypad and onboard profile number.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stick_tuning: BTreeMap<String, BTreeMap<u8, StickTuning>>,
     /// The names the user gave devices, by device id: two identical mice, for one.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub device_names: BTreeMap<String, String>,
@@ -54,6 +57,51 @@ pub struct Settings {
 pub struct AppProfile {
     pub name: String,
     pub profile: ProfileId,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StickTurn {
+    #[default]
+    None,
+    Left,
+    Right,
+    Half,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StickTuning {
+    pub four_way: bool,
+    pub turn: StickTurn,
+    pub deadzone: u8,
+}
+
+impl Default for StickTuning {
+    fn default() -> Self {
+        Self { four_way: false, turn: StickTurn::None, deadzone: 30 }
+    }
+}
+
+impl StickTuning {
+    pub const MIN: u8 = 10;
+    pub const MAX: u8 = 60;
+
+    pub fn mapper(self) -> neuron_core::StickMapperConfig {
+        // The default Tartarus orientation sends +X forward on either stick.
+        let rotation = match self.turn {
+            StickTurn::None => 90.,
+            StickTurn::Left => 180.,
+            StickTurn::Right => 0.,
+            StickTurn::Half => 270.,
+        };
+        neuron_core::StickMapperConfig {
+            rotation,
+            deadzone: f64::from(self.deadzone.clamp(Self::MIN, Self::MAX)) / 100.,
+            diagonal_width: if self.four_way { 0. } else { 45. },
+            ..Default::default()
+        }
+    }
 }
 
 impl Settings {
@@ -74,25 +122,32 @@ impl Settings {
             self.device_names.insert(to.to_string(), name);
             changed = true;
         }
-        if let Some(mut names) = self.layer_names.remove(from) {
-            let kept = self.layer_names.entry(to.to_string()).or_default();
-            names.retain(|layer, name| {
-                let moves = !kept.contains_key(layer);
-                if moves {
-                    kept.insert(*layer, std::mem::take(name));
-                    changed = true;
-                }
-                !moves
-            });
-            if kept.is_empty() {
-                self.layer_names.remove(to);
-            }
-            if !names.is_empty() {
-                self.layer_names.insert(from.to_string(), names);
-            }
-        }
+        changed |= move_slots(&mut self.layer_names, from, to);
+        changed |= move_slots(&mut self.stick_tuning, from, to);
         changed
     }
+}
+
+fn move_slots<T: Default>(map: &mut BTreeMap<String, BTreeMap<u8, T>>, from: &str, to: &str) -> bool {
+    let mut changed = false;
+    if let Some(mut names) = map.remove(from) {
+        let kept = map.entry(to.to_string()).or_default();
+        names.retain(|layer, name| {
+            let moves = !kept.contains_key(layer);
+            if moves {
+                kept.insert(*layer, std::mem::take(name));
+                changed = true;
+            }
+            !moves
+        });
+        if kept.is_empty() {
+            map.remove(to);
+        }
+        if !names.is_empty() {
+            map.insert(from.to_string(), names);
+        }
+    }
+    changed
 }
 
 /// The profile Neuron puts a device on (a layer, on a keyboard) when routing starts, at launch or
@@ -769,6 +824,18 @@ mod tests {
     }
 
     #[test]
+    fn stick_tuning_moves_only_unclaimed_slots_to_the_unit() {
+        let mut settings = Settings::default();
+        let old = StickTuning { turn: StickTurn::Left, ..Default::default() };
+        let new = StickTuning { four_way: true, ..Default::default() };
+        settings.stick_tuning.insert("1532:02eb".into(), [(1, old), (4, old)].into());
+        settings.stick_tuning.insert("razer:TEST".into(), [(1, new)].into());
+        assert!(settings.rename_device("1532:02eb", "razer:TEST"));
+        assert_eq!(settings.stick_tuning["razer:TEST"], [(1, new), (4, old)].into());
+        assert_eq!(settings.stick_tuning["1532:02eb"], [(1, old)].into());
+    }
+
+    #[test]
     fn settings_round_trip_and_survive_a_broken_file() {
         let dir = TempDir::new("settings");
         let config = Config::new(&dir.0);
@@ -783,6 +850,11 @@ mod tests {
             [("org.example.mail".into(), AppProfile { name: "Mail".into(), profile: "desk".into() })].into();
         let settings = Settings {
             active_profile: Some("desk".into()),
+            stick_tuning: [(
+                "1532:02eb".into(),
+                [(4, StickTuning { four_way: true, turn: StickTurn::Left, deadzone: 20 })].into(),
+            )]
+            .into(),
             applications,
             paused: true,
             devices,
@@ -805,6 +877,7 @@ mod tests {
         fs::write(dir.0.join("settings.json"), r#"{ "paused": false }"#).unwrap();
         assert_eq!(config.load_settings().devices, BTreeMap::new());
         assert!(config.load_settings().applications.is_empty());
+        assert!(config.load_settings().stick_tuning.is_empty());
         fs::write(dir.0.join("settings.json"), "nope").unwrap();
         assert_eq!(config.load_settings(), Settings::default());
     }
