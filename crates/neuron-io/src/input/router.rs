@@ -502,6 +502,9 @@ impl Router {
 }
 
 #[cfg(test)]
+mod latency;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use neuron_core::{Action, Layer, LayerMode};
