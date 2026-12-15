@@ -100,6 +100,25 @@ cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
 cargo test --workspace --locked --all-features
 ```
 
+## Offline routing latency
+
+Run this from the repository root on an idle machine. Use the same hardware and Rust version
+when comparing revisions.
+
+```sh
+cargo test --locked --release -p neuron-io --lib offline_latency -- --ignored --nocapture
+```
+
+Each row reports the median, 95th and 99th percentiles in microseconds for 10,000 complete
+sequences after 500 warm-ups. A keyboard or mouse tap includes both press and release. A wheel
+notch is a single event. The four-event sequence holds a Basilisk layer, taps W on a Defy,
+then releases the layer. The script case includes the round trip to the QuickJS worker for
+`neuron.type('ok')` with an empty temporary module directory. All outputs stay in memory.
+
+The timer covers the router and its returned decisions. Hardware polling, macOS input capture,
+event posting and application response require separate end-to-end testing. The regular test
+suite checks the same decisions once per case without a timing threshold.
+
 ## A word of caution
 
 Neuron and the tools in `tools/probes` talk directly to device firmware, and some probes write to a device's
