@@ -12,7 +12,7 @@ pub enum Op {
     Stick(stick::Draft),
     StickMonitor(Entity<stick_monitor::Monitor>),
     TartarusKeymaps,
-    ReadingKeymaps,
+    ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
     Sensitivity(hardware::Sensitivity),
     RenameDevice(neuron_core::DeviceId),
@@ -66,7 +66,7 @@ impl Op {
             Automatic(_) => "Changement automatique",
             Stick(_) => "Stick dans Neuron",
             StickMonitor(_) => "Stick en direct",
-            TartarusKeymaps | ReadingKeymaps => "Dispositions du Tartarus",
+            TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
@@ -276,7 +276,7 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps | ReadingKeymaps
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps | ReadingKeymaps(_)
             | TartarusSticks(_) | StickMonitor(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
@@ -434,11 +434,11 @@ impl Studio {
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
         }
-        if matches!(op, TartarusKeymaps | ReadingKeymaps) {
+        if matches!(op, TartarusKeymaps | ReadingKeymaps(_)) {
             let contents = self
                 .keymaps_panel(cx)
                 .relative()
-                .when(*op == ReadingKeymaps, |d| d.child(div().absolute().inset_0().occlude()));
+                .when(matches!(op, ReadingKeymaps(_)), |d| d.child(div().absolute().inset_0().occlude()));
             return frame.child(panel.w(px(520.)).child(contents));
         }
         if let StickMonitor(monitor) = op {

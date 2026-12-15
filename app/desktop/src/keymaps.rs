@@ -99,7 +99,7 @@ impl Studio {
         }
         // Only this explicit read can update the panel. Normal inventory events stay deferred.
         live.busy = true;
-        self.modal = Some(Op::ReadingKeymaps);
+        self.modal = Some(Op::ReadingKeymaps(live.docs.epoch));
         cx.notify();
         // Interaction tests supply the result without starting a transport.
         if cfg!(test) {
@@ -132,7 +132,13 @@ impl Studio {
         live.busy = false;
         cx.notify();
         // Escape or a new dialog can overtake the read. Never reopen it or disturb a draft.
-        if self.modal != Some(Op::ReadingKeymaps) {
+        let Some(Op::ReadingKeymaps(epoch)) = self.modal else {
+            self.inventory_changed(cx);
+            return;
+        };
+        // A newer save takes priority, just as it does for a full inventory read.
+        if epoch != live.docs.epoch {
+            self.modal = Some(Op::TartarusKeymaps);
             self.inventory_changed(cx);
             return;
         }
@@ -171,12 +177,18 @@ impl Studio {
                 label.push_str(&format!("  ·  Disposition {}", maps.active));
             }
             header = header.child(text(label, 13., t.sub));
+        } else {
+            header = header.child(text("Profil actif inconnu", 13., t.sub));
         }
-        if self.keymap_address().is_some() {
+        let targeted = self.keymap_address().is_some();
+        if targeted {
             header = header.child(gap());
             if self.live.as_ref().is_some_and(|l| l.busy) {
-                let label =
-                    if self.modal == Some(Op::ReadingKeymaps) { "Lecture du pavé…" } else { "Analyse en cours…" };
+                let label = if matches!(self.modal, Some(Op::ReadingKeymaps(_))) {
+                    "Lecture du pavé…"
+                } else {
+                    "Analyse en cours…"
+                };
                 header = header.child(text(label, 12., t.sub));
             } else {
                 header = header.child(
@@ -224,10 +236,18 @@ impl Studio {
                 }
                 rows = rows.child(cards);
             }
-            panel = panel.child(rows)
-                .child(text("Le bouton du milieu près du stick change de disposition s’il a gardé sa fonction d’origine. Actualise ensuite la lecture du pavé.",13.,t.sub).line_height(px(19.)));
+            panel = panel.child(rows);
         }
-        if let Some(reason) = s.keypad_blocked() {
+        if self.live.is_some() && !targeted {
+            panel = panel.child(text("Pour actualiser, ferme ce panneau puis appuie sur ⌘R.", 13., t.sub));
+        } else if targeted && s.keymaps().is_some() && active.is_some() {
+            panel = panel.child(text("Le bouton du milieu près du stick change de disposition s’il a gardé sa fonction d’origine. Actualise ensuite la lecture du pavé.",13.,t.sub).line_height(px(19.)));
+        }
+        if s.keymaps().is_none() && !targeted {
+            panel = panel.child(text("Disposition inconnue.", 13., t.text));
+        } else if active.is_some()
+            && let Some(reason) = s.keypad_blocked()
+        {
             panel = panel.child(text(reason, 13., t.text));
         }
         let stick = s.keymaps().map(|m| m.stick).unwrap_or_default();
@@ -257,7 +277,7 @@ impl Studio {
         panel = panel.child(bold(description,13.,t.text))
             .child(text("Si le clic ne répond pas, vérifie son affectation dans Synapse. Sauvegarde le profil avant d’essayer le mode Analogique pur, sans le réinitialiser.",13.,t.sub).line_height(px(19.)));
         let mut actions = row();
-        if self.live.is_some() && s.device_ready() && s.keymaps().is_some() && !s.unit().id.0.contains('@') {
+        if self.live.is_some() && s.device_ready() && s.keymaps().is_some() && active.is_some() {
             actions = actions.child(
                 button("compare-sticks", "Comparer les profils", cx, Self::compare_sticks)
                     .h(px(34.))
