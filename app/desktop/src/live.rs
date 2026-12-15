@@ -264,12 +264,20 @@ impl Session {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InventoryRead {
+    Cached,
+    Scan,
+}
+
 pub struct Live {
     pub(super) reader: Option<Reader>,
     pub(super) preview_token: u64,
     loaded: bool,
     pub(super) busy: bool,
-    pub(super) cache_pending: bool,
+    pub(super) next_read: Option<InventoryRead>,
+    #[cfg(test)]
+    pub(super) test_scans: usize,
     pub docs: documents::Documents,
     pub host: HostStatus,
     #[cfg(test)]
@@ -288,7 +296,9 @@ impl Live {
             preview_token: 0,
             loaded: false,
             busy: false,
-            cache_pending: false,
+            next_read: None,
+            #[cfg(test)]
+            test_scans: 0,
             docs: Default::default(),
             host: HostStatus::Unknown,
             errors: vec![],
@@ -449,9 +459,9 @@ impl Studio {
     // Keep only the request, never a snapshot that could become stale while a picker is open.
     pub(super) fn inventory_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(live) = &mut self.live
-            && !live.cache_pending
+            && live.next_read.is_none()
         {
-            live.cache_pending = true;
+            live.next_read = Some(InventoryRead::Cached);
             cx.notify();
         }
     }
@@ -485,25 +495,25 @@ impl Studio {
         self.live.as_mut().unwrap().reader = Some(reader);
         // Closing the last overlay or finishing a save notifies the view, even when hidden.
         cx.observe_self(|studio, cx| {
-            if studio.live.as_ref().is_some_and(|l| l.cache_pending && !l.busy) {
-                studio.read_inventory(false, cx);
+            if let Some(read) = studio.live.as_ref().and_then(|l| l.next_read) {
+                studio.read_inventory(read, cx);
             }
         })
         .detach();
         cx.observe_window_activation(w, |this, w, cx| {
             if w.is_window_active() {
-                this.refresh(cx);
+                this.read_inventory(InventoryRead::Scan, cx);
             }
         })
         .detach();
-        self.refresh(cx);
+        self.read_inventory(InventoryRead::Scan, cx);
         cx.spawn_in(w, async move |view, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(20)).await;
                 if view
                     .update_in(cx, |studio, w, cx| {
                         if w.is_window_active() && studio.switcher.is_none() {
-                            studio.refresh(cx);
+                            studio.read_inventory(InventoryRead::Scan, cx);
                         }
                     })
                     .is_err()
@@ -516,11 +526,16 @@ impl Studio {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.read_inventory(true, cx);
+        // Explicit refreshes take precedence over a queued cache read. Automatic
+        // scans above remain best-effort so a busy editor never builds a backlog.
+        if let Some(live) = &mut self.live {
+            live.next_read = Some(InventoryRead::Scan);
+            cx.notify();
+        }
     }
 
-    fn read_inventory(&mut self, scan: bool, cx: &mut Context<Self>) {
-        if (cfg!(test) && scan) || self.inventory_blocked() {
+    fn read_inventory(&mut self, read: InventoryRead, cx: &mut Context<Self>) {
+        if self.inventory_blocked() {
             return;
         }
         let Some(live) = &mut self.live else { return };
@@ -528,13 +543,19 @@ impl Studio {
             return;
         }
         let Some(reader) = live.reader.clone() else { return };
+        live.next_read = None;
+        let scan = read == InventoryRead::Scan;
+        #[cfg(test)]
+        if scan {
+            live.test_scans += 1;
+            return;
+        }
         if scan && !neuron_io::input::input_monitoring_granted() {
             live.errors = vec!["Autorise Neuron dans Surveillance de l’entrée, puis relance l’app.".into()];
             live.loaded = true;
             cx.notify();
             return;
         }
-        live.cache_pending = false;
         live.busy = true;
         let epoch = live.docs.epoch;
         let task = cx.background_spawn(async move {
@@ -588,8 +609,8 @@ impl Studio {
         live.docs.store = Some(store);
         // A write or newer device event may have overtaken this read. Reuse the
         // engine cache after the interaction instead of rescanning hardware.
-        if blocked || epoch != live.docs.epoch || live.cache_pending {
-            live.cache_pending = true;
+        if blocked || epoch != live.docs.epoch || live.next_read.is_some() {
+            live.next_read.get_or_insert(InventoryRead::Cached);
         } else {
             let previous = self.session.slot;
             live.update(&mut self.session, inventory);

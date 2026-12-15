@@ -3144,7 +3144,7 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     assert_eq!(config.load_settings().applications["app.mail"].profile, office);
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
-        assert!(view.read(cx).live.as_ref().unwrap().cache_pending);
+        assert!(view.read(cx).live.as_ref().unwrap().next_read == Some(super::live::InventoryRead::Cached));
         assert!(view.read(cx).dirty(0));
         assert_eq!(view.read(cx).session.profile().name, "Draft");
         w.click("profiles", cx);
@@ -3167,7 +3167,7 @@ fn application_links_move_only_on_confirm_and_leave_drafts_and_pause_intact(cx: 
     cx.update_window(window, |_, _, cx| {
         let studio = view.read(cx);
         let live = studio.live.as_ref().unwrap();
-        assert!(!live.busy && !live.cache_pending);
+        assert!(!live.busy && live.next_read.is_none());
         assert!(studio.session.units.iter().all(|u| u.id.0 != "razer:STALE"));
         assert_eq!(studio.session.profile().name, "Draft");
         assert!(studio.session.saved_profiles.contains_key("default"));
@@ -3232,7 +3232,10 @@ fn preferences_restore_focus_to_the_script_field_that_opened_them(cx: &mut TestA
 
 #[gpui_kit::test]
 fn inventory_waits_for_the_editor_then_merges_the_latest_cache_once(cx: &mut TestAppContext) {
-    use super::{background::Event, live::State};
+    use super::{
+        background::Event,
+        live::{InventoryRead, State},
+    };
     let dir = std::env::temp_dir().join(format!(
         "neuron-inventory-{}-{}",
         std::process::id(),
@@ -3271,7 +3274,9 @@ fn inventory_waits_for_the_editor_then_merges_the_latest_cache_once(cx: &mut Tes
     cx.run_until_parked();
     cx.update_window(window, |_, w, cx| {
         let studio = view.read(cx);
-        assert!(studio.live.as_ref().unwrap().cache_pending);
+        let live = studio.live.as_ref().unwrap();
+        assert!(live.next_read == Some(InventoryRead::Cached));
+        assert_eq!(live.test_scans, 1); // Initial request only.
         assert_eq!(studio.session.units.len(), 5);
         assert!(studio.session.device_ready());
         assert!(updates.is_empty());
@@ -3283,7 +3288,7 @@ fn inventory_waits_for_the_editor_then_merges_the_latest_cache_once(cx: &mut Tes
     cx.run_until_parked();
     cx.update_window(window, |_, w, cx| {
         let studio = view.read(cx);
-        assert!(!studio.live.as_ref().unwrap().cache_pending);
+        assert!(studio.live.as_ref().unwrap().next_read.is_none());
         assert!(matches!(updates.try_recv(), Ok(Event::Inventory)));
         assert!(updates.is_empty());
         let s = &studio.session;
@@ -3306,6 +3311,31 @@ fn inventory_waits_for_the_editor_then_merges_the_latest_cache_once(cx: &mut Tes
     cx.update_window(window, |_, w, cx| w.press("escape", cx)).unwrap();
     cx.run_until_parked();
     assert!(matches!(updates.try_recv(), Ok(Event::Inventory)));
+    assert!(updates.is_empty());
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, _| {
+            let live = studio.live.as_mut().unwrap();
+            assert_eq!(live.test_scans, 1); // Neither overlay requested another scan.
+            live.busy = true;
+        });
+        w.press("cmd-r", cx);
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            studio.inventory_changed(cx);
+            let live = studio.live.as_ref().unwrap();
+            assert_eq!(live.test_scans, 1);
+            assert!(live.next_read == Some(InventoryRead::Scan));
+            studio.finish_inventory(0, app.reader().profile_store(), reading(&["razer:STALE"]), cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, _, cx| {
+        let live = view.read(cx).live.as_ref().unwrap();
+        assert_eq!(live.test_scans, 2);
+        assert!(live.next_read.is_none());
+    })
+    .unwrap();
     assert!(updates.is_empty());
     assert!(!app.routing.running());
     std::fs::remove_dir_all(dir).unwrap();

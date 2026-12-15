@@ -41,7 +41,9 @@ restores the editor. **Quitter Neuron** or ⌘Q stops the engine after checking 
 The first inventory runs in the background. Return to the editor or press ⌘R for a new scan. The
 foreground window refreshes every 20 seconds. While a chooser, dialog, simulation or save is
 active, the device list stays put. Once the editor is free, it picks up pending changes from
-the engine cache without waiting for the next scan. Scanning and previewing do not write to devices.
+the engine cache without waiting for the next scan. If you request a refresh during a read,
+Neuron runs one scan afterward, even if you pressed ⌘R several times. Scanning and previewing
+do not write to devices.
 
 ## Editor preferences
 
