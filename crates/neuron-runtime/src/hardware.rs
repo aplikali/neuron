@@ -14,6 +14,10 @@ pub enum HardwareCommand {
 }
 
 impl HardwareCommand {
+    fn takes_profile_control(&self) -> bool {
+        matches!(self, Self::Activate { .. } | Self::Delete(_))
+    }
+
     fn validate(&self, d: &DeviceStatus) -> Result<(), String> {
         if d.id.is_empty() || d.asleep || d.error.is_some() || d.id.contains('@') {
             return Err("Appareil indisponible ou non identifié.".into());
@@ -86,9 +90,12 @@ impl Reader {
             .find(|d| d.id == id && d.address() == address)
             .ok_or("L’appareil a changé de connexion. Actualise la liste.")?;
         command.validate(&d)?;
+        // Finish any automatic switch and cancel its retries before rechecking the active slot.
+        if command.takes_profile_control() {
+            self.engine.forget(id);
+        }
         match command {
             HardwareCommand::Activate { from, to } => {
-                self.engine.forget(id);
                 self.devices
                     .use_profile(id, to, Some(from))?
                     .ok_or("La sélection active a changé sur l’appareil. Réessaie.")?;
@@ -131,6 +138,17 @@ mod tests {
             onboard: Some(OnboardStatus { slots: 3, profiles: vec![1, 3], active: 3, items: vec![], buttons: vec![] }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_activation_and_deletion_take_over_automatic_switching() {
+        assert!(Activate { from: 1, to: 3 }.takes_profile_control());
+        assert!(Delete(1).takes_profile_control());
+        assert!(!Create.takes_profile_control());
+        assert!(!Rename { slot: 1, name: "Office".into() }.takes_profile_control());
+        assert!(!Dpi(DpiStep::Up).takes_profile_control());
+        assert!(!Buttons { slot: 1, changes: vec![] }.takes_profile_control());
+        assert!(!Keys(vec![]).takes_profile_control());
     }
 
     #[test]

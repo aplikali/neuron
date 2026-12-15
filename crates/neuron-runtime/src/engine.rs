@@ -363,3 +363,36 @@ fn follow_buttons(weak: std::sync::Weak<Engine>, refreshes: mpsc::Receiver<Refre
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_control_cancels_the_retry_and_previous_slot_for_one_device() {
+        let rule = Switching { start: OnStart::Profile(3), stop: OnStop::Previous };
+        let rules = BTreeMap::from([("mouse".into(), rule), ("other".into(), rule)]);
+        let started = BTreeMap::from([
+            ("mouse".into(), Started { from: 1, to: 3 }),
+            ("other".into(), Started { from: 2, to: 3 }),
+        ]);
+        let state = Switched { waiting: to_start(&rules, &started), started, ..Default::default() };
+        let pending = PendingProfiles { switched: Mutex::new(Some(state)), ..Default::default() };
+
+        pending.forget("mouse");
+
+        let state = pending.switched.into_inner().unwrap().unwrap();
+        assert!(!state.waiting.contains_key("mouse"));
+        assert_eq!(state.waiting["other"].from, Some(2));
+
+        // On pause, only the other device has a previous slot for stop_device to restore.
+        let pause = to_stop(&rules, &state.started, true);
+        let restore = |id: &str| (pause[id].switching.stop, state.started.get(id).copied());
+        assert!(matches!(restore("mouse"), (OnStop::Previous, None)));
+        assert!(matches!(restore("other"), (OnStop::Previous, Some(Started { from: 2, to: 3 }))));
+
+        let next = to_start(&rules, &state.started);
+        assert_eq!(next["mouse"].from, None);
+        assert_eq!(next["other"].from, Some(2));
+    }
+}
