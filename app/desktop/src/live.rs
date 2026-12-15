@@ -53,6 +53,16 @@ pub(super) fn signal_name(signal: Signal) -> String {
         Signal::Key(key) => key_label(key),
         Signal::Button(n) => model::button_name(n),
         Signal::StickClick => "Clic · XInput".into(),
+        Signal::StickDiagonal(diagonal) => {
+            use neuron_core::Diagonal::*;
+            match diagonal {
+                UpLeft => "↖",
+                UpRight => "↗",
+                DownLeft => "↙",
+                DownRight => "↘",
+            }
+            .into()
+        }
         Signal::Stick(axis) | Signal::Wheel(axis) => match axis {
             neuron_core::Cardinal::Up => "↑",
             neuron_core::Cardinal::Down => "↓",
@@ -748,7 +758,7 @@ impl Studio {
         if s.native
             && s.unit().kind == Device::TartarusV2
             && s.device_ready()
-            && matches!(s.control().signal, Some(Signal::Stick(_) | Signal::StickClick))
+            && matches!(s.control().signal, Some(Signal::Stick(_) | Signal::StickDiagonal(_) | Signal::StickClick))
         {
             return pane
                 .child(

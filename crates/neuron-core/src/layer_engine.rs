@@ -212,7 +212,19 @@ impl LayerEngine {
 
     /// Index of the layer in effect.
     pub fn current_layer(&self) -> usize {
-        self.held.values().chain(&self.toggled).chain(&self.one_shot).copied().max().unwrap_or(0)
+        self.layer_without(|_, _| false)
+    }
+
+    /// Preview the layer after releasing a group of inputs, without firing any actions.
+    pub fn layer_without(&self, releases: impl Fn(&DeviceId, &InputId) -> bool) -> usize {
+        self.held
+            .iter()
+            .filter_map(|((device, input), layer)| (!releases(device, input)).then_some(layer))
+            .chain(&self.toggled)
+            .chain(&self.one_shot)
+            .copied()
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn current_layer_id(&self) -> Option<&LayerId> {

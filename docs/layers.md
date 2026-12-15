@@ -26,7 +26,8 @@ finds the device behind each one and posts what the engine decides; device model
   (`wheel:up`). The key name refers to a HID usage. A firmware-only function such as switching DPI sends
   no assignable signal. The editor excludes chords and unsupported key codes. A chord can still contain
   individual events that already have bindings. On the Tartarus V2 Pro, the four stick directions use
-  `stick:up`, `stick:right`, `stick:down` and `stick:left`. Neuron maps the selected XInput
+  `stick:up`, `stick:right`, `stick:down` and `stick:left`. The optional diagonal inputs are
+  `stick:up_left`, `stick:up_right`, `stick:down_left` and `stick:down_right`. Neuron maps the selected XInput
   thumb button to `stick:click` when the active onboard profile sends it.
   Neuron opens the read-only stick transport only for profiles with stick bindings. Each interface
   uses the calibrated 90° rotation. By default diagonals press two directions. Disconnect
@@ -45,7 +46,13 @@ control and bind that signal to a Neuron `hold` action.
 
 The [local stick controls](../app/desktop/README.md#tartarus-v2-pro-stick) apply an optional
 turn after calibration and a radial dead zone. A diagonal activates the two adjacent
-direction bindings by default. Users can also restrict motion to one direction at a time.
+direction bindings by default. Crossing into an unassigned corner keeps any shared direction
+held. An explicit diagonal action (including Disabled) replaces both directions. Neuron
+checks for the binding on the layer that will remain after releasing any previous stick
+motion on that device. The click stays independent. The binding is held until the sector
+changes or the stick centers. A diagonal must be present on at least one motion source
+to trigger its own action. Users can also restrict motion to one cardinal direction at a
+time, which bypasses all four diagonal bindings.
 Neuron resolves the USB location, physical unit and active onboard slot from the latest
 scan. Local settings are stored under `stick_tuning` by unit and slot in `settings.json`.
 The mapper keeps both channels on the same settings through a held gesture. Release occurs

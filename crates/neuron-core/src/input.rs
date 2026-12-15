@@ -83,6 +83,38 @@ impl Cardinal {
     }
 }
 
+/// An optional stick binding. Wheel directions stay cardinal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Diagonal {
+    UpLeft,
+    UpRight,
+    DownLeft,
+    DownRight,
+}
+
+impl Diagonal {
+    pub const ALL: [Self; 4] = [Self::UpLeft, Self::UpRight, Self::DownLeft, Self::DownRight];
+
+    pub fn axes(self) -> [Cardinal; 2] {
+        use Cardinal::*;
+        match self {
+            Self::UpLeft => [Up, Left],
+            Self::UpRight => [Up, Right],
+            Self::DownLeft => [Down, Left],
+            Self::DownRight => [Down, Right],
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::UpLeft => "up_left",
+            Self::UpRight => "up_right",
+            Self::DownLeft => "down_left",
+            Self::DownRight => "down_right",
+        }
+    }
+}
+
 /// What the system receives when an input is used. Device models say which input sends which
 /// signal in the device's neutral configuration.
 ///
@@ -97,6 +129,7 @@ pub enum Signal {
     Wheel(Cardinal),
     /// One direction of an analog stick, turned into an on/off signal by the stick mapper.
     Stick(Cardinal),
+    StickDiagonal(Diagonal),
     /// Thumbstick press, when reported by the controller.
     StickClick,
 }
@@ -112,6 +145,7 @@ impl fmt::Display for Signal {
             Signal::Wheel(c) => write!(f, "wheel:{}", c.name()),
             Signal::StickClick => f.write_str("stick:click"),
             Signal::Stick(c) => write!(f, "stick:{}", c.name()),
+            Signal::StickDiagonal(d) => write!(f, "stick:{}", d.name()),
         }
     }
 }
@@ -138,7 +172,9 @@ impl FromStr for Signal {
             "button" => value.parse().ok().filter(|b| *b > 0).map(Signal::Button),
             "wheel" => Cardinal::from_name(value).map(Signal::Wheel),
             "stick" if value == "click" => Some(Signal::StickClick),
-            "stick" => Cardinal::from_name(value).map(Signal::Stick),
+            "stick" => Cardinal::from_name(value)
+                .map(Signal::Stick)
+                .or_else(|| Diagonal::ALL.into_iter().find(|d| d.name() == value).map(Signal::StickDiagonal)),
             _ => None,
         }
         .ok_or_else(error)
@@ -163,6 +199,11 @@ mod tests {
 
     #[test]
     fn signal_text_form_round_trips() {
+        for d in Diagonal::ALL {
+            let signal = Signal::StickDiagonal(d);
+            assert_eq!(signal.to_string().parse(), Ok(signal));
+        }
+        assert!("wheel:up_right".parse::<Signal>().is_err());
         for text in ["key:f19", "key:w", "key:0x99", "button:4", "wheel:up", "wheel:right", "stick:left"] {
             let signal: Signal = text.parse().unwrap();
             assert_eq!(signal.to_string(), text);

@@ -570,7 +570,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         let live = studio.live.as_mut().unwrap();
                         live.update(
                             &mut studio.session,
-                            reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]),
+                            stick_reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]),
                         );
                         live.host = neuron_runtime::changes::HostStatus::Active;
                         studio.session.native = false;
@@ -702,6 +702,23 @@ pub(super) fn sticks() -> Vec<neuron_devices::razer::tartarus::StickSettings> {
             orientation: Some(Orientation::Rotated),
         },
     ]
+}
+
+pub(super) fn stick_reading(devices: &[&str]) -> neuron_runtime::Inventory {
+    use neuron_core::{Action, Key};
+    let mut inv = reading(devices);
+    let layer = &mut inv.profiles[0].1.layers[0];
+    for (signal, key) in [
+        ("stick:up", Key::W),
+        ("stick:left", Key::A),
+        ("stick:down", Key::S),
+        ("stick:right", Key::D),
+        ("stick:up_right", Key::E),
+    ] {
+        layer.devices.entry("1532:02eb".into()).or_default().insert(signal.into(), Action::keys(&[key]));
+    }
+    inv.originals = inv.profiles.iter().cloned().collect();
+    inv
 }
 
 pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {

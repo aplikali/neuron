@@ -56,7 +56,8 @@ Windows support, sharing the same configuration, is planned.
   callbacks. **Disposition** shows the available keymaps, their lights and the detected stick mode.
   [Comparer les profils](app/desktop#tartarus-v2-pro-stick) reads each onboard slot without
   activating it. In pure analog mode Neuron follows the detected left or right XInput stick
-  for both movement and click. **Régler dans Neuron** adjusts diagonal behavior,
+  for both movement and click. Each diagonal can trigger its own action or combine the
+  two adjacent directions. **Régler dans Neuron** adjusts diagonal behavior,
   rotation and dead zone locally for the active onboard slot.
 
 ## Devices

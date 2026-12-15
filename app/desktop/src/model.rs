@@ -82,6 +82,10 @@ pub fn control_name(input: &neuron_core::InputDef) -> String {
         "profile_button" => "Profil (dessous)",
         "thumb_key" => "Pouce",
         "stick_click" => "Clic du stick",
+        "stick_up_left" => "Haut gauche",
+        "stick_up_right" => "Haut droite",
+        "stick_down_left" => "Bas gauche",
+        "stick_down_right" => "Bas droite",
         "stick_up" | "dpad_up" => "Haut",
         "stick_down" | "dpad_down" => "Bas",
         "stick_left" | "dpad_left" => "Gauche",
@@ -294,7 +298,7 @@ pub struct Session {
     history: Vec<Edit>,
     future: Vec<Edit>,
     engine: Option<LayerEngine>,
-    pub held: Option<(DeviceId, InputId)>,
+    pub held: Option<(DeviceId, InputId, Signal)>,
     test_start: usize,
     pub trace: Option<[String; 4]>,
 }
@@ -441,7 +445,19 @@ impl Session {
         label(action, self.profiles.get(self.profile))
     }
     pub fn display(&self, index: usize, layer: usize) -> String {
-        self.resolve(index, layer).map_or_else(|| self.native_label(index), |(_, a)| self.action_label(a))
+        self.resolve(index, layer).map_or_else(|| self.default_label(index, layer), |(_, a)| self.action_label(a))
+    }
+
+    pub fn default_label(&self, index: usize, layer: usize) -> String {
+        let Some(Signal::StickDiagonal(d)) = self.signal(index) else { return self.native_label(index) };
+        d.axes().map(|axis| self.axis_label(axis, layer)).join(" + ")
+    }
+
+    fn axis_label(&self, axis: neuron_core::Cardinal, layer: usize) -> String {
+        let signal = Signal::Stick(axis);
+        self.signal_input(signal, layer)
+            .and_then(|input| self.profile().lookup(layer, &self.unit().id, &input))
+            .map_or_else(|| crate::live::signal_name(signal), |(_, a)| self.action_label(a))
     }
     pub fn unit(&self) -> &Unit {
         &self.units[self.slot]
@@ -630,7 +646,7 @@ impl Session {
         self.trace = None;
     }
     pub fn release_test(&mut self) {
-        if let Some((device, input)) = self.held.take()
+        if let Some((device, input, _)) = self.held.take()
             && let Some(engine) = &mut self.engine
         {
             engine.release(&device, &input);
@@ -638,40 +654,100 @@ impl Session {
             self.trace = None;
         }
     }
+
+    // Like the router, resolve a dedicated corner after releasing this stick's
+    // previous motion. An unassigned corner can keep a shared axis held.
+    fn test_motion_layer(&mut self, index: usize, signal: Signal) -> usize {
+        let Some((device, input, held @ (Signal::Stick(_) | Signal::StickDiagonal(_)))) = &self.held else {
+            return self.layer;
+        };
+        if device != &self.unit().id || !matches!(signal, Signal::Stick(_) | Signal::StickDiagonal(_)) {
+            return self.layer;
+        }
+        let layer = self.engine.as_ref().unwrap().layer_without(|d, i| d == device && i == input);
+        if let (Signal::StickDiagonal(diagonal), Signal::Stick(axis)) = (signal, held)
+            && diagonal.axes().contains(axis)
+            && self.resolve(index, layer).is_none()
+        {
+            return layer;
+        }
+        self.release_test();
+        self.layer
+    }
+
     pub fn select(&mut self, index: usize) {
         self.selected = index;
         if self.engine.is_none() {
             return;
         }
         let device = self.unit().id.clone();
-        let c = self.control();
-        let Some(input) = self.input(index, self.layer) else {
-            self.trace = Some([c.name.clone(), String::new(), String::new(), self.native_label(index)]);
+        let Some(signal) = self.signal(index) else {
+            self.trace = Some([self.control().name.clone(), String::new(), String::new(), self.native_label(index)]);
             return;
         };
-        let hold = !matches!(self.signal(index), Some(Signal::Wheel(_)))
+        if self.held.as_ref().is_some_and(|(id, _, held)| *id == device && *held == signal) {
+            self.release_test();
+            return;
+        }
+        let inactive = matches!(signal, Signal::StickDiagonal(_)) && self.unit().stick_tuning.cardinal_only;
+        let layer = if inactive { self.layer } else { self.test_motion_layer(index, signal) };
+        let c = self.control();
+        if let Signal::StickDiagonal(d) = signal
+            && (inactive || self.resolve(index, layer).is_none())
+        {
+            let mut trace = [
+                format!("{} · {}", self.unit().name, c.name),
+                Signal::StickDiagonal(d).to_string(),
+                self.profile().layers[self.layer].name.clone(),
+                "Diagonales désactivées".into(),
+            ];
+            if !inactive {
+                let mut pressed = Vec::new();
+                // The first direction can switch layers for the second. Leave
+                // any input already held in Tester alone when ending this tap.
+                trace[3] = d
+                    .axes()
+                    .map(|axis| {
+                        let label = self.axis_label(axis, self.layer);
+                        let input = self.signal_input(Signal::Stick(axis), self.layer).unwrap();
+                        let engine = self.engine.as_mut().unwrap();
+                        if !engine.is_pressed(&device, &input) {
+                            engine.press(&device, &input);
+                            self.layer = engine.current_layer();
+                            pressed.push(input);
+                        }
+                        label
+                    })
+                    .join(" + ");
+                let engine = self.engine.as_mut().unwrap();
+                for input in pressed {
+                    engine.release(&device, &input);
+                }
+                self.layer = engine.current_layer();
+            }
+            self.trace = Some(trace);
+            return;
+        }
+        let input = self.signal_input(signal, self.layer).unwrap();
+        let hold = !matches!(signal, Signal::Wheel(_))
             && match self.resolve(index, self.layer) {
                 Some((_, Action::Layer { mode: LayerMode::Hold, .. })) => true,
                 Some((_, Action::Device { command, .. })) => command.held(),
                 _ => false,
             };
-        if self.held.as_ref() == Some(&(device.clone(), input.clone())) {
-            self.release_test();
-            return;
-        }
         if hold && self.held.is_some() {
             return;
         }
         let mut trace = [
             format!("{} · {}", self.unit().name, c.name),
-            self.signal(index).unwrap().to_string(),
+            signal.to_string(),
             self.profile().layers[self.layer].name.clone(),
             self.native_label(index),
         ];
         let engine = self.engine.as_mut().unwrap();
         let press = engine.press(&device, &input);
         if hold {
-            self.held = Some((device, input));
+            self.held = Some((device, input, signal));
         } else {
             engine.release(&device, &input);
         }
@@ -747,6 +823,44 @@ mod tests {
         s.edit(None);
         assert_eq!(s.resolve(s.selected, 2).unwrap().0, 1);
     }
+    #[test]
+    fn tester_releases_stick_motion_for_a_dedicated_corner_but_keeps_click_and_shared_axis() {
+        let mut s = Session::new();
+        let mut inv = crate::snapshots::reading(&["1532:02eb"]);
+        s.units[0] = crate::live::read_unit(inv.devices.remove(0), None, &inv.units);
+        let pad = "1532:02eb";
+        s.profiles[s.profile].layers = vec![
+            Layer::new("base", "Base")
+                .bind(pad, "stick:up", Action::layer(LayerMode::Hold, "game"))
+                .bind(pad, "stick:click", Action::layer(LayerMode::Hold, "game"))
+                .bind(pad, "stick:up_right", Action::keys(&[Key::E])),
+            Layer::new("game", "Game")
+                .bind(pad, "stick:up_right", Action::keys(&[Key::D]))
+                .bind(pad, "stick:up_left", Action::Disabled)
+                .bind(pad, "stick:left", Action::keys(&[Key::A])),
+        ];
+        let select = |s: &mut Session, id: &str| {
+            let i = s.controls().iter().position(|c| c.id.0 == id).unwrap();
+            s.select(i);
+        };
+        s.test_mode(true);
+        select(&mut s, "stick_up");
+        assert_eq!(s.layer, 1);
+        select(&mut s, "stick_up_left");
+        assert!(s.trace.as_ref().unwrap()[3].ends_with(" + A"));
+        assert_eq!(s.layer, 1);
+        select(&mut s, "stick_up_right");
+        assert_eq!(s.trace.as_ref().unwrap()[3], "E");
+        assert_eq!(s.layer, 0);
+        assert!(s.held.is_none());
+        select(&mut s, "stick_click");
+        select(&mut s, "stick_up_right");
+        assert_eq!(s.trace.as_ref().unwrap()[3], "D");
+        assert_eq!(s.layer, 1);
+        select(&mut s, "stick_click");
+        assert_eq!(s.layer, 0);
+    }
+
     #[test]
     fn test_layer_crosses_devices_without_changing_bindings() {
         let mut s = Session::new();

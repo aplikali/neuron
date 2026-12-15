@@ -35,6 +35,10 @@
     { "id": "stick_down", "label": "Stick down", "signal": "stick:down" },
     { "id": "stick_left", "label": "Stick left", "signal": "stick:left" },
     { "id": "stick_right", "label": "Stick right", "signal": "stick:right" },
-    { "id": "stick_click", "label": "Stick click", "signal": "stick:click" }
+    { "id": "stick_click", "label": "Stick click", "signal": "stick:click" },
+    { "id": "stick_up_left", "label": "Stick up left", "signal": "stick:up_left" },
+    { "id": "stick_up_right", "label": "Stick up right", "signal": "stick:up_right" },
+    { "id": "stick_down_left", "label": "Stick down left", "signal": "stick:down_left" },
+    { "id": "stick_down_right", "label": "Stick down right", "signal": "stick:down_right" }
   ]
 }

@@ -4,7 +4,7 @@ use super::super::router::Verdict;
 use super::{Shared, Via, named, run_scripts};
 use crate::config::StickTuning;
 use crate::units;
-use neuron_core::{Cardinal, DeviceId, Direction, Profile, Signal, StickMapper};
+use neuron_core::{Cardinal, DeviceId, Diagonal, Direction, Profile, Signal, StickMapper};
 use neuron_devices::razer::analog;
 use neuron_devices::razer::tartarus::StickSide;
 use std::{
@@ -36,6 +36,7 @@ struct Stick {
     side: StickSide,
     tuning: StickTuning,
     click: bool,
+    bound_diagonal: Option<Diagonal>,
     held_by: Option<DeviceId>,
 }
 
@@ -51,9 +52,18 @@ impl Stick {
         self.channels.iter().all(|m| m.direction().is_empty())
     }
 
-    fn update(&mut self, source: u8, bytes: &[u8]) -> Vec<(Signal, bool)> {
+    // Keep repeated reports off the routing lock.
+    fn read(&mut self, source: u8, bytes: &[u8]) -> Option<(Direction, bool)> {
         let before = self.direction();
         let clicked = self.click;
+        if source == 2 {
+            for channel in &mut self.channels {
+                channel.reset();
+            }
+            self.exclusive_source = None;
+            self.click = false;
+            return (!before.is_empty() || clicked).then_some((before, clicked));
+        }
         let (x, y) = match source {
             0 => analog::stick(&analog::parse(bytes)),
             1 if bytes.is_empty() => {
@@ -70,7 +80,7 @@ impl Stick {
                 let axis = |i: usize| i16::from_le_bytes([bytes[i], bytes[i + 1]]);
                 (axis(offset), axis(offset + 2))
             }
-            _ => return vec![],
+            _ => return None,
         };
         // Keep both sources on one calibration until the held gesture ends.
         // A settings change must not turn a held direction into a new press.
@@ -88,13 +98,37 @@ impl Stick {
         } else if self.centered() {
             self.exclusive_source = None;
         }
+        (before != self.direction() || clicked != self.click).then_some((before, clicked))
+    }
+
+    fn changes(
+        &mut self,
+        (before, clicked): (Direction, bool),
+        binds: impl FnOnce(Diagonal, bool) -> bool,
+    ) -> Vec<(Signal, bool)> {
         let after = self.direction();
+        let old = self.bound_diagonal;
+        // A click or a layer change must not reinterpret a held direction.
+        // Two separate reports of cardinal motion cannot create a custom diagonal.
+        if before != after {
+            self.bound_diagonal = after
+                .diagonal()
+                .filter(|_| self.channels.iter().any(|m| m.direction() == after))
+                .filter(|&d| binds(d, clicked && !self.click));
+        }
+        let from = if old.is_some() { Direction::NONE } else { before };
+        let to = if self.bound_diagonal.is_some() { Direction::NONE } else { after };
         let mut changes = Vec::new();
         for down in [false, true] {
             for (mask, axis) in AXES {
-                if before.contains(mask) != down && after.contains(mask) == down {
+                if from.contains(mask) != down && to.contains(mask) == down {
                     changes.push((Signal::Stick(axis), down));
                 }
+            }
+            if old != self.bound_diagonal
+                && let Some(d) = if down { self.bound_diagonal } else { old }
+            {
+                changes.push((Signal::StickDiagonal(d), down));
             }
             if self.click != clicked && self.click == down {
                 changes.push((Signal::StickClick, down));
@@ -103,10 +137,14 @@ impl Stick {
         changes
     }
 
+    #[cfg(test)]
+    fn update(&mut self, source: u8, bytes: &[u8]) -> Vec<(Signal, bool)> {
+        self.read(source, bytes).map_or_else(Vec::new, |before| self.changes(before, |_, _| false))
+    }
+
+    #[cfg(test)]
     fn release(&mut self) -> Vec<(Signal, bool)> {
-        let mut changes = self.update(0, &[]);
-        changes.extend(self.update(1, &[]));
-        changes
+        self.update(2, &[])
     }
 }
 
@@ -165,16 +203,15 @@ unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: 
         .get(&location)
         .copied()
         .unwrap_or_default();
-    let changes = if source == 2 { stick.release() } else { stick.update(source, bytes) };
-    if !changes.is_empty() {
+    if let Some(before) = stick.read(source, bytes) {
         let mut state = shared.state();
-        let device = stick.held_by.get_or_insert_with(|| {
+        let device = stick.held_by.take().unwrap_or_else(|| {
             let address = DeviceId::new(units::address("1532:02eb", Some(location)));
             named(&state.units, &address)
         });
         state.router.set_time(shared.started.elapsed());
-        for (signal, down) in changes {
-            let (verdict, trace) = state.router.stick(device, signal, down);
+        for (signal, down) in stick.changes(before, |d, release| state.router.binds_diagonal(&device, d, release)) {
+            let (verdict, trace) = state.router.stick(&device, signal, down);
             if let (Some(observer), Some(trace)) = (&shared.observer, trace) {
                 observer(&trace);
             }
@@ -183,8 +220,8 @@ unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: 
                 shared.post(&outputs, Via::Hid);
             }
         }
-        if !stick.click && stick.direction().is_empty() {
-            stick.held_by = None;
+        if stick.click || !stick.direction().is_empty() {
+            stick.held_by = Some(device);
         }
     }
     if source == 2 {
@@ -197,6 +234,123 @@ mod tests {
     use super::super::Router;
     use super::*;
     use neuron_core::{Action, Key, Layer, Output};
+
+    fn route_report(stick: &mut Stick, router: &mut Router, source: u8, bytes: &[u8]) -> Vec<Output> {
+        let device = DeviceId::from("pad");
+        let Some(before) = stick.read(source, bytes) else { return vec![] };
+        let mut posted = Vec::new();
+        for (signal, down) in stick.changes(before, |d, release| router.binds_diagonal(&device, d, release)) {
+            match router.stick(&device, signal, down).0 {
+                Verdict::Replace(outputs) | Verdict::PassAndPost { outputs, .. } => {
+                    posted.extend(outputs.into_iter().map(|(out, _)| out));
+                }
+                Verdict::Pass { .. } => {}
+            }
+        }
+        posted
+    }
+
+    fn report(x: i16, y: i16, click: bool) -> [u8; 20] {
+        let mut usb = [0; 20];
+        usb[1] = 0x14;
+        if click {
+            usb[2] = 0x80;
+        }
+        usb[10..12].copy_from_slice(&x.to_le_bytes());
+        usb[12..14].copy_from_slice(&y.to_le_bytes());
+        usb
+    }
+
+    #[test]
+    fn bound_diagonal_replaces_both_axes_and_unbound_diagonal_keeps_shared_keys() {
+        use Output::{KeyDown, KeyUp};
+        let layer = Layer::new("base", "Base")
+            .bind("pad", "stick:up", Action::keys(&[Key::W]))
+            .bind("pad", "stick:right", Action::keys(&[Key::D]))
+            .bind("pad", "stick:left", Action::keys(&[Key::A]))
+            .bind("pad", "stick:click", Action::keys(&[Key::S]))
+            .bind("pad", "stick:up_right", Action::keys(&[Key::E]));
+        let mut router =
+            Router::new(Profile { name: "Test".into(), layers: vec![layer, Layer::new("game", "Game")] }, []);
+        router.move_to(&"game".into());
+        let mut stick = Stick::default();
+        let mut send = |x, y, click| route_report(&mut stick, &mut router, 1, &report(x, y, click));
+        assert_eq!(send(24000, 0, false), [KeyDown(Key::W)]);
+        assert_eq!(send(24000, 24000, false), [KeyDown(Key::A)]);
+        assert_eq!(send(24000, 0, false), [KeyUp(Key::A)]);
+        assert_eq!(send(24000, -24000, false), [KeyUp(Key::W), KeyDown(Key::E)]);
+        assert!(send(24000, -24000, false).is_empty());
+        assert_eq!(send(24000, -24000, true), [KeyDown(Key::S)]);
+        assert_eq!(send(0, -24000, true), [KeyUp(Key::E), KeyDown(Key::D)]);
+        assert_eq!(send(24000, -24000, true), [KeyUp(Key::D), KeyDown(Key::E)]);
+        assert_eq!(route_report(&mut stick, &mut router, 2, &[]), [KeyUp(Key::E), KeyUp(Key::S)]);
+        assert!(router.reset().is_empty());
+    }
+
+    #[test]
+    fn diagonal_uses_the_layer_after_releasing_motion_and_stays_bound_until_release() {
+        use neuron_core::LayerMode;
+        let base = Layer::new("base", "Base").bind("pad", "stick:up", Action::layer(LayerMode::Hold, "game")).bind(
+            "pad",
+            "stick:up_right",
+            Action::keys(&[Key::E]),
+        );
+        let game = Layer::new("game", "Game").bind("pad", "stick:up_right", Action::Disabled);
+        let mut router = Router::new(Profile { name: "Test".into(), layers: vec![base, game] }, []);
+        let mut stick = Stick::default();
+        let diagonal = report(24000, -24000, false);
+        assert!(route_report(&mut stick, &mut router, 1, &report(24000, 0, false)).is_empty());
+        assert_eq!(router.current_layer().unwrap().0, "game".into());
+        assert_eq!(route_report(&mut stick, &mut router, 1, &diagonal), [Output::KeyDown(Key::E)]);
+        assert_eq!(router.current_layer().unwrap().0, "base".into());
+        router.move_to(&"game".into());
+        assert!(route_report(&mut stick, &mut router, 1, &report(24000, -24000, true)).is_empty());
+        assert_eq!(route_report(&mut stick, &mut router, 1, &report(0, 0, false)), [Output::KeyUp(Key::E)]);
+        assert!(route_report(&mut stick, &mut router, 1, &diagonal).is_empty());
+        assert_eq!(stick.bound_diagonal, Some(Diagonal::UpRight));
+        assert!(route_report(&mut stick, &mut router, 2, &[]).is_empty());
+        assert!(router.reset().is_empty());
+    }
+
+    #[test]
+    fn a_click_hold_only_selects_a_diagonal_while_it_remains_down() {
+        use neuron_core::LayerMode;
+        let base = Layer::new("base", "Base").bind("pad", "stick:click", Action::layer(LayerMode::Hold, "game")).bind(
+            "pad",
+            "stick:up",
+            Action::keys(&[Key::W]),
+        );
+        let game = Layer::new("game", "Game").bind("pad", "stick:up_right", Action::keys(&[Key::E]));
+        let mut router = Router::new(Profile { name: "Test".into(), layers: vec![base, game] }, []);
+        let mut stick = Stick::default();
+        for (held, key) in [(true, Key::E), (false, Key::W)] {
+            assert!(route_report(&mut stick, &mut router, 1, &report(0, 0, true)).is_empty());
+            assert_eq!(route_report(&mut stick, &mut router, 1, &report(24000, -24000, held)), [Output::KeyDown(key)]);
+            assert_eq!(route_report(&mut stick, &mut router, 1, &report(0, 0, false)), [Output::KeyUp(key)]);
+        }
+    }
+
+    #[test]
+    fn a_diagonal_needs_a_real_sector_and_does_not_repeat_after_profile_change() {
+        let mut stick = Stick::default();
+        let profile = Profile {
+            name: "Test".into(),
+            layers: vec![Layer::new("base", "Base").bind("pad", "stick:up_right", Action::keys(&[Key::E]))],
+        };
+        assert!(needed(&profile));
+        let mut router = Router::new(profile.clone(), []);
+        assert!(route_report(&mut stick, &mut router, 0, &[11, 0xfb, 0x7f, 0xff, 0]).is_empty());
+        assert!(route_report(&mut stick, &mut router, 1, &report(0, -24000, false)).is_empty());
+        assert!(route_report(&mut stick, &mut router, 2, &[]).is_empty());
+        let diagonal = report(24000, -24000, false);
+        assert_eq!(route_report(&mut stick, &mut router, 1, &diagonal), [Output::KeyDown(Key::E)]);
+        assert_eq!(router.set_profile(None, profile), [(Output::KeyUp(Key::E), 0)]);
+        assert!(route_report(&mut stick, &mut router, 1, &diagonal).is_empty());
+        assert!(route_report(&mut stick, &mut router, 1, &report(0, 0, false)).is_empty());
+        stick.tuning.cardinal_only = true;
+        assert!(route_report(&mut stick, &mut router, 1, &diagonal).is_empty());
+        assert!(route_report(&mut stick, &mut router, 2, &[]).is_empty());
+    }
 
     #[test]
     fn left_thumb_ignores_emulated_right_axes_button_and_triggers() {

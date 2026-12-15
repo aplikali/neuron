@@ -49,7 +49,7 @@ fn input_name(id: &InputId, model: Option<&neuron_core::DeviceModel>) -> String 
     {
         return match signal {
             Signal::Wheel(_) => format!("Molette {}", live::signal_name(signal)),
-            Signal::Stick(_) => format!("Stick {}", live::signal_name(signal)),
+            Signal::Stick(_) | Signal::StickDiagonal(_) => format!("Stick {}", live::signal_name(signal)),
             Signal::Button(n) => format!("Bouton {n}"),
             _ => live::signal_name(signal),
         };

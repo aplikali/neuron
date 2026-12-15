@@ -73,7 +73,13 @@ fn choices(s: &Session, query: &str) -> Vec<Choice> {
     }
     add(Edit(Off), "circle-slash", "Désactiver", "bloquer");
     if !s.native {
-        let title = if s.layer == 0 { "Rétablir la commande native" } else { "Hériter de la couche précédente" };
+        let title = if s.layer > 0 {
+            "Hériter de la couche précédente"
+        } else if matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {
+            "Combiner les deux directions"
+        } else {
+            "Rétablir la commande native"
+        };
         add(Edit(Inherit), "rotate-ccw", title, "origine effacer reinitialiser");
     } else if s.unit().kind == model::Device::Keyboard {
         add(Edit(Inherit), "rotate-ccw", "Transparent", "heriter");
