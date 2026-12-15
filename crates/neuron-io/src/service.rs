@@ -187,11 +187,12 @@ impl DeviceService {
                                     unit_there(razer_serial(api, &device), &device, Some(&unit))?;
                                 }
                                 let control = onboard::open(api, &device)?;
-                                let (_, slots, profile) = onboard::read_profiles(&control).map_err(onboard::text)?;
+                                let (capacity, slots, profile) =
+                                    onboard::read_profiles(&control).map_err(onboard::text)?;
                                 if profile != active {
                                     return Err("Le profil actif a changé. Actualise le pavé avec ⌘R.".into());
                                 }
-                                tartarus::stick_settings(active, keymap, &slots, |c| {
+                                tartarus::stick_settings(active, keymap, capacity, &slots, |c| {
                                     Some(control.call(&c, 0).ok()?.payload()?.to_vec())
                                 })
                                 .ok_or_else(|| "Lecture incohérente. Actualise le pavé avec ⌘R.".into())

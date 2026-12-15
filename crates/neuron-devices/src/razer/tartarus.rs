@@ -53,11 +53,13 @@ fn read_stick(profile: u8, get: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> 
 pub fn stick_settings(
     active: u8,
     keymap: u8,
+    capacity: u8,
     slots: &[u8],
     mut get: impl FnMut(Command) -> Option<Vec<u8>>,
 ) -> Option<Vec<StickSettings>> {
-    if !slots.contains(&active)
-        || slots.iter().enumerate().any(|(i, n)| !(1..=4).contains(n) || slots[..i].contains(n))
+    if !(1..=4).contains(&capacity)
+        || !slots.contains(&active)
+        || slots.iter().enumerate().any(|(i, n)| !(1..=capacity).contains(n) || slots[..i].contains(n))
         || selection(commands::LIVE, &get(selected(commands::LIVE))?)? != keymap
     {
         return None;
@@ -156,7 +158,7 @@ mod tests {
     fn stored_analog_settings_are_independent_and_read_only() {
         let compare = |orientation, active, final_keymap| {
             let mut first = true;
-            stick_settings(4, 1, &[1, 4], |cmd| {
+            stick_settings(4, 1, 4, &[1, 4], |cmd| {
                 assert!(cmd.is_read());
                 match (cmd.class, cmd.id, cmd.args.as_slice()) {
                     (5, 0x84, _) => Some(vec![active]),
@@ -185,8 +187,10 @@ mod tests {
         assert!(compare(0, 1, 1).is_none());
         assert!(compare(0, 4, 2).is_none());
         for slots in [&[1, 1][..], &[1, 5], &[2, 4]] {
-            assert!(stick_settings(1, 1, slots, |_| panic!()).is_none());
+            assert!(stick_settings(1, 1, 4, slots, |_| panic!()).is_none());
         }
+        assert!(stick_settings(1, 1, 2, &[1, 3], |_| panic!()).is_none());
+        assert!(stick_settings(1, 1, 5, &[1, 5], |_| panic!()).is_none());
     }
 
     #[test]

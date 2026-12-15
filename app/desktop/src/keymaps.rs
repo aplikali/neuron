@@ -137,7 +137,7 @@ impl Studio {
         panel = panel.child(bold(description,13.,t.text))
             .child(text("Si le clic ne répond pas, vérifie son affectation dans Synapse. Sauvegarde le profil avant d’essayer le mode Analogique pur, sans le réinitialiser.",13.,t.sub).line_height(px(19.)));
         let mut actions = row();
-        if s.device_ready() && s.keymaps().is_some() && !s.unit().id.0.contains('@') {
+        if self.live.is_some() && s.device_ready() && s.keymaps().is_some() && !s.unit().id.0.contains('@') {
             actions = actions.child(
                 button("compare-sticks", "Comparer les profils", cx, Self::compare_sticks)
                     .h(px(34.))
@@ -252,8 +252,14 @@ impl Studio {
                             .child(text(orientation, 13., t.text).w(px(100.))),
                     );
                 }
-                panel.child(table)
-                    .child(text("L’affectation et l’orientation s’appliquent en mode analogique pur. En mode pivoté, pousser vers le haut donne gauche et pousser vers la droite donne haut.",13.,t.sub).line_height(px(19.)))
+                panel.child(table).child(
+                    text(
+                        "L’affectation et l’orientation s’appliquent en mode analogique pur. Après un changement sur le pavé, ferme ce panneau et actualise avec ⌘R.",
+                        13.,
+                        t.sub,
+                    )
+                    .line_height(px(19.)),
+                )
             }
         };
         panel.child(line(t)).child(

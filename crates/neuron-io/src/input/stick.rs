@@ -196,6 +196,34 @@ mod tests {
     }
 
     #[test]
+    fn both_xinput_pairs_use_the_same_calibration_and_release_at_center() {
+        use Cardinal::*;
+        // Synthetic reports exercise the mapper independently of firmware orientation.
+        for (side, offset) in [(StickSide::Left, 6), (StickSide::Right, 10)] {
+            let mut stick = Stick { side, ..Default::default() };
+            for (x, y, expected) in [
+                (24000i16, 0i16, vec![Up]),
+                (24000, -24000, vec![Up, Right]),
+                (0, -24000, vec![Right]),
+                (-24000, -24000, vec![Down, Right]),
+                (-24000, 0, vec![Down]),
+                (-24000, 24000, vec![Down, Left]),
+                (0, 24000, vec![Left]),
+                (24000, 24000, vec![Up, Left]),
+            ] {
+                let mut usb = [0u8; 20];
+                usb[1] = 0x14;
+                let center = usb;
+                usb[offset..offset + 2].copy_from_slice(&x.to_le_bytes());
+                usb[offset + 2..offset + 4].copy_from_slice(&y.to_le_bytes());
+                let edges = |down| expected.iter().map(|&axis| (Signal::Stick(axis), down)).collect::<Vec<_>>();
+                assert_eq!(stick.update(1, &usb), edges(true));
+                assert_eq!(stick.update(1, &center), edges(false));
+            }
+        }
+    }
+
+    #[test]
     fn changing_sides_releases_the_old_thumb_binding_on_the_next_report() {
         let b = Key::from_name("b").unwrap();
         let device = "razer:TEST";
