@@ -74,9 +74,10 @@ pub(super) fn action_name(action: &Action) -> String {
         Action::Profile { step: 3 } => "Profil précédent".into(),
         Action::Profile { .. } => "Profil suivant".into(),
         Action::Hypershift => "Hypershift".into(),
-        Action::ScrollMode => "Défilement".into(),
+        Action::ScrollMode => "Mode de la molette".into(),
         Action::SideScroll { direction: 0x68, .. } => "Défilement continu à gauche".into(),
-        Action::SideScroll { .. } => "Défilement continu à droite".into(),
+        Action::SideScroll { direction: 0x69, .. } => "Défilement continu à droite".into(),
+        Action::SideScroll { .. } => "Défilement continu".into(),
         Action::Unknown { .. } => "Non reconnu".into(),
         Action::Media { media } => model::media_label(*media).into(),
     }

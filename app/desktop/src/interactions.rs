@@ -2160,6 +2160,16 @@ fn native_mouse_clutch_validates_reopens_and_undoes_only_the_draft(cx: &mut Test
             assert!(w.find("apply").visible());
         };
         open(w, cx);
+        w.press("escape", cx);
+        assert!(view.read(cx).picker.is_none());
+        assert!(!view.read(cx).session.native_dirty());
+        open(w, cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_none());
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_change(s.selected), Some(&Value::Button(R::DpiClutch { x: 400, y: 400 })));
+        w.press("cmd-z", cx);
+        open(w, cx);
         let picker = view.read(cx).picker.as_ref().unwrap();
         assert_eq!(picker.dpi.as_ref().unwrap().read(cx).value(), "400");
         assert!(picker.dpi_y.is_none());

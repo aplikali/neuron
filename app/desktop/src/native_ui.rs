@@ -220,8 +220,6 @@ impl Studio {
                         s.layer_name((*layer - 1) as usize).to_string()
                     } else if matches!(v, Value::Button(R::DpiClutch { .. })) {
                         "Maintenir les DPI".into()
-                    } else if matches!(v, Value::Button(R::ScrollMode)) {
-                        "Changer le mode de la molette".into()
                     } else {
                         v.label()
                     };
