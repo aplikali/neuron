@@ -179,6 +179,7 @@ mod tests {
         assert_eq!(stick.update(0, &[11, 0xfc, 0x80, 0, 0]), [(right, true)]);
         assert_eq!(stick.update(0, &[11, 0]), [(right, false)]);
     }
+
     #[test]
     fn xinput_click_routes_while_only_hid_reports_motion() {
         let b = Key::from_name("b").unwrap();

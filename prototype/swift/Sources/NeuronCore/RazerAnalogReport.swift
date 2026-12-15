@@ -1,5 +1,5 @@
 /// Razer "analog" HID input report, as sent by the Tartarus V2 Pro on its composite keyboard
-/// interface (report ID 0x0B) when the thumbstick is NOT in XInput mode.
+/// interface (report ID 0x0B). XInput can carry the click at the same time.
 ///
 /// Payload: up to 15 triples `(elementID, value high byte, value low byte)` — value is a big-endian
 /// Int16 — terminated by a zero element ID. Elements absent from a report are at rest (0);

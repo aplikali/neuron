@@ -43,23 +43,25 @@ control and bind that signal to a Neuron `hold` action.
 ### Tartarus V2 Pro stick reports
 
 On firmware 1.02, HID report 11 carried motion (elements `FB` and `FC`) on two onboard profiles.
-On one profile, three stick clicks also produced three XInput press/release pairs. In reports
+On slot 2, three stick clicks also produced three XInput press/release pairs. In reports
 starting with `00 14`, mask `80` in byte 2 (zero-based) switched on and off while the XInput
-axes stayed centered. On the other profile, pressing the stick produced no XInput reports.
-Record `DB` read as empty on both profiles through `02/8D`.
+axes stayed centered. On slot 1, pressing the stick produced no XInput reports.
+On the Standard layer, `02/8D` returned an empty action for record `DB` on both slots.
 
-With one Tartarus V2 Pro connected, compare slots 1 and 2 without activating either or reading
-keystrokes. The first and last commands read the active slot. Discard the comparison if it changed.
+Quit Neuron first to avoid concurrent scans. With one Tartarus V2 Pro connected, compare slots
+1 and 2 without switching profiles or reading keystrokes. The first and last commands read
+the active slot. Discard the comparison if it changed.
 
 ```sh
 cargo run --locked -p neuron-io --example razerget -- 1532:02eb \
-  05:84:01 02:b6:50:01 02:b6:50:02 02:b9:50:01 02:b9:50:02 02:b1:50:01 02:b1:50:02 05:84:01
+  05:84:01 02:8d:50:01,db,00 02:8d:50:02,db,00 \
+  02:b6:50:01 02:b6:50:02 02:b9:50:01 02:b9:50:02 02:b1:50:01 02:b1:50:02 05:84:01
 ```
 
 In this comparison, after the echoed slot number, `02/B6` returned `01` on both slots.
-`02/B9` returned `01` without click and `00` with click. `02/B1` returned six zeros without
-click and `04 00 12 1F 20 21` with click. The probe trims trailing zeros after the fourth
-byte of each reply. The last four bytes of the second payload match the keypad positions for
+`02/B9` returned `01` on slot 1 and `00` on slot 2. For `02/B1`, the probe showed only zeros
+after the slot number on slot 1 and `04 00 12 1F 20 21` on slot 2. It trims trailing zeros
+after the fourth byte of each reply. The last four bytes on slot 2 match the keypad positions for
 W, A, S and D. The meaning of these fields is unverified. To identify a setting, compare the
 same slot before and after changing only that setting in Synapse and repeat the physical click
 test. Do not derive write commands from these observations.

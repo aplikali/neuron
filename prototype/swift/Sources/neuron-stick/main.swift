@@ -1,6 +1,6 @@
 // neuron-stick — Tartarus V2 Pro thumbstick → keyboard keys.
 //
-// The stick shows up on one of two channels depending on the Tartarus' current mode:
+// The stick can use both channels at once, with HID motion and an XInput click:
 //   • xinput : driverless Xbox 360 interface 0 (IOUSBHost, no permission needed)
 //   • hid#11 : Razer analog report #11 on the composite keyboard interface (needs Input Monitoring)
 // By default both are read and whichever one moves drives the keys.

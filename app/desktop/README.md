@@ -445,15 +445,14 @@ Select **Neuron → Clic du stick**, assign a key such as B, save the Neuron pro
 it. Press and release the physical stick in a blank document. **Tester** simulates the binding
 without checking what the keypad sends.
 
-If only the directions work, check the **active onboard profile** in the keypad's settings.
-Previewing a slot leaves the active slot unchanged. The keypad can send motion over HID while
+If only the directions work, click the gear beside the keypad name and check **Profil actif**
+in **Réglages**. A slot marked **Aperçu** is only a preview. The keypad can send motion over HID while
 the click arrives separately as the XInput right thumb button. Without that button event,
 Neuron has no click to map.
 
 On one keypad, the same binding worked on onboard profile 2 across multiple keymap presets
-and failed on profile 1. Slot numbers and LED colors alone cannot predict this. If comparing
-slots, keep the same Neuron profile and layer active, note the original slot and switch back
-after testing. There is no need to reassign the three round buttons for this comparison.
+and failed on profile 1. The cause is still unknown. To compare slots, keep the same Neuron
+profile and layer active, note the original slot and switch back after testing.
 See the [read-only comparison](../../docs/layers.md#tartarus-v2-pro-stick-reports).
 
 ## Demo
