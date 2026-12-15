@@ -89,6 +89,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-side",
             "inventory-asleep",
             "inventory-awake",
+            "configuration-backup",
+            "configuration-saved",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
         for name in scenes.into_iter().skip_while(|name| focused && *name != "workspace-devices") {
@@ -482,7 +484,16 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         data.devices[0].battery = Some(86);
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
-                    "inventory-awake" => cx.quit(),
+                    "inventory-awake" => {
+                        w.resize(size(px(1060.), px(680.)));
+                        studio.open_preferences(w, cx);
+                    }
+                    "configuration-backup" => {
+                        studio.toggle_preference(preferences::Setting::Appearance, w, cx);
+                        studio.preference_key("up", false, w, cx);
+                        studio.preferences.backup = Some(Ok("backups/neuron-demo".into()));
+                    }
+                    "configuration-saved" => cx.quit(),
                     _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();
