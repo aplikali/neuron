@@ -104,6 +104,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-side",
             "inventory-asleep",
             "inventory-awake",
+            "device-targets",
+            "device-tartarus-profiles",
             "configuration-backup",
             "configuration-saved",
             "recovery-list",
@@ -138,6 +140,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.update(|w, cx| {
                     if name == "device-macro" {
                         w.click(("device-macro", 2usize), cx);
+                    }
+                    if name == "device-tartarus-profiles" {
+                        w.click(("device-profile", 3usize), cx);
                     }
                     if name == "native-superkey" {
                         w.click(("native-choice", 0usize), cx);
@@ -615,6 +620,13 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
                     "inventory-awake" => {
+                        let s = &mut studio.session;
+                        s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
+                        studio.open_picker(inspector::Kind::Device, w, cx);
+                    }
+                    "device-targets" => studio.choose_target(Device::TartarusV2.id().into(), w, cx),
+                    "device-tartarus-profiles" => {
+                        studio.close_picker(w, cx);
                         w.resize(size(px(1060.), px(680.)));
                         studio.open_preferences(w, cx);
                     }
@@ -715,8 +727,9 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                             Some(neuron_runtime::ButtonActions { button, normal, hypershift: Action::Disabled })
                         })
                         .collect();
-                    d.onboard =
-                        Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons });
+                    let (slots, profiles) =
+                        if kind == Device::TartarusV2 { (4, vec![1, 2, 3, 4]) } else { (5, vec![1, 2]) };
+                    d.onboard = Some(OnboardStatus { slots, profiles, active: 1, items: vec![], buttons });
                 }
             } else {
                 d.kind = Some(neuron_runtime::DeviceKind::Mouse);

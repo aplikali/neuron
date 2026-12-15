@@ -2766,6 +2766,82 @@ fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn device_command_tartarus_v2_offers_only_reported_profiles(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let devices = ["razer:B2222", "1532:0244", "1532:02eb", "1532:00e8"];
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&devices);
+            inv.devices[3].asleep = true;
+            inv.layer_names.insert("1532:02eb".into(), [(3, "Jeux".into())].into());
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        // The fixed-signal Tartarus Pro and sleeping Naga are not targets.
+        assert!(w.try_find(("target", 2usize)).is_none());
+        w.input("tartarus", cx);
+        w.press("enter", cx);
+        for n in 1..=4usize {
+            assert!(w.find(("device-profile", n)).visible());
+        }
+        for id in ["dpi-step", "dpi-hold", "device-mode"] {
+            assert!(w.try_find((id, 0usize)).is_none());
+        }
+        assert!(w.try_find(("device-layer", 1usize)).is_none());
+        assert!(w.try_find(("device-macro", 1usize)).is_none());
+        w.click(("device-profile", 3usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        let expected = Action::Device { device: "1532:02eb".into(), command: DeviceCommand::Profile { profile: 3 } };
+        assert_eq!(s.visible_binding(s.selected), Some(&expected));
+        assert_eq!(s.visible_label(s.selected), "Jeux · Tartarus V2 Pro");
+        let index = s.selected;
+        w.click("activity", cx);
+        view.update(cx, |studio, _| studio.session.select(index));
+        let s = &view.read(cx).session;
+        assert_eq!(s.trace.as_ref().unwrap()[3], "Jeux · Tartarus V2 Pro");
+        assert_eq!(s.units[2].reading.as_ref().unwrap().active, Some(1));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+
+        // Reopening the assignment after a partial reading must not retarget it by list index.
+        view.update(cx, |studio, cx| {
+            studio.switch(Page::Configure, w, cx);
+            let mut inv = reading(&devices);
+            inv.devices[2].onboard.as_mut().unwrap().profiles = vec![1, 2, 4];
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        assert!(w.try_find(("device-profile", 3usize)).is_none());
+        assert!(w.find(("device-profile", 4usize)).visible());
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&devices);
+            inv.devices[2].onboard = None;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.input("tartarus", cx);
+        assert!(w.try_find(("target", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn device_command_held_dpi_validates_and_simulates_locally(cx: &mut TestAppContext) {
     use neuron_core::{Action, DeviceCommand};
     with_studio(cx, 1060., 680., |view, w, cx| {

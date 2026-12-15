@@ -314,8 +314,11 @@ press the bound input with the saved profile active, the [script API](../../docs
 includes access to shell commands.
 
 **Commander un appareil** assigns a command to a Neuron input. For example, choose a Defy key,
-search for your Basilisk and choose **Cycle** to advance through its DPI presets. A mouse can also
-switch to a specific onboard profile. Bluetooth only supports profile switching. A Defy can change
+search for your Basilisk and choose **Cycle** to advance through its DPI presets. A mouse or
+Tartarus V2 Pro can switch to a specific onboard profile. For example, select **Suivant** on
+the Basilisk, choose **Commander un appareil → Tartarus V2 Pro** and pick **Profil 3**.
+Only slots reported by the target are offered. The original Tartarus Pro has no onboard
+profiles. Bluetooth only supports profile switching. A Defy can change
 layers or play a stored macro. Selecting a macro shows the keys in order without playing it.
 Held modifiers appear with the keys they modify. A modifier pressed and released on its own
 can be omitted. The preview skips pauses and does not show how long keys overlap or how
