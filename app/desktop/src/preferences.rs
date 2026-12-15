@@ -246,7 +246,7 @@ impl Studio {
         }
         let (label, detail) = match &p.backup {
             Some(Ok(_)) => ("Sauvegarde créée", "Afficher dans le Finder"),
-            Some(Err(_)) => ("Réessayer la sauvegarde", "Aucune copie créée"),
+            Some(Err(_)) => ("Réessayer la sauvegarde", "Sauvegarde non confirmée"),
             None if self.is_saving() => ("Sauvegarde en cours…", "Copie des fichiers enregistrés"),
             None => ("Créer une sauvegarde", "Profils, raccourcis, scripts et réglages enregistrés"),
         };

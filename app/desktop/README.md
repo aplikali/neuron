@@ -88,9 +88,11 @@ launch the recovery screen explicitly from the repository root.
 open target/release/Neuron.app --args --restore
 ```
 
-Recovery reserves the same local port as the engine and refuses to proceed if another
-instance is running. It skips permission prompts, device access and input routing. The demo
-and screenshot modes take precedence and never open the real recovery screen.
+Recovery reserves the same local port as the GPUI engine and refuses to proceed if the
+port is busy. Quit the legacy Tauri app as well and keep it closed during recovery, since
+it can run without that port. Holding Option at login also selects recovery. To return to
+normal startup, quit and relaunch without Option. Recovery skips permission prompts,
+device access and input routing. Demo and screenshot modes take precedence.
 
 1. Select a dated local copy with the mouse or ↑/↓ and Enter. **Voir la sauvegarde** reveals
    the folder in Finder. Inspect it before proceeding, especially the scripts and device
@@ -100,14 +102,20 @@ and screenshot modes take precedence and never open the real recovery screen.
 3. If you trust the copy, check **Je fais confiance à cette sauvegarde** and choose
    **Restaurer** (Space, then Enter). Leave the files alone until the operation finishes.
 4. **Voir la copie de secours** reveals a fresh backup of any previous configuration.
-   To undo, select that copy in recovery. Quit and reopen normally for a new 15-second trial.
+   To undo, select that copy in recovery if it passes validation. A safety copy preserves
+   damaged files too. If any file fails validation, use the manual procedure below.
+   Quit and reopen normally for a new 15-second trial.
 
 Recovery checks the saved JSON, compiles JavaScript modules without running them and
 refuses symbolic links or changes since the preview. It cannot verify script behavior,
 device memory or the origin of a folder. There is no integrity manifest, so check the
 removals carefully if files may be missing. If installation fails, Neuron attempts to put
 the original files back. A forced quit or power loss can interrupt a multi-file restore.
-Reopen recovery and inspect the safety copy before starting routing again.
+Reopen recovery and inspect the safety copy before starting routing again. If rollback
+fails, **Voir le dossier de configuration** locates the folder containing both paths in
+the error message. Use ⇧⌘. in Finder to see the hidden `.restore-*.tmp` folder. Its
+`originals/` subfolder holds files moved aside during installation. A forced quit may
+also leave such a folder. Keep it until you have verified your files.
 
 ### Manual recovery and rollback
 
@@ -117,8 +125,8 @@ Use this procedure if you need to salvage individual files from a damaged copy.
    switch device profiles when routing starts. Only use a backup you trust. Check that the
    referenced slots still contain the expected profiles or layers on each device. If you have
    several identical devices, check their USB connections against the saved configuration.
-2. Open **Dossier de configuration** from the menu bar, then **Quitter Neuron**. Closing
-   the window leaves the engine running.
+2. Locate `~/Library/Application Support/com.aplikali.neuron` with ⇧⌘G in Finder. Quit
+   Neuron completely. If the engine is running, choose **Quitter Neuron** from the menu bar.
 3. Move the current `profiles`, `scripts`, `settings.json` and `shortcuts.json`, if present,
    to an empty folder outside Neuron for rollback. Leave `backups` in place. Use ⇧⌘. in Finder
    to show hidden files and move `.input-confirmed-v1` out too if present.

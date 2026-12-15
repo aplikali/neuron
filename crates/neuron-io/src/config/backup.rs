@@ -51,6 +51,8 @@ impl Config {
                 let _ = fs::remove_dir_all(&staging);
                 return Err(e);
             }
+            #[cfg(unix)]
+            fs::File::open(&backups)?.sync_all()?;
             return Ok(dest);
         }
         unreachable!()
@@ -77,9 +79,13 @@ fn write_files(staging: &Path, files: &Files) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
     }
-    // Flush directory entries from the leaves up before publishing the copy.
+    sync_directories(staging)
+}
+
+// Flush directory entries from the leaves up before reporting success.
+fn sync_directories(root: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    for dir in [staging.join("profiles"), staging.join("scripts"), staging.to_owned()] {
+    for dir in [root.join("profiles"), root.join("scripts"), root.to_owned()] {
         if directory(&dir)? {
             fs::File::open(dir)?.sync_all()?;
         }

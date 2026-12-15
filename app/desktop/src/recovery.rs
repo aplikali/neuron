@@ -230,7 +230,7 @@ impl Recovery {
                 body = body.child(list);
             }
             Step::Review { folder, changes, trusted, .. } => {
-                reveal = Some((folder, "Voir la sauvegarde"));
+                reveal = Some((folder.as_path(), "Voir la sauvegarde"));
                 let date = date_label(&folder.file_name().unwrap().to_string_lossy());
                 body = body.child(row().child(section(&date, t)).child(gap()).when(changes.len() > 6, |d| {
                     d.child(text(format!("{} fichiers · ↑ ↓ pour parcourir", changes.len()), 12., t.dim))
@@ -261,7 +261,8 @@ impl Recovery {
                             button("trust-backup", "Je fais confiance à cette sauvegarde", cx, |s, _, _| {
                                 s.toggle_trust()
                             })
-                            .aria_selected(*trusted)
+                            .role(Role::CheckBox)
+                            .aria_toggled(if *trusted { accesskit::Toggled::True } else { accesskit::Toggled::False })
                             .justify_start()
                             .h(px(28.))
                             .child(
@@ -281,11 +282,22 @@ impl Recovery {
                         );
                 }
             }
-            Step::Done(Some(folder)) => reveal = Some((folder, "Voir la copie de secours")),
+            Step::Done(Some(folder)) => {
+                reveal = Some((folder.as_path(), "Voir la copie de secours"));
+                body = body.child(text(
+                    "Pour revenir en arrière, choisis la copie de secours au démarrage avec ⌥. Si elle contient un fichier invalide, récupère les fichiers manuellement dans le Finder, Neuron fermé.",
+                    13., t.sub,
+                ));
+            }
+            Step::Error(_) => {
+                if let Some(config) = &self.config {
+                    reveal = Some((config.dir(), "Voir le dossier de configuration"));
+                }
+            }
             _ => {}
         }
         if let Some((folder, label)) = reveal {
-            let folder = folder.clone();
+            let folder = folder.to_owned();
             actions = actions.child(
                 button("show-backup", label, cx, move |_, _, cx| cx.reveal_path(&folder))
                     .h(px(36.))
@@ -318,8 +330,19 @@ impl Recovery {
                             .child(action),
                     )
                 } else {
-                    actions
-                        .child(row().h(px(36.)).px(px(18.)).rounded(px(8.)).bg(rgb(t.dim)).opacity(0.55).child(action))
+                    actions.child(
+                        row()
+                            .id("restore-disabled")
+                            .role(Role::Button)
+                            .aria_label("Restaurer, indisponible")
+                            .aria_description("Confirme d’abord que tu fais confiance à cette sauvegarde.")
+                            .h(px(36.))
+                            .px(px(18.))
+                            .rounded(px(8.))
+                            .bg(rgb(t.dim))
+                            .opacity(0.55)
+                            .child(action),
+                    )
                 };
             }
             body = body.child(line(t)).child(actions);
@@ -418,9 +441,12 @@ mod tests {
             w.render_frame(cx);
             w.press("enter", cx);
             assert!(w.find("trust-backup").visible());
+            assert_eq!(w.find("trust-backup").role(), Some(gpui_kit::Role::CheckBox));
+            assert_eq!(w.find("trust-backup").checked(), Some(false));
             assert!(startup::marker(&dir).exists());
             assert_eq!(config.configuration_backups().unwrap().len(), 1);
             w.click("trust-backup", cx);
+            assert_eq!(w.find("trust-backup").checked(), Some(true));
             w.click("restore", cx);
             view.update(cx, |s, cx| assert!(!s.allow_close(w, cx)));
         })
