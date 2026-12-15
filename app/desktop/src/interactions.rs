@@ -1893,8 +1893,10 @@ fn defy_superkey_preview_keeps_gesture_positions_and_only_stages_the_number(cx: 
             // Fill the scrollable picker with unassigned superkeys after the two demo slots.
             stored.superkeys.extend(superkeys(&format!("{}0", "1 1 1 1 1 0 ".repeat(6))));
             p.stored = Some(Ok(stored));
-            assert!(p.superkey_preview(0, studio.theme).is_none());
-            assert!(p.superkey_preview(9, studio.theme).is_none());
+            let s = &mut studio.session;
+            s.units[s.slot].reading.as_mut().unwrap().layers[2].0 = "Navigation".into();
+            assert!(p.superkey_preview(0, s, studio.theme).is_none());
+            assert!(p.superkey_preview(9, s, studio.theme).is_none());
             cx.notify();
         });
         w.render_frame(cx);
@@ -1913,15 +1915,15 @@ fn defy_superkey_preview_keeps_gesture_positions_and_only_stages_the_number(cx: 
             assert!(gesture.visible());
             assert_eq!(gesture.label(), Some(label));
         }
-        assert!(w.find("apply").bounds().bottom() <= w.viewport_size().height);
+        assert!(w.find("apply").bounds().bottom() <= w.viewport_size().height - px(20.));
         w.click(("native-choice", 2usize), cx);
-        assert!(w.find("superkey-empty").visible());
+        assert_eq!(w.find("superkey-empty").label(), Some("Aucun geste configuré"));
         assert!(w.try_find(("superkey-gesture", 0usize)).is_none());
         w.click(("native-choice", 1usize), cx);
         assert!(w.try_find("superkey-empty").is_none());
-        assert_eq!(w.find(("superkey-gesture", 0usize)).label(), Some("Appui · ["));
+        assert_eq!(w.find(("superkey-gesture", 0usize)).label(), Some("Appui · Esc"));
         assert!(w.try_find(("superkey-gesture", 1usize)).is_none());
-        assert_eq!(w.find(("superkey-gesture", 3usize)).label(), Some("Double appui · ⇧ ["));
+        assert_eq!(w.find(("superkey-gesture", 3usize)).label(), Some("Double appui · Aller à · 3 · Navigation"));
         assert!(!view.read(cx).session.native_dirty());
         w.click("apply", cx);
         let s = &view.read(cx).session;

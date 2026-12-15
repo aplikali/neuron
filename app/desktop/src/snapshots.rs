@@ -44,6 +44,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "keyboard",
             "native",
             "native-superkey",
+            "native-superkey-layer",
             "native-macro",
             "layers",
             "layer-menu",
@@ -129,6 +130,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "native-superkey" {
                         w.click(("native-choice", 0usize), cx);
+                    }
+                    if name == "native-superkey-layer" {
+                        w.click(("native-choice", 1usize), cx);
                     }
                     if name == "native-macro" {
                         w.click(("native-choice", 2usize), cx);
@@ -273,7 +277,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.preview_layer(1);
                     }
                     "native" => studio.open_picker(inspector::Kind::Other, w, cx),
-                    "native-superkey" => {}
+                    "native-superkey" => {
+                        let s = &mut studio.session;
+                        s.units[s.slot].reading.as_mut().unwrap().layers[2].0 = "Navigation".into();
+                    }
+                    "native-superkey-layer" => {}
                     "native-macro" => {
                         studio.close_picker(w, cx);
                         studio.session.native = false;

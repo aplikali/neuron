@@ -100,17 +100,26 @@ fn keycap(label: String, t: Palette) -> Div {
 }
 
 impl Picker {
-    pub(super) fn superkey_preview(&self, number: u8, t: Palette) -> Option<Div> {
+    pub(super) fn superkey_preview(&self, number: u8, s: &Session, t: Palette) -> Option<Div> {
         let stored = self.stored.as_ref()?.as_ref().ok()?;
         let actions = stored.superkeys.get(usize::from(number.checked_sub(1)?))?;
         let gestures = ["Appui", "Maintien", "Appui puis maintien", "Double appui", "Double appui puis maintien"];
-        let mut preview = col().gap(px(5.));
+        let mut preview = col().gap(px(5.)).child(section("Gestes", t));
         if actions.iter().all(Option::is_none) {
-            return Some(preview.child(text("Aucun geste configuré", 13., t.sub).id("superkey-empty").test_support()));
+            let message = "Aucun geste configuré";
+            return Some(
+                preview.child(text(message, 13., t.sub).id("superkey-empty").test_support().aria_label(message)),
+            );
         }
         for (i, (gesture, action)) in gestures.into_iter().zip(actions).enumerate() {
             let Some(action) = action else { continue };
-            let label = native::Value::Key(action.clone()).label();
+            let mut label = native::Value::Key(action.clone()).label();
+            if let neuron_devices::defy::KeymapKey::Layer { layer, .. } = action
+                && let Some((name, _)) = layer.checked_sub(1).and_then(|i| s.native_layers().get(usize::from(i)))
+                && name != &format!("Couche {layer}")
+            {
+                label.push_str(&format!(" · {name}"));
+            }
             preview = preview.child(
                 row()
                     .id(("superkey-gesture", i))
@@ -118,7 +127,7 @@ impl Picker {
                     .aria_label(format!("{gesture} · {label}"))
                     .child(text(gesture, 13., t.sub))
                     .child(gap())
-                    .child(keycap(label, t)),
+                    .child(keycap(label, t).max_w(px(246.)).truncate()),
             );
         }
         Some(preview)

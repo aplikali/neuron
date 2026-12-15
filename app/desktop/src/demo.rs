@@ -18,7 +18,13 @@ pub fn stored_actions() -> neuron_runtime::StoredActions {
                 Some(chord(&["left_gui", "x"])),
                 Some(defy::KeymapKey::Macro { number: 1 }),
             ],
-            [Some(chord(&["left_bracket"])), None, None, Some(chord(&["left_shift", "left_bracket"])), None],
+            [
+                Some(chord(&["escape"])),
+                None,
+                None,
+                Some(defy::KeymapKey::Layer { layer: 3, mode: neuron_core::LayerMode::MoveTo }),
+                None,
+            ],
         ],
         macros: vec![
             vec![chord(&["left_gui", "c"]), chord(&["left_gui", "tab"]), chord(&["left_gui", "v"])],
