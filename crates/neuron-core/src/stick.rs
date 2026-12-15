@@ -1,6 +1,7 @@
 use std::fmt;
 use std::ops::BitOr;
 
+use crate::Diagonal;
 use serde::{Deserialize, Serialize};
 
 /// Digital directions produced from an analog stick. Diagonals combine two directions.
@@ -20,6 +21,16 @@ impl Direction {
 
     pub const fn is_empty(self) -> bool {
         self.0 == 0
+    }
+
+    pub fn diagonal(self) -> Option<Diagonal> {
+        match self {
+            d if d == Self::UP | Self::LEFT => Some(Diagonal::UpLeft),
+            d if d == Self::UP | Self::RIGHT => Some(Diagonal::UpRight),
+            d if d == Self::DOWN | Self::LEFT => Some(Diagonal::DownLeft),
+            d if d == Self::DOWN | Self::RIGHT => Some(Diagonal::DownRight),
+            _ => None,
+        }
     }
 }
 

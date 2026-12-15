@@ -449,15 +449,26 @@ the keypad's **Réglages** to see the last reading, including the active profile
 indicator colors and detected stick mode. All three lights off means keymap 8 on firmware
 1.02. A Synapse profile name may differ from its onboard slot number.
 
+In the **Neuron** view, click a corner around the stick to give that diagonal its own
+action. With W on Up and D on Right, ↗ holds W and D together by default. Bind ↗ to E
+and it holds E alone. Moving from Up to ↗ then releases W before pressing E. Moving
+back to Up releases E and presses W again. The other three corners keep their own behavior.
+
+Use **Combiner les deux directions** on the base layer to remove a diagonal override.
+On higher layers, **Hériter de la couche précédente** restores the inherited binding.
+**Désactiver** suppresses both actions in that sector. Save the Neuron profile as usual.
+**Tester** lets you try a corner without sending keys to other apps.
+
 Open **Régler dans Neuron** beside the stick or inside **Disposition**. These local settings
 apply to all Neuron direction bindings for this keypad and its **active onboard profile**,
 across keymaps and Neuron profiles. The panel shows the slot it will save, even when the
 editor previews another slot. After switching on the keypad, refresh with ⌘R first.
 
-- **Diagonales** controls how Neuron uses the four direction bindings. **Combiner les deux**
-  (default) holds both adjacent actions. For example, with W on Up and D on Right, moving
-  up and right holds W and D together. **Une seule direction** picks one according to the
-  stick angle. Both options leave the keypad's reported input mode unchanged.
+- **Diagonales** controls which sectors the stick can reach. **Activées**
+  (default) allows custom corners and combines the adjacent directions on unassigned ones.
+  **Désactivées** picks one cardinal direction according to the stick angle.
+  It keeps the corner bindings saved but inactive. Both options leave the keypad's input
+  mode unchanged.
 - **Rotation supplémentaire** turns the directions Neuron receives. For example, choose
   **90° à droite** if pushing forward currently activates Left and you want Up instead.
   Leave it at **Aucune** when the directions already match.

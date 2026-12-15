@@ -295,6 +295,28 @@ impl Router {
         self.route(Some(device), signal, if pressed { Stroke::Press } else { Stroke::Release }, 0)
     }
 
+    pub(crate) fn binds_diagonal(
+        &self,
+        device: &DeviceId,
+        diagonal: neuron_core::Diagonal,
+        release_click: bool,
+    ) -> bool {
+        // A dedicated diagonal replaces every motion input on this stick.
+        // The same report can also release a click that held a layer.
+        let layer = self.engine.layer_without(|id, input| {
+            id == device
+                && self.held.iter().any(|((d, signal), held)| {
+                    d == device
+                        && held == input
+                        && (matches!(signal, Signal::Stick(_) | Signal::StickDiagonal(_))
+                            || (release_click && *signal == Signal::StickClick))
+                })
+        });
+        let signal = Signal::StickDiagonal(diagonal);
+        let input = self.input_at(device, signal, layer);
+        self.engine.profile().lookup(layer, device, &input).is_some()
+    }
+
     /// One wheel notch, vertical or horizontal.
     pub(crate) fn wheel(
         &mut self,
@@ -306,11 +328,15 @@ impl Router {
     }
 
     fn input_for(&self, device: &DeviceId, signal: Signal) -> InputId {
+        self.input_at(device, signal, self.engine.current_layer())
+    }
+
+    fn input_at(&self, device: &DeviceId, signal: Signal, layer: usize) -> InputId {
         let legacy = self
             .models
             .get(device)
             .and_then(|model| model.inputs.iter().find(|i| i.signal == Some(signal)).map(|i| &i.id));
-        self.engine.profile().binding_input(self.engine.current_layer(), device, signal, legacy)
+        self.engine.profile().binding_input(layer, device, signal, legacy)
     }
 
     /// The input `signal` of `device` goes to for `stroke`: the one its press went to, for a repeat

@@ -18,7 +18,7 @@ pub mod stick;
 pub mod stick_engine;
 
 pub use device_model::{DeviceModel, InputDef, ModelProblem, Sends};
-pub use input::{Cardinal, DeviceId, InputId, Signal};
+pub use input::{Cardinal, DeviceId, Diagonal, InputId, Signal};
 pub use key::Key;
 pub use layer_engine::{LayerEngine, Output, Reaction};
 pub use media::MediaKey;

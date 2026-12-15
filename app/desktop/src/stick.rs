@@ -184,7 +184,7 @@ impl Studio {
                             .id("stick-help")
                             .aria_label("Aide sur les réglages du stick")
                             .child(icon("circle-question-mark", 15., t.sub))
-                            .tooltip(|w, cx| Tooltip::new("Les quatre directions ont chacune une affectation. En diagonale, Neuron peut en maintenir deux. Augmente la zone morte si le stick réagit au repos. Après un changement de profil sur le pavé, actualise avec ⌘R.").max_w(px(315.)).build(w, cx)),
+                            .tooltip(|w, cx| Tooltip::new("Clique sur un coin du schéma pour lui affecter une action. Augmente la zone morte si le stick réagit au repos. Après un changement de profil sur le pavé, actualise avec ⌘R.").max_w(px(315.)).build(w, cx)),
                     )
                     .child(
                         button("reset-stick", "Rétablir les valeurs par défaut", cx, |s, _, _| {
@@ -200,12 +200,12 @@ impl Studio {
             )
             .child(line(t))
             .child(heading(0, "Diagonales"))
-            .child(choices(0, &["Une seule direction", "Combiner les deux"], usize::from(!d.tuning.cardinal_only)))
+            .child(choices(0, &["Désactivées", "Activées"], usize::from(!d.tuning.cardinal_only)))
             .child(text(
                 if d.tuning.cardinal_only {
                     "↗   Haut ou Droite, selon l’angle du stick."
                 } else {
-                    "↗   Haut et Droite en même temps."
+                    "↗   Haut et Droite, sauf si une action est attribuée à ↗."
                 },
                 12.,
                 t.sub,

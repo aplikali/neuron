@@ -201,7 +201,18 @@ impl Studio {
                 .border_color(rgb(t.stroke))
                 .gap(px(7.))
         };
-        let axis = |dir: &str, mark: &str| row().w(px(111.)).child(direction(dir, mark));
+        let axis = |dir: &str, mark: &str, left: &str, right: &str| {
+            if v2 && !self.session.native {
+                row()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(direction(&format!("{dir}_left"), left))
+                    .child(row().w(px(76.)).flex_shrink_0().child(direction(dir, mark)))
+                    .child(direction(&format!("{dir}_right"), right))
+            } else {
+                row().w(px(111.)).child(direction(dir, mark))
+            }
+        };
         let mut center = div().relative().size(px(76.)).flex_shrink_0().child(img(art.stick.clone()).size_full());
         if v2 && let Some(i) = self.session.controls().iter().position(|c| c.id.0 == "stick_click") {
             center = center.child(
@@ -222,7 +233,7 @@ impl Studio {
             col()
                 .items_center()
                 .gap(px(5.))
-                .child(axis("up", "↑"))
+                .child(axis("up", "↑", "↖", "↗"))
                 .child(
                     row()
                         .w_full()
@@ -231,9 +242,12 @@ impl Studio {
                         .child(center)
                         .child(direction("right", "→")),
                 )
-                .child(axis("down", "↓")),
+                .child(axis("down", "↓", "↙", "↘")),
         );
         if v2 {
+            if !self.session.native && self.session.unit().stick_tuning.cardinal_only {
+                pad = pad.child(text("Diagonales inactives · Une seule direction", 12., t.sub));
+            }
             pad = pad.child(row().mt(px(4.)).child(self.detail_button("stick_click", "●", cx)));
             if self.page == Page::Configure && self.session.device_ready() {
                 return col().gap(px(12.)).child(self.disposition("keymaps", cx)).child(pad);

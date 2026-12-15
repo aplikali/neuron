@@ -82,6 +82,10 @@ pub fn control_name(input: &neuron_core::InputDef) -> String {
         "profile_button" => "Profil (dessous)",
         "thumb_key" => "Pouce",
         "stick_click" => "Clic du stick",
+        "stick_up_left" => "Haut gauche",
+        "stick_up_right" => "Haut droite",
+        "stick_down_left" => "Bas gauche",
+        "stick_down_right" => "Bas droite",
         "stick_up" | "dpad_up" => "Haut",
         "stick_down" | "dpad_down" => "Bas",
         "stick_left" | "dpad_left" => "Gauche",
@@ -441,7 +445,19 @@ impl Session {
         label(action, self.profiles.get(self.profile))
     }
     pub fn display(&self, index: usize, layer: usize) -> String {
-        self.resolve(index, layer).map_or_else(|| self.native_label(index), |(_, a)| self.action_label(a))
+        self.resolve(index, layer).map_or_else(|| self.default_label(index, layer), |(_, a)| self.action_label(a))
+    }
+
+    pub fn default_label(&self, index: usize, layer: usize) -> String {
+        let Some(Signal::StickDiagonal(d)) = self.signal(index) else { return self.native_label(index) };
+        d.axes().map(|axis| self.axis_label(axis, layer)).join(" + ")
+    }
+
+    fn axis_label(&self, axis: neuron_core::Cardinal, layer: usize) -> String {
+        let signal = Signal::Stick(axis);
+        self.signal_input(signal, layer)
+            .and_then(|input| self.profile().lookup(layer, &self.unit().id, &input))
+            .map_or_else(|| crate::live::signal_name(signal), |(_, a)| self.action_label(a))
     }
     pub fn unit(&self) -> &Unit {
         &self.units[self.slot]
@@ -649,6 +665,42 @@ impl Session {
             self.trace = Some([c.name.clone(), String::new(), String::new(), self.native_label(index)]);
             return;
         };
+        if let Some(Signal::StickDiagonal(d)) = self.signal(index)
+            && (self.unit().stick_tuning.cardinal_only || self.resolve(index, self.layer).is_none())
+        {
+            let mut trace = [
+                format!("{} · {}", self.unit().name, c.name),
+                Signal::StickDiagonal(d).to_string(),
+                self.profile().layers[self.layer].name.clone(),
+                "Diagonales inactives · Une seule direction".into(),
+            ];
+            if !self.unit().stick_tuning.cardinal_only {
+                let mut pressed = Vec::new();
+                // The first direction can switch layers for the second. Leave
+                // any input already held in Tester alone when ending this tap.
+                trace[3] = d
+                    .axes()
+                    .map(|axis| {
+                        let label = self.axis_label(axis, self.layer);
+                        let input = self.signal_input(Signal::Stick(axis), self.layer).unwrap();
+                        let engine = self.engine.as_mut().unwrap();
+                        if !engine.is_pressed(&device, &input) {
+                            engine.press(&device, &input);
+                            self.layer = engine.current_layer();
+                            pressed.push(input);
+                        }
+                        label
+                    })
+                    .join(" + ");
+                let engine = self.engine.as_mut().unwrap();
+                for input in pressed {
+                    engine.release(&device, &input);
+                }
+                self.layer = engine.current_layer();
+            }
+            self.trace = Some(trace);
+            return;
+        }
         let hold = !matches!(self.signal(index), Some(Signal::Wheel(_)))
             && match self.resolve(index, self.layer) {
                 Some((_, Action::Layer { mode: LayerMode::Hold, .. })) => true,

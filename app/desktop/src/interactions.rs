@@ -1193,6 +1193,60 @@ fn stale_native_replies_and_deleted_slots_do_not_replace_the_current_preview(cx:
 }
 
 #[gpui_kit::test]
+fn tartarus_diagonals_edit_test_and_restore_the_two_adjacent_actions(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = super::snapshots::stick_reading(&["1532:02eb"]);
+            inv.profiles[0].1.layers.push(neuron_core::Layer::new("game", "Game"));
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let index = |id: &str, cx: &App| view.read(cx).session.controls().iter().position(|c| c.id.0 == id).unwrap();
+        let ur = index("stick_up_right", cx);
+        let ul = index("stick_up_left", cx);
+        for id in ["stick_up_left", "stick_up_right", "stick_down_left", "stick_down_right"] {
+            let i = index(id, cx);
+            assert!(w.find(("detail", i)).visible());
+        }
+        let label = |i, cx: &App| view.read(cx).session.visible_label(i);
+        assert_eq!(label(ur, cx), "E");
+        assert_eq!(label(ul, cx), "W + A");
+        w.click(("detail", ur), cx);
+        w.click("kind-rotate-ccw", cx);
+        w.click("apply", cx);
+        assert_eq!(label(ur, cx), "W + D");
+        w.press("cmd-z", cx);
+        assert_eq!(label(ur, cx), "E");
+        w.click(("detail", ul), cx);
+        w.click("record", cx);
+        w.press("q", cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.resolve(ul, 1),
+            Some((0, &neuron_core::Action::keys(&[neuron_core::Key::from_name("q").unwrap()])))
+        );
+        assert_eq!(label(index("stick_up", cx), cx), "W");
+        assert!(!s.native_dirty());
+        w.click("activity", cx);
+        w.click(("detail", ul), cx);
+        assert_eq!(view.read(cx).session.trace.as_ref().unwrap()[3], "Q");
+        w.click(("detail", index("stick_down_left", cx)), cx);
+        assert_eq!(view.read(cx).session.trace.as_ref().unwrap()[3], "S + A");
+        view.update(cx, |studio, _| {
+            let s = &mut studio.session;
+            s.units[s.slot].stick_tuning.cardinal_only = true;
+            s.select(ur);
+            assert!(s.trace.as_ref().unwrap()[3].contains("inactives"));
+        });
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     use super::editor::Op;
     use neuron_io::config::{Config, Settings, StickTuning, StickTurn};

@@ -624,6 +624,21 @@ mod tests {
     }
 
     #[test]
+    fn stick_diagonals_round_trip_independently_of_their_axes() {
+        use neuron_core::{Action, Key};
+        let dir = TempDir::new("diagonals");
+        let config = Config::new(&dir.0);
+        let mut p = profile("Game");
+        p.layers[0] = Layer::new("base", "Base")
+            .bind("pad", "stick:up", Action::keys(&[Key::W]))
+            .bind("pad", "stick:right", Action::keys(&[Key::D]))
+            .bind("pad", "stick:up_right", Action::keys(&[Key::E]));
+        p.layers.push(Layer::new("other", "Other").bind("pad", "stick:up_right", Action::Disabled));
+        config.save_profile("game", &p).unwrap();
+        assert_eq!(config.load_profiles().unwrap().valid["game"], p);
+    }
+
+    #[test]
     fn profiles_are_named_after_their_file_and_listed_by_name() {
         let dir = TempDir::new("profiles");
         let config = Config::new(&dir.0);

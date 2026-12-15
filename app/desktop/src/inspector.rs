@@ -685,6 +685,16 @@ impl Studio {
                     })
                 }),
         );
+        if !s.native && matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {
+            let hint = if s.unit().stick_tuning.cardinal_only {
+                "Diagonale inactive. Active les diagonales dans « Régler dans Neuron »."
+            } else if resolved.is_some() {
+                "Cette action remplace les deux directions."
+            } else {
+                "Par défaut, les deux directions sont actives ensemble. Choisis une action pour les remplacer."
+            };
+            pane = pane.child(text(hint, 12., t.sub).p(px(6.)).line_height(px(17.)));
+        }
         if !self.can_inspect() {
             return self.live_inspector(pane, cx);
         }
@@ -778,6 +788,9 @@ impl Studio {
             Kind::Layer => "Changer de couche",
             Kind::Off => "Désactiver cette entrée ?",
             Kind::Inherit if s.layer > 0 => "Hériter de la couche précédente ?",
+            Kind::Inherit if matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) => {
+                "Combiner les deux directions ?"
+            }
             Kind::Inherit => "Rétablir l’action d’origine ?",
             Kind::Other => unreachable!(),
         };
@@ -992,7 +1005,7 @@ impl Studio {
                     .map_or_else(|| model::key_label(p.offboard.unwrap()), |(_, a)| s.action_label(a)),
             ),
             Kind::Inherit => {
-                Some(if s.layer == 0 { s.native_label(s.selected) } else { s.display(s.selected, s.layer - 1) })
+                Some(if s.layer == 0 { s.default_label(s.selected, 0) } else { s.display(s.selected, s.layer - 1) })
             }
             _ => self.assignment(p, cx).map(|b| {
                 shortcut.map_or_else(|| s.action_label(&b), |e| self.shortcut_label(&b, e.profiles.as_deref()))
