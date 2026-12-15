@@ -3,8 +3,8 @@ use super::{Router, Verdict};
 use neuron_core::{Action, Cardinal, DeviceId, Key, Layer, LayerMode, Output, Profile, ScriptRunner};
 use neuron_script::{Host, Scripts};
 use std::hint::black_box;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 #[test]
 fn routing_workloads() {
@@ -35,7 +35,13 @@ fn measure<T: PartialEq + std::fmt::Debug>(samples: usize, name: &str, expected:
     }
     times.sort_unstable();
     let micros = |p: usize| times[(p * samples).div_ceil(100) - 1].as_secs_f64() * 1e6;
-    println!("{name:32} n={samples}  p50={:.3}  p95={:.3}  p99={:.3} µs", micros(50), micros(95), micros(99));
+    println!(
+        "{name:32} n={samples}  p50={:.3}  p95={:.3}  p99={:.3}  max={:.3} µs",
+        micros(50),
+        micros(95),
+        micros(99),
+        micros(100)
+    );
 }
 
 fn exercise(samples: usize) {
@@ -86,7 +92,10 @@ fn exercise(samples: usize) {
     assert_eq!(router.current_layer(), Some(("base".into(), false)));
 
     let dir = tempfile::tempdir().unwrap();
-    let scripts = Scripts::start(dir.path().to_owned(), Arc::new(Offline));
+    // Let QuickJS initialize before the first call starts its 100 ms reply window.
+    let (ready, loaded) = mpsc::channel();
+    let scripts = Scripts::start(dir.path().to_owned(), Arc::new(Offline { ready }));
+    loaded.recv_timeout(Duration::from_secs(5)).expect("QuickJS worker did not initialize");
     let typed = vec![(Output::Text("ok".into()), 0)];
     measure(samples, "QuickJS remap (down/up)", (typed, consumed()), || {
         let (Verdict::Replace(mut outputs), _) = router.key(Some(&mouse), Key::F17, true, false, 0) else {
@@ -100,12 +109,17 @@ fn exercise(samples: usize) {
     assert!(!router.holds(&mouse) && !router.holds(&keyboard));
 }
 
-// The fixed snippet must return its text synchronously. Nothing reaches the OS.
-struct Offline;
+struct Offline {
+    ready: mpsc::Sender<()>,
+}
+
 impl Host for Offline {
-    fn post(&self, _: Vec<Output>) {
-        panic!("unexpected asynchronous script output");
+    fn loaded(&self, failed: Vec<(String, String)>) {
+        assert!(failed.is_empty());
+        self.ready.send(()).unwrap();
     }
+    // A late reply already fails the synchronous output check. Never post it to the OS.
+    fn post(&self, _: Vec<Output>) {}
     fn error(&self, message: String) {
         panic!("{message}");
     }
