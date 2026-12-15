@@ -335,17 +335,18 @@ impl Live {
             .map(|d| {
                 let names = inventory.layer_names.get(&d.id);
                 let switching = inventory.switching.get(&d.id).copied().unwrap_or_default();
-                let stick_tuning = inventory
-                    .stick_tuning
-                    .get(&d.id)
-                    .and_then(|slots| slots.get(&d.onboard.as_ref()?.active))
-                    .copied()
-                    .unwrap_or_default();
                 // Inventory already migrates connection rules with just one known owner.
                 let shared_switching = d.id != d.connection
                     && inventory.switching.contains_key(&d.connection)
                     && inventory.units.iter().any(|m| m.connection == d.connection && m.unit != d.id);
-                Unit { switching, shared_switching, stick_tuning, ..read_unit(d, names, &inventory.units) }
+                let mut unit = Unit { switching, shared_switching, ..read_unit(d, names, &inventory.units) };
+                if unit.identified
+                    && let Some(slot) = unit.reading.as_ref().and_then(|r| r.active)
+                    && let Some(tuning) = inventory.stick_tuning.get(&unit.id.0).and_then(|slots| slots.get(&slot))
+                {
+                    unit.stick_tuning = *tuning;
+                }
+                unit
             })
             .collect();
         self.known = inventory.units;

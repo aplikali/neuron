@@ -32,6 +32,7 @@ const AXES: [(Direction, Cardinal); 4] = [
 struct Stick {
     // An idle report on one interface must not cancel the other interface.
     channels: [StickMapper; 2],
+    exclusive_source: Option<usize>,
     side: StickSide,
     tuning: StickTuning,
     click: bool,
@@ -40,14 +41,14 @@ struct Stick {
 
 impl Stick {
     fn direction(&self) -> Direction {
-        let [hid, usb] = &self.channels;
-        // Reports can straddle a turn. In four-way mode the selected XInput
-        // axes take precedence while deflected, with HID as the fallback.
-        if usb.config.diagonal_width == 0. && !usb.direction().is_empty() {
-            usb.direction()
-        } else {
-            hid.direction() | usb.direction()
+        match self.exclusive_source {
+            Some(source) => self.channels[source].direction(),
+            None => self.channels[0].direction() | self.channels[1].direction(),
         }
+    }
+
+    fn centered(&self) -> bool {
+        self.channels.iter().all(|m| m.direction().is_empty())
     }
 
     fn update(&mut self, source: u8, bytes: &[u8]) -> Vec<(Signal, bool)> {
@@ -73,12 +74,20 @@ impl Stick {
         };
         // Keep both sources on one calibration until the held gesture ends.
         // A settings change must not turn a held direction into a new press.
-        if before.is_empty() {
+        if self.centered() {
             for mapper in &mut self.channels {
                 mapper.config = self.tuning.mapper();
             }
         }
-        self.channels[source as usize].update_raw(x, y);
+        let channel = &mut self.channels[source as usize];
+        channel.update_raw(x, y);
+        // Keep the first moving source for a single-direction gesture. A late
+        // report from the other source must not replay a press at release.
+        if channel.config.diagonal_width == 0. && !channel.direction().is_empty() {
+            self.exclusive_source.get_or_insert(source as usize);
+        } else if self.centered() {
+            self.exclusive_source = None;
+        }
         let after = self.direction();
         let mut changes = Vec::new();
         for down in [false, true] {
@@ -174,7 +183,7 @@ unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: 
                 shared.post(&outputs, Via::Hid);
             }
         }
-        if !stick.click && stick.channels.iter().all(|m| m.direction().is_empty()) {
+        if !stick.click && stick.direction().is_empty() {
             stick.held_by = None;
         }
     }
@@ -214,19 +223,30 @@ mod tests {
     }
 
     #[test]
-    fn four_way_stick_never_combines_two_reports_into_a_diagonal() {
+    fn single_direction_ignores_late_motion_until_both_sources_center() {
         let mut stick = Stick::default();
-        stick.tuning.four_way = true;
+        stick.tuning.cardinal_only = true;
         let up = Signal::Stick(Cardinal::Up);
         let right = Signal::Stick(Cardinal::Right);
         let mut usb = [0u8; 20];
         usb[1] = 0x14;
         usb[12..14].copy_from_slice(&i16::MIN.to_le_bytes());
-        assert_eq!(stick.update(0, &[11, 0xfb, 0x7f, 0xff, 0]), [(up, true)]);
-        assert_eq!(stick.update(1, &usb), [(up, false), (right, true)]);
-        assert_eq!(stick.update(1, &[]), [(right, false), (up, true)]);
-        assert_eq!(stick.update(1, &usb), [(up, false), (right, true)]);
-        assert_eq!(stick.release(), [(right, false)]);
+        let hid = [11, 0xfb, 0x7f, 0xff, 0];
+        let mut center = [0; 20];
+        center[1] = 0x14;
+        assert_eq!(stick.update(0, &hid), [(up, true)]);
+        assert!(stick.update(1, &usb).is_empty());
+        assert_eq!(stick.update(0, &[11, 0]), [(up, false)]);
+        assert!(stick.update(1, &usb).is_empty());
+        assert!(stick.update(1, &center).is_empty());
+
+        assert_eq!(stick.update(1, &usb), [(right, true)]);
+        assert!(stick.update(0, &hid).is_empty());
+        assert_eq!(stick.update(1, &center), [(right, false)]);
+        assert!(stick.update(0, &hid).is_empty());
+        assert!(stick.update(0, &[11, 0]).is_empty());
+        assert_eq!(stick.update(0, &hid), [(up, true)]);
+        assert_eq!(stick.release(), [(up, false)]);
     }
 
     #[test]
@@ -239,7 +259,7 @@ mod tests {
         let left = Signal::Stick(Cardinal::Left);
         let hid = [11, 0xfb, 0x7f, 0xff, 0];
         assert_eq!(stick.update(0, &hid), [(up, true)]);
-        stick.tuning = StickTuning { turn: StickTurn::Left, deadzone: 50, four_way: true };
+        stick.tuning = StickTuning { turn: StickTurn::Left, deadzone: 50, cardinal_only: true };
         usb[10..12].copy_from_slice(&i16::MAX.to_le_bytes());
         assert!(stick.update(1, &usb).is_empty());
         assert!(stick.update(0, &[11, 0]).is_empty());

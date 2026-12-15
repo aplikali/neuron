@@ -72,14 +72,14 @@ pub enum StickTurn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickTuning {
-    pub four_way: bool,
+    pub cardinal_only: bool,
     pub turn: StickTurn,
     pub deadzone: u8,
 }
 
 impl Default for StickTuning {
     fn default() -> Self {
-        Self { four_way: false, turn: StickTurn::None, deadzone: 30 }
+        Self { cardinal_only: false, turn: StickTurn::None, deadzone: 30 }
     }
 }
 
@@ -98,13 +98,35 @@ impl StickTuning {
         neuron_core::StickMapperConfig {
             rotation,
             deadzone: f64::from(self.deadzone.clamp(Self::MIN, Self::MAX)) / 100.,
-            diagonal_width: if self.four_way { 0. } else { 45. },
+            diagonal_width: if self.cardinal_only { 0. } else { 45. },
             ..Default::default()
         }
     }
 }
 
 impl Settings {
+    // Keep an invalid local override from discarding unrelated settings. The
+    // recovery screen still uses strict deserialization of the original file.
+    fn load(text: &str) -> Option<Self> {
+        let mut data: Value = serde_json::from_str(text).ok()?;
+        let tuning = data.as_object_mut()?.remove("stick_tuning");
+        let mut settings: Self = serde_json::from_value(data).ok()?;
+        if let Some(Value::Object(devices)) = tuning {
+            for (device, slots) in devices {
+                let Value::Object(slots) = slots else { continue };
+                for (number, value) in slots {
+                    if let Ok(slot @ 1..=4) = number.parse::<u8>()
+                        && let Ok(tuning) = serde_json::from_value::<StickTuning>(value)
+                        && (StickTuning::MIN..=StickTuning::MAX).contains(&tuning.deadzone)
+                    {
+                        settings.stick_tuning.entry(device.clone()).or_default().insert(slot, tuning);
+                    }
+                }
+            }
+        }
+        Some(settings)
+    }
+
     /// Gives what the settings say of the device `from` to `to`, another name of the same device,
     /// where they say nothing of `to` yet: what they say of `to` already stays, and what `from` had
     /// in its place stays `from`'s. Returns whether anything changed.
@@ -391,7 +413,7 @@ impl Config {
     pub fn load_settings(&self) -> Settings {
         fs::read_to_string(self.dir.join("settings.json"))
             .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| Settings::load(&text))
             .unwrap_or_default()
     }
 
@@ -824,10 +846,22 @@ mod tests {
     }
 
     #[test]
+    fn invalid_stick_overrides_leave_other_slots_and_pause_intact() {
+        let text = r#"{"paused":true,"stick_tuning":{"pad":{
+            "1":{"turn":"left"},"2":{"turn":"x"},"3":{"deadzone":275},"4":{"deadzone":5}
+        }}}"#;
+        let settings = Settings::load(text).unwrap();
+        assert!(settings.paused);
+        let valid = StickTuning { turn: StickTurn::Left, ..Default::default() };
+        assert_eq!(settings.stick_tuning["pad"], [(1, valid)].into());
+        assert!(serde_json::from_str::<Settings>(text).is_err());
+    }
+
+    #[test]
     fn stick_tuning_moves_only_unclaimed_slots_to_the_unit() {
         let mut settings = Settings::default();
         let old = StickTuning { turn: StickTurn::Left, ..Default::default() };
-        let new = StickTuning { four_way: true, ..Default::default() };
+        let new = StickTuning { cardinal_only: true, ..Default::default() };
         settings.stick_tuning.insert("1532:02eb".into(), [(1, old), (4, old)].into());
         settings.stick_tuning.insert("razer:TEST".into(), [(1, new)].into());
         assert!(settings.rename_device("1532:02eb", "razer:TEST"));
@@ -852,7 +886,7 @@ mod tests {
             active_profile: Some("desk".into()),
             stick_tuning: [(
                 "1532:02eb".into(),
-                [(4, StickTuning { four_way: true, turn: StickTurn::Left, deadzone: 20 })].into(),
+                [(4, StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 20 })].into(),
             )]
             .into(),
             applications,

@@ -43,7 +43,7 @@ impl Draft {
         if !self.available(s) {
             return "Le profil actif ou le pavé a changé. Rouvre les réglages.";
         }
-        self.error.as_deref().unwrap_or("Ces réglages s’appliquent aux affectations Neuron sur toutes les dispositions de ce profil. Le pavé reste inchangé.")
+        self.error.as_deref().unwrap_or("Sur ce Mac · Toutes les dispositions du profil actif. Le pavé reste inchangé.")
     }
 
     fn turn_index(&self) -> usize {
@@ -53,7 +53,7 @@ impl Draft {
     fn adjust(&mut self, right: bool) {
         self.error = None;
         match self.row {
-            0 => self.tuning.four_way = !self.tuning.four_way,
+            0 => self.tuning.cardinal_only = !right,
             1 => {
                 let step = if right { 1 } else { TURNS.len() - 1 };
                 self.tuning.turn = TURNS[(self.turn_index() + step) % TURNS.len()].0;
@@ -116,7 +116,7 @@ impl Studio {
                             d.row = index;
                             d.error = None;
                             if index == 0 {
-                                d.tuning.four_way = i == 0;
+                                d.tuning.cardinal_only = i == 0;
                             } else {
                                 d.tuning.turn = TURNS[i].0;
                             }
@@ -180,6 +180,13 @@ impl Studio {
                     .child(text(format!("·  Profil actif {}", d.slot), 13., t.sub).flex_shrink_0())
                     .child(gap())
                     .child(
+                        div()
+                            .id("stick-help")
+                            .aria_label("Aide sur les réglages du stick")
+                            .child(icon("circle-question-mark", 15., t.sub))
+                            .tooltip(|w, cx| Tooltip::new("Les quatre directions ont chacune une affectation. En diagonale, Neuron peut en maintenir deux. Augmente la zone morte si le stick réagit au repos. Après un changement de profil sur le pavé, actualise avec ⌘R.").max_w(px(315.)).build(w, cx)),
+                    )
+                    .child(
                         button("reset-stick", "Rétablir les valeurs par défaut", cx, |s, _, _| {
                             if let Some(Op::Stick(d)) = &mut s.modal {
                                 d.tuning = StickTuning::default();
@@ -192,13 +199,13 @@ impl Studio {
                     ),
             )
             .child(line(t))
-            .child(heading(0, "Directions"))
-            .child(choices(0, &["4 directions", "8 directions"], usize::from(!d.tuning.four_way)))
+            .child(heading(0, "Diagonales"))
+            .child(choices(0, &["Une seule direction", "Combiner les deux"], usize::from(!d.tuning.cardinal_only)))
             .child(text(
-                if d.tuning.four_way {
-                    "Une seule direction à la fois, même en diagonale."
+                if d.tuning.cardinal_only {
+                    "↗   Haut ou Droite, selon l’angle du stick."
                 } else {
-                    "Une diagonale active deux directions à la fois."
+                    "↗   Haut et Droite en même temps."
                 },
                 12.,
                 t.sub,
@@ -221,7 +228,6 @@ impl Studio {
                     .child(bold(format!("{z} %"), 13., t.text).w(px(40.)))
                     .child(step(true)),
             )
-            .child(text("Augmente ce seuil si le stick réagit au repos.", 12., t.sub))
             .child(line(t))
     }
 }

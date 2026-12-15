@@ -454,8 +454,10 @@ apply to all Neuron direction bindings for this keypad and its **active onboard 
 across keymaps and Neuron profiles. The panel shows the slot it will save, even when the
 editor previews another slot. After switching on the keypad, refresh with ⌘R first.
 
-- **4 directions** picks one direction at a time. **8 directions** (default) combines
-  two adjacent bindings for a diagonal.
+- **Diagonales** controls how Neuron uses the four direction bindings. **Combiner les deux**
+  (default) holds both adjacent actions. For example, with W on Up and D on Right, moving
+  up and right holds W and D together. **Une seule direction** picks one according to the
+  stick angle. Both options leave the keypad's reported input mode unchanged.
 - **Rotation supplémentaire** turns the directions Neuron receives. For example, choose
   **90° à droite** if pushing forward currently activates Left and you want Up instead.
   Leave it at **Aucune** when the directions already match.

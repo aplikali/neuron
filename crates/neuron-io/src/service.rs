@@ -917,7 +917,7 @@ mod tests {
         };
         let mut ids = Identities::default();
         let mut settings = Settings::default();
-        let tuning = StickTuning { four_way: true, ..Default::default() };
+        let tuning = StickTuning { cardinal_only: true, ..Default::default() };
         settings.stick_tuning.insert("razer:LEFT".into(), [(4, tuning)].into());
         let a = keypad("LEFT", 1, 4, StickSide::Left);
         let b = keypad("R2222", 2, 4, StickSide::Right);

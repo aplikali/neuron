@@ -1213,7 +1213,7 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
         inv.stick_tuning = app.reader().cached().stick_tuning;
         inv
     };
-    let expected = StickTuning { four_way: true, turn: StickTurn::Left, deadzone: 25 };
+    let expected = StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 25 };
     cx.update_window(window, |_, w, cx| {
         view.update(cx, |studio, cx| {
             studio.prepare_live();
@@ -1231,6 +1231,7 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
         w.click("keymaps", cx);
         w.click("keymap-tune-stick", cx);
         w.click(("stick-mode", 0usize), cx);
+        w.press("left", cx);
         w.press("down", cx);
         w.press("right", cx);
         w.press("down", cx);
@@ -1249,6 +1250,13 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
             let live = studio.live.as_mut().unwrap();
             assert!(live.test_command.is_none());
             let s = &mut studio.session;
+            let mut unknown = scan(1);
+            unknown.devices[0].id = "razer:UNKNOWN".into();
+            unknown.devices[0].serial = None;
+            unknown.stick_tuning.insert("razer:UNKNOWN".into(), [(1, expected)].into());
+            live.update(s, unknown);
+            assert!(!s.units[0].identified);
+            assert_eq!(s.units[0].stick_tuning, StickTuning::default());
             live.update(s, scan(4));
             assert_eq!(s.unit().stick_tuning, StickTuning::default());
             live.update(s, scan(1));

@@ -44,12 +44,14 @@ control and bind that signal to a Neuron `hold` action.
 ### Tartarus V2 Pro stick reports
 
 The [local stick controls](../app/desktop/README.md#tartarus-v2-pro-stick) apply an optional
-turn after calibration, a radial dead zone and a choice of four or eight directions.
+turn after calibration and a radial dead zone. A diagonal activates the two adjacent
+direction bindings by default. Users can also restrict motion to one direction at a time.
 Neuron resolves the USB location, physical unit and active onboard slot from the latest
 scan. Local settings are stored under `stick_tuning` by unit and slot in `settings.json`.
 The mapper keeps both channels on the same settings through a held gesture. Release occurs
-five percentage points below the activation threshold. In four-way mode, deflected XInput
-axes take priority over simultaneous HID motion so the two sources cannot form a diagonal.
+five percentage points below the activation threshold. When restricted to one direction,
+the first source to report motion controls the gesture until both HID and XInput center.
+This prevents a stale report from triggering a second press during release.
 The firmware orientation reading alone never adds a software turn.
 
 On firmware 1.02, HID report 11 carried motion (elements `FB` and `FC`) on two onboard profiles.
