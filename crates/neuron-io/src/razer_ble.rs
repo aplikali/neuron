@@ -15,7 +15,7 @@ use neuron_devices::razer::mapping::ButtonRecord;
 use neuron_devices::razer::{self, ble};
 
 use crate::config::Config;
-use crate::onboard::{self, OnboardStatus, Record};
+use crate::onboard::{self, OnboardStatus, ProfileSwitch, Record};
 use crate::razer_buttons::{self, ProfileMemory};
 use crate::scan::DeviceStatus;
 
@@ -251,26 +251,16 @@ pub(crate) fn active_profile(link: &mut dyn BluetoothLink, device: &str) -> Resu
 }
 
 /// Puts the profile `profile` of `device` in use, as `onboard::use_profile` does over USB: only
-/// while the device uses the profile `from`, if given. Returns the profile it used, or `None` when
-/// it used another one than `from`.
+/// while the device uses the profile `from`, if given.
 pub(crate) fn use_profile(
     link: &mut dyn BluetoothLink,
     device: &str,
     profile: u8,
     from: Option<u8>,
-) -> Result<Option<u8>, String> {
+) -> Result<ProfileSwitch, String> {
     let mut peripheral = Peripheral::find(link, device)?;
     let (held, active) = profiles(&mut peripheral)?;
-    if from.is_some_and(|from| from != active) {
-        return Ok(None);
-    }
-    if !held.contains(&profile) {
-        return Err(format!("the device holds no profile {profile}"));
-    }
-    if active != profile {
-        switch(&mut peripheral, profile)?;
-    }
-    Ok(Some(active))
+    onboard::select_profile(SLOTS, &held, active, profile, from, |slot| switch(&mut peripheral, slot))
 }
 
 /// Puts `profile` in use, and checks that the device did.
@@ -429,11 +419,12 @@ mod tests {
     #[test]
     fn a_profile_is_put_in_use_only_from_the_one_expected() {
         let mut mouse = Mouse { active: 2, writes: Vec::new() };
-        assert_eq!(use_profile(&mut mouse, "068e:00ac", 1, Some(3)), Ok(None));
-        assert_eq!(use_profile(&mut mouse, "068e:00ac", 2, None), Ok(Some(2)));
+        assert_eq!(use_profile(&mut mouse, "068e:00ac", 1, Some(3)), Ok(ProfileSwitch::Skipped));
+        assert_eq!(use_profile(&mut mouse, "068e:00ac", 2, None), Ok(ProfileSwitch::Selected(2)));
         assert!(mouse.writes.is_empty(), "already in use");
-        assert!(use_profile(&mut mouse, "068e:00ac", 4, None).is_err(), "not held");
-        assert_eq!(use_profile(&mut mouse, "068e:00ac", 1, Some(2)), Ok(Some(2)));
+        assert_eq!(use_profile(&mut mouse, "068e:00ac", 4, None), Ok(ProfileSwitch::Missing(4)));
+        assert!(mouse.writes.is_empty());
+        assert_eq!(use_profile(&mut mouse, "068e:00ac", 1, Some(2)), Ok(ProfileSwitch::Selected(2)));
         assert_eq!(mouse.writes, [(ble::keys::SET_ACTIVE_PROFILE, vec![1])]);
         assert_eq!(active_profile(&mut mouse, "068e:00ac"), Ok(1));
     }
