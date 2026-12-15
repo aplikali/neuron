@@ -1,6 +1,9 @@
 # macOS
 .DS_Store
 
+# Local signing identity for app/bundle-macos.sh
+/app/**/.signing-identity
+
 # Rust
 /target/
 

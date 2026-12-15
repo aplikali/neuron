@@ -92,6 +92,7 @@ open target/release/Neuron.app
 Quit previous versions of Neuron and Neuron Studio first. The app uses the existing Neuron configuration
 and bundle ID. Grant **Neuron** Accessibility and Input Monitoring in macOS if requested. See the
 [desktop guide](app/desktop) for signing, live controls and the offline demo.
+If you used the Tauri app, see the [migration checklist](docs/desktop-migration.md).
 
 ```sh
 cargo run --locked -p neuron -- --demo

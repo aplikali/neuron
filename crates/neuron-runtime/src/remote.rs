@@ -48,7 +48,7 @@ enum Target {
     App(AppCommand),
 }
 
-/// What Neuron itself does, as from the menu bar or the popover.
+/// Routing commands also available from the menu bar.
 #[derive(Debug, PartialEq, Eq)]
 enum AppCommand {
     /// Puts a profile in use.

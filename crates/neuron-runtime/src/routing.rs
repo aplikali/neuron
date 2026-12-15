@@ -44,7 +44,7 @@ pub struct Snapshot {
     pub layers: Vec<LayerInfo>,
     /// The layer in effect, while routing runs.
     pub current_layer: Option<LayerId>,
-    /// The layer in effect was picked in the popover rather than engaged by an input.
+    /// The current layer was selected manually.
     pub manual_layer: bool,
 }
 
@@ -96,7 +96,7 @@ impl Setting {
     }
 }
 
-/// A layer as the popover shows it: its name, and the inputs that engage it.
+/// A layer and the inputs that engage it.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayerInfo {
@@ -920,7 +920,7 @@ impl Routing {
         }
     }
 
-    /// Puts `layer` of the active profile in effect, from the popover, as a `move_to` action would.
+    /// Selects `layer` in the active profile as a `move_to` action would.
     /// The base layer goes back to normal.
     pub fn pick_layer(&self, layer: &str) {
         if let Some(service) = &self.state().service {
