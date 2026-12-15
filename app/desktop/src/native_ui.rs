@@ -88,7 +88,7 @@ impl Studio {
                 .collect(),
             Kind::Other if self.session.unit().kind == Device::Keyboard => {
                 let Some(Ok(stored)) = &p.stored else { return vec![] };
-                (1..=stored.superkeys.min(128) as u8)
+                (1..=stored.superkeys.len().min(128) as u8)
                     .map(|number| K::Superkey { number })
                     .chain((1..=stored.macros.len().min(128) as u8).map(|number| K::Macro { number }))
                     .map(Value::Key)
@@ -210,9 +210,11 @@ impl Studio {
             }
         }
         let value = self.native_value(p);
-        if let Ok(Some(Value::Key(K::Macro { number }))) = &value {
-            panel = panel.children(p.macro_preview(*number, t));
-        }
+        panel = panel.children(match &value {
+            Ok(Some(Value::Key(K::Superkey { number }))) => p.superkey_preview(*number, t),
+            Ok(Some(Value::Key(K::Macro { number }))) => p.macro_preview(*number, t),
+            _ => None,
+        });
         let enabled = matches!(value, Ok(Some(_))) && !p.recording;
         let label = match value {
             Ok(Some(v)) => v.label(),

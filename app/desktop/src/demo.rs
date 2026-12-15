@@ -10,7 +10,16 @@ pub fn stored_actions() -> neuron_runtime::StoredActions {
         keys: names.iter().map(|name| Key::from_name(name).unwrap()).collect(),
     };
     neuron_runtime::StoredActions {
-        superkeys: 2,
+        superkeys: vec![
+            [
+                Some(chord(&["left_gui", "c"])),
+                Some(chord(&["left_gui", "v"])),
+                Some(chord(&["left_shift", "left_gui", "v"])),
+                Some(chord(&["left_gui", "x"])),
+                Some(defy::KeymapKey::Macro { number: 1 }),
+            ],
+            [Some(chord(&["left_bracket"])), None, None, Some(chord(&["left_shift", "left_bracket"])), None],
+        ],
         macros: vec![
             vec![chord(&["left_gui", "c"]), chord(&["left_gui", "tab"]), chord(&["left_gui", "v"])],
             vec![

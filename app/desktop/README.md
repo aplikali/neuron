@@ -359,8 +359,9 @@ Stick directions use the same Neuron layers as the keys. Stick click needs XInpu
   Neuron backs up the buttons before deleting the profile. Keypads have fixed slots.
   The first Bluetooth mouse slot is protected.
 - On the Defy, select a layer (⇧⌘L) and a physical key. Assign keys, media, layer actions,
-  transparency or disable the key. **Superkeys et macros** reads the keyboard on demand and lets you
-  preview a macro's keys before assigning a stored action by number. Its definition stays on the Defy.
+  transparency or disable the key. **Superkeys et macros** reads the keyboard on demand.
+  Select a superkey to see what each configured gesture does, or a macro to see its keys in order.
+  The preview runs no actions. Assignments use the stored number and the definition stays on the Defy.
   **…** lets you name layers locally.
 - White dots indicate unsaved changes. Undo, redo and discard apply to one Razer profile
   or the full Defy keymap. Drafts are held in memory across scans and device switches.
