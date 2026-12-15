@@ -4584,6 +4584,7 @@ dependencies = [
  "dispatch2",
  "gpui-kit",
  "image",
+ "lsp-types",
  "neuron-core",
  "neuron-devices",
  "neuron-io",

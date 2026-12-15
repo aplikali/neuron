@@ -167,9 +167,7 @@ impl Studio {
         };
         let field = d.field.get_or_insert_with(|| {
             let code = d.saved.as_deref().unwrap_or(EXAMPLE).to_owned();
-            let field = cx.new(|cx| {
-                EditorState::new(w, cx).language("javascript").line_number(true).soft_wrap(true).default_value(code)
-            });
+            let field = cx.new(|cx| completion::JavaScript::Module.editor(w, cx).default_value(code));
             cx.subscribe(&field, |s, field, event, cx| {
                 if matches!(event, InputEvent::Change)
                     && let Some(d) = s.modules.files.iter_mut().find(|d| d.field.as_ref() == Some(&field))

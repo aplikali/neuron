@@ -14,10 +14,8 @@ impl Studio {
             _ => String::new(),
         };
         let field = cx.new(|cx| {
-            EditorState::new(w, cx)
-                .language("javascript")
-                .line_number(true)
-                .soft_wrap(true)
+            completion::JavaScript::Action
+                .editor(w, cx)
                 .placeholder("neuron.hud.text(event.input)")
                 .default_value(initial)
         });
@@ -70,6 +68,7 @@ impl Studio {
                         script.field.update(cx, |field, cx| {
                             field.replace(prefix.clone(), w, cx);
                             field.focus(w, cx);
+                            field.show_completions(w, cx);
                         });
                     }
                 })
@@ -84,7 +83,15 @@ impl Studio {
         col()
             .gap(px(12.))
             .child(row().child(section("JavaScript", t)).child(gap()).child(text("⌘Entrée pour valider", 12., t.sub)))
-            .child(div().h(px(200.)).child(Editor::new(&script.field).h(relative(1.)).aria_label("Code JavaScript")))
+            .child(
+                div()
+                    .h(px(200.))
+                    // GPUI propagates Escape after dismissing a completion. Consume it before the picker.
+                    .when(script.field.read(cx).completion_menu_state().open, |d| {
+                        d.on_action(|_: &gpui_kit::component::input::Escape, _, cx| cx.stop_propagation())
+                    })
+                    .child(Editor::new(&script.field).h(relative(1.)).aria_label("Code JavaScript")),
+            )
             .child(inserts)
             .child(if let Some(error) = &script.error {
                 bold(format!("Syntaxe à corriger · {error}"), 13., t.text).truncate()

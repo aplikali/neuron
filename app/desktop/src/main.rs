@@ -3,6 +3,7 @@ mod background;
 mod basilisk;
 mod bindings;
 mod board;
+mod completion;
 mod defy;
 mod demo;
 mod documents;
@@ -350,12 +351,14 @@ impl Studio {
             }
             self.navigate(&key.key, w, cx);
         } else if let Some(picker) = &self.picker {
-            // Let the editor close its search panel before closing the draft.
-            if picker.searching_script(cx) {
+            // Let Escape dismiss the editor's popup before closing the draft.
+            if picker.searching_script(cx) || (key.key == "escape" && picker.completing_script(cx)) {
                 return;
             }
             if key.key == "escape" {
-                self.close_picker(w, cx);
+                if !ev.is_held {
+                    self.close_picker(w, cx);
+                }
             } else if picker.recording {
                 if !ev.is_held {
                     self.capture(key, w, cx);

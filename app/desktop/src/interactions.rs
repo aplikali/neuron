@@ -2797,6 +2797,101 @@ fn macro_preview_keeps_empty_slots_and_limits_long_sequences(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn script_completion_keeps_the_action_draft_until_validation(cx: &mut TestAppContext) {
+    let (handle, view) = mount(cx, 1060., 680.);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-file-code", cx);
+        w.click(("script-prefix", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("completion-menu").visible());
+        w.press("escape", cx);
+        assert!(!view.read(cx).picker.as_ref().unwrap().completing_script(cx));
+        w.input("hud.text('Été 🎮 ' + event.", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("completion-menu").visible());
+        w.input("re", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(!view.read(cx).session.can_undo(false));
+        w.input(")", cx);
+        w.press("cmd-enter", cx);
+        let s = &view.read(cx).session;
+        let code = "neuron.hud.text('Été 🎮 ' + event.release)".into();
+        assert_eq!(s.visible_binding(s.selected), Some(&neuron_core::Action::Script { code }));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.can_undo(false));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn script_completion_in_modules_preserves_surrounding_code(cx: &mut TestAppContext) {
+    let (handle, view) = mount(cx, 1060., 680.);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("scripts", cx);
+        w.press("cmd-a", cx);
+        w.input("export function show() {\n  neuron.hud.te", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("completion-menu").visible());
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.input("('Voilà')\n}", cx);
+        w.press("cmd-enter", cx);
+        assert!(view.read(cx).modules.dirty(cx));
+        w.press("cmd-a", cx);
+        w.press("cmd-c", cx);
+        let code = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+        assert_eq!(code, "export function show() {\n  neuron.hud.text('Voilà')\n}");
+        w.press("cmd-s", cx);
+        assert!(!view.read(cx).modules.dirty(cx));
+        w.input("neuron.p", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("completion-menu").visible());
+        w.input(";", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("completion-menu").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn script_picker_checks_syntax_and_simulates_without_executing(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         w.press("enter", cx);
