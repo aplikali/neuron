@@ -17,6 +17,8 @@ pub enum Op {
     SaveNative,
     DiscardNative,
     Profiles,
+    Bindings(bindings::List),
+    RemoveBinding(Box<bindings::Entry>),
     Layers,
     AddProfile,
     CopyProfile,
@@ -64,6 +66,8 @@ impl Op {
             SaveNative => "Écrire sur l’appareil ?",
             DiscardNative => "Abandonner le brouillon natif",
             Profiles => "Gérer le profil",
+            Bindings(_) => "Affectations du profil",
+            RemoveBinding(_) => "Retirer cette affectation ?",
             Layers => "Gérer les couches",
             AddProfile => "Nouveau profil",
             CopyProfile => "Dupliquer le profil",
@@ -217,6 +221,7 @@ impl Studio {
         match op {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
+            RemoveBinding(entry) => self.remove_binding(&entry, cx),
             ManageNative => (),
             CreateNative => {
                 if s.can_create_slot() {
@@ -249,7 +254,7 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles => (),
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -403,6 +408,9 @@ impl Studio {
                     .when(self.is_saving(), |p| p.child(div().absolute().inset_0().occlude())),
             );
         }
+        if let Bindings(list) = op {
+            return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
+        }
         if matches!(op, ManageNative | Profiles | Layers) {
             let mut items = vec![];
             let label = if *op == ManageNative {
@@ -439,6 +447,18 @@ impl Studio {
             };
             panel = panel.child(text(label, 13., t.sub).truncate()).child(line(t));
             let mut actions = col().gap(px(3.));
+            if *op == Profiles && !s.native {
+                actions = actions.child(
+                    button("profile-bindings", "Affectations du profil", cx, Self::open_bindings)
+                        .justify_start()
+                        .gap(px(12.))
+                        .px(px(10.))
+                        .h(px(39.))
+                        .hover(move |d| d.bg(rgb(t.raised)))
+                        .child(icon("list", 16., t.text))
+                        .child(bold("Affectations du profil", 13., t.text)),
+                );
+            }
             if *op == Profiles
                 && let Some(live) = &self.live
                 && live.reader.is_some()
@@ -564,6 +584,10 @@ impl Studio {
                 )
             }
             DiscardNative => ("Abandonner", "Les modifications non écrites de cette mémoire seront perdues.".into()),
+            RemoveBinding(entry) => {
+                panel = panel.child(entry.summary(&s.profile().name, t));
+                ("Retirer du brouillon", "Utilise ⌘Z pour annuler et ⌘S pour enregistrer le profil.".into())
+            }
             DeleteProfile => ("Supprimer", format!("Supprimer définitivement le profil « {} » ?", s.profile().name)),
             DeleteLayer => (
                 "Supprimer",
@@ -628,7 +652,15 @@ impl Studio {
         }
         let destructive = matches!(
             op,
-            DeleteModule | DiscardModule | DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Quit | Discard
+            DeleteModule
+                | DiscardModule
+                | DeleteNative
+                | DiscardNative
+                | DeleteLayer
+                | DeleteProfile
+                | Quit
+                | Discard
+                | RemoveBinding(_)
         );
         frame.child(
             panel.child(
