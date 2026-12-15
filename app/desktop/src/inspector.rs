@@ -87,7 +87,52 @@ pub struct Picker {
     script: Option<script::Snippet>,
     pub(super) layer_mode: LayerMode,
 }
+
+fn keycap(label: String, t: Palette) -> Div {
+    bold(label, 13., t.text)
+        .flex_shrink_0()
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .bg(rgb(t.raised))
+        .border_1()
+        .border_color(rgb(t.stroke))
+}
+
 impl Picker {
+    pub(super) fn superkey_preview(&self, number: u8, s: &Session, t: Palette) -> Option<Div> {
+        let stored = self.stored.as_ref()?.as_ref().ok()?;
+        let actions = stored.superkeys.get(usize::from(number.checked_sub(1)?))?;
+        let gestures = ["Appui", "Maintien", "Appui puis maintien", "Double appui", "Double appui puis maintien"];
+        let mut preview = col().gap(px(5.)).child(section("Gestes", t));
+        if actions.iter().all(Option::is_none) {
+            let message = "Aucun geste configuré";
+            return Some(
+                preview.child(text(message, 13., t.sub).id("superkey-empty").test_support().aria_label(message)),
+            );
+        }
+        for (i, (gesture, action)) in gestures.into_iter().zip(actions).enumerate() {
+            let Some(action) = action else { continue };
+            let mut label = native::Value::Key(action.clone()).label();
+            if let neuron_devices::defy::KeymapKey::Layer { layer, .. } = action
+                && let Some((name, _)) = layer.checked_sub(1).and_then(|i| s.native_layers().get(usize::from(i)))
+                && name != &format!("Couche {layer}")
+            {
+                label.push_str(&format!(" · {name}"));
+            }
+            preview = preview.child(
+                row()
+                    .id(("superkey-gesture", i))
+                    .test_support()
+                    .aria_label(format!("{gesture} · {label}"))
+                    .child(text(gesture, 13., t.sub))
+                    .child(gap())
+                    .child(keycap(label, t).max_w(px(246.)).truncate()),
+            );
+        }
+        Some(preview)
+    }
+
     pub(super) fn macro_preview(&self, number: u8, t: Palette) -> Option<Div> {
         let stored = self.stored.as_ref()?.as_ref().ok()?;
         let steps = stored.macros.get(usize::from(number.checked_sub(1)?))?;
@@ -98,19 +143,13 @@ impl Picker {
             return Some(preview.child(caps.aria_label(message).child(text(message, 13., t.sub))));
         }
         let labels: Vec<_> = steps.iter().map(|step| native::Value::Key(step.clone()).label()).collect();
-        let caps =
-            caps.aria_label(labels.join(", ")).flex_wrap().gap(px(5.)).max_h(px(59.)).overflow_y_scroll().children(
-                labels.into_iter().map(|label| {
-                    bold(label, 13., t.text)
-                        .flex_shrink_0()
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(5.))
-                        .bg(rgb(t.raised))
-                        .border_1()
-                        .border_color(rgb(t.stroke))
-                }),
-            );
+        let caps = caps
+            .aria_label(labels.join(", "))
+            .flex_wrap()
+            .gap(px(5.))
+            .max_h(px(59.))
+            .overflow_y_scroll()
+            .children(labels.into_iter().map(|label| keycap(label, t)));
         Some(preview.child(caps))
     }
 

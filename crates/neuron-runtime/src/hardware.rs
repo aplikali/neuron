@@ -56,7 +56,7 @@ impl HardwareCommand {
 }
 
 pub struct StoredActions {
-    pub superkeys: usize,
+    pub superkeys: Vec<neuron_devices::defy::Superkey>,
     pub macros: Vec<Vec<neuron_devices::defy::KeymapKey>>,
 }
 
@@ -73,7 +73,7 @@ impl Reader {
             return Err("Actualise la connexion du clavier.".into());
         }
         let map = self.devices.keymap(id)?;
-        Ok(StoredActions { superkeys: map.superkeys.len(), macros: map.macros })
+        Ok(StoredActions { superkeys: map.superkeys, macros: map.macros })
     }
 
     /// Returns the newly allocated slot, if any. The service rechecks assignments and

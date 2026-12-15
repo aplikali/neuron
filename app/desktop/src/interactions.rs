@@ -1869,10 +1869,65 @@ fn stored_defy_actions_and_razer_media_use_the_right_firmware_format(cx: &mut Te
         assert_eq!(preview.label(), Some("⌘ C, ⌘ ⇥, ⌘ V"));
         w.click(("native-choice", 0usize), cx);
         assert!(w.try_find(("macro-preview", 1usize)).is_none());
+        assert_eq!(w.find(("superkey-gesture", 4usize)).label(), Some("Double appui puis maintien · Macro 1"));
         w.click(("native-choice", 2usize), cx);
+        assert!(w.try_find(("superkey-gesture", 4usize)).is_none());
         w.click("apply", cx);
         let s = &view.read(cx).session;
         assert_eq!(s.native_change(s.selected), Some(&Value::Key(KeymapKey::Macro { number: 1 })));
+    });
+}
+
+#[gpui_kit::test]
+fn defy_superkey_preview_keeps_gesture_positions_and_only_stages_the_number(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::defy::{KeymapKey, superkeys};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        w.click(("unit", 1usize), cx);
+        w.press("enter", cx);
+        w.click("native-cpu", cx);
+        view.update(cx, |studio, cx| {
+            let p = studio.picker.as_mut().unwrap();
+            let mut stored = super::demo::stored_actions();
+            // Fill the scrollable picker with unassigned superkeys after the two demo slots.
+            stored.superkeys.extend(superkeys(&format!("{}0", "1 1 1 1 1 0 ".repeat(6))));
+            p.stored = Some(Ok(stored));
+            let s = &mut studio.session;
+            s.units[s.slot].reading.as_mut().unwrap().layers[2].0 = "Navigation".into();
+            assert!(p.superkey_preview(0, s, studio.theme).is_none());
+            assert!(p.superkey_preview(9, s, studio.theme).is_none());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("native-choice", 0usize), cx);
+        for (i, label) in [
+            "Appui · ⌘ C",
+            "Maintien · ⌘ V",
+            "Appui puis maintien · ⇧ ⌘ V",
+            "Double appui · ⌘ X",
+            "Double appui puis maintien · Macro 1",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let gesture = w.find(("superkey-gesture", i));
+            assert!(gesture.visible());
+            assert_eq!(gesture.label(), Some(label));
+        }
+        assert!(w.find("apply").bounds().bottom() <= w.viewport_size().height - px(20.));
+        w.click(("native-choice", 2usize), cx);
+        assert_eq!(w.find("superkey-empty").label(), Some("Aucun geste configuré"));
+        assert!(w.try_find(("superkey-gesture", 0usize)).is_none());
+        w.click(("native-choice", 1usize), cx);
+        assert!(w.try_find("superkey-empty").is_none());
+        assert_eq!(w.find(("superkey-gesture", 0usize)).label(), Some("Appui · Esc"));
+        assert!(w.try_find(("superkey-gesture", 1usize)).is_none());
+        assert_eq!(w.find(("superkey-gesture", 3usize)).label(), Some("Double appui · Aller à · 3 · Navigation"));
+        assert!(!view.read(cx).session.native_dirty());
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_change(s.selected), Some(&Value::Key(KeymapKey::Superkey { number: 2 })));
     });
 }
 
@@ -2422,7 +2477,7 @@ fn macro_preview_keeps_empty_slots_and_limits_long_sequences(cx: &mut TestAppCon
             // Empty slot, Shift held over A and B, seven single taps, then 50 taps.
             let map = format!("0 6 225 8 4 8 5 7 225 0 {}{}0 0", "8 4 0 ".repeat(7), "8 5 ".repeat(50));
             let macros = neuron_devices::defy::macros(&map);
-            p.stored = Some(Ok(neuron_runtime::StoredActions { superkeys: 0, macros }));
+            p.stored = Some(Ok(neuron_runtime::StoredActions { superkeys: vec![], macros }));
             assert!(p.macro_preview(0, studio.theme).is_none());
             assert!(p.macro_preview(11, studio.theme).is_none());
             cx.notify();
