@@ -180,6 +180,37 @@ mod tests {
         assert_eq!(stick.update(0, &[11, 0]), [(right, false)]);
     }
     #[test]
+    fn xinput_click_routes_while_only_hid_reports_motion() {
+        let b = Key::from_name("b").unwrap();
+        let device = "razer:TEST";
+        let target = DeviceId::from(device);
+        let profile = Profile {
+            name: "Test".into(),
+            layers: vec![Layer::new("base", "Base").bind(device, "stick:click", Action::keys(&[b]))],
+        };
+        assert!(needed(&profile));
+        let mut router = Router::new(profile, []);
+        let mut stick = Stick::default();
+        let up = Signal::Stick(Cardinal::Up);
+        let hid = [11, 0xfb, 0x7f, 0xff, 0];
+        // Tartarus V2 Pro: right thumb button, both XInput sticks centered.
+        let mut usb = [0u8; 20];
+        usb[1] = 0x14;
+        assert_eq!(stick.update(0, &hid), [(up, true)]);
+        for (mask, down, output) in [(0x80, true, Output::KeyDown(b)), (0, false, Output::KeyUp(b))] {
+            usb[2] = mask;
+            let changes = stick.update(1, &usb);
+            assert_eq!(changes, [(Signal::StickClick, down)]);
+            let (signal, pressed) = changes[0];
+            assert_eq!(router.stick(&target, signal, pressed).0, Verdict::Replace(vec![(output, 0)]));
+            assert!(stick.update(0, &hid).is_empty());
+            assert!(stick.update(1, &usb).is_empty());
+        }
+        assert_eq!(stick.update(0, &[11, 0]), [(up, false)]);
+        assert!(router.reset().is_empty());
+    }
+
+    #[test]
     fn failed_xinput_read_releases_only_that_channel_and_accepts_reconnection() {
         let mut stick = Stick::default();
         let up = Signal::Stick(Cardinal::Up);

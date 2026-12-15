@@ -47,8 +47,8 @@ const TARTARUS_PRO: (&str, &str) = ("1532:0244", include_str!("../models/razer-t
 /// Razer Tartarus V2 Pro with its factory mapping, captured key by key on 2026-12-07 (firmware
 /// 1.02). Caps lock on key 13 reaches Neuron only once a profile gives it an action (see
 /// `docs/layers.md`, On macOS); the Hypershift, keymap and profile buttons work on the keypad
-/// itself. The stick is read apart from the
-/// keys; its click only shows in XInput mode. `button` is each key's number in the keypad's
+/// itself. The stick is read separately. Its XInput click can accompany HID motion.
+/// `button` is each key's number in the keypad's
 /// profiles (read 2026-12-10): the position of its factory key on a full keyboard, and for the
 /// round buttons, as the maintainer found them on 2026-12-10, 0x3B Hypershift, 0xDA keymap and
 /// 0xD9 profile. The keypad also holds 0xD7 and 0xDB, which no button of the maintainer's sends,

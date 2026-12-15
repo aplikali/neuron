@@ -321,7 +321,7 @@ mod tests {
     }
 
     /// The writes that set the Tartarus V2 Pro's keys on 2026-12-10, read back as written: key 2
-    /// (`1`) to F13 with its points (`7f 79`), and the stick's click (no points) to L.
+    /// (`1`) to F13 with its points (`7f 79`), and record 0xDB (no points) to L.
     #[test]
     fn writes_a_keypad_s_keys() {
         let args = |command: Command| command.to_report(TRANSACTION_ID)[5..20].to_vec();

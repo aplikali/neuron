@@ -26,7 +26,8 @@ finds the device behind each one and posts what the engine decides; device model
   (`wheel:up`). The key name refers to a HID usage. A firmware-only function such as switching DPI sends
   no assignable signal. The editor excludes chords and unsupported key codes. A chord can still contain
   individual events that already have bindings. On the Tartarus V2 Pro, the four stick directions use
-  `stick:up`, `stick:right`, `stick:down` and `stick:left`. The XInput channel also reports `stick:click`.
+  `stick:up`, `stick:right`, `stick:down` and `stick:left`. Neuron maps the XInput right thumb
+  button to `stick:click` when the active onboard profile sends it.
   Neuron opens the read-only stick transport only for profiles with stick bindings. Each interface
   uses the calibrated 90° rotation. Diagonals press two directions and disconnect releases them.
 - **Assignment**. Within each Neuron layer the key is the pair of device ID and signal. Every control
@@ -38,6 +39,30 @@ profile 2 Hypershift. Gaming can map these to R and M. If Forward also sends F13
 Neuron needs no knowledge of the mouse's Hypershift state. A preview in the editor only chooses which
 signals to display and edit. To hold a shared Neuron layer, assign a distinct signal to a physical
 control and bind that signal to a Neuron `hold` action.
+
+### Tartarus V2 Pro stick reports
+
+On firmware 1.02, HID report 11 carried motion (elements `FB` and `FC`) on two onboard profiles.
+On one profile, three stick clicks also produced three XInput press/release pairs. In reports
+starting with `00 14`, mask `80` in byte 2 (zero-based) switched on and off while the XInput
+axes stayed centered. On the other profile, pressing the stick produced no XInput reports.
+Record `DB` read as empty on both profiles through `02/8D`.
+
+With one Tartarus V2 Pro connected, compare slots 1 and 2 without activating either or reading
+keystrokes. The first and last commands read the active slot. Discard the comparison if it changed.
+
+```sh
+cargo run --locked -p neuron-io --example razerget -- 1532:02eb \
+  05:84:01 02:b6:50:01 02:b6:50:02 02:b9:50:01 02:b9:50:02 02:b1:50:01 02:b1:50:02 05:84:01
+```
+
+In this comparison, after the echoed slot number, `02/B6` returned `01` on both slots.
+`02/B9` returned `01` without click and `00` with click. `02/B1` returned six zeros without
+click and `04 00 12 1F 20 21` with click. The probe trims trailing zeros after the fourth
+byte of each reply. The last four bytes of the second payload match the keypad positions for
+W, A, S and D. The meaning of these fields is unverified. To identify a setting, compare the
+same slot before and after changing only that setting in Synapse and repeat the physical click
+test. Do not derive write commands from these observations.
 
 ### Compatibility
 
