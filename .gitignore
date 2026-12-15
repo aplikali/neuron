@@ -12,3 +12,7 @@
 .swiftpm/
 *.xcodeproj/
 DerivedData/
+
+# Private USB traces
+*.pcap
+*.pcapng

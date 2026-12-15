@@ -143,6 +143,43 @@ No keymap selector or stick mode write is implemented. Before adding one, verify
 Synapse transaction for a single change and its reversal, including the destination slot,
 keymap, center button and unrelated assignments. Never infer a write from a GET number.
 
+#### Compare private Synapse requests offline
+
+The [comparison tool](../tools/probes/tartarus_reports.py) reads two local files. It cannot
+capture USB traffic, open the keypad or replay commands. Keep raw captures outside the
+repository and never upload them. They can contain keystrokes and other private data.
+
+1. Use a backed-up spare profile. Note the firmware, hardware slot, keymap, stick settings
+   and center click assignment. Identify the single `1532:02eb` keypad in Windows.
+   In [Wireshark's USB details](https://www.wireshark.org/docs/dfref/u/usb.html), read
+   `usb.bus_id` and `usb.device_address`. The tool cannot verify the model from these numbers.
+2. Limit [USBPcap 1.5 or later](https://desowin.org/usbpcap/captureformat.html) to that device.
+   Record one reversible adjustment in Synapse, such as changing only the orientation in
+   pure analog mode. Stop recording. In a separate capture, restore the original value.
+   Keep the same USB connection, slot and keymap throughout. Never reset a profile.
+   Check the settings and assignments after each change.
+3. Use full packets in classic little-endian pcap files. If needed, use
+   [Save As](https://www.wireshark.org/docs/wsug_html_chunked/ChIOSaveSection.html) in Wireshark
+   to convert pcapng. Run from the repository root with the actual decimal bus and device
+   numbers. On Windows replace `python3` with `py -3`.
+
+```sh
+python3 -I -B tools/probes/tartarus_reports.py --bus 3 --device 9 change.pcap undo.pcap
+```
+
+Only share the printed table and counts, the settings before and after, firmware, slot and
+keymap. The table counts outbound class `02` requests by interface, command, declared size
+and first two argument bytes. The command, size and bytes are hexadecimal. Some Razer
+commands declare the full 80-byte buffer, so the tool reports sizes `02` and `50` separately.
+It excludes reads, replies and interrupt traffic.
+
+The first two values must fit 0–4 and 0–8 and every remaining argument byte must be zero.
+These limits cover the live copy, four hardware slots and eight keymaps without assuming
+what either byte means. Other matching requests and invalid checksums are counted separately
+without showing their contents. If either file has no comparable request, the tool prints the
+counts and exits with an error. Check the target and file format. Synapse may use a different
+request format. A difference cannot establish command order, device acceptance or persistence.
+
 ### Compatibility
 
 Older files can contain model IDs such as `ring_click`. For each layer, starting with the current
