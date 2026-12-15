@@ -246,7 +246,7 @@ impl Studio {
         }
         let (label, detail) = match &p.backup {
             Some(Ok(_)) => ("Sauvegarde créée", "Afficher dans le Finder"),
-            Some(Err(_)) => ("Réessayer la sauvegarde", "Aucune copie créée"),
+            Some(Err(_)) => ("Réessayer la sauvegarde", "Sauvegarde non confirmée"),
             None if self.is_saving() => ("Sauvegarde en cours…", "Copie des fichiers enregistrés"),
             None => ("Créer une sauvegarde", "Profils, raccourcis, scripts et réglages enregistrés"),
         };
@@ -267,7 +267,12 @@ impl Studio {
         if let Some(Err(error)) = &p.backup {
             panel.child(text(error.clone(), 12., t.sub))
         } else {
-            panel.child(text("Les brouillons et la mémoire des appareils sont exclus.", 12., t.dim))
+            panel.child(
+                col()
+                    .gap(px(4.))
+                    .child(text("Les brouillons et la mémoire des appareils sont exclus.", 12., t.dim))
+                    .child(text("Pour restaurer, maintiens ⌥ au lancement de Neuron.", 12., t.dim)),
+            )
         }
     }
 }

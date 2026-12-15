@@ -198,6 +198,12 @@ fn menu(
     Ok(menu)
 }
 
+pub(super) fn config_dir() -> Result<PathBuf, String> {
+    Ok(std::env::home_dir()
+        .ok_or("Dossier utilisateur introuvable.")?
+        .join("Library/Application Support/com.aplikali.neuron"))
+}
+
 impl Studio {
     pub(super) fn close_window(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.menu.is_some() {
@@ -217,9 +223,7 @@ impl Studio {
     }
 
     fn connect(&mut self, requested: bool, w: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let dir = std::env::home_dir()
-            .ok_or("Dossier utilisateur introuvable.")?
-            .join("Library/Application Support/com.aplikali.neuron");
+        let dir = config_dir()?;
         self.startup = startup::check(&dir, requested);
         if self.startup.is_some() {
             return Ok(());
@@ -231,6 +235,11 @@ impl Studio {
                 format!("Impossible de démarrer le service local. {e}")
             }
         })?;
+        // Recovery can clear the confirmation between preflight and acquiring the port.
+        if !requested && !startup::marker(&dir).is_file() {
+            self.startup = Some(Startup::Ready);
+            return Ok(());
+        }
         let (tx, rx) = async_channel::unbounded();
         let app = engine(dir.clone(), tx.clone(), self.modules.console.clone(), self.hud.clone());
         let marker = startup::marker(&dir);

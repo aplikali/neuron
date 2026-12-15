@@ -94,6 +94,7 @@ impl Studio {
 
     pub fn is_saving(&self) -> bool {
         self.live.as_ref().is_some_and(|l| l.docs.saving || l.pending.is_some())
+            || matches!(&self.startup, Some(startup::Startup::Recovery(r)) if r.saving())
     }
     pub fn allow_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.is_saving() {

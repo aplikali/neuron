@@ -7,6 +7,7 @@
 //! enough to make a new profile.
 
 mod backup;
+pub use backup::restore::{FileChange, INPUT_CONFIRMATION, RestorePlan};
 
 use std::collections::BTreeMap;
 use std::fs;

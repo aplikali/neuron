@@ -21,6 +21,7 @@ mod native_ui;
 mod navigation;
 mod preferences;
 mod razer;
+mod recovery;
 mod scripts;
 mod shortcuts;
 mod startup;
@@ -276,6 +277,12 @@ impl Studio {
     }
     fn key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = &ev.keystroke;
+        if matches!(self.startup, Some(startup::Startup::Recovery(_))) {
+            self.recovery_key(ev, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.startup.is_some() {
             if key.key == "enter" && !ev.is_held && !matches!(self.startup, Some(startup::Startup::Confirm(_))) {
                 self.continue_startup(w, cx);
@@ -667,7 +674,11 @@ fn main() {
                 }
                 if !demo {
                     studio.load_preferences(w, cx);
-                    studio.start_background(false, w, cx);
+                    if recovery::requested() {
+                        studio.open_recovery(cx);
+                    } else {
+                        studio.start_background(false, w, cx);
+                    }
                 }
                 if collection {
                     studio.session.expand_demo();
