@@ -105,7 +105,7 @@ impl Studio {
         let t = self.theme;
         let open = self.modules.console_open;
         let lines = open.then(|| self.modules.console.0.lock().unwrap().lines.clone());
-        let warning = if self.light { 0xb43225 } else { 0xff988b };
+        let warning = if self.preferences.light { 0xb43225 } else { 0xff988b };
         let mut toggle = button("script-console", "Console des scripts", cx, |s, _, _| {
             s.modules.console_open = !s.modules.console_open;
         })

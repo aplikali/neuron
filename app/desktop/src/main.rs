@@ -19,6 +19,7 @@ mod naga;
 mod native;
 mod native_ui;
 mod navigation;
+mod preferences;
 mod razer;
 mod scripts;
 mod shortcuts;
@@ -90,7 +91,8 @@ struct Studio {
     session: Session,
     page: Page,
     theme: Palette,
-    light: bool,
+    preferences: preferences::Preferences,
+    hud: hud::Hud,
     list: bool,
     zoom: i32,
     hovered: Option<usize>,
@@ -192,7 +194,8 @@ impl Studio {
             session,
             page: Page::Configure,
             theme: DARK,
-            light: false,
+            preferences: Default::default(),
+            hud: Default::default(),
             list: false,
             zoom: 100,
             hovered: None,
@@ -295,6 +298,10 @@ impl Studio {
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
                 self.close_op(w, cx);
+            } else if matches!(op, editor::Op::Preferences(_))
+                && matches!(key.key.as_str(), "up" | "down" | "space" | "enter")
+            {
+                self.preference_key(&key.key, ev.is_held, w, cx);
             } else if key.key == "enter"
                 && !ev.is_held
                 && (op.needs_name() || matches!(op, editor::Op::Automatic(_) | editor::Op::Applications(_)))
@@ -353,6 +360,8 @@ impl Studio {
             } else {
                 return;
             }
+        } else if key.modifiers.platform && key.key == "," && self.popup.is_none() {
+            self.open_op(editor::Op::Preferences(None), w, cx);
         } else if self.popup.is_some() && key.key == "escape" {
             self.close_inspector(w, cx);
         } else if self.popup.is_some()
@@ -654,6 +663,7 @@ fn main() {
                     return studio;
                 }
                 if !demo {
+                    studio.load_preferences(w, cx);
                     studio.start_background(false, w, cx);
                 }
                 if collection {

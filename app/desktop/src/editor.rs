@@ -6,6 +6,7 @@ use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Op {
+    Preferences(Option<preferences::Setting>),
     Applications(applications::Draft),
     Automatic(switching::Draft),
     RenameDevice(neuron_core::DeviceId),
@@ -52,6 +53,7 @@ impl Op {
     }
     fn title(&self) -> &'static str {
         match self {
+            Preferences(_) => "Réglages",
             Applications(_) => "Applications liées",
             Automatic(_) => "Changement automatique",
             RenameDevice(_) => "Renommer l’appareil",
@@ -198,6 +200,7 @@ impl Studio {
         }
         self.close_op(w, cx);
         match op {
+            Preferences(_) => return,
             Applications(draft) => return self.save_applications(draft, cx),
             RenameDevice(id) => return self.save_preference(live::Preference::Name(id, name), cx),
             Automatic(draft) => return self.save_preference(live::Preference::Switching(draft), cx),
@@ -389,6 +392,9 @@ impl Studio {
             cx,
             Self::close_op,
         )));
+        if let Preferences(cursor) = op {
+            return frame.child(panel.w(px(448.)).child(self.preferences_panel(*cursor, cx)));
+        }
         if matches!(op, ManageNative | Profiles | Layers) {
             let mut items = vec![];
             let label = if *op == ManageNative {

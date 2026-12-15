@@ -9,6 +9,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
     cx.spawn_in(window, async move |view, cx| {
         let scenes = [
             "mouse",
+            "preferences-dark",
+            "preferences-light",
             "shortcuts",
             "shortcut-edit",
             "shortcut-actions",
@@ -137,7 +139,20 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             }
             view.update_in(cx, |studio, w, cx| {
                 match name {
-                    "mouse" => studio.open_shortcuts(w, cx),
+                    "mouse" => {
+                        studio.toggle_preference(preferences::Setting::Profile, w, cx);
+                        studio.open_op(editor::Op::Preferences(None), w, cx);
+                    }
+                    "preferences-dark" => {
+                        studio.toggle_preference(preferences::Setting::Appearance, w, cx);
+                        studio.toggle_preference(preferences::Setting::Layer, w, cx);
+                        studio.open_op(editor::Op::Preferences(None), w, cx);
+                    }
+                    "preferences-light" => {
+                        studio.toggle_preference(preferences::Setting::Appearance, w, cx);
+                        studio.close_op(w, cx);
+                        studio.open_shortcuts(w, cx);
+                    }
                     "shortcuts" => studio.edit_shortcut(Some(0), w, cx),
                     "shortcut-edit" => studio.change_shortcut(|e| e.step = shortcuts::Step::Action),
                     "shortcut-actions" => {
@@ -254,7 +269,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.change_layer(1);
                         studio.switch(Page::Test, w, cx);
                         studio.session.select(studio.session.selected);
-                        studio.light = true;
+                        studio.preferences.light = true;
                         studio.theme = LIGHT;
                         Theme::change(ThemeMode::Light, Some(w), cx);
                     }
@@ -326,7 +341,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_op(editor::Op::Applications(draft), w, cx);
                     }
                     "profile-apps" => {
-                        studio.light = false;
+                        studio.preferences.light = false;
                         studio.theme = DARK;
                         Theme::change(ThemeMode::Dark, Some(w), cx);
                         for _ in 0..4 {
@@ -335,7 +350,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.application_key("space", false, cx);
                     }
                     "profile-transfer" => {
-                        studio.light = true;
+                        studio.preferences.light = true;
                         studio.theme = LIGHT;
                         Theme::change(ThemeMode::Light, Some(w), cx);
                         studio.close_op(w, cx);
@@ -364,7 +379,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.finish_preview(&id, 3, token, Ok(razer_buttons(3)));
                     }
                     "razer-preview" => {
-                        studio.light = false;
+                        studio.preferences.light = false;
                         studio.theme = DARK;
                         Theme::change(ThemeMode::Dark, Some(w), cx);
                         studio.session.stage(native::Value::Button(neuron_devices::razer::mapping::Action::Hypershift));

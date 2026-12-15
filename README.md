@@ -48,8 +48,9 @@ Windows support, sharing the same configuration, is planned.
 - The same process routes input from multiple devices, runs keyboard shortcuts and executes JavaScript
   modules with QuickJS, including timers and the HUD. Choose **Raccourcis** in the sidebar to manage
   [global shortcuts](app/desktop#global-shortcuts). Open **Scripts** to create, check and save
-  [JavaScript modules](app/desktop#javascript-modules) shared across profiles. The automatic device
-  switching editor remains in the legacy frontend.
+  [JavaScript modules](app/desktop#javascript-modules) shared across profiles.
+- **[Réglages](app/desktop#editor-preferences)** (⌘,) remembers the editor theme on this Mac and
+  offers optional on-screen notices for profile and layer changes.
 - The Tartarus V2 Pro stick feeds Neuron layers through XInput and Razer HID reports. The Rust mapper
   handles the dead zone, hysteresis and diagonals. A small Objective-C adapter handles read-only macOS
   callbacks. The desktop integration has simulated-report tests and still needs verification on hardware.

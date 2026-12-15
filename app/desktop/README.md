@@ -41,6 +41,19 @@ restores the editor. **Quitter Neuron** or ⌘Q stops the engine after checking 
 The first inventory runs in the background. Return to the editor or press ⌘R for a new scan. The
 foreground window refreshes every 20 seconds. Scanning and previewing do not write to devices.
 
+## Editor preferences
+
+Open **Réglages** in the sidebar or press ⌘, (Command-comma). Use ↑ and ↓ to choose a row,
+Space or Return to change it, and Escape to close. Changes apply immediately. The sidebar
+sun or moon changes the same theme. Neuron remembers the theme and both notice preferences
+in macOS user defaults on this Mac. The demo keeps them in memory only.
+
+Profile and layer notices are off by default. Enable either to briefly show the active name
+near the bottom of the screen while routing runs, even with the editor hidden. A profile
+change can reset the layer and shows at most the profile notice. Returning to the base layer
+within a profile counts as a layer change. Editing a draft, pausing and resuming are silent.
+Script messages and lists take priority over these notices. Safety alerts take priority over both.
+
 ## One device, two editing targets
 
 Choose a device in the sidebar. The top bar's **Profil Neuron** and layer selectors apply across

@@ -1,10 +1,9 @@
-//! The HUD scripts draw with `neuron.hud`: a row of items with one highlighted, or a short message,
+//! The HUD for scripts, optional routing notices and safety alerts shows a list or a short message,
 //! near the bottom of the screen. It is a borderless panel that never takes the focus, so typing
 //! goes on in the app underneath.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -26,17 +25,38 @@ enum Content {
     Text(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Script,
+    Notice,
+    Safety,
+}
+
 #[derive(Default)]
 struct State {
     /// Bumped by every change, so that delayed shows and hides of an older state do nothing.
     generation: u64,
-    shown: bool,
+    shown: Option<Source>,
     /// A list waiting for its delay.
     pending: Option<Content>,
 }
 
+impl State {
+    fn start_message(&mut self, source: Source) -> Option<u64> {
+        match source {
+            Source::Notice if self.pending.is_some() || self.shown == Some(Source::Script) => return None,
+            Source::Script | Source::Notice if self.shown == Some(Source::Safety) => return None,
+            _ => {}
+        }
+        self.generation += 1;
+        self.pending = None;
+        self.shown = Some(source);
+        Some(self.generation)
+    }
+}
+
 /// Shows and hides the HUD from any thread; the drawing happens on the main thread.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Hud {
     state: Arc<Mutex<State>>,
 }
@@ -49,7 +69,15 @@ impl Hud {
     pub fn list(&self, items: Vec<String>, index: usize) {
         let content = Content::List(items, index);
         let mut state = self.state();
-        if state.shown {
+        if state.shown == Some(Source::Safety) {
+            return;
+        }
+        if state.shown == Some(Source::Notice) {
+            // A routing notice should not bypass the delay for a new script list.
+            state.shown = None;
+            state.generation += 1;
+        }
+        if state.shown == Some(Source::Script) {
             state.generation += 1;
             let generation = state.generation;
             drop(state);
@@ -63,13 +91,12 @@ impl Hud {
         let generation = state.generation;
         drop(state);
         let shared = self.state.clone();
-        thread::spawn(move || {
-            thread::sleep(DELAY);
+        let _ = dispatch2::DispatchQueue::main().after(DELAY.try_into().unwrap(), move || {
             let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
             if state.generation == generation
                 && let Some(content) = state.pending.take()
             {
-                state.shown = true;
+                state.shown = Some(Source::Script);
                 drop(state);
                 schedule(&shared, generation, Some(content));
             }
@@ -77,19 +104,26 @@ impl Hud {
     }
 
     pub fn text(&self, text: String) {
-        let mut state = self.state();
-        state.generation += 1;
-        state.pending = None;
-        state.shown = true;
-        let generation = state.generation;
-        drop(state);
+        self.message(Source::Script, text);
+    }
+
+    pub fn notice(&self, text: String) {
+        self.message(Source::Notice, text);
+    }
+
+    pub fn safety_pause(&self) {
+        self.message(Source::Safety, "Routage interrompu · Pause de sécurité".into());
+    }
+
+    fn message(&self, source: Source, text: String) {
+        let Some(generation) = self.state().start_message(source) else { return };
         schedule(&self.state, generation, Some(Content::Text(text)));
         let shared = self.state.clone();
-        thread::spawn(move || {
-            thread::sleep(MESSAGE_FOR);
+        // Rapid layer changes must not create one sleeping thread per key press.
+        let _ = dispatch2::DispatchQueue::main().after(MESSAGE_FOR.try_into().unwrap(), move || {
             let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
             if state.generation == generation {
-                state.shown = false;
+                state.shown = None;
                 drop(state);
                 schedule(&shared, generation, None);
             }
@@ -98,9 +132,12 @@ impl Hud {
 
     pub fn hide(&self) {
         let mut state = self.state();
+        if state.shown.is_some_and(|source| source != Source::Script) {
+            return;
+        }
         state.generation += 1;
         state.pending = None;
-        state.shown = false;
+        state.shown = None;
         let generation = state.generation;
         drop(state);
         schedule(&self.state, generation, None);
@@ -238,4 +275,27 @@ fn text_view(mtm: MainThreadMarker, text: &str) -> (Retained<NSView>, NSSize) {
     label.setFrame(NSRect::new(NSPoint::new(14.0, 9.0), text));
     view.addSubview(&label);
     (view, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Content, Source::*, State};
+
+    #[test]
+    fn notices_yield_to_script_output_and_safety_alerts() {
+        let mut state = State::default();
+        let initial = state.start_message(Notice).unwrap();
+        assert_ne!(state.start_message(Notice).unwrap(), initial);
+        let script = state.start_message(Script).unwrap();
+        assert_eq!(state.start_message(Notice), None);
+        assert_eq!(state.generation, script);
+        let mut state = State { pending: Some(Content::List(vec!["A".into()], 0)), ..Default::default() };
+        assert_eq!(state.start_message(Notice), None);
+        assert!(state.pending.is_some());
+        let alert = state.start_message(Safety).unwrap();
+        assert!(state.pending.is_none());
+        assert_eq!(state.start_message(Notice), None);
+        assert_eq!(state.start_message(Script), None);
+        assert_eq!(state.generation, alert);
+    }
 }

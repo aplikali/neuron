@@ -83,9 +83,9 @@ impl neuron_script::Host for Host {
     }
 }
 
-pub(super) fn engine(dir: PathBuf, events: Sender<Event>, console: Console) -> Arc<Engine> {
+pub(super) fn engine(dir: PathBuf, events: Sender<Event>, console: Console, hud: Hud) -> Arc<Engine> {
     let (actions, inbox) = mpsc::channel();
-    let host = Host { actions, events: events.clone(), hud: Hud::default(), console };
+    let host = Host { actions, events: events.clone(), hud, console };
     let scripts = Arc::new(Scripts::start(dir.join("scripts"), Arc::new(host)));
     let app = Engine::new(dir, scripts, move |change| {
         let _ = events.try_send(Event::Changed(change));
@@ -232,7 +232,7 @@ impl Studio {
             }
         })?;
         let (tx, rx) = async_channel::unbounded();
-        let app = engine(dir.clone(), tx.clone(), self.modules.console.clone());
+        let app = engine(dir.clone(), tx.clone(), self.modules.console.clone(), self.hud.clone());
         let marker = startup::marker(&dir);
         self.install_menu(dir, app.clone(), tx, rx, w, cx)?;
         if requested {
@@ -329,10 +329,11 @@ impl Studio {
         let icon = Icon::from_rgba(pixels.into_raw(), width, height).map_err(|e| e.to_string())?;
 
         let mut login = super::login::option();
+        let mut previous = app.routing.snapshot();
         let tray = TrayIconBuilder::new()
             .with_tooltip("Neuron")
             .with_icon_templated(icon)
-            .with_menu(Box::new(menu(&app.routing.snapshot(), None, &[], login, None).map_err(|e| e.to_string())?))
+            .with_menu(Box::new(menu(&previous, None, &[], login, None).map_err(|e| e.to_string())?))
             .build()
             .map_err(|e| e.to_string())?;
         self.menu = Some(tx.clone());
@@ -446,8 +447,11 @@ impl Studio {
                     if !interrupted && state.status == Status::Interrupted {
                         let _ = std::fs::remove_file(startup::marker(&dir));
                         if !matches!(studio.startup, Some(Startup::Confirm(_))) {
-                            Hud::default().text("Routage interrompu · Pause de sécurité".into());
+                            studio.hud.safety_pause();
                         }
+                    }
+                    if let Some(message) = studio.preferences.notice(&previous, &state) {
+                        studio.hud.notice(message);
                     }
                     interrupted = state.status == Status::Interrupted;
                     if let Ok(next) = menu(
@@ -460,10 +464,11 @@ impl Studio {
                         tray.set_menu(Some(Box::new(next)));
                     }
                     if let Some(live) = &mut studio.live {
-                        live.docs.active = state.active;
+                        live.docs.active = state.active.clone();
                         live.host = (&state.status).into();
                         cx.notify();
                     }
+                    previous = state;
                 });
                 if result.is_err() {
                     break;
@@ -489,7 +494,7 @@ impl Studio {
         let dir = std::env::temp_dir().join(format!("neuron-menu-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let (tx, rx) = async_channel::unbounded();
-        let app = engine(dir.clone(), tx.clone(), self.modules.console.clone());
+        let app = engine(dir.clone(), tx.clone(), self.modules.console.clone(), self.hud.clone());
         let profile = app.routing.create_profile("Test").unwrap();
         self.install_menu(dir.clone(), app.clone(), tx.clone(), rx, w, cx).unwrap();
         tx.try_send(Event::Inventory).unwrap();
