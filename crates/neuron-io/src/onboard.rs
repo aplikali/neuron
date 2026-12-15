@@ -398,8 +398,8 @@ pub(crate) fn select_profile(
 
 /// Puts the profile `profile` of `device` in use, for a `profile` command
 /// (`DeviceCommand::Profile`) or when routing starts or stops (`config::Switching`), only while
-/// the device uses the profile `from`, if given. A mouse the press just woke up gets the same tries as for a DPI
-/// command.
+/// the device uses the profile `from`, if given. A mouse the press just woke up gets the same
+/// tries as for a DPI command.
 pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8, from: Option<u8>) -> Result<ProfileSwitch, String> {
     let control = crate::dpi::open(api, device)?;
     let (slots, profiles, active) = read_profiles(&control).map_err(text)?;
@@ -409,6 +409,13 @@ pub(crate) fn use_profile(api: &HidApi, device: &str, profile: u8, from: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manual_profile_change_skips_restore_even_when_the_previous_slot_is_missing() {
+        let result = select_profile(5, &[1, 3], 3, 2, Some(1), |_| panic!("unexpected write"));
+        assert_eq!(result, Ok(ProfileSwitch::Skipped));
+        assert_eq!(result.unwrap().checked(), Ok(None));
+    }
 
     #[test]
     fn a_missing_profile_requires_a_consistent_read_and_never_writes() {
