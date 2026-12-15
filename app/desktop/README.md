@@ -456,6 +456,8 @@ back to Up releases E and presses W again. The other three corners keep their ow
 
 Use **Combiner les deux directions** on the base layer to remove a diagonal override.
 On higher layers, **Hériter de la couche précédente** restores the inherited binding.
+If the base layer assigns E to ↗, higher layers inherit E until they override or disable it.
+To restore the automatic pair, remove the binding on the layer that defines it.
 **Désactiver** suppresses both actions in that sector. Save the Neuron profile as usual.
 **Tester** lets you try a corner without sending keys to other apps.
 

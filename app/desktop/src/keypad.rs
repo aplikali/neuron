@@ -246,7 +246,7 @@ impl Studio {
         );
         if v2 {
             if !self.session.native && self.session.unit().stick_tuning.cardinal_only {
-                pad = pad.child(text("Diagonales inactives · Une seule direction", 12., t.sub));
+                pad = pad.child(text("Diagonales désactivées", 12., t.sub));
             }
             pad = pad.child(row().mt(px(4.)).child(self.detail_button("stick_click", "●", cx)));
             if self.page == Page::Configure && self.session.device_ready() {

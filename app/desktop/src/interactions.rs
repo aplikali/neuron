@@ -1240,7 +1240,7 @@ fn tartarus_diagonals_edit_test_and_restore_the_two_adjacent_actions(cx: &mut Te
             let s = &mut studio.session;
             s.units[s.slot].stick_tuning.cardinal_only = true;
             s.select(ur);
-            assert!(s.trace.as_ref().unwrap()[3].contains("inactives"));
+            assert_eq!(s.trace.as_ref().unwrap()[3], "Diagonales désactivées");
         });
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });

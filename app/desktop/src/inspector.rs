@@ -687,7 +687,7 @@ impl Studio {
         );
         if !s.native && matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {
             let hint = if s.unit().stick_tuning.cardinal_only {
-                "Diagonale inactive. Active les diagonales dans « Régler dans Neuron »."
+                "Diagonales désactivées. Active-les dans « Régler dans Neuron »."
             } else if resolved.is_some() {
                 "Cette action remplace les deux directions."
             } else {
