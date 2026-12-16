@@ -170,6 +170,13 @@ it. The class 02 summary showed no matching records for F1 through F8. Do not as
 adjacent record numbers to the directions or infer that the XInput click uses this
 record in analog mode.
 
+In a Windows test with those assignments, the tester received F1, F3, F5, F7 and
+the center click (F9) with Synapse running. After quitting Synapse only F9 arrived.
+With digits 1–8 assigned clockwise and 9 at the center, the even digits were also
+absent in Notepad. These observations leave the cause of the missing diagonals open.
+Neuron resolves all eight directions locally from movement reports. It does not need
+a keyboard event from the keypad for each direction.
+
 The maintainer checked the one-byte arguments in Wireshark. In particular `37` followed
 the chosen keymap before an edit. Whether it also changes the live selector is unknown.
 Replies sometimes reported busy before OK without another submission. An OK does not

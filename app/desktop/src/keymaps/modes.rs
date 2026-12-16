@@ -100,7 +100,7 @@ impl Studio {
 
     pub(super) fn mode_guide(&self, mode: StickMode, action: Option<StickAction>, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut info = col().flex_1().gap(px(10.));
+        let mut info = col().flex_1().min_w_0().gap(px(8.));
         if matches!(action, Some(StickAction::Mode(_))) {
             info = info.child(bold("Aperçu du mode", 15., t.text)).child(text(
                 "Le mode du stick sera relu après le changement.",
@@ -113,58 +113,72 @@ impl Studio {
                 Some(StickAction::Click { to, .. }) => Some(to),
                 _ => click,
             };
-            let editable = mode == StickMode::EightWay && click.is_some() && action.is_none();
+            let editable = mode == StickMode::EightWay
+                && click.is_some()
+                && action.is_none()
+                && self.session.stick_slot() == Some(1)
+                && self.session.keypad_blocked().is_none()
+                && self.session.unit().reading.as_ref().is_some_and(|r| r.supports_stick_edit);
             let label = shown.map(model::key_label).unwrap_or_else(|| "Lecture indisponible".into());
-            info = info
-                .child(section("Sur le pavé · Standard", t))
-                .child(
-                    button("center-key", "Clic du stick", cx, move |s, w, cx| {
-                        if editable {
-                            s.open_op(Op::CenterKey, w, cx);
-                        }
-                    })
-                    .w_full()
-                    .h(px(42.))
-                    .px(px(12.))
-                    .bg(rgb(t.raised))
-                    .child(bold("Clic du stick", 14., t.text))
-                    .child(gap())
-                    .child(bold(label, 14., if shown.is_some() { t.green } else { t.sub }))
-                    .when_else(
-                        editable,
-                        |d| d.hover(move |d| d.bg(rgb(t.hover))).child(icon("pen-line", 15., t.sub)),
-                        |d| d.cursor_default(),
-                    ),
-                )
-                .child(text("Les affectations des directions ne sont pas encore lisibles.", 13., t.sub));
+            if action.is_none() && self.directions_available() {
+                let s = &self.session;
+                info = info
+                    .child(section("Directions · Neuron", t))
+                    .child(
+                        bold(format!("{} · {}", s.profile().name, s.profile().layers[s.layer].name), 13., t.text)
+                            .truncate(),
+                    )
+                    .child(line(t));
+            }
+            info = info.child(section("Sur le pavé · Standard", t)).child(
+                button("center-key", "Clic du stick", cx, move |s, w, cx| {
+                    if editable {
+                        s.open_op(Op::CenterKey, w, cx);
+                    }
+                })
+                .w_full()
+                .h(px(42.))
+                .px(px(12.))
+                .bg(rgb(t.raised))
+                .child(bold("Clic du stick", 14., t.text))
+                .child(gap())
+                .child(bold(label, 14., if shown.is_some() { t.green } else { t.sub }))
+                .when_else(
+                    editable,
+                    |d| d.hover(move |d| d.bg(rgb(t.hover))).child(icon("pen-line", 15., t.sub)),
+                    |d| d.cursor_default(),
+                ),
+            );
         }
         row()
             .h(px(180.))
-            .gap(px(28.))
-            .px(px(28.))
+            .gap(px(18.))
+            .px(px(12.))
             .bg(rgb(t.bg))
             .rounded(px(12.))
-            .child(diagram(mode, 116., t.green))
+            .when_else(
+                action.is_none() && self.directions_available(),
+                |el| el.child(self.compass(None, cx)),
+                |el| el.child(diagram(mode, 116., t.green)),
+            )
             .child(info)
     }
 
-    pub(crate) fn center_keyboard(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn stick_keyboard(&self, from: Option<Key>, local: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let s = &self.session;
-        let Some(maps) = s.keymaps() else { return self.back_to_keymaps(cx) };
-        let Some(from) = maps.click else { return self.back_to_keymaps(cx) };
-        if maps.stick.mode != Some(StickMode::EightWay) || s.stick_slot() != Some(1) || s.keypad_blocked().is_some() {
-            return self.back_to_keymaps(cx);
-        }
-        let mut grid = col().gap(px(6.));
+        let mut grid = col().gap(px(if local { 4. } else { 6. }));
         // On-screen HID positions also work when macOS reserves a function key.
         for keys in ROWS {
             let mut strip = row().justify_center().gap(px(5.));
             for name in keys.split_whitespace() {
                 let to = Key::from_name(name).expect("known keyboard position");
                 let label = keycap(name, to);
-                let choice = StickEdit::new(s, StickAction::Click { from, to });
-                let selected = from == to;
+                let choice = if local {
+                    None
+                } else {
+                    from.and_then(|from| StickEdit::new(&self.session, StickAction::Click { from, to }))
+                };
+                let selected = from == Some(to);
                 let width = match name {
                     "space" => 190.,
                     "enter" => 84.,
@@ -173,11 +187,13 @@ impl Studio {
                 };
                 strip = strip.child(
                     button(
-                        ("center-position", usize::from(to.usage())),
+                        (if local { "direction-position" } else { "center-position" }, usize::from(to.usage())),
                         model::key_label(to),
                         cx,
                         move |studio, w, cx| {
-                            if let Some(edit) = &choice
+                            if local {
+                                studio.direction_action(Some(Binding::keys(&[to])));
+                            } else if let Some(edit) = &choice
                                 && edit.available(&studio.session)
                             {
                                 studio.open_op(Op::EditStick(edit.clone()), w, cx);
@@ -185,7 +201,7 @@ impl Studio {
                         },
                     )
                     .w(px(width))
-                    .h(px(34.))
+                    .h(px(if local { 28. } else { 34. }))
                     .aria_selected(selected)
                     .when_else(
                         selected,
@@ -197,6 +213,17 @@ impl Studio {
             }
             grid = grid.child(strip);
         }
+        grid
+    }
+
+    pub(crate) fn center_keyboard(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let Some(maps) = s.keymaps() else { return self.back_to_keymaps(cx) };
+        let Some(from) = maps.click else { return self.back_to_keymaps(cx) };
+        if maps.stick.mode != Some(StickMode::EightWay) || s.stick_slot() != Some(1) || s.keypad_blocked().is_some() {
+            return self.back_to_keymaps(cx);
+        }
         col()
             .gap(px(16.))
             .child(
@@ -205,7 +232,7 @@ impl Studio {
                     .child(gap())
                     .child(text(format!("Touche actuelle · {}", model::key_label(from)), 13., t.green)),
             )
-            .child(grid)
+            .child(self.stick_keyboard(Some(from), false, cx))
             .child(text("Choisis une position du clavier pour prévisualiser le changement.", 13., t.sub))
             .child(line(t))
             .child(self.back_to_keymaps(cx))

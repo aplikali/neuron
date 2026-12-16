@@ -451,6 +451,18 @@ indicator colors and detected stick mode. All three lights off means keymap 8 on
 profile used. The same profile can also occupy a numbered slot of its own. After reconnecting
 on the Mac, open **Disposition**, click **Actualiser** and check **Profil actif** at the top.
 
+To set all eight directions together, select a Neuron profile and layer, then open
+**Disposition**. Click any arrow around the stick in **4 directions** or **8 directions**.
+In **Analogique pur**, click **Directions**. Choose a keyboard position for each arrow
+you want to change. **Modifier le brouillon** applies the group to the Neuron profile
+as one undo step. Save with ⌘S. Escape cancels the group before you apply it.
+
+These assignments work across the keypad's keymaps while Neuron routes that profile
+and receives stick movement. Check **En direct** for movement if the keys stay silent.
+The eight arrows are local, even in four-way mode. **Régler dans Neuron** controls
+whether diagonals are active. Editing arrows leaves the onboard center click and
+the keypad's mode unchanged.
+
 In the **Neuron** view, click a corner around the stick to give that diagonal its own
 action. With W on Up and D on Right, ↗ holds W and D together by default. Bind ↗ to E
 and it holds E alone. Moving from Up to ↗ then releases W before pressing E. Moving
@@ -514,8 +526,7 @@ identified USB Tartarus V2 Pro running firmware 1.02. Make one change at a time.
 - In **8 directions** on hybrid slot 1, select **Clic du stick** to replace a single
   Standard key with another on the keypad. Choose a keyboard position and check the
   preview. This requires a recognized unmodified key, matching keymap selectors and
-  a complete backup. A missing reading does not mean the click is disabled. The
-  individual directional assignments shown in Synapse have no verified record format yet.
+  a complete backup. A missing reading does not mean the click is disabled.
 - In **Analogique pur**, choose **Stick gauche** or **Stick droit**, or preview
   **Par défaut** or **Pivoté**. The diagram shows the physical directions before
   Neuron's local rotation.

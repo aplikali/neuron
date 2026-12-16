@@ -100,6 +100,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-select",
             "tartarus-mode",
             "tartarus-center",
+            "tartarus-directions",
             "tartarus-keyboard",
             "tartarus-center-preview",
             "tartarus-side",
@@ -160,6 +161,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "tartarus-mode" {
                         w.click("mode-eight", cx);
+                    }
+                    if name == "tartarus-directions" {
+                        w.click(("direction", 1usize), cx);
+                        w.click(("direction-position", 0x1fusize), cx);
                     }
                     if name == "tartarus-keyboard" {
                         w.click("center-key", cx);
@@ -602,6 +607,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         let mut inventory =
                             stick_reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]);
                         identify_pad(&mut inventory.devices[2]);
+                        let bindings = &mut inventory.profiles[0].1.layers[0].devices;
+                        if let Some(keys) = bindings.remove(&"1532:02eb".into()) {
+                            bindings.insert(inventory.devices[2].id.as_str().into(), keys);
+                        }
+                        inventory.originals = inventory.profiles.iter().cloned().collect();
                         live.update(&mut studio.session, inventory);
                         live.host = neuron_runtime::changes::HostStatus::Active;
                         studio.session.native = false;
@@ -637,6 +647,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_op(editor::Op::TartarusKeymaps, w, cx)
                     }
                     "tartarus-center" | "tartarus-keyboard" => {}
+                    "tartarus-directions" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
                     "tartarus-select" | "tartarus-side" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
                     "tartarus-orientation" => {
                         studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)

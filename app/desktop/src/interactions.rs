@@ -881,7 +881,7 @@ fn drafts_follow_profiles_through_scans_and_guard_closing(cx: &mut TestAppContex
         w.press("cmd-z", cx);
         assert_eq!(view.read(cx).session.profile, 0);
         w.press("cmd-w", cx);
-        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Quit)));
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Quit(None))));
         w.press("escape", cx);
         w.click("profiles", cx);
         w.click(("option", 1usize), cx);
@@ -1399,6 +1399,117 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     assert!(app.routing.set_stick_tuning("1532:02eb@1234", 1, expected).is_err());
     assert!(app.routing.set_stick_tuning("1532:02eb", 0, expected).is_err());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn tartarus_directions_share_one_local_revision_and_leave_the_keypad_alone(cx: &mut TestAppContext) {
+    use super::{Binding, Key, editor::Op, snapshots::identify_pad};
+    use neuron_devices::razer::tartarus::{StickMode, StickSettings};
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            identify_pad(&mut inv.devices[0]);
+            let maps = inv.devices[0].keymaps.as_mut().unwrap();
+            maps.stick = StickSettings { mode: Some(StickMode::EightWay), ..Default::default() };
+            maps.click = Some(Key(0x42));
+            inv.profiles[0].1.layers.push(neuron_core::Layer::new("other", "Other"));
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        let before = view.read(cx).session.profile().clone();
+        w.click("keymaps", cx);
+        w.click(("direction", 1usize), cx);
+        w.click(("direction-position", 31usize), cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.profile(), &before);
+        w.click("keymaps", cx);
+        w.click(("direction", 0usize), cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::Directions(_))));
+        for n in 0..8 {
+            w.click(("direction", n), cx);
+            w.click(("direction-position", 30usize + n), cx);
+        }
+        w.press("cmd-q", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::Quit(Some(_)))));
+        w.press("escape", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::Directions(_))));
+        assert!(w.find("apply-directions").bounds().bottom() <= w.viewport_size().height - px(14.));
+        assert_eq!(view.read(cx).session.profile(), &before);
+        w.click("apply-directions", cx);
+        let s = &view.read(cx).session;
+        assert!(!s.native && !s.native_dirty());
+        let keys = &s.profile().layers[0].devices[&s.unit().id];
+        for (n, id) in
+            ["up", "up_right", "right", "down_right", "down", "down_left", "left", "up_left"].into_iter().enumerate()
+        {
+            assert_eq!(keys[&format!("stick:{id}").as_str().into()], Binding::keys(&[Key(30 + n as u16)]));
+        }
+        assert_eq!(s.keymaps().unwrap().click, Some(Key(0x42)));
+        let after = s.profile().clone();
+        w.press("cmd-z", cx);
+        assert_eq!(&before, view.read(cx).session.profile());
+        w.press("cmd-shift-z", cx);
+        assert_eq!(&after, view.read(cx).session.profile());
+        w.click("keymaps", cx);
+        w.click(("direction", 1usize), cx);
+        w.click("direction-reset", cx);
+        w.click("apply-directions", cx);
+        let label = |cx: &App| {
+            let s = &view.read(cx).session;
+            let ur = s.controls().iter().position(|c| c.id.0 == "stick_up_right").unwrap();
+            s.visible_label(ur)
+        };
+        assert_eq!(label(cx), "1 + 3");
+        view.update(cx, |studio, cx| {
+            studio.change_layer(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("keymaps", cx);
+        w.click(("direction", 1usize), cx);
+        w.click("direction-off", cx);
+        w.click("apply-directions", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.profile().layers[1].devices[&s.unit().id][&"stick:up_right".into()], Binding::Disabled);
+        w.click("keymaps", cx);
+        w.click(("direction", 1usize), cx);
+        w.click("direction-reset", cx);
+        w.click("apply-directions", cx);
+        assert_eq!(label(cx), "1 + 3");
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn tartarus_directions_cancel_if_the_target_changes(cx: &mut TestAppContext) {
+    use super::snapshots::identify_pad;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            identify_pad(&mut inv.devices[0]);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("keymaps", cx);
+        w.click("edit-directions", cx);
+        w.click(("direction-position", 5usize), cx);
+        let before = view.read(cx).session.profile().clone();
+        view.update(cx, |studio, cx| {
+            studio.session.units[0].id = "razer:OTHER".into();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("apply-directions").is_none());
+        assert_eq!(view.read(cx).session.profile(), &before);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
 }
 
 #[gpui_kit::test]
@@ -2507,7 +2618,7 @@ fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) 
         });
         w.render_frame(cx);
         w.press("cmd-w", cx);
-        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Quit)));
+        assert!(matches!(view.read(cx).modal, Some(super::editor::Op::Quit(None))));
         w.press("escape", cx);
         w.press("cmd-s", cx);
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
