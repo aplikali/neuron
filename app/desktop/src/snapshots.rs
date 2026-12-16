@@ -97,6 +97,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-v2",
             "tartarus-v2-small",
             "tartarus-keymaps",
+            "tartarus-select",
+            "tartarus-mode",
             "tartarus-side",
             "tartarus-orientation",
             "tartarus-sticks",
@@ -149,6 +151,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.update(|w, cx| {
                     if name == "device-macro" {
                         w.click(("device-macro", 2usize), cx);
+                    }
+                    if name == "tartarus-select" {
+                        w.click(("keymap", 3usize), cx);
+                    }
+                    if name == "tartarus-mode" {
+                        w.click("mode-eight", cx);
                     }
                     if name == "tartarus-side" {
                         w.click("stick-left", cx);
@@ -606,7 +614,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "tartarus-v2" => w.resize(size(px(1060.), px(680.))),
                     "tartarus-v2-small" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
                     "tartarus-keymaps" => {}
-                    "tartarus-side" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
+                    "tartarus-select" | "tartarus-mode" | "tartarus-side" => {
+                        studio.open_op(editor::Op::TartarusKeymaps, w, cx)
+                    }
                     "tartarus-orientation" => {
                         studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)
                     }

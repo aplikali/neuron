@@ -8,7 +8,7 @@ pub enum HardwareCommand {
     Activate { from: u8, to: u8 },
     Dpi(DpiStep),
     SetDpi(DpiChange),
-    SetStick(neuron_devices::razer::tartarus::AnalogChange),
+    SetStick(neuron_devices::razer::tartarus::StickChange),
     Create,
     Delete(u8),
     Rename { slot: u8, name: String },
@@ -244,7 +244,7 @@ mod tests {
             orientation: Some(Orientation::Default),
         };
         d.keymaps = Some(Keymaps { active: 2, names: vec![(2, String::new())], stick: before });
-        let cmd = SetStick(AnalogChange { profile: 1, keymap: 2, before, edit: AnalogEdit::Side(StickSide::Left) });
+        let cmd = SetStick(StickChange { profile: 1, keymap: 2, before, edit: StickAction::Side(StickSide::Left) });
         assert!(cmd.validate(&d).is_ok());
         assert!(!cmd.takes_profile_control());
         let reject = |modify: fn(&mut DeviceStatus)| {

@@ -27,7 +27,7 @@ impl StickEdit {
             Some(StickSide::Right) => StickSide::Left,
             None => return false,
         };
-        Self::new(s, AnalogEdit::Side(other)).is_some()
+        Self::new(s, StickAction::Side(other)).is_some()
     }
 }
 
@@ -80,7 +80,7 @@ impl Studio {
 
     fn stick_options(
         &self,
-        options: [(&'static str, &'static str, AnalogEdit); 2],
+        options: [(&'static str, &'static str, StickAction); 2],
         shown: StickSettings,
         cx: &Context<Self>,
     ) -> Div {
@@ -88,8 +88,9 @@ impl Studio {
         let mut list = row().w_full().p(px(3.)).gap(px(3.)).rounded(px(11.)).bg(rgb(t.bg));
         for (id, label, choice) in options {
             let on = match choice {
-                AnalogEdit::Side(side) => shown.side == Some(side),
-                AnalogEdit::Orientation(turn) => shown.orientation == Some(turn),
+                StickAction::Keymap(_) | StickAction::Mode(_) => unreachable!(),
+                StickAction::Side(side) => shown.side == Some(side),
+                StickAction::Orientation(turn) => shown.orientation == Some(turn),
             };
             let draft = StickEdit::new(&self.session, choice);
             let ink = if on { t.bg } else { t.sub };
@@ -98,15 +99,7 @@ impl Studio {
                     if on {
                         return;
                     }
-                    match (&studio.modal, &draft) {
-                        (Some(Op::TartarusKeymaps), Some(edit)) if edit.available(&studio.session) => {
-                            studio.open_op(Op::EditStick(edit.clone()), w, cx)
-                        }
-                        (Some(Op::EditStick(edit)), None) if edit.available(&studio.session) => {
-                            studio.open_op(Op::TartarusKeymaps, w, cx)
-                        }
-                        _ => {}
-                    }
+                    studio.preview_stick(draft.clone(), w, cx);
                 })
                 .aria_selected(on)
                 .flex_1()
@@ -114,9 +107,10 @@ impl Studio {
                 .h(px(33.))
                 .when_else(on, |b| b.cursor_default().bg(rgb(t.green)), |b| b.hover(move |h| h.bg(rgb(t.hover))))
                 .child(match choice {
-                    AnalogEdit::Side(side) => gamepad(side, ink),
-                    AnalogEdit::Orientation(Orientation::Default) => icon("arrow-up", 15., ink),
-                    AnalogEdit::Orientation(Orientation::Rotated) => icon("rotate-ccw", 15., ink),
+                    StickAction::Keymap(_) | StickAction::Mode(_) => unreachable!(),
+                    StickAction::Side(side) => gamepad(side, ink),
+                    StickAction::Orientation(Orientation::Default) => icon("arrow-up", 15., ink),
+                    StickAction::Orientation(Orientation::Rotated) => icon("rotate-ccw", 15., ink),
                 })
                 .child(bold(label, 13., ink)),
             );
@@ -127,7 +121,7 @@ impl Studio {
     pub(super) fn analog_controls(&self, stick: StickSettings, draft: Option<&StickEdit>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let shown = draft.map_or(stick, |d| d.change.after());
-        let editing_side = draft.map(|d| matches!(d.change.edit, AnalogEdit::Side(_)));
+        let editing_side = draft.map(|d| matches!(d.change.edit, StickAction::Side(_)));
         let group = |name, choices, disabled| {
             col()
                 .gap(px(7.))
@@ -138,16 +132,16 @@ impl Studio {
         let side = group(
             "Affectation du stick",
             [
-                ("stick-left", "Stick gauche", AnalogEdit::Side(StickSide::Left)),
-                ("stick-right", "Stick droit", AnalogEdit::Side(StickSide::Right)),
+                ("stick-left", "Stick gauche", StickAction::Side(StickSide::Left)),
+                ("stick-right", "Stick droit", StickAction::Side(StickSide::Right)),
             ],
             editing_side == Some(false),
         );
         let turn = group(
             "Orientation",
             [
-                ("stick-default", "Par défaut", AnalogEdit::Orientation(Orientation::Default)),
-                ("stick-rotated", "Pivoté", AnalogEdit::Orientation(Orientation::Rotated)),
+                ("stick-default", "Par défaut", StickAction::Orientation(Orientation::Default)),
+                ("stick-rotated", "Pivoté", StickAction::Orientation(Orientation::Rotated)),
             ],
             editing_side == Some(true),
         );
@@ -162,7 +156,11 @@ impl Studio {
         let available = draft.available(&self.session);
         let hint = if !available {
             "Le pavé ou ses réglages ont changé. Annule puis actualise avec ⌘R."
-        } else if matches!(draft.change.edit, AnalogEdit::Side(_)) {
+        } else if matches!(draft.change.edit, StickAction::Keymap(_)) {
+            "Les brouillons restent associés à leur disposition."
+        } else if matches!(draft.change.edit, StickAction::Mode(_)) {
+            "Le clic et les directions peuvent changer de comportement."
+        } else if matches!(draft.change.edit, StickAction::Side(_)) {
             "Ce choix pourrait aussi modifier les autres dispositions de ce profil."
         } else {
             "La rotation dans Neuron reste inchangée."

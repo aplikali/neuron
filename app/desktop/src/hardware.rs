@@ -200,7 +200,7 @@ impl Studio {
         let text = match command {
             Cmd::Activate { .. } => "Activation sur l’appareil…",
             Cmd::Dpi(_) => "Changement de palier DPI…",
-            Cmd::SetStick(_) => "Sauvegarde et écriture du stick… Ne débranche pas le pavé.",
+            Cmd::SetStick(_) => "Sauvegarde et modification du Tartarus… Ne débranche pas le pavé.",
             Cmd::SetDpi(_) => "Réglage de la sensibilité…",
             Cmd::Create => "Création du profil sur l’appareil…",
             Cmd::Delete(_) => "Sauvegarde et suppression du profil…",

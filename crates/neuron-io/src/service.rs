@@ -48,7 +48,7 @@ enum Request {
     SetStick {
         device: String,
         unit: String,
-        change: tartarus::AnalogChange,
+        change: tartarus::StickChange,
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
@@ -607,7 +607,7 @@ impl DeviceService {
         &self,
         id: &str,
         address: &str,
-        change: tartarus::AnalogChange,
+        change: tartarus::StickChange,
         config: Config,
     ) -> Result<(), String> {
         let (device, unit) = self.reach(id)?;

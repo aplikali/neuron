@@ -4,19 +4,13 @@ use hidapi::HidApi;
 use neuron_devices::razer::{
     self,
     report::{Command, commands, decode},
-    tartarus::{self, AnalogChange},
+    tartarus::{self, StickChange, StickMode},
 };
 use serde_json::json;
 
 const STALE: &str = "Le pavé ou ses réglages ont changé. Actualise avec ⌘R.";
 
-pub(crate) fn save(
-    api: &HidApi,
-    device: &str,
-    unit: &str,
-    change: AnalogChange,
-    config: &Config,
-) -> Result<(), String> {
+pub(crate) fn save(api: &HidApi, device: &str, unit: &str, change: StickChange, config: &Config) -> Result<(), String> {
     let Some(("1532:02eb", Some(port))) = units::split_address(device) else { return Err(STALE.into()) };
     let (control, firmware) =
         RazerControl::open(api, razer::VENDOR_ID, razer::pid::TARTARUS_V2_PRO, Some(port)).map_err(onboard::text)?;
@@ -43,7 +37,7 @@ pub(crate) fn save(
 
 fn save_checked(
     config: &Config,
-    change: AnalogChange,
+    change: StickChange,
     mut exchange: impl FnMut(Command) -> Option<Vec<u8>>,
     mut read_key: impl FnMut(u8, bool) -> Result<(onboard::Record, Option<[u8; 2]>), String>,
 ) -> Result<(), String> {
@@ -66,10 +60,15 @@ fn save_checked(
         return Err(STALE.into());
     }
     let name = format!("tartarus-profile-{active}-keymap-{}-stick", change.keymap);
+    let mode = match maps.stick.mode.ok_or(STALE)? {
+        StickMode::Analog => "analog",
+        StickMode::FourWay => "4-way",
+        StickMode::EightWay => "8-way",
+    };
     let backup = json!({
         "device": "1532:02eb", "firmware": "1.02", "profile": active, "keymap": change.keymap,
-        "mode": "analog", "side": format!("{:?}", maps.stick.side.ok_or(STALE)?),
-        "orientation": format!("{:?}", maps.stick.orientation.ok_or(STALE)?), "keys": records,
+        "mode": mode, "side": maps.stick.side.map(|v| format!("{v:?}")),
+        "orientation": maps.stick.orientation.map(|v| format!("{v:?}")), "keys": records,
     });
     config.save_backup(&name, &backup.to_string()).map_err(|e| format!("Sauvegarde impossible. {e}"))?;
     // The device thread stays occupied throughout. No resend on timeout, even for the context.
@@ -79,12 +78,12 @@ fn save_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use neuron_devices::razer::tartarus::{AnalogEdit, Orientation, StickMode, StickSettings, StickSide};
+    use neuron_devices::razer::tartarus::{Orientation, StickAction, StickMode, StickSettings, StickSide};
     use std::{cell::Cell, fs};
 
     #[test]
     fn both_layers_are_backed_up_before_any_write_and_failures_stop_the_edit() {
-        let change = AnalogChange {
+        let change = StickChange {
             profile: 1,
             keymap: 2,
             before: StickSettings {
@@ -93,7 +92,7 @@ mod tests {
                 side: Some(StickSide::Right),
                 orientation: Some(Orientation::Default),
             },
-            edit: AnalogEdit::Orientation(Orientation::Rotated),
+            edit: StickAction::Orientation(Orientation::Rotated),
         };
         for fault in ["none", "key", "selector", "disk"] {
             let dir = tempfile::tempdir().unwrap();

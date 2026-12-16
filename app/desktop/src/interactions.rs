@@ -1402,9 +1402,93 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tartarus_selectors_preview_then_confirm_only_the_displayed_change(cx: &mut TestAppContext) {
+    use super::{editor::Op, snapshots::identify_pad};
+    use neuron_devices::razer::tartarus::{StickAction, StickMode};
+    use neuron_runtime::HardwareCommand;
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let scan = || {
+            let mut inv = reading(&["1532:02eb"]);
+            identify_pad(&mut inv.devices[0]);
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, scan());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("keymaps", cx);
+        w.click(("keymap", 2usize), cx);
+        w.click("mode-analog", cx);
+        assert!(w.try_find("confirm-op").is_none());
+        w.click(("keymap", 8usize), cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert!(w.find("confirm-op").bounds().bottom() <= w.viewport_size().height - px(20.));
+        w.click(("keymap", 2usize), cx);
+        assert!(w.try_find("confirm-op").is_none());
+        w.click("mode-four", cx);
+        w.click("mode-eight", cx);
+        w.click("cancel-op", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click(("keymap", 3usize), cx);
+        view.update(cx, |studio, cx| {
+            let mut inv = scan();
+            inv.devices[0].keymaps.as_mut().unwrap().names.retain(|(n, _)| *n != 3);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("cancel-op", cx);
+        for action in [
+            StickAction::Keymap(8),
+            StickAction::Mode(StickMode::FourWay),
+            StickAction::Mode(StickMode::EightWay),
+            StickAction::Mode(StickMode::Analog),
+        ] {
+            match action {
+                StickAction::Keymap(n) => w.click(("keymap", usize::from(n)), cx),
+                StickAction::Mode(StickMode::FourWay) => w.click("mode-four", cx),
+                StickAction::Mode(StickMode::EightWay) => w.click("mode-eight", cx),
+                StickAction::Mode(StickMode::Analog) => w.click("mode-analog", cx),
+                _ => unreachable!(),
+            }
+            assert!(matches!(view.read(cx).modal, Some(Op::EditStick(_))));
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            assert!(w.find("confirm-op").bounds().bottom() <= w.viewport_size().height - px(20.));
+            w.click("confirm-op", cx);
+            view.update(cx, |studio, cx| {
+                let Some(HardwareCommand::SetStick(change)) = studio.live.as_mut().unwrap().test_command.take() else {
+                    panic!()
+                };
+                assert_eq!(change.edit, action);
+                let before = studio.session.keymaps().unwrap();
+                assert_eq!((change.profile, change.keymap, change.before), (1, before.active, before.stick));
+                let mut inv = scan();
+                let maps = inv.devices[0].keymaps.as_mut().unwrap();
+                maps.active = 8;
+                if matches!(action, StickAction::Mode(StickMode::FourWay | StickMode::EightWay)) {
+                    maps.stick = change.after();
+                }
+                let id = studio.session.unit().id.clone();
+                studio.complete_command(id, HardwareCommand::SetStick(change), Ok(None), inv, cx);
+                assert!(matches!(studio.modal, Some(Op::TartarusKeymaps)));
+                assert_eq!(studio.session.keymaps().unwrap().active, 8);
+            });
+            w.render_frame(cx);
+        }
+        assert!(w.find("stick-guide").visible());
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_analog_edit_requires_a_click_and_the_original_target(cx: &mut TestAppContext) {
     use super::{editor::Op, snapshots::identify_pad};
-    use neuron_devices::razer::tartarus::{AnalogEdit, Orientation, StickSide};
+    use neuron_devices::razer::tartarus::{Orientation, StickAction, StickSide};
     use neuron_runtime::HardwareCommand;
 
     with_studio(cx, 1060., 680., |view, w, cx| {
@@ -1465,8 +1549,8 @@ fn tartarus_analog_edit_requires_a_click_and_the_original_target(cx: &mut TestAp
             w.render_frame(cx);
         }
         for (button, edit) in [
-            ("stick-left", AnalogEdit::Side(StickSide::Left)),
-            ("stick-rotated", AnalogEdit::Orientation(Orientation::Rotated)),
+            ("stick-left", StickAction::Side(StickSide::Left)),
+            ("stick-rotated", StickAction::Orientation(Orientation::Rotated)),
         ] {
             w.click("keymaps", cx);
             w.click(button, cx);

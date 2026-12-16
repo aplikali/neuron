@@ -180,10 +180,10 @@ The preview formats a proposed side change and a proposed rotation separately. I
 sends either pair, mirrors another slot or selects a keymap. The example has no write
 option. The [desktop editor](../app/desktop#tartarus-v2-pro-stick) has a separate, explicit
 confirmation for each setting. It verifies the serial number on the selected USB port
-and limits writes to firmware 1.02 in pure analog mode. The service backs up the active
-keymap and checks both live and stored readings before and after each write. It sends
-each write at most once, even when the response times out. These checks cannot make
-physical selector changes atomic.
+and limits writes to firmware 1.02. Side and orientation require pure analog mode.
+The service backs up the active keymap and checks both live and stored readings before
+and after each write. It sends each write at most once, even when the response times
+out. These checks cannot make physical selector changes atomic.
 
 #### Single-slot checks on firmware 1.02
 
@@ -208,6 +208,23 @@ Two reads confirmed each changed value before reversal. After each round trip th
 stick readings and the 62 records for slot 1 on keymap 2 matched their backups. These
 included both layers, the center record and analog actuation data where available.
 This checks configuration readback only. It does not test physical motion or clicks.
+
+Two additional authorized round trips on the same unit used the device service with
+Neuron closed. A single SET per step was sufficient for immediate readback. The live
+and slot 1 selectors and stick readings agreed after each step.
+
+| Change on hybrid slot 1 | Class 02 requests, in order | Observed result |
+| --- | --- | --- |
+| Select a keymap | `36 [01, 03]`, then `36 [01, 02]` | B6 changed from 2 to 3 and back to 2. |
+| Change mode on keymap 2 | `39 [01, 01]`, `39 [01, 02]`, `39 [01, 00]` | B9 changed from analog to four directions, eight directions and back to analog. |
+
+The editor omits Synapse's unscoped `38` flag, duplicate writes and extra destination.
+It sends `36` only for an explicit keymap selection. It limits `39` to slot 1 because
+the captures never showed another destination for that command. Slots 2 through 4
+continued to report analog, right and default. After each round trip the backup of
+slot 1, keymap 2 matched the original byte for byte, including all 62 key records.
+These readings leave physical motion, clicks, persistence after reconnecting and the
+scope of the mode across keymaps unverified.
 
 #### Compare private Synapse requests offline
 

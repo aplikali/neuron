@@ -2,8 +2,8 @@
 //! Profile 0 addresses the live copy. The three LEDs encode the keymap, not the profile.
 use super::report::{Command, commands};
 
-mod analog_edit;
-pub use analog_edit::{AnalogChange, AnalogEdit, AnalogPreview};
+mod edit;
+pub use edit::{AnalogPreview, StickAction, StickChange};
 
 /// Observed in Synapse and on firmware 1.02. This does not describe the center button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
