@@ -3,9 +3,11 @@ mod preview;
 use super::*;
 use editor::Op;
 use neuron_core::DeviceId;
-use neuron_devices::razer::tartarus::Orientation;
-use neuron_io::config::{StickTuning, StickTurn};
+use neuron_devices::razer::tartarus::{Orientation, StickMode};
+use neuron_io::config::{StickRoute, StickTuning, StickTurn};
 use preview::Preview;
+
+const ROUTES: [StickRoute; 3] = [StickRoute::Neuron, StickRoute::Gamepad, StickRoute::Both];
 
 const TURNS: [(StickTurn, &str); 4] = [
     (StickTurn::None, "Aucune"),
@@ -22,6 +24,7 @@ pub struct Draft {
     pub error: Option<String>,
     row: usize,
     orientation: Option<Orientation>,
+    analog: bool,
     preview: Entity<Preview>,
 }
 
@@ -36,9 +39,14 @@ impl Session {
 }
 
 impl Draft {
+    fn gamepad_only(&self) -> bool {
+        self.analog && self.tuning.route == StickRoute::Gamepad
+    }
+
     fn available(&self, s: &Session) -> bool {
         s.stick_slot() == Some(self.slot)
             && s.unit().id == self.id
+            && self.analog == (s.keymaps().and_then(|m| m.stick.mode) == Some(StickMode::Analog))
             && s.keymaps().and_then(|m| m.stick.orientation) == self.orientation
     }
 
@@ -53,6 +61,10 @@ impl Draft {
         self.error.as_deref().unwrap_or("Sur ce Mac · Toutes les dispositions du profil actif. Le pavé reste inchangé.")
     }
 
+    fn route_index(&self) -> usize {
+        ROUTES.iter().position(|&route| route == self.tuning.route).unwrap()
+    }
+
     fn turn_index(&self) -> usize {
         TURNS.iter().position(|(turn, _)| *turn == self.tuning.turn).unwrap()
     }
@@ -64,6 +76,10 @@ impl Draft {
 
     fn adjust(&mut self, right: bool, cx: &mut App) {
         match self.row {
+            3 => {
+                let step = if right { 1 } else { ROUTES.len() - 1 };
+                self.tuning.route = ROUTES[(self.route_index() + step) % ROUTES.len()];
+            }
             0 => self.tuning.cardinal_only = !right,
             1 => {
                 let step = if right { 1 } else { TURNS.len() - 1 };
@@ -94,17 +110,30 @@ impl Studio {
     pub(super) fn open_stick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(slot) = self.session.stick_slot() else { return };
         let u = self.session.unit();
+        let analog = self.session.keymaps().and_then(|m| m.stick.mode) == Some(StickMode::Analog);
         let orientation = self.session.keymaps().and_then(|m| m.stick.orientation);
         let preview = cx.new(|_| Preview::new(self.theme, u.stick_tuning, orientation));
-        let draft = Draft { id: u.id.clone(), slot, tuning: u.stick_tuning, error: None, row: 0, orientation, preview };
+        let draft = Draft {
+            id: u.id.clone(),
+            slot,
+            tuning: u.stick_tuning,
+            error: None,
+            analog,
+            row: if analog && u.stick_tuning.route == StickRoute::Gamepad { 3 } else { 0 },
+            orientation,
+            preview,
+        };
         self.open_op(Op::Stick(draft), w, cx);
     }
 
     pub(super) fn stick_key(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(Op::Stick(d)) = &mut self.modal else { return };
         match key {
-            "up" => d.row = (d.row + 2) % 3,
-            "down" => d.row = (d.row + 1) % 3,
+            "up" | "down" if d.gamepad_only() => return,
+            "up" if !d.analog => d.row = (d.row + 2) % 3,
+            "down" if !d.analog => d.row = (d.row + 1) % 3,
+            "up" => d.row = (d.row + 3) % 4,
+            "down" => d.row = (d.row + 1) % 4,
             "left" | "right" => d.adjust(key == "right", cx),
             _ => return,
         }
@@ -123,12 +152,18 @@ impl Studio {
             let mut list = row().gap(px(4.)).rounded(px(10.)).p(px(3.)).bg(rgb(t.bg));
             for (i, &label) in labels.iter().enumerate() {
                 let on = i == selected;
-                let id = if index == 0 { "stick-mode" } else { "stick-turn" };
+                let id = match index {
+                    0 => "stick-mode",
+                    3 => "stick-route",
+                    _ => "stick-turn",
+                };
                 list = list.child(
                     button((id, i), label, cx, move |s, _, cx| {
                         if let Some(Op::Stick(d)) = &mut s.modal {
                             d.row = index;
-                            if index == 0 {
+                            if index == 3 {
+                                d.tuning.route = ROUTES[i];
+                            } else if index == 0 {
                                 d.tuning.cardinal_only = i == 0;
                             } else {
                                 d.tuning.turn = TURNS[i].0;
@@ -260,7 +295,17 @@ impl Studio {
                     ),
             )
             .child(line(t))
-            .child(row().gap(px(22.)).child(controls).child(d.preview.clone()))
+            .when(d.analog, |p| {
+                let info = match d.tuning.route {
+                    StickRoute::Neuron => "Quitte OpenJoystickDriver avant de démarrer le routage pour laisser le stick à Neuron.",
+                    StickRoute::Gamepad => "Ouvre OpenJoystickDriver pour jouer. Neuron garde les autres touches du pavé.",
+                    StickRoute::Both => "Ouvre OpenJoystickDriver puis actualise avec ⌘R. Les réglages ci-dessous concernent Neuron.",
+                };
+                p.child(row().gap(px(18.)).child(heading(3, "Analogique pur")).child(
+                    choices(3, &["Neuron", "Manette", "Les deux"], d.route_index()).flex_1()
+                )).child(text(info, 12., t.sub).line_height(px(17.)))
+            })
+            .when(!d.gamepad_only(), |panel| panel.child(row().gap(px(22.)).child(controls).child(d.preview.clone())))
             .child(line(t))
     }
 }

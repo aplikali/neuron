@@ -20,6 +20,9 @@ typedef void (*Receive)(void *, uint32_t, uint8_t, const uint8_t *, size_t);
     dispatch_queue_t queue;
     void *context;
     Receive receive;
+    NSSet<NSNumber *> *allowed;
+    NSMutableSet<NSNumber *> *present;
+    NSNumber *external;
     NSMutableDictionary<NSNumber *, NRStickPort *> *ports;
 }
 @end
@@ -110,11 +113,39 @@ typedef void (*Receive)(void *, uint32_t, uint8_t, const uint8_t *, size_t);
 static NSNumber *locationOf(IOHIDDeviceRef device) {
     return (__bridge NSNumber *)IOHIDDeviceGetProperty(device, CFSTR(kIOHIDLocationIDKey));
 }
+static void releaseExternal(NRStickReader *reader) {
+    if (!reader->external) return;
+    reader->receive(reader->context, reader->external.unsignedIntValue, 2, NULL, 0);
+    reader->external = nil;
+}
+
+// The CLI has no physical port in its samples. Only admit them while the
+// matching HID device is still the sole keypad. Release on removal even if
+// the last CLI sample was held and the process has not exited yet.
+bool neuron_stick_external(void *handle, uint32_t port, const uint8_t *report) {
+    NRStickReader *reader = (__bridge NRStickReader *)handle;
+    __block bool accepted = false;
+    dispatch_sync(reader->queue, ^{
+        if (!report || reader->present.count != 1 || ![reader->present containsObject:@(port)]
+            || reader->ports[@(port)]) {
+            releaseExternal(reader);
+            return;
+        }
+        reader->external = @(port);
+        reader->receive(reader->context, port, 1, report, 20);
+        accepted = true;
+    });
+    return accepted;
+}
+
 static void attached(void *ref, IOReturn status, void *sender, IOHIDDeviceRef device) {
     (void)status; (void)sender;
     NRStickReader *reader = (__bridge NRStickReader *)ref;
     NSNumber *location = locationOf(device);
     if (!reader->context || !location || reader->ports[location]) return;
+    [reader->present addObject:location];
+    if (reader->present.count > 1) releaseExternal(reader);
+    if (reader->allowed && ![reader->allowed containsObject:location]) return;
     reader->ports[location] = [NRStickPort new];
     [reader connectXInput:location];
 }
@@ -123,6 +154,9 @@ static void removed(void *ref, IOReturn status, void *sender, IOHIDDeviceRef dev
     NRStickReader *reader = (__bridge NRStickReader *)ref;
     NSNumber *location = locationOf(device);
     if (!reader->context || !location) return;
+    [reader->present removeObject:location];
+    if ([reader->external isEqual:location]) releaseExternal(reader);
+    if (!reader->ports[location]) return;
     IOUSBHostInterface *usb = reader->ports[location].usb;
     [reader->ports removeObjectForKey:location];
     [usb destroy];
@@ -135,13 +169,44 @@ static void report(void *ref, IOReturn status, void *sender, IOHIDReportType typ
     if (!reader->context || reportID != 11 || status != kIOReturnSuccess || length <= 0) return;
     if (!sender || CFGetTypeID(sender) != IOHIDDeviceGetTypeID()) return;
     NSNumber *location = locationOf((IOHIDDeviceRef)sender);
-    if (location) reader->receive(reader->context, location.unsignedIntValue, 0, bytes, length);
+    if (location && reader->ports[location]) reader->receive(reader->context, location.unsignedIntValue, 0, bytes, length);
 }
 
-void *neuron_stick_start(void *context, Receive receive) {
+static NSSet<NSNumber *> *locations(const uint32_t *allowed, size_t count) {
+    if (!allowed) return nil;
+    NSMutableSet *result = [NSMutableSet new];
+    for (size_t i = 0; i < count; ++i) [result addObject:@(allowed[i])];
+    return result;
+}
+
+// Change ownership on the reader queue. An unaffected port keeps its pipe,
+// its retry token and any held gesture.
+void neuron_stick_configure(void *handle, const uint32_t *allowed, size_t count) {
+    NRStickReader *reader = (__bridge NRStickReader *)handle;
+    NSSet *next = locations(allowed, count);
+    dispatch_sync(reader->queue, ^{
+        reader->allowed = next;
+        for (NSNumber *location in reader->present) {
+            NRStickPort *port = reader->ports[location];
+            if (next && ![next containsObject:location]) {
+                if (!port) continue;
+                [reader->ports removeObjectForKey:location];
+                [port.usb destroy];
+                reader->receive(reader->context, location.unsignedIntValue, 2, NULL, 0);
+            } else if (!port) {
+                reader->ports[location] = [NRStickPort new];
+                [reader connectXInput:location];
+            }
+        }
+    });
+}
+
+void *neuron_stick_start(void *context, Receive receive, const uint32_t *allowed, size_t count) {
     NRStickReader *reader = [NRStickReader new];
     reader->queue = dispatch_queue_create("neuron.stick", DISPATCH_QUEUE_SERIAL);
     reader->ports = [NSMutableDictionary new];
+    reader->present = [NSMutableSet new];
+    reader->allowed = locations(allowed, count);
     reader->context = context;
     reader->receive = receive;
     IOHIDManagerRef manager = IOHIDManagerCreate(kCFAllocatorDefault, 0);

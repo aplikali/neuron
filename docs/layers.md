@@ -55,6 +55,21 @@ to trigger its own action. Users can also restrict motion to one cardinal direct
 time, which bypasses all four diagonal bindings.
 Neuron resolves the USB location, physical unit and active onboard slot from the latest
 scan. Local settings are stored under `stick_tuning` by unit and slot in `settings.json`.
+The optional analog `route` defaults to `neuron`. Both `gamepad` and `both` leave
+USB interface 0 and the stick's HID motion to OpenJoystickDriver (OJD). On a Mac
+with the Tartarus V2 Pro, OJD 0.8.0 reported exclusive raw USB ownership. Its
+virtual Xbox controller delivered the physical axes and click to GameController
+and HardwareTester without the optional Xbox extension.
+
+For `both`, Neuron watches the single 1532:02EB session using the signed app's
+`ojd --json controller watch` command. The v1alpha6 sample has signed 16-bit axes
+with Y down. Neuron reverses Y once and feeds the selected pair and thumb click
+through its XInput decoder. The virtual gamepad goes directly from OJD to the game.
+The [0.8.0 CLI](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/blob/0.8.0/Sources/OpenJoystickDriverCLI/Commands/Controller/ControllerWatchCommand.swift)
+samples approximately every 16 ms, so very brief taps can be missed on the Neuron path.
+Losing the keypad, receiving invalid data or losing the stream releases held actions.
+Refresh to reconnect. No second virtual controller or global CLI installation is needed.
+
 The mapper keeps both channels on the same settings through a held gesture. Release occurs
 five percentage points below the activation threshold. When restricted to one direction,
 the first source to report motion controls the gesture until both HID and XInput center.
