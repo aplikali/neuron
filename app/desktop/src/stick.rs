@@ -1,8 +1,10 @@
 //! Local response of the Neuron direction bindings. The keypad keeps its own settings.
+mod preview;
 use super::*;
 use editor::Op;
 use neuron_core::DeviceId;
 use neuron_io::config::{StickTuning, StickTurn};
+use preview::Preview;
 
 const TURNS: [(StickTurn, &str, &str); 4] = [
     (StickTurn::None, "Aucune", "Haut"),
@@ -18,6 +20,7 @@ pub struct Draft {
     pub tuning: StickTuning,
     pub error: Option<String>,
     row: usize,
+    preview: Entity<Preview>,
 }
 
 impl Session {
@@ -50,8 +53,12 @@ impl Draft {
         TURNS.iter().position(|(turn, _, _)| *turn == self.tuning.turn).unwrap()
     }
 
-    fn adjust(&mut self, right: bool) {
+    fn changed(&mut self, cx: &mut App) {
         self.error = None;
+        self.preview.update(cx, |p, cx| p.configure(self.tuning, cx));
+    }
+
+    fn adjust(&mut self, right: bool, cx: &mut App) {
         match self.row {
             0 => self.tuning.cardinal_only = !right,
             1 => {
@@ -64,6 +71,7 @@ impl Draft {
                     self.tuning.deadzone.saturating_add_signed(change).clamp(StickTuning::MIN, StickTuning::MAX);
             }
         }
+        self.changed(cx);
     }
 }
 
@@ -82,7 +90,8 @@ impl Studio {
     pub(super) fn open_stick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(slot) = self.session.stick_slot() else { return };
         let u = self.session.unit();
-        let draft = Draft { id: u.id.clone(), slot, tuning: u.stick_tuning, error: None, row: 0 };
+        let preview = cx.new(|_| Preview::new(self.theme, u.stick_tuning));
+        let draft = Draft { id: u.id.clone(), slot, tuning: u.stick_tuning, error: None, row: 0, preview };
         self.open_op(Op::Stick(draft), w, cx);
     }
 
@@ -91,7 +100,7 @@ impl Studio {
         match key {
             "up" => d.row = (d.row + 2) % 3,
             "down" => d.row = (d.row + 1) % 3,
-            "left" | "right" => d.adjust(key == "right"),
+            "left" | "right" => d.adjust(key == "right", cx),
             _ => return,
         }
         cx.notify();
@@ -111,22 +120,22 @@ impl Studio {
                 let on = i == selected;
                 let id = if index == 0 { "stick-mode" } else { "stick-turn" };
                 list = list.child(
-                    button((id, i), label, cx, move |s, _, _| {
+                    button((id, i), label, cx, move |s, _, cx| {
                         if let Some(Op::Stick(d)) = &mut s.modal {
                             d.row = index;
-                            d.error = None;
                             if index == 0 {
                                 d.tuning.cardinal_only = i == 0;
                             } else {
                                 d.tuning.turn = TURNS[i].0;
                             }
+                            d.changed(cx);
                         }
                     })
                     .aria_selected(on)
                     .flex_1()
                     .h(px(32.))
-                    .when_else(on, |b| b.bg(rgb(t.raised)), |b| b.hover(move |h| h.bg(rgb(t.hover))))
-                    .child(bold(label, 13., if on { t.text } else { t.sub })),
+                    .when_else(on, |b| b.bg(rgb(t.green)), |b| b.hover(move |h| h.bg(rgb(t.hover))))
+                    .child(bold(label, 13., if on { t.bg } else { t.sub })),
                 );
             }
             list
@@ -138,10 +147,10 @@ impl Studio {
             } else {
                 ("stick-less", "minus", "Diminuer la zone morte", z > StickTuning::MIN)
             };
-            button(id, desc, cx, move |s, _, _| {
+            button(id, desc, cx, move |s, _, cx| {
                 if let Some(Op::Stick(d)) = &mut s.modal {
                     d.row = 2;
-                    d.adjust(right);
+                    d.adjust(right, cx);
                 }
             })
             .size(px(30.))
@@ -157,6 +166,39 @@ impl Studio {
                 t.stroke
             })));
         }
+        let controls = col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(12.))
+            .child(heading(0, "Diagonales"))
+            .child(choices(0, &["Désactivées", "Activées"], usize::from(!d.tuning.cardinal_only)))
+            .child(text(
+                if d.tuning.cardinal_only {
+                    "↗   Haut ou Droite, selon l’angle du stick."
+                } else {
+                    "↗   Haut et Droite, sauf si la diagonale a sa propre action."
+                },
+                12.,
+                t.sub,
+            ))
+            .child(heading(1, "Rotation supplémentaire"))
+            .child(choices(1, &TURNS.map(|(_, label, _)| label), d.turn_index()))
+            .child(
+                row()
+                    .gap(px(9.))
+                    .child(text("Direction reçue · Haut", 12., t.sub))
+                    .child(icon("arrow-right", 13., t.dim))
+                    .child(bold(format!("Neuron · {}", TURNS[d.turn_index()].2), 12., t.green)),
+            )
+            .child(heading(2, "Zone morte"))
+            .child(
+                row()
+                    .gap(px(12.))
+                    .child(step(false))
+                    .child(bar)
+                    .child(bold(format!("{z} %"), 13., t.text).w(px(40.)))
+                    .child(step(true)),
+            );
         let has_defaults = d.tuning == StickTuning::default();
         col()
             .gap(px(12.))
@@ -184,13 +226,19 @@ impl Studio {
                             .id("stick-help")
                             .aria_label("Aide sur les réglages du stick")
                             .child(icon("circle-question-mark", 15., t.sub))
-                            .tooltip(|w, cx| Tooltip::new("Clique sur un coin du schéma pour lui affecter une action. Augmente la zone morte si le stick réagit au repos. Après un changement de profil sur le pavé, actualise avec ⌘R.").max_w(px(315.)).build(w, cx)),
+                            .tooltip(|w, cx| {
+                                Tooltip::new(concat!(
+                                    "Les flèches indiquent la direction après rotation. L’essai ne déclenche aucune action. ",
+                                    "Augmente la zone morte si le stick réagit au repos. ",
+                                    "Après un changement de profil sur le pavé, actualise avec ⌘R."
+                                )).max_w(px(315.)).build(w, cx)
+                            }),
                     )
                     .child(
-                        button("reset-stick", "Rétablir les valeurs par défaut", cx, |s, _, _| {
+                        button("reset-stick", "Rétablir les valeurs par défaut", cx, |s, _, cx| {
                             if let Some(Op::Stick(d)) = &mut s.modal {
                                 d.tuning = StickTuning::default();
-                                d.error = None;
+                                d.changed(cx);
                             }
                         })
                         .when(has_defaults, |b| b.opacity(0.45).cursor_default())
@@ -199,35 +247,7 @@ impl Studio {
                     ),
             )
             .child(line(t))
-            .child(heading(0, "Diagonales"))
-            .child(choices(0, &["Désactivées", "Activées"], usize::from(!d.tuning.cardinal_only)))
-            .child(text(
-                if d.tuning.cardinal_only {
-                    "↗   Haut ou Droite, selon l’angle du stick."
-                } else {
-                    "↗   Haut et Droite, sauf si une action est attribuée à ↗."
-                },
-                12.,
-                t.sub,
-            ))
-            .child(heading(1, "Rotation supplémentaire"))
-            .child(choices(1, &TURNS.map(|(_, label, _)| label), d.turn_index()))
-            .child(
-                row()
-                    .gap(px(9.))
-                    .child(text("Direction reçue · Haut", 12., t.sub))
-                    .child(icon("arrow-right", 13., t.dim))
-                    .child(bold(format!("Neuron · {}", TURNS[d.turn_index()].2), 12., t.green)),
-            )
-            .child(heading(2, "Zone morte"))
-            .child(
-                row()
-                    .gap(px(12.))
-                    .child(step(false))
-                    .child(bar)
-                    .child(bold(format!("{z} %"), 13., t.text).w(px(40.)))
-                    .child(step(true)),
-            )
+            .child(row().gap(px(22.)).child(controls).child(d.preview.clone()))
             .child(line(t))
     }
 }

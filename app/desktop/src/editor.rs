@@ -599,7 +599,7 @@ impl Studio {
             }
             Stick(draft) => {
                 enabled = draft.can_save(s);
-                panel = panel.w(px(490.)).child(self.stick_panel(draft, cx));
+                panel = panel.w(px(724.)).child(self.stick_panel(draft, cx));
                 ("Enregistrer", draft.hint(s).into())
             }
             Automatic(draft) if !draft.available(s) => {

@@ -1,6 +1,6 @@
 //! Optional native render checks, activated only for a dedicated snapshot run.
 use super::*;
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::{InputEvent as _, test::TestWindowExt};
 use std::time::Duration;
 
 pub fn capture(window: &mut Window, cx: &Context<Studio>) {
@@ -101,6 +101,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-orientation",
             "tartarus-sticks",
             "tartarus-monitor",
+            "tartarus-dial",
             "tartarus-tuning",
             "tartarus-small",
             "tartarus-shortcut",
@@ -159,6 +160,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.click(("stick-mode", 0usize), cx);
                         w.click(("stick-turn", 1usize), cx);
                         w.click("stick-less", cx);
+                        w.render_frame(cx);
+                        let position = w.find("stick-dial").bounds().center() - point(px(0.), px(55.));
+                        let event = MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() };
+                        w.dispatch_event(event.to_platform_input(), cx);
                     }
                     if name == "device-tartarus-profiles" {
                         w.click(("device-profile", 3usize), cx);
@@ -610,6 +615,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_op(editor::Op::StickMonitor(monitor), w, cx)
                     }
                     "tartarus-monitor" => studio.open_stick(w, cx),
+                    "tartarus-dial" => {}
                     "tartarus-tuning" => {
                         studio.close_op(w, cx);
                         studio.session.select_slot(1);
