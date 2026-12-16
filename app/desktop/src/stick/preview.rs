@@ -9,12 +9,13 @@ const EDGE: f32 = 2. * R;
 pub(super) struct Preview {
     theme: Palette,
     mapper: StickMapper,
+    orientation: Option<Orientation>,
     pointer: Option<(f32, f32)>,
 }
 
 impl Preview {
-    pub(super) fn new(theme: Palette, tuning: StickTuning) -> Self {
-        Self { theme, mapper: StickMapper::new(tuning.mapper()), pointer: None }
+    pub(super) fn new(theme: Palette, tuning: StickTuning, orientation: Option<Orientation>) -> Self {
+        Self { theme, orientation, mapper: StickMapper::new(tuning.mapper()), pointer: None }
     }
 
     pub(super) fn configure(&mut self, tuning: StickTuning, cx: &mut Context<Self>) {
@@ -27,11 +28,26 @@ impl Preview {
         }
     }
 
-    // Pointer coordinates start in the calibrated frame. Forward on the Tartarus
-    // is raw +X and right is raw -Y. Let the real mapper apply the additional turn.
+    // The pointer is a physical push. Simulate the firmware's orientation here
+    // because this preview receives no hardware reports.
+    fn axes(&self, x: f32, y: f32) -> (f64, f64) {
+        let (x, y) = if self.orientation == Some(Orientation::Rotated) { (-y, x) } else { (x, y) };
+        (f64::from(x), f64::from(y))
+    }
+
+    fn direction(&self, x: f32, y: f32) -> Direction {
+        let (x, y) = self.axes(x, y);
+        StickMapper::new(self.mapper.config).update(x, y)
+    }
+
+    pub(super) fn top(&self) -> &'static str {
+        name(self.direction(0., 1.))
+    }
+
     fn sample(&mut self, x: f32, y: f32) {
         self.pointer = Some((x, y));
-        self.mapper.update(f64::from(y), -f64::from(x));
+        let (x, y) = self.axes(x, y);
+        self.mapper.update(x, y);
     }
 
     fn move_to(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
@@ -114,7 +130,7 @@ impl Render for Preview {
         for i in 0..count {
             let angle = i as f32 * width;
             let (y, x) = angle.sin_cos();
-            let direction = StickMapper::new(self.mapper.config).update(f64::from(y), -f64::from(x));
+            let direction = self.direction(x, y);
             let active = result == direction;
             dial = dial.child(wedge(angle, width - 0.023, if active { t.green } else { t.tint })).child(
                 row()

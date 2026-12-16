@@ -3,14 +3,15 @@ mod preview;
 use super::*;
 use editor::Op;
 use neuron_core::DeviceId;
+use neuron_devices::razer::tartarus::Orientation;
 use neuron_io::config::{StickTuning, StickTurn};
 use preview::Preview;
 
-const TURNS: [(StickTurn, &str, &str); 4] = [
-    (StickTurn::None, "Aucune", "Haut"),
-    (StickTurn::Left, "90° à gauche", "Gauche"),
-    (StickTurn::Right, "90° à droite", "Droite"),
-    (StickTurn::Half, "180°", "Bas"),
+const TURNS: [(StickTurn, &str); 4] = [
+    (StickTurn::None, "Aucune"),
+    (StickTurn::Left, "90° à gauche"),
+    (StickTurn::Right, "90° à droite"),
+    (StickTurn::Half, "180°"),
 ];
 
 #[derive(Clone, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub struct Draft {
     pub tuning: StickTuning,
     pub error: Option<String>,
     row: usize,
+    orientation: Option<Orientation>,
     preview: Entity<Preview>,
 }
 
@@ -35,7 +37,9 @@ impl Session {
 
 impl Draft {
     fn available(&self, s: &Session) -> bool {
-        s.stick_slot() == Some(self.slot) && s.unit().id == self.id
+        s.stick_slot() == Some(self.slot)
+            && s.unit().id == self.id
+            && s.keymaps().and_then(|m| m.stick.orientation) == self.orientation
     }
 
     pub fn can_save(&self, s: &Session) -> bool {
@@ -44,13 +48,13 @@ impl Draft {
 
     pub fn hint(&self, s: &Session) -> &str {
         if !self.available(s) {
-            return "Le profil actif ou le pavé a changé. Rouvre les réglages.";
+            return "Le pavé, le profil ou l’orientation a changé. Rouvre les réglages.";
         }
         self.error.as_deref().unwrap_or("Sur ce Mac · Toutes les dispositions du profil actif. Le pavé reste inchangé.")
     }
 
     fn turn_index(&self) -> usize {
-        TURNS.iter().position(|(turn, _, _)| *turn == self.tuning.turn).unwrap()
+        TURNS.iter().position(|(turn, _)| *turn == self.tuning.turn).unwrap()
     }
 
     fn changed(&mut self, cx: &mut App) {
@@ -90,8 +94,9 @@ impl Studio {
     pub(super) fn open_stick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(slot) = self.session.stick_slot() else { return };
         let u = self.session.unit();
-        let preview = cx.new(|_| Preview::new(self.theme, u.stick_tuning));
-        let draft = Draft { id: u.id.clone(), slot, tuning: u.stick_tuning, error: None, row: 0, preview };
+        let orientation = self.session.keymaps().and_then(|m| m.stick.orientation);
+        let preview = cx.new(|_| Preview::new(self.theme, u.stick_tuning, orientation));
+        let draft = Draft { id: u.id.clone(), slot, tuning: u.stick_tuning, error: None, row: 0, orientation, preview };
         self.open_op(Op::Stick(draft), w, cx);
     }
 
@@ -182,13 +187,21 @@ impl Studio {
                 t.sub,
             ))
             .child(heading(1, "Rotation supplémentaire"))
-            .child(choices(1, &TURNS.map(|(_, label, _)| label), d.turn_index()))
+            .child(choices(1, &TURNS.map(|(_, label)| label), d.turn_index()))
             .child(
                 row()
                     .gap(px(9.))
-                    .child(text("Direction reçue · Haut", 12., t.sub))
+                    .child(text(
+                        match d.orientation {
+                            Some(Orientation::Rotated) => "Haut du pavé · Pivoté",
+                            Some(Orientation::Default) => "Haut du pavé",
+                            None => "Direction reçue · Haut",
+                        },
+                        12.,
+                        t.sub,
+                    ))
                     .child(icon("arrow-right", 13., t.dim))
-                    .child(bold(format!("Neuron · {}", TURNS[d.turn_index()].2), 12., t.green)),
+                    .child(bold(format!("Neuron · {}", d.preview.read(cx).top()), 12., t.green)),
             )
             .child(heading(2, "Zone morte"))
             .child(

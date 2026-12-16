@@ -481,9 +481,11 @@ and works while routing is paused. Use **En direct** to inspect actual hardware 
   **Désactivées** picks one cardinal direction according to the stick angle.
   It keeps the corner bindings saved but inactive. Both options leave the keypad's input
   mode unchanged.
-- **Rotation supplémentaire** turns the directions Neuron receives. For example, choose
-  **90° à droite** if pushing forward currently activates Left and you want Up instead.
-  Leave it at **Aucune** when the directions already match.
+- **Rotation supplémentaire** turns the directions Neuron receives. With **Aucune**
+  in pure analog mode, pushing toward the cable gives Up in **Par défaut** and Left
+  in **Pivoté**. The mouse dial simulates the last known orientation. A local turn
+  applies on top of it. If you previously compensated for an extra quarter turn,
+  try **Aucune** first. Existing local settings are preserved.
 - **Zone morte** controls the deflection needed to start a direction. The default is 30%.
   Adjust it from 10% to 60% in steps of five percentage points. Raise it for drift or lower
   it for a lighter touch.
@@ -565,8 +567,9 @@ with a stick binding in the active Neuron profile. The panel uses the existing r
 and never opens a second USB interface.
 
 Each row shows the last X and Y values for HID or XInput, rounded to whole percentages
-after Neuron's rotation. Positive X points right and positive Y points up. With default
-settings, pushing forward on a keypad reporting positive X shows positive Y here.
+after Neuron's rotation. Positive X points right and positive Y points up. Pure analog
+mode uses the axes reported by the keypad directly before any local turn. Directional
+modes and unknown modes retain the earlier calibration that maps positive X to Up.
 The bars show travel before the deadzone. Small movements can change the numbers while
 the arrow stays blank. Neuron uses the distance from the center to engage a direction,
 so two small axis values can cross the threshold together. The grid shows the resulting

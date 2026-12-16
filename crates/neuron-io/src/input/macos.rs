@@ -33,7 +33,7 @@ use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for
 use super::router::{Router, Trace, Verdict};
 use crate::config::StickTuning;
 use crate::{registry, units};
-use neuron_devices::razer::tartarus::StickSide;
+use neuron_devices::razer::tartarus::StickSettings;
 
 #[path = "stick.rs"]
 mod stick;
@@ -104,7 +104,7 @@ pub struct InputService {
 struct Shared {
     state: Mutex<State>,
     // Independent of the router lock, which may be held by a script.
-    stick_inputs: Mutex<BTreeMap<u32, (StickSide, StickTuning)>>,
+    stick_inputs: Mutex<BTreeMap<u32, (StickSettings, StickTuning)>>,
     observer: Option<Observer>,
     requests: Option<Requests>,
     scripts: Option<Arc<dyn ScriptRunner>>,
@@ -249,7 +249,7 @@ impl InputService {
         state.want_caps_lock();
     }
 
-    pub fn set_stick_inputs(&self, inputs: BTreeMap<u32, (StickSide, StickTuning)>) {
+    pub fn set_stick_inputs(&self, inputs: BTreeMap<u32, (StickSettings, StickTuning)>) {
         *self.shared.stick_inputs.lock().unwrap_or_else(PoisonError::into_inner) = inputs;
     }
 

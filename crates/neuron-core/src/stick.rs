@@ -281,10 +281,9 @@ mod tests {
         assert_eq!(m.update(p.0, p.1), Direction::RIGHT);
     }
 
-    /// Measured on the hardware, identical on both Tartarus V2 Pro channels (XInput RX/RY and
-    /// Razer report #11 elements 0xFB/0xFC): forward reads (+X, 0), right reads (0, -Y).
+    /// Legacy +X-forward convention, used outside the known pure analog mode.
     #[test]
-    fn tartarus_v2_pro_calibration() {
+    fn tartarus_v2_pro_legacy_calibration() {
         let mut m = StickMapper::new(StickMapperConfig { rotation: 90.0, ..Default::default() });
         assert_eq!(m.update_raw(32767, 0), Direction::UP);
         assert_eq!(m.update_raw(0, -32768), Direction::RIGHT);
