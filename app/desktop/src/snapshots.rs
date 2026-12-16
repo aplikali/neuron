@@ -80,6 +80,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "native-clutch",
             "native-side-scroll",
             "native-save",
+            "native-drafts",
+            "native-draft-details",
             "native-manage",
             "native-activate",
             "automatic-profiles",
@@ -572,7 +574,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.close_picker(w, cx);
                         studio.open_op(editor::Op::SaveNative, w, cx);
                     }
-                    "native-save" => studio.open_op(editor::Op::ManageNative, w, cx),
+                    "native-save" => studio.open_op(editor::Op::NativeDrafts, w, cx),
+                    "native-drafts" => {
+                        let target = studio.session.target().unwrap();
+                        studio.open_op(editor::Op::DiscardNative { target, from_list: true }, w, cx);
+                    }
+                    "native-draft-details" => studio.open_op(editor::Op::ManageNative, w, cx),
                     "native-manage" => {
                         studio.close_op(w, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);

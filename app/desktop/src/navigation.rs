@@ -284,6 +284,22 @@ impl Studio {
             .gap(px(10.));
         sidebar = self.device_sidebar(sidebar, cx);
         if self.page == Page::Configure {
+            let count = self.session.native_drafts().count();
+            if count > 0 {
+                sidebar = sidebar.child(
+                    button("native-drafts", "Brouillons natifs", cx, |studio, w, cx| {
+                        studio.open_op(editor::Op::NativeDrafts, w, cx)
+                    })
+                    .h(px(36.))
+                    .px(px(10.))
+                    .justify_start()
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(icon("cpu", 16., t.sub))
+                    .child(bold("Brouillons natifs", 13., t.text))
+                    .child(gap())
+                    .child(bold(count.to_string(), 12., t.accent)),
+                );
+            }
             sidebar = sidebar
                 .child(line(t))
                 .child(
