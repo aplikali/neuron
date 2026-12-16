@@ -69,12 +69,19 @@ fn save_checked(
         change.prepare(&maps, context, &mut exchange)?;
     }
     let (_, model) = neuron_devices::models::builtin().into_iter().find(|(id, _)| id.0 == "1532:02eb").ok_or(STALE)?;
-    let mut keys = std::collections::BTreeSet::from([0xdb]); // Center record, absent from the editable keys.
+    let mut keys = std::collections::BTreeSet::from([tartarus::CENTER]); // Center record, absent from the editable keys.
     keys.extend(model.inputs.iter().filter_map(|input| input.button));
     let mut records = Vec::new();
     for shift in [false, true] {
         for &key in &keys {
             let (record, points) = read_key(key, shift)?;
+            if let tartarus::StickAction::Click { from, .. } = change.edit
+                && key == tartarus::CENTER
+                && !shift
+                && (points.is_some() || tartarus::center_key(active, &record) != Some(from))
+            {
+                return Err(STALE.into());
+            }
             records.push(json!({"record": record, "analog_points": points}));
         }
     }

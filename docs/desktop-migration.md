@@ -75,7 +75,9 @@ A [configuration backup](../app/desktop/README.md#configuration-backups) exclude
 - On a Tartarus V2 Pro running firmware 1.02, note the active profile, keymap, lights and
   mode. In **Disposition**, preview a different keymap, cancel, then confirm and check
   the lights and keys. Return to the original keymap. On hybrid slot 1, test each stick
-  mode with actual motion and clicks. Restore the original mode and check the other slots.
+  mode with actual motion and clicks. In eight-way mode with a plain Standard key already
+  assigned to the center, preview a different key, confirm and verify it after a refresh.
+  Restore the original click before changing modes. Check the original mode and other slots.
 - On a spare mouse profile, verify creation and deletion. Start on the spare, let Neuron
   switch away automatically, then delete the inactive spare. Pause and verify that Neuron
   never tries to restore the deleted slot. Restore the original switching rules afterwards.

@@ -216,7 +216,8 @@ mod tests {
         };
         assert!(edit(3, None).validate(&d).is_err());
         assert!(edit(3, Some(8)).validate(&d).is_err());
-        d.keymaps = Some(Keymaps { active: 8, names: vec![(8, "Default".into())], stick: Default::default() });
+        d.keymaps =
+            Some(Keymaps { click: None, active: 8, names: vec![(8, "Default".into())], stick: Default::default() });
         assert!(edit(3, Some(8)).validate(&d).is_ok());
         assert!(edit(1, Some(8)).validate(&d).is_err());
         assert!(edit(3, Some(1)).validate(&d).is_err());
@@ -243,7 +244,7 @@ mod tests {
             side: Some(StickSide::Right),
             orientation: Some(Orientation::Default),
         };
-        d.keymaps = Some(Keymaps { active: 2, names: vec![(2, String::new())], stick: before });
+        d.keymaps = Some(Keymaps { click: None, active: 2, names: vec![(2, String::new())], stick: before });
         let cmd = SetStick(StickChange { profile: 1, keymap: 2, before, edit: StickAction::Side(StickSide::Left) });
         assert!(cmd.validate(&d).is_ok());
         assert!(!cmd.takes_profile_control());

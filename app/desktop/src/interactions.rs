@@ -1402,6 +1402,72 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tartarus_center_key_requires_a_verified_original_and_explicit_confirmation(cx: &mut TestAppContext) {
+    use super::{Key, editor::Op, snapshots::identify_pad};
+    use neuron_devices::razer::tartarus::{StickAction, StickMode, StickSettings};
+    use neuron_runtime::HardwareCommand;
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let scan = |click| {
+            let mut inv = reading(&["1532:02eb"]);
+            identify_pad(&mut inv.devices[0]);
+            let maps = inv.devices[0].keymaps.as_mut().unwrap();
+            maps.active = 1;
+            maps.stick = StickSettings { mode: Some(StickMode::EightWay), ..Default::default() };
+            maps.click = click;
+            inv
+        };
+        let f9 = Key(0x42);
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, scan(None));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("keymaps", cx);
+        w.click("center-key", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::TartarusKeymaps)));
+        for stale in [true, false] {
+            view.update(cx, |studio, cx| {
+                studio.live.as_mut().unwrap().update(&mut studio.session, scan(Some(f9)));
+                cx.notify();
+            });
+            w.render_frame(cx);
+            let s = &view.read(cx).session;
+            let center = s.controls().iter().position(|c| c.id.0 == "stick_click").unwrap();
+            assert_eq!(s.visible_label(center), "F9");
+            w.click("center-key", cx);
+            assert!(w.find("back-keymaps").bounds().bottom() <= w.viewport_size().height - px(20.));
+            w.click(("center-position", 0x42usize), cx);
+            assert!(matches!(view.read(cx).modal, Some(Op::CenterKey)));
+            w.click(("center-position", 5usize), cx);
+            assert!(matches!(view.read(cx).modal, Some(Op::EditStick(_))));
+            w.press("enter", cx);
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            assert!(w.find("confirm-op").bounds().bottom() <= w.viewport_size().height - px(20.));
+            if stale {
+                view.update(cx, |studio, cx| {
+                    studio.live.as_mut().unwrap().update(&mut studio.session, scan(Some(Key::A)));
+                    cx.notify();
+                });
+            }
+            w.click("confirm-op", cx);
+            let studio = view.read(cx);
+            let cmd = &studio.live.as_ref().unwrap().test_command;
+            if stale {
+                assert!(cmd.is_none());
+                w.click("cancel-op", cx);
+            } else {
+                let Some(HardwareCommand::SetStick(change)) = cmd else { panic!() };
+                assert_eq!(change.edit, StickAction::Click { from: f9, to: Key(5) });
+                assert_eq!((change.profile, change.keymap), (1, 1));
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_selectors_preview_then_confirm_only_the_displayed_change(cx: &mut TestAppContext) {
     use super::{editor::Op, snapshots::identify_pad};
     use neuron_devices::razer::tartarus::{StickAction, StickMode};

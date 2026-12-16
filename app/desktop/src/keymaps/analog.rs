@@ -88,7 +88,7 @@ impl Studio {
         let mut list = row().w_full().p(px(3.)).gap(px(3.)).rounded(px(11.)).bg(rgb(t.bg));
         for (id, label, choice) in options {
             let on = match choice {
-                StickAction::Keymap(_) | StickAction::Mode(_) => unreachable!(),
+                StickAction::Keymap(_) | StickAction::Mode(_) | StickAction::Click { .. } => unreachable!(),
                 StickAction::Side(side) => shown.side == Some(side),
                 StickAction::Orientation(turn) => shown.orientation == Some(turn),
             };
@@ -107,7 +107,7 @@ impl Studio {
                 .h(px(33.))
                 .when_else(on, |b| b.cursor_default().bg(rgb(t.green)), |b| b.hover(move |h| h.bg(rgb(t.hover))))
                 .child(match choice {
-                    StickAction::Keymap(_) | StickAction::Mode(_) => unreachable!(),
+                    StickAction::Keymap(_) | StickAction::Mode(_) | StickAction::Click { .. } => unreachable!(),
                     StickAction::Side(side) => gamepad(side, ink),
                     StickAction::Orientation(Orientation::Default) => icon("arrow-up", 15., ink),
                     StickAction::Orientation(Orientation::Rotated) => icon("rotate-ccw", 15., ink),
@@ -158,6 +158,8 @@ impl Studio {
             "Le pavé ou ses réglages ont changé. Annule puis actualise avec ⌘R."
         } else if matches!(draft.change.edit, StickAction::Keymap(_)) {
             "Les brouillons restent associés à leur disposition."
+        } else if matches!(draft.change.edit, StickAction::Click { .. }) {
+            "Seul le clic sur la couche Standard sera modifié."
         } else if matches!(draft.change.edit, StickAction::Mode(_)) {
             "Le clic et les directions peuvent changer de comportement."
         } else if matches!(draft.change.edit, StickAction::Side(_)) {
