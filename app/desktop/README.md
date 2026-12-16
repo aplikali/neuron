@@ -468,6 +468,14 @@ apply to all Neuron direction bindings for this keypad and its **active onboard 
 across keymaps and Neuron profiles. The panel shows the slot it will save, even when the
 editor previews another slot. After switching on the keypad, refresh with ⌘R first.
 
+Move the pointer over **Essai à la souris** to try the draft settings. The distance from
+the center simulates stick deflection. The center circle shows the activation threshold.
+The arrows show how Neuron interprets each sector after the extra rotation. Turn the
+pointer around the center to switch sectors. Once motion starts, it stops when deflection
+falls below the release threshold, five percentage points below activation.
+Leaving the circle resets the simulation. It sends no keys or device commands
+and works while routing is paused. Use **En direct** to inspect actual hardware movement.
+
 - **Diagonales** controls which sectors the stick can reach. **Activées**
   (default) allows custom corners and combines the adjacent directions on unassigned ones.
   **Désactivées** picks one cardinal direction according to the stick angle.

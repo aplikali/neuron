@@ -1247,6 +1247,70 @@ fn tartarus_diagonals_edit_test_and_restore_the_two_adjacent_actions(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn tartarus_dial_previews_rotation_and_thresholds_without_routing(cx: &mut TestAppContext) {
+    use super::editor::Op;
+    use gpui_kit::point;
+    use neuron_io::config::StickTuning;
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["1532:02eb"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("tune-stick", cx);
+        let dial = w.find("stick-dial").bounds();
+        let radius = dial.size.width / 2.;
+        let at = |x: f32, y: f32| point(radius * (1. + x), radius * (1. - y));
+        assert!(w.find("confirm-op").bounds().bottom() <= w.viewport_size().height - px(20.));
+        w.hover("stick-dial", cx);
+        assert_eq!(w.find("stick-result").label(), Some("Zone morte"));
+        w.click_at("stick-dial", at(0., 0.27), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Zone morte"));
+        w.click_at("stick-dial", at(0., 0.35), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Haut"));
+        // Movement that has crossed the activation threshold stays engaged until 25%.
+        w.click_at("stick-dial", at(0., 0.27), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Haut"));
+        w.click_at("stick-dial", at(0., 0.22), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Zone morte"));
+        w.click_at("stick-dial", at(0.5, 0.5), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Haut droite"));
+        assert_eq!(w.find(("stick-sector-preview", 1usize)).selected(), Some(true));
+        w.press("left", cx);
+        assert!(w.try_find(("stick-sector-preview", 4usize)).is_none());
+        assert!(matches!(w.find("stick-result").label(), Some("Haut" | "Droite")));
+        w.press("down", cx);
+        w.click_at("stick-dial", at(0., 0.5), cx);
+        for expected in ["Gauche", "Droite", "Bas", "Haut"] {
+            w.press("right", cx);
+            assert_eq!(w.find("stick-result").label(), Some(expected));
+            let top = w.find(("stick-sector-preview", 1usize));
+            assert_eq!(top.label(), Some(expected));
+            assert_eq!(top.selected(), Some(true));
+        }
+        w.press("down", cx);
+        w.click_at("stick-dial", at(0., 0.32), cx);
+        w.press("right", cx);
+        assert_eq!(w.find("stick-result").label(), Some("Zone morte"));
+        w.hover("reset-stick", cx);
+        assert!(w.try_find("stick-result").is_none());
+        w.click("reset-stick", cx);
+        assert!(w.find(("stick-sector-preview", 7usize)).visible());
+        w.click_at("stick-dial", at(0., 0.32), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Haut"));
+        w.click_at("stick-dial", at(0.9, 0.9), cx);
+        assert!(w.try_find("stick-result").is_none());
+        let Some(Op::Stick(draft)) = &view.read(cx).modal else { panic!() };
+        assert!(!draft.can_save(&view.read(cx).session));
+        w.press("escape", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert_eq!(view.read(cx).session.unit().stick_tuning, StickTuning::default());
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     use super::editor::Op;
     use neuron_io::config::{Config, Settings, StickTuning, StickTurn};
