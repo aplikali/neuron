@@ -12,6 +12,7 @@ pub enum Op {
     Stick(stick::Draft),
     StickMonitor(Entity<stick_monitor::Monitor>),
     TartarusKeymaps,
+    EditStick(keymaps::StickEdit),
     ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
     Sensitivity(hardware::Sensitivity),
@@ -66,6 +67,7 @@ impl Op {
             Automatic(_) => "Changement automatique",
             Stick(_) => "Stick dans Neuron",
             StickMonitor(_) => "Stick en direct",
+            EditStick(_) => "Modifier le stick sur le pavé",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
@@ -204,6 +206,13 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if let EditStick(draft) = &op {
+            if draft.available(&self.session) && !self.is_saving() && self.live.is_some() {
+                self.close_op(w, cx);
+                self.run(Cmd::SetStick(draft.change), cx);
+            }
+            return;
+        }
         if let Sensitivity(draft) = &op {
             if let Some(change) = draft.change(&self.session, cx) {
                 self.close_op(w, cx);
@@ -434,12 +443,12 @@ impl Studio {
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
         }
-        if matches!(op, TartarusKeymaps | ReadingKeymaps(_)) {
+        if matches!(op, TartarusKeymaps | ReadingKeymaps(_) | EditStick(_)) {
             let contents = self
                 .keymaps_panel(cx)
                 .relative()
                 .when(matches!(op, ReadingKeymaps(_)), |d| d.child(div().absolute().inset_0().occlude()));
-            return frame.child(panel.w(px(520.)).child(contents));
+            return frame.child(panel.w(px(686.)).child(contents));
         }
         if let StickMonitor(monitor) = op {
             return frame.child(

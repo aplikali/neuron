@@ -1,0 +1,164 @@
+//! Explicit native stick edits. Use one handle for identity, backup, write and verification.
+use crate::{config::Config, onboard, razer::RazerControl, units};
+use hidapi::HidApi;
+use neuron_devices::razer::{
+    self,
+    report::{Command, commands, decode},
+    tartarus::{self, AnalogChange},
+};
+use serde_json::json;
+
+const STALE: &str = "Le pavé ou ses réglages ont changé. Actualise avec ⌘R.";
+
+pub(crate) fn save(
+    api: &HidApi,
+    device: &str,
+    unit: &str,
+    change: AnalogChange,
+    config: &Config,
+) -> Result<(), String> {
+    let Some(("1532:02eb", Some(port))) = units::split_address(device) else { return Err(STALE.into()) };
+    let (control, firmware) =
+        RazerControl::open(api, razer::VENDOR_ID, razer::pid::TARTARUS_V2_PRO, Some(port)).map_err(onboard::text)?;
+    let serial = decode::serial(&control.call(&commands::serial(), 0).map_err(onboard::text)?);
+    if firmware != Some((1, 2)) || units::razer_unit(&serial).as_deref() != Some(unit) {
+        return Err(STALE.into());
+    }
+    let (capacity, slots, active) = onboard::read_profiles(&control).map_err(onboard::text)?;
+    if capacity != 4 || active != change.profile || !tartarus::valid_profiles(active, capacity, &slots) {
+        return Err(STALE.into());
+    }
+    save_checked(
+        config,
+        change,
+        |cmd| Some(control.call(&cmd, 0).ok()?.payload()?.to_vec()),
+        |key, shift| {
+            let record =
+                onboard::read_record_on(&control, onboard::Keymap::Keys, active, key, shift).map_err(onboard::text)?;
+            let points = onboard::analog_points(&control, &record).map_err(onboard::text)?;
+            Ok((record, points))
+        },
+    )
+}
+
+fn save_checked(
+    config: &Config,
+    change: AnalogChange,
+    mut exchange: impl FnMut(Command) -> Option<Vec<u8>>,
+    mut read_key: impl FnMut(u8, bool) -> Result<(onboard::Record, Option<[u8; 2]>), String>,
+) -> Result<(), String> {
+    let active = change.profile;
+    let maps = tartarus::read(active, &mut exchange).ok_or(STALE)?;
+    if !change.matches(active, &maps) || !tartarus::matches_live(active, change.keymap, &mut exchange) {
+        return Err(STALE.into());
+    }
+    let (_, model) = neuron_devices::models::builtin().into_iter().find(|(id, _)| id.0 == "1532:02eb").ok_or(STALE)?;
+    let mut keys = std::collections::BTreeSet::from([0xdb]); // Center record, absent from the editable keys.
+    keys.extend(model.inputs.iter().filter_map(|input| input.button));
+    let mut records = Vec::new();
+    for shift in [false, true] {
+        for &key in &keys {
+            let (record, points) = read_key(key, shift)?;
+            records.push(json!({"record": record, "analog_points": points}));
+        }
+    }
+    if !tartarus::matches_live(active, change.keymap, &mut exchange) {
+        return Err(STALE.into());
+    }
+    let name = format!("tartarus-profile-{active}-keymap-{}-stick", change.keymap);
+    let backup = json!({
+        "device": "1532:02eb", "firmware": "1.02", "profile": active, "keymap": change.keymap,
+        "mode": "analog", "side": format!("{:?}", maps.stick.side.ok_or(STALE)?),
+        "orientation": format!("{:?}", maps.stick.orientation.ok_or(STALE)?), "keys": records,
+    });
+    config.save_backup(&name, &backup.to_string()).map_err(|e| format!("Sauvegarde impossible. {e}"))?;
+    // The device thread stays occupied throughout. No resend on timeout, even for the context.
+    change.apply(&maps, exchange).map_err(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neuron_devices::razer::tartarus::{AnalogEdit, Orientation, StickMode, StickSettings, StickSide};
+    use std::{cell::Cell, fs};
+
+    #[test]
+    fn both_layers_are_backed_up_before_any_write_and_failures_stop_the_edit() {
+        let change = AnalogChange {
+            profile: 1,
+            keymap: 2,
+            before: StickSettings {
+                profile: 0,
+                mode: Some(StickMode::Analog),
+                side: Some(StickSide::Right),
+                orientation: Some(Orientation::Default),
+            },
+            edit: AnalogEdit::Orientation(Orientation::Rotated),
+        };
+        for fault in ["none", "key", "selector", "disk"] {
+            let dir = tempfile::tempdir().unwrap();
+            let backups = dir.path().join("backups");
+            if fault == "disk" {
+                fs::write(&backups, b"not a directory").unwrap();
+            }
+            let keymap = Cell::new(2);
+            let mut writes = Vec::new();
+            let result = save_checked(
+                &Config::new(dir.path()),
+                change,
+                |cmd| {
+                    if !cmd.is_read() {
+                        if writes.is_empty() {
+                            let path = fs::read_dir(&backups).unwrap().next().unwrap().unwrap().path();
+                            let backup: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                            assert_eq!(backup["profile"], 1);
+                            assert_eq!(backup["keymap"], 2);
+                            assert_eq!(backup["orientation"], "Default");
+                            assert_eq!(backup["side"], "Right");
+                            let records = backup["keys"].as_array().unwrap();
+                            assert_eq!(records.len(), 62);
+                            for layer in [0, 1] {
+                                assert!(records.iter().any(|r| r["record"][1] == 0xdb && r["record"][2] == layer));
+                                assert!(
+                                    records
+                                        .iter()
+                                        .any(|r| r["analog_points"] == json!([11, 9]) && r["record"][2] == layer)
+                                );
+                            }
+                        }
+                        writes.push(cmd.id);
+                        return Some(vec![]);
+                    }
+                    let p = cmd.args.first().copied().unwrap_or_default();
+                    Some(match (cmd.class, cmd.id) {
+                        (5, 0x84) => vec![1],
+                        (2, 0xb6) => vec![p, keymap.get()],
+                        (2, 0xb2) => vec![p, 2, 1, 2],
+                        (2, 0xb5) => return None,
+                        (2, 0xb9 | 0xc4) => vec![p, 0],
+                        (2, 0xc5) => vec![p, u8::from(writes.len() == 2)],
+                        _ => panic!("unexpected request"),
+                    })
+                },
+                |key, shift| {
+                    if shift && fault == "key" {
+                        return Err("unavailable".into());
+                    }
+                    if shift && fault == "selector" {
+                        keymap.set(3);
+                    }
+                    let mut record = onboard::Record::default();
+                    record[..3].copy_from_slice(&[1, key, u8::from(shift)]);
+                    Ok((record, (key != 0xdb).then_some([11, 9])))
+                },
+            );
+            if fault == "none" {
+                result.unwrap();
+                assert_eq!(writes, [0x37, 0x45]);
+            } else {
+                assert!(result.is_err() && writes.is_empty(), "{fault}");
+                assert!(!backups.is_dir());
+            }
+        }
+    }
+}

@@ -45,6 +45,13 @@ enum Request {
         keymap: u8,
         reply: mpsc::Sender<Result<Vec<StickSettings>, String>>,
     },
+    SetStick {
+        device: String,
+        unit: String,
+        change: tartarus::AnalogChange,
+        config: Config,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     SetDpi {
         device: String,
         unit: String,
@@ -220,6 +227,11 @@ impl DeviceService {
                                 })
                                 .ok_or_else(|| "Lecture incohérente. Actualise le pavé avec ⌘R.".into())
                             });
+                            let _ = reply.send(result);
+                        }
+                        Request::SetStick { device, unit, change, config, reply } => {
+                            let result = ensure_api(&mut api)
+                                .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
                             let _ = reply.send(result);
                         }
                         Request::SetDpi { device, unit, change, reply } => {
@@ -589,6 +601,21 @@ impl DeviceService {
         }
         let (reply, answer) = mpsc::channel();
         self.ask(Request::TartarusSticks { device, unit, active, keymap, reply }, answer)
+    }
+
+    pub fn set_tartarus_stick(
+        &self,
+        id: &str,
+        address: &str,
+        change: tartarus::AnalogChange,
+        config: Config,
+    ) -> Result<(), String> {
+        let (device, unit) = self.reach(id)?;
+        if unit != id || device != address || !unit.starts_with("razer:") {
+            return Err("Actualise la connexion du Tartarus.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::SetStick { device, unit, change, config, reply }, answer)
     }
 
     /// Direct sensitivity edits only apply to the mouse on the connection the editor showed.

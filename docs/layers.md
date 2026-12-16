@@ -121,7 +121,8 @@ the orientation of Profile4 to default in Synapse produced `01/00` on slot 4. Sl
 separately reported eight directions after reconnection. With hardware slot 4 active, the
 live pair matched slot 4. A 20-second check recorded six press/release pairs on the left
 thumb button, positive left X for forward motion, no right input and no HID motion.
-This confirms differences between slots. The scope within a slot across keymaps is unknown.
+This confirms differences between slots. See the [single-slot checks](#single-slot-checks-on-firmware-102)
+below for a comparison across keymaps.
 
 In the observed USB reports the [XInput](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_gamepad)
 left button uses mask `40` in byte 2 with axes at offsets 6 and 8. The right button uses
@@ -177,9 +178,36 @@ cargo run --locked -p neuron-io --example tartarus_stick
 
 The preview formats a proposed side change and a proposed rotation separately. It never
 sends either pair, mirrors another slot or selects a keymap. The example has no write
-option. The desktop app does not write these controls. Before enabling writes, verify the
-target slot and keymap, back up the original state, and check readback, reversal, the center
-button and unrelated assignments on hardware with explicit permission for each change.
+option. The [desktop editor](../app/desktop#tartarus-v2-pro-stick) has a separate, explicit
+confirmation for each setting. It verifies the serial number on the selected USB port
+and limits writes to firmware 1.02 in pure analog mode. The service backs up the active
+keymap and checks both live and stored readings before and after each write. It sends
+each write at most once, even when the response times out. These checks cannot make
+physical selector changes atomic.
+
+#### Single-slot checks on firmware 1.02
+
+On 2026-12-16, with Neuron closed, two manual tests targeted hybrid slot 1 on keymap 2
+in pure analog mode. Each edit used the observed keymap context (`02/37 [02]`) and a
+single destination. Neither test sent a profile change, a keymap selection (`02/36`)
+or a second edit to slot 4.
+
+| Test | Live and slot 1 | Slots 2, 3 and 4 |
+| --- | --- | --- |
+| Side (`02/44`) | Right → left → right | Stayed right |
+| Orientation (`02/45`) | Default → rotated → default | Stayed at default |
+
+Keymaps 2 and 3 both started at default orientation. After unplugging and reconnecting
+the keypad, keymap 2 still reported rotated. Switching to keymap 3 with the physical
+selector showed default. Returning to keymap 2 showed rotated again. The live and
+slot 1 readings agreed at every step. This establishes separate orientations for
+these two keymaps. Side assignment and input mode still need their own checks
+across keymaps and power cycles.
+
+Two reads confirmed each changed value before reversal. After each round trip the five
+stick readings and the 62 records for slot 1 on keymap 2 matched their backups. These
+included both layers, the center record and analog actuation data where available.
+This checks configuration readback only. It does not test physical motion or clicks.
 
 #### Compare private Synapse requests offline
 

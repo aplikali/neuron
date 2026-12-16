@@ -97,6 +97,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-v2",
             "tartarus-v2-small",
             "tartarus-keymaps",
+            "tartarus-side",
+            "tartarus-orientation",
             "tartarus-sticks",
             "tartarus-monitor",
             "tartarus-tuning",
@@ -146,6 +148,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.update(|w, cx| {
                     if name == "device-macro" {
                         w.click(("device-macro", 2usize), cx);
+                    }
+                    if name == "tartarus-side" {
+                        w.click("stick-left", cx);
+                    }
+                    if name == "tartarus-orientation" {
+                        w.click("stick-rotated", cx);
                     }
                     if name == "tartarus-tuning" {
                         w.click(("stick-mode", 0usize), cx);
@@ -569,10 +577,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.resize(size(px(1260.), px(800.)));
                         studio.prepare_live();
                         let live = studio.live.as_mut().unwrap();
-                        live.update(
-                            &mut studio.session,
-                            stick_reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]),
-                        );
+                        let mut inventory =
+                            stick_reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]);
+                        identify_pad(&mut inventory.devices[2]);
+                        live.update(&mut studio.session, inventory);
                         live.host = neuron_runtime::changes::HostStatus::Active;
                         studio.session.native = false;
                         studio.session.select_slot(0);
@@ -592,7 +600,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "tartarus" => studio.session.select_slot(2),
                     "tartarus-v2" => w.resize(size(px(1060.), px(680.))),
                     "tartarus-v2-small" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
-                    "tartarus-keymaps" => {
+                    "tartarus-keymaps" => {}
+                    "tartarus-side" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
+                    "tartarus-orientation" => {
                         studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)
                     }
                     "tartarus-sticks" => {
@@ -689,6 +699,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
 }
 
 // Simulated inventory shared by screenshots and interaction tests.
+pub(super) fn identify_pad(pad: &mut neuron_runtime::DeviceStatus) {
+    pad.id = "razer:TESTPAD".into();
+    pad.serial = Some("TESTPAD".into());
+    pad.firmware = Some("1.02".into());
+    pad.keymaps.as_mut().unwrap().active = 2;
+    pad.keymaps.as_mut().unwrap().stick.profile = 0;
+}
+
 pub(super) fn sticks() -> Vec<neuron_devices::razer::tartarus::StickSettings> {
     use neuron_devices::razer::tartarus::{Orientation, StickMode, StickSettings, StickSide};
     vec![

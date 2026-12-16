@@ -145,7 +145,7 @@ pub(crate) fn read_record_on(
 
 /// The actuation and release points of a keypad's analog key, in the profile and on the layer of
 /// `record`; `None` for a key without them, which answers "failed".
-fn analog_points(control: &RazerControl, record: &Record) -> Result<Option<[u8; 2]>, Error> {
+pub(crate) fn analog_points(control: &RazerControl, record: &Record) -> Result<Option<[u8; 2]>, Error> {
     let command = commands::analog_key_mapping(record[0], record[1], record[2] != 0);
     // A late reply about another key or layer answers the same command: ask again.
     for _ in 0..3 {
