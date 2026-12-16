@@ -13,8 +13,9 @@ use neuron_devices::defy::{self, Keymap, KeymapKey, LAYERS, Superkey, TRANSPAREN
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::defy::{FocusPort, find_port};
+use crate::defy::{Endpoint, FocusPort, find_port};
 use crate::onboard::{OnboardStatus, ids};
+use crate::service::RemoteEdge;
 
 /// What Neuron reads of the keyboard's layers.
 pub(crate) struct Layers {
@@ -234,6 +235,9 @@ pub(crate) struct LayerHolds(HashMap<(String, usize), Held>);
 struct Held {
     count: u32,
     ours: bool,
+    remote: bool,
+    // Keep the pin if a physical input outlasts the remote one.
+    endpoint: Option<Endpoint>,
 }
 
 impl LayerHolds {
@@ -256,7 +260,11 @@ impl LayerHolds {
     fn release(&mut self, device: &str, layer: usize) -> bool {
         let key = (device.to_string(), layer);
         let Some(held) = self.0.get_mut(&key) else { return false };
-        held.count = held.count.saturating_sub(1);
+        // An unmatched physical release cannot consume the remote owner's count.
+        if held.count == u32::from(held.remote) {
+            return false;
+        }
+        held.count -= 1;
         let disengage = held.count == 0 && held.ours;
         if held.count == 0 && !held.ours {
             self.0.remove(&key);
@@ -301,7 +309,9 @@ pub(crate) fn command(
     match (mode, release) {
         (LayerMode::Hold, false) => {
             holds.press(device, n);
-            let mut port = engage()?;
+            let held = holds.0.get_mut(&(device.into(), n)).expect("just pressed");
+            let (mut port, endpoint) = hold_port(device, Some(held), true)?;
+            held.endpoint = endpoint;
             // Off, even while other inputs hold it: a toggle or a move turned it off since.
             if !state(&mut port)?.1.contains(&n) {
                 switch(&mut port, "layer.activate", n)?;
@@ -310,8 +320,7 @@ pub(crate) fn command(
         }
         (LayerMode::Hold, true) => {
             if holds.release(device, n) {
-                switch(&mut open(device)?, "layer.deactivate", n)?;
-                holds.disown(device, Some(n));
+                disengage(device, holds, n, true)?;
             }
         }
         (LayerMode::Toggle, false) => {
@@ -326,6 +335,80 @@ pub(crate) fn command(
         }
         (LayerMode::OneShot, _) => return Err("a keyboard layer is held, toggled or moved to".into()),
         _ => {}
+    }
+    Ok(())
+}
+
+// A physical press can precede a remote one. Capture the endpoint before
+// either kind of press can activate a layer and keep it through failed releases.
+fn check_endpoint(held: Option<&Held>, endpoint: &Endpoint) -> Result<(), String> {
+    if held.and_then(|h| h.endpoint.as_ref()).is_some_and(|pin| pin != endpoint) {
+        return Err("Le Defy a changé de connexion.".into());
+    }
+    Ok(())
+}
+
+fn hold_port(device: &str, held: Option<&Held>, present: bool) -> Result<(FocusPort, Option<Endpoint>), String> {
+    if !present {
+        return Err("Defy indisponible.".into());
+    }
+    let (mut port, endpoint) = if is_defy(device) {
+        let endpoint = Endpoint::unique(ids(device)?.1)?;
+        check_endpoint(held, &endpoint)?;
+        (endpoint.open()?, Some(endpoint))
+    } else {
+        (open(device)?, None)
+    };
+    custom_layers(&mut port)?;
+    Ok((port, endpoint))
+}
+
+fn disengage(device: &str, holds: &mut LayerHolds, n: usize, present: bool) -> Result<(), String> {
+    let Some(held) = holds.0.get(&(device.into(), n)) else { return Ok(()) };
+    if held.count != 0 || !held.ours {
+        return Ok(());
+    }
+    let (mut port, _) = hold_port(device, Some(held), present)?;
+    switch(&mut port, "layer.deactivate", n)?;
+    holds.disown(device, Some(n));
+    Ok(())
+}
+
+pub(crate) fn remote_hold(
+    device: &str,
+    holds: &mut LayerHolds,
+    layer: u8,
+    edge: RemoteEdge,
+    present: bool,
+) -> Result<(), String> {
+    if !(1..=LAYERS as u8).contains(&layer) {
+        return Err(format!("the keyboard has no layer {layer}"));
+    }
+    let n = usize::from(layer) - 1;
+    let key = (device.to_string(), n);
+    match edge {
+        RemoteEdge::Press => {
+            let (mut port, endpoint) = hold_port(device, holds.0.get(&key), present)?;
+            let active = state(&mut port)?.1.contains(&n);
+            let held = holds.0.entry(key).or_default();
+            held.count += 1;
+            held.remote = true;
+            held.endpoint = endpoint;
+            if !active {
+                // Arm cleanup before sending. Even a lost acknowledgement must
+                // balance a possible activation on this exact keyboard.
+                held.ours = true;
+                switch(&mut port, "layer.activate", n)?;
+            }
+        }
+        RemoteEdge::Release => {
+            let Some(held) = holds.0.get_mut(&key).filter(|h| h.remote) else { return Ok(()) };
+            held.remote = false;
+            if holds.release(device, n) {
+                disengage(device, holds, n, present)?;
+            }
+        }
+        RemoteEdge::Retry => disengage(device, holds, n, present)?,
     }
     Ok(())
 }
@@ -399,6 +482,50 @@ fn switch(port: &mut FocusPort, command: &str, n: usize) -> Result<(), String> {
 mod tests {
     use super::*;
     use neuron_devices::defy::KEYS_PER_LAYER;
+
+    #[test]
+    fn a_physical_hold_does_not_transfer_to_another_defy_on_the_same_port() {
+        let mut holds = LayerHolds::default();
+        let id = "35ef:0012";
+        let key = (id.to_string(), 1);
+        holds.press(id, 1);
+        holds.0.get_mut(&key).unwrap().endpoint = Some(Endpoint::test_port("A"));
+        holds.engaged(id, 1);
+        assert!(check_endpoint(holds.0.get(&key), &Endpoint::test_port("B")).is_err());
+        assert!(holds.release(id, 1));
+        assert!(disengage(id, &mut holds, 1, false).is_err());
+        assert!(check_endpoint(holds.0.get(&key), &Endpoint::test_port("B")).is_err());
+        assert!(check_endpoint(holds.0.get(&key), &Endpoint::test_port("A")).is_ok());
+    }
+
+    #[test]
+    fn remote_cleanup_never_releases_another_input_or_uses_a_missing_port() {
+        let mut holds = LayerHolds::default();
+        let id = "35ef:0012";
+        holds.press(id, 1);
+        holds.engaged(id, 1);
+        let key = (id.to_string(), 1);
+        // A failed preflight has not counted a remote press.
+        remote_hold(id, &mut holds, 2, RemoteEdge::Release, false).unwrap();
+        assert_eq!(holds.0[&key].count, 1);
+        holds.press(id, 1);
+        holds.0.get_mut(&key).unwrap().remote = true;
+        remote_hold(id, &mut holds, 2, RemoteEdge::Release, false).unwrap();
+        remote_hold(id, &mut holds, 2, RemoteEdge::Retry, false).unwrap();
+        assert_eq!(holds.0[&key].count, 1);
+        let held = holds.0.get_mut(&key).unwrap();
+        held.remote = true;
+        held.endpoint = Some(Endpoint::test_port("A"));
+        assert!(!holds.release(id, 1));
+        assert_eq!(holds.0[&key].count, 1);
+        for edge in [RemoteEdge::Release, RemoteEdge::Retry] {
+            assert!(remote_hold(id, &mut holds, 2, edge, false).is_err());
+            assert_eq!(holds.0[&key].count, 0);
+        }
+        holds.disown(id, None);
+        remote_hold(id, &mut holds, 2, RemoteEdge::Retry, false).unwrap();
+        assert!(holds.0.is_empty());
+    }
 
     #[test]
     fn a_save_changes_only_the_keys_the_user_changed() {

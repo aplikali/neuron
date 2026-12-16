@@ -81,6 +81,9 @@ impl Engine {
         }
         let running = self.routing.running();
         if self.pending.wanted.swap(running, Ordering::SeqCst) != running {
+            if !running {
+                self.devices.end_remote_holds(false);
+            }
             let app = self.clone();
             thread::spawn(move || switch_devices(&app));
         }
@@ -94,6 +97,7 @@ impl Engine {
         if self.stopping.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.devices.end_remote_holds(true);
         self.routing.stop();
         let app = self.clone();
         let (done, wait) = mpsc::channel();

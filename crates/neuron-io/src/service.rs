@@ -7,6 +7,10 @@
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.
 
+mod remote;
+pub(crate) use remote::Edge as RemoteEdge;
+pub use remote::supports_remote_hold;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
@@ -39,6 +43,15 @@ struct ButtonSave {
 type PadSelection = (u8, Vec<u8>, tartarus::Keymaps);
 
 enum Request {
+    RemoteHold {
+        unit: String,
+        command: DeviceCommand,
+        release: bool,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+    EndRemoteHolds {
+        stop: bool,
+    },
     PadSelection {
         device: String,
         unit: String,
@@ -208,6 +221,8 @@ pub struct DeviceService {
 impl DeviceService {
     pub fn start() -> DeviceService {
         let (requests, inbox) = mpsc::channel::<Request>();
+        let identities = Arc::new(Mutex::new(Identities::default()));
+        let inventory = identities.clone();
         thread::Builder::new()
             .name("neuron-devices".into())
             .spawn(move || {
@@ -216,8 +231,20 @@ impl DeviceService {
                 let mut layers = LayerHolds::default();
                 // Until when each keyboard's macro presses are ignored, after it played one.
                 let mut playing: HashMap<String, Instant> = HashMap::new();
-                for request in inbox {
+                let mut remote = remote::RemoteHolds::default();
+                loop {
+                    let mut io = remote::Devices {
+                        api: &mut api,
+                        holds: &mut holds,
+                        layers: &mut layers,
+                        identities: &inventory,
+                    };
+                    let Some(request) = remote.next(&inbox, &mut io) else { break };
                     match request {
+                        Request::RemoteHold { unit, command, release, reply } => {
+                            let _ = reply.send(remote.command(&mut io, &unit, command, release));
+                        }
+                        Request::EndRemoteHolds { stop } => remote.cancel(&mut io, stop),
                         Request::Scan(only, reply) => {
                             let result = match ensure_api(&mut api) {
                                 Ok(api) => scan_with(api, only.as_deref()),
@@ -293,8 +320,9 @@ impl DeviceService {
                                     dpi::apply(ensure_api(&mut api), &mut holds, &unit, &device, DpiRequest::Step(step))
                                 }
                                 DeviceCommand::DpiHold { dpi } => {
+                                    let press = dpi::Press::Input(dpi);
                                     let request =
-                                        if release { DpiRequest::Release(dpi) } else { DpiRequest::Hold(dpi) };
+                                        if release { DpiRequest::Release(press) } else { DpiRequest::Hold(press) };
                                     dpi::apply(ensure_api(&mut api), &mut holds, &unit, &device, request)
                                 }
                                 // The desktop engine must resolve the live keymap, backups and local preferences.
@@ -424,7 +452,7 @@ impl DeviceService {
             requests,
             bluetooth: BluetoothService::start(),
             changes: Arc::default(),
-            identities: Arc::default(),
+            identities,
             scanning: Arc::default(),
         }
     }
@@ -675,9 +703,25 @@ impl DeviceService {
         self.ask(Request::SetDpi { device, unit, change, reply }, answer)
     }
 
+    /// Remote presses and releases are paired on the device thread, including the timeout.
+    pub fn remote_hold(&self, unit: &str, command: DeviceCommand, release: bool) -> Result<(), String> {
+        if !command.held() {
+            return Err("Cette commande ne peut pas être maintenue.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::RemoteHold { unit: unit.to_string(), command, release, reply }, answer)
+    }
+
+    pub fn end_remote_holds(&self, stop: bool) {
+        let _ = self.requests.send(Request::EndRemoteHolds { stop });
+    }
+
     /// Carries out `command` on `device`, as a press, for another program (`remote` in the app), and
     /// answers how it went. A command that lasts while its input is held has no release here.
     pub fn run_command(&self, device: &str, command: DeviceCommand) -> Result<(), String> {
+        if command.held() {
+            return Err("Utilise les commandes d’appui et de relâchement.".into());
+        }
         let result = self.run_command_now(&self.address(device)?, self.unit(device), command);
         if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
             self.changed(device);

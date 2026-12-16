@@ -43,10 +43,38 @@ After a safety stop, resume routing from Neuron and confirm the 15-second trial.
 A device is named as in `device` actions: a Razer device by its serial number (`razer:PM2414H26300793`), which the
 page `/` shows, another one by its USB vendor and product ids (`35ef:0012`). A Razer device's ids name it too
 (`1532:00e8`) when only one device uses that connection. Native Tartarus stick edits require the serial number.
-Each request represents one press. Commands that need a release, such as holding a DPI value or layer, are unavailable.
 Device commands work while Neuron is paused. Selecting a Neuron layer requires routing to be active. A
 Dygma keyboard's layers are numbered as in Bazecor, and only while the keyboard uses its own layers alone
 (`keymap.onlyCustom`): with its built-in layers, the numbers would name others, so Neuron refuses.
+
+### Hold a DPI value or a Defy layer
+
+Copy both addresses from [the local catalogue](http://127.0.0.1:47811/). Send the first GET on
+key down and the second on key up. Wait for the press response before sending the release,
+even for a short tap. Two concurrent requests can arrive in either order. For Stream Deck,
+use two separate Website actions or a client that can send both events.
+
+| Action | Press | Release |
+| ------ | ----- | ------- |
+| Hold 400 DPI | `/device/razer:TESTMOUSE/dpi/hold/400/press` | `/device/razer:TESTMOUSE/dpi/hold/400/release` |
+| Hold layer 2 | `/device/35ef:0012/layer/2/hold/press` | `/device/35ef:0012/layer/2/hold/release` |
+
+- Replace the example mouse ID with its serial-based ID. Use the same value in both URLs,
+  from 100 to 30,000 in steps of 50. USB and HyperSpeed are supported. Neuron checks the
+  serial number before changing the live DPI and leaves stored presets intact.
+- Use layers 1 to 10 on a Defy with custom layers only. Neuron requires a single matching
+  serial port and checks the port name and USB serial number when available. Keep the same
+  keyboard connected throughout. A layer already active before the hold stays active.
+- All clients share one remote hold per device. A repeated press keeps the original deadline.
+  A different command or mismatched release for that hold returns 503. Repeating a completed
+  release is harmless until another press starts. A physical input can still hold the same
+  DPI or layer after the remote release.
+
+Neuron attempts a release after 30 seconds, when routing pauses, or when the app quits.
+An operation already in progress can delay it. A disconnected device may miss the release.
+If restoration fails, reconnect the same device, refresh with ⌘R and send the same release
+again before starting another hold. A retry leaves physical presses alone. If Neuron has
+already quit, check the device directly. Pending releases are kept in memory only.
 
 ### Tartarus V2 Pro
 
