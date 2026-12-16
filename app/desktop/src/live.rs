@@ -770,7 +770,7 @@ impl Studio {
             return pane
                 .child(
                     text(
-                        "Affecte les directions et le clic dans Neuron. Le mode du stick se règle dans Synapse.",
+                        "Ouvre les dispositions pour voir le mode du stick et les réglages disponibles sur le pavé.",
                         13.,
                         t.sub,
                     )

@@ -1,5 +1,6 @@
 //! One explicit keypad setting at a time. See the Synapse observations in docs/layers.md.
 //! No transport here. In particular, never infer a second destination from Synapse's hybrid slot.
+use neuron_core::Key;
 use std::fmt;
 
 use super::{Keymaps, Orientation, StickMode, StickSettings, StickSide};
@@ -11,6 +12,7 @@ pub enum StickAction {
     Orientation(Orientation),
     Keymap(u8),
     Mode(StickMode),
+    Click { from: Key, to: Key },
 }
 
 /// Display-only preview. The checked transaction below owns the underlying requests.
@@ -62,7 +64,7 @@ impl StickAction {
         else {
             return Err("Both live analog settings are required");
         };
-        if matches!(self, Self::Keymap(_) | Self::Mode(_)) {
+        if !matches!(self, Self::Side(_) | Self::Orientation(_)) {
             return Err("Only analog settings have a pair preview");
         }
         // USBPcap, Synapse 4, interface 3. 02/37 precedes each individual edit. 02/36
@@ -109,6 +111,13 @@ impl StickChange {
                 StickAction::Keymap(k) => {
                     k != self.keymap && (1..=8).contains(&k) && maps.names.iter().any(|(n, _)| *n == k)
                 }
+                StickAction::Click { from, to } => {
+                    active == 1
+                        && self.before.mode == Some(StickMode::EightWay)
+                        && maps.click == Some(from)
+                        && from != to
+                        && [from, to].iter().all(|k| k.name().is_some() && !k.is_modifier())
+                }
                 // The only observed input-mode destination was the hybrid slot.
                 StickAction::Mode(m) => active == 1 && self.before.mode != Some(m),
                 _ => self.edit.plan(active, maps).is_ok_and(|pair| pair.is_some()),
@@ -119,6 +128,7 @@ impl StickChange {
     pub fn after(&self) -> StickSettings {
         match self.edit {
             StickAction::Keymap(_) => StickSettings::default(),
+            StickAction::Click { .. } => self.before,
             StickAction::Mode(mode) => StickSettings { mode: Some(mode), ..Default::default() },
             StickAction::Side(side) => StickSettings { side: Some(side), ..self.before },
             StickAction::Orientation(orientation) => StickSettings { orientation: Some(orientation), ..self.before },
@@ -162,6 +172,12 @@ impl StickChange {
         if !self.matches(self.profile, maps) {
             return Err(STALE);
         }
+        // An unknown or stale editing context makes the previous key ambiguous.
+        if let StickAction::Click { from, .. } = self.edit
+            && (context != self.keymap || super::read_center(self.profile, &mut exchange) != Some(from))
+        {
+            return Err(STALE);
+        }
         if context == self.keymap {
             if self.checked(self.keymap, &mut exchange) != Some(self.before) {
                 return Err(STALE);
@@ -195,6 +211,16 @@ impl StickChange {
             return Err(STALE);
         }
         let command = match self.edit {
+            StickAction::Click { from, to } => {
+                if super::read_center(self.profile, &mut exchange) != Some(from)
+                    || super::editing_keymap(&mut exchange) != Some(self.keymap)
+                    || !self.selected(self.keymap, &mut exchange)
+                {
+                    return Err(STALE);
+                }
+                // Synapse submits exactly ten bytes for the eight-way Standard click.
+                Command::new(2, 0x0d, 10, &[self.profile, super::CENTER, 0, 2, 2, 0, to.usage() as u8, 0, 0, 0])
+            }
             StickAction::Keymap(k) => Command::new(2, 0x36, 2, &[self.profile, k]),
             StickAction::Mode(mode) => {
                 let value = match mode {
@@ -215,6 +241,14 @@ impl StickChange {
             // settings after both selectors and the editing context have moved.
             if !self.selected(k, &mut exchange) || !acknowledged || self.target(k, &mut exchange).is_none() {
                 return Err(UNCERTAIN);
+            }
+            return Ok(());
+        }
+        if let StickAction::Click { to, .. } = self.edit {
+            let click = super::read_center(self.profile, &mut exchange);
+            let mode = self.checked(self.keymap, &mut exchange);
+            if click != Some(to) || mode != Some(self.before) || !acknowledged {
+                return Err("Clic non confirmé. Vérifie la touche et la disposition avec ⌘R avant de réessayer.");
             }
             return Ok(());
         }
@@ -247,6 +281,7 @@ mod tests {
 
     fn analog() -> Keymaps {
         Keymaps {
+            click: None,
             active: 2,
             names: vec![(1, String::new()), (2, String::new())],
             stick: StickSettings {
@@ -256,6 +291,69 @@ mod tests {
                 orientation: Some(Orientation::Default),
             },
         }
+    }
+
+    #[test]
+    fn standard_click_matches_the_synapse_capture_and_requires_readback() {
+        let mut maps = analog();
+        maps.active = 1;
+        maps.stick = StickSettings { mode: Some(StickMode::EightWay), ..Default::default() };
+        maps.click = Some(Key::A);
+        let change = StickChange {
+            profile: 1,
+            keymap: 1,
+            before: maps.stick,
+            edit: StickAction::Click { from: Key::A, to: Key(0x42) },
+        };
+        for fault in ["none", "stale", "context", "timeout", "wrong key", "other layer", "mode"] {
+            let mut writes = vec![];
+            let mut reads = 0;
+            let result = edit_stick(change, &maps, 1, |cmd| {
+                if !cmd.is_read() {
+                    let lost = cmd.id == 0x0d && fault == "timeout";
+                    writes.push(cmd);
+                    return (!lost).then(Vec::new);
+                }
+                let sent = writes.len() == 2;
+                Some(match (cmd.class, cmd.id) {
+                    (5, 0x84) => vec![1],
+                    (2, 0xb6) => vec![cmd.args[0], 1],
+                    (2, 0xb7) => vec![if reads == 2 && fault == "context" { 2 } else { 1 }],
+                    (2, 0xb9) => vec![cmd.args[0], if sent && fault == "mode" { 1 } else { 2 }],
+                    (2, 0x8d) => {
+                        let p = cmd.args[0];
+                        if p == 1 {
+                            reads += 1;
+                        }
+                        assert_eq!(cmd.args, [p, 0xdb, 0]);
+                        let usage = if sent && (fault != "wrong key" || p == 1) {
+                            0x42
+                        } else if reads == 2 && fault == "stale" {
+                            5
+                        } else {
+                            4
+                        };
+                        vec![p, 0xdb, u8::from(sent && fault == "other layer"), 2, 2, 0, usage]
+                    }
+                    _ => panic!(),
+                })
+            });
+            assert_eq!(result.is_ok(), fault == "none", "{fault}");
+            let mut expected = vec![Command::new(2, 0x37, 1, &[1])];
+            if !matches!(fault, "stale" | "context") {
+                expected.push(Command::new(2, 0x0d, 10, &[1, 0xdb, 0, 2, 2, 0, 0x42, 0, 0, 0]));
+                assert_eq!(reads, 3);
+            }
+            assert_eq!(writes, expected);
+        }
+        for to in [Key::A, Key::LEFT_ALT, Key(0x142)] {
+            let invalid = StickChange { edit: StickAction::Click { from: Key::A, to }, ..change };
+            assert!(invalid.apply(&maps, |_| panic!()).is_err());
+        }
+        assert!(change.prepare(&maps, 2, |_| panic!()).is_err());
+        assert!(!StickChange { profile: 4, ..change }.matches(4, &maps));
+        maps.stick.mode = Some(StickMode::FourWay);
+        assert!(!StickChange { before: maps.stick, ..change }.matches(1, &maps));
     }
 
     #[test]

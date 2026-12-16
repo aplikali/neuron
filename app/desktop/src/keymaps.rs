@@ -63,6 +63,9 @@ impl StickEdit {
         let (new_mode, new_side, new_orientation) = labels(self.change.after());
         match self.change.edit {
             StickAction::Keymap(k) => format!("Disposition {} → {k}", self.change.keymap),
+            StickAction::Click { from, to } => {
+                format!("Clic du stick · {} → {}", model::key_label(from), model::key_label(to))
+            }
             StickAction::Mode(_) => format!("{mode} → {new_mode}"),
             StickAction::Side(_) => format!("Affectation du stick · {side} → {new_side}"),
             StickAction::Orientation(_) => format!("Orientation · {orientation} → {new_orientation}"),
@@ -397,7 +400,7 @@ impl Studio {
         if (mode_edit || (mode_enabled && !editable))
             && let Some(shown) = shown
         {
-            panel = panel.child(self.mode_guide(shown));
+            panel = panel.child(self.mode_guide(shown, action, cx));
         } else if editable {
             panel = panel.child(self.analog_controls(stick, draft, cx));
         } else {
@@ -443,7 +446,8 @@ impl Studio {
                     .child(bold("Comparer les profils", 13., t.text)),
             );
         }
-        if !s.profiles.is_empty()
+        if s.keymaps().is_none_or(|m| m.click.is_none())
+            && !s.profiles.is_empty()
             && s.device_ready()
             && s.native_profiles().is_some_and(|p| p.shown().state == razer::Load::Ready)
             && let Some(i) = s.controls().iter().position(|c| c.id.0 == "stick_click")

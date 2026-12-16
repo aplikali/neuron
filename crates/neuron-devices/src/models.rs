@@ -51,8 +51,8 @@ const TARTARUS_PRO: (&str, &str) = ("1532:0244", include_str!("../models/razer-t
 /// `button` is each key's number in the keypad's
 /// profiles (read 2026-12-10): the position of its factory key on a full keyboard, and for the
 /// round buttons, as the maintainer found them on 2026-12-10, 0x3B Hypershift, 0xDA keymap and
-/// 0xD9 profile. The keypad also holds 0xD7 and 0xDB, which no button of the maintainer's sends,
-/// and nothing for the stick's click.
+/// 0xD9 profile. Synapse uses 0xDB for the Standard click in eight-way mode. Keep that
+/// separate from the XInput click signal, which has no keyboard record in analog mode.
 const TARTARUS_V2_PRO: (&str, &str) = ("1532:02eb", include_str!("../models/razer-tartarus-v2-pro.json"));
 
 const MODELS: &[(&str, &str)] =

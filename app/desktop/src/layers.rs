@@ -32,6 +32,14 @@ impl Session {
         if let Some(now) = self.native_change(i) {
             return now.label();
         }
+        if self.native
+            && self.controls()[i].signal == Some(Signal::StickClick)
+            && self.unit().native_layer == 0
+            && self.keypad_blocked().is_none()
+            && let Some(key) = self.keymaps().and_then(|m| m.click)
+        {
+            return model::key_label(key);
+        }
         if self.unit().kind == Device::Keyboard
             && (self.native || self.signal(i).is_none())
             && let Some(key) = self.original(i)

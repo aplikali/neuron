@@ -162,6 +162,14 @@ sent, not a procedure for writing to the keypad.
 | Four directions, eight directions, then pure analog on keymap 2 | Each time, `38 [flag]`, `36 [01, 02]`, `39 [01, mode]`, `36 [04, 02]`. The flag/mode pairs were `01/01`, `01/02`, `00/00`. No `39 [04, …]` appeared. |
 | Select keymap 1 then 2, both right/default | For each selection, the pair `36 [01, k]`, `36 [04, k]` appeared twice. Synapse then repeated the side and orientation requests above with value `00`, each preceded by `37 [k]`. No `38` or `39` appeared. |
 
+In a separate capture, Synapse showed F1 through F8 clockwise from up and F9 on the
+center button. On interface 3, after selecting eight directions with `39 [01, 02]`,
+Synapse sent `37 [01]` then `0D [01, DB, 00, 02, 02, 00, 42, 00, 00, 00]` (size
+`0A`). This is the Standard F9 assignment on slot 1, keymap 1. The device acknowledged
+it. The class 02 summary showed no matching records for F1 through F8. Do not assign
+adjacent record numbers to the directions or infer that the XInput click uses this
+record in analog mode.
+
 The maintainer checked the one-byte arguments in Wireshark. In particular `37` followed
 the chosen keymap before an edit. Whether it also changes the live selector is unknown.
 Replies sometimes reported busy before OK without another submission. An OK does not
@@ -186,6 +194,21 @@ and limits writes to firmware 1.02. Side and orientation require pure analog mod
 The service backs up the active keymap and checks both live and stored readings before
 and after each setting change. It sends each write at most once, even when the response times
 out. These checks cannot make physical selector changes atomic.
+
+#### Standard center click on firmware 1.02
+
+After moving the keypad from Windows to macOS, slot 1 and the live copy both reported
+keymap 1, mode 02 and F9. The editing context was 1. The `02/8D` replies declared **seven**
+bytes, `[p, DB, 00, 02, 02, 00, 42]`. B1 contained only zeros after the slot. A 20-second
+count restricted to F1–F9 on this keypad saw two F9 presses and no F1–F8. This does
+not establish how the directional assignments are stored or implemented by Synapse.
+
+The desktop editor requires the same plain keyboard key on the live and stored Standard
+records. It backs up both layers, targets the current editing context, rechecks the old
+key and sends one ten-byte record. On slot 1, keymap 1, eight-way mode, F9 → F10 → F9
+was verified using the device service. Only Standard DB differed between backups. All
+62 records, actuation responses, mode and selectors matched the original after restoration.
+The intermediate F10 was verified by readback, not by a physical press.
 
 #### Single-slot checks on firmware 1.02
 
@@ -558,7 +581,7 @@ The Tartarus V2 Pro's page edits its four profiles the same way, key by key on b
 deletes one: a key with modifiers, a media key, the next or previous profile, Hypershift, or nothing. The keypad
 lists none of its keys (`02/84` answers "unsupported"): its model gives each key's number, the position of its
 factory key on a full keyboard (1 for the key left of 1, 0x3D for the space bar), and the round buttons by the
-stick theirs (0x3B Hypershift, 0xDA keymap, 0xD9 profile; the stick's click has none). A key is read with `02/8D`,
+stick theirs (0x3B Hypershift, 0xDA keymap, 0xD9 profile; the eight-way click uses 0xDB). A key is read with `02/8D`,
 `[profile, key, layer, type, size, data…]` as a mouse's button, and written with `02/12` with the analog key's
 actuation and release points (read with `02/92`) kept as they are, or with `02/0D` for a button without them. The
 keypad holds Hypershift as type 0x11 where the mice hold 0x0C, and a Shift or Control key as its modifier with no

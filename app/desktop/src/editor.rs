@@ -12,6 +12,7 @@ pub enum Op {
     Stick(stick::Draft),
     StickMonitor(Entity<stick_monitor::Monitor>),
     TartarusKeymaps,
+    CenterKey,
     EditStick(keymaps::StickEdit),
     ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
@@ -71,6 +72,7 @@ impl Op {
                 "Changer de disposition"
             }
             EditStick(_) => "Modifier le stick sur le pavé",
+            CenterKey => "Clic du stick · Standard",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
@@ -288,8 +290,8 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | TartarusKeymaps | ReadingKeymaps(_)
-            | TartarusSticks(_) | StickMonitor(_) => (),
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | CenterKey | TartarusKeymaps
+            | ReadingKeymaps(_) | TartarusSticks(_) | StickMonitor(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -445,6 +447,9 @@ impl Studio {
         }
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
+        }
+        if matches!(op, CenterKey) {
+            return frame.child(panel.w(px(686.)).child(self.center_keyboard(cx)));
         }
         if matches!(op, TartarusKeymaps | ReadingKeymaps(_) | EditStick(_)) {
             let contents = self

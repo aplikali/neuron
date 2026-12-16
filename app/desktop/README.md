@@ -509,8 +509,13 @@ identified USB Tartarus V2 Pro running firmware 1.02. Make one change at a time.
   the keypad after switching. Each native draft stays with its original keymap.
 - On **hybrid slot 1**, choose **Analogique pur**, **4 directions** or **8 directions**.
   Only this slot was observed as a mode destination. Other profiles show the detected
-  mode. Changing modes can affect movement and the center click. Configure the keypad's
-  directional assignments in Synapse. Neuron's own diagonal settings stay unchanged.
+  mode. Changing modes can affect movement and the center click. Neuron's own diagonal
+  settings stay unchanged.
+- In **8 directions** on hybrid slot 1, select **Clic du stick** to replace a single
+  Standard key with another on the keypad. Choose a keyboard position and check the
+  preview. This requires a recognized unmodified key, matching keymap selectors and
+  a complete backup. A missing reading does not mean the click is disabled. The
+  individual directional assignments shown in Synapse have no verified record format yet.
 - In **Analogique pur**, choose **Stick gauche** or **Stick droit**, or preview
   **Par défaut** or **Pivoté**. The diagram shows the physical directions before
   Neuron's local rotation.
@@ -534,7 +539,8 @@ select the previous value and confirm again. After an uncertain result, refresh 
 ⌘R before deciding what to do. Neuron never retries the write automatically.
 
 The [hardware checks](../../docs/layers.md#single-slot-checks-on-firmware-102) covered
-slot 1, keymaps 2, 3 and 7. Orientation survived reconnection and differed between 2 and 3.
+slot 1, keymaps 2, 3 and 7. A separate [center click check](../../docs/layers.md#standard-center-click-on-firmware-102)
+verified F9 → F10 → F9 on keymap 1. Orientation survived reconnection and differed between 2 and 3.
 We verified mode changes by reading keymaps 2 and 7. Mode persistence after reconnecting
 and the scope of side changes still need verification.
 
@@ -573,9 +579,11 @@ the panel opens. A click already held at opening can add a release without a new
 On interruption, close the panel and check the connection and active profile before
 reopening it. Neuron does not save a history of these signals.
 
-Choose **Affecter le clic dans Neuron**, assign a key such as B, save the Neuron profile and
-activate it. Press and release the physical stick in a blank document. **Tester** simulates
-the binding without checking what the keypad sends.
+When the click arrives over XInput, choose **Affecter le clic dans Neuron**, assign a
+key such as B, save the Neuron profile and activate it. The shortcut is hidden when
+the keypad reports a plain keyboard key for the center click. Press and release the
+physical stick in a blank document. **Tester** simulates the binding without checking
+what the keypad sends.
 
 If only the directions work, the keypad may be sending HID motion without the matching XInput
 thumb button. In Synapse 4, back up the profile, select the intended profile and keymap,

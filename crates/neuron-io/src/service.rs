@@ -936,6 +936,7 @@ mod tests {
             location: Some(location),
             onboard: Some(OnboardStatus { slots: 4, profiles: vec![1, 4], active, items: vec![], buttons: vec![] }),
             keymaps: Some(Keymaps {
+                click: None,
                 active: 1,
                 names: vec![],
                 stick: StickSettings { side: Some(side), ..Default::default() },

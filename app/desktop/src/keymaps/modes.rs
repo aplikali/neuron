@@ -22,6 +22,38 @@ fn diagram(mode: StickMode, size: f32, ink: u32) -> Svg {
     svg().data(data.as_bytes()).size(px(size)).text_color(rgb(ink))
 }
 
+const ROWS: &[&str] = &[
+    "escape f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12",
+    "f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24",
+    "grave 1 2 3 4 5 6 7 8 9 0 minus equal backspace",
+    "tab q w e r t y u i o p left_bracket right_bracket backslash",
+    "caps_lock a s d f g h j k l semicolon quote enter",
+    "z x c v b n m comma period slash up",
+    "home page_up page_down end delete space left down right",
+    "intl_backslash insert print_screen scroll_lock pause num_lock num_slash num_asterisk num_minus num_plus num_equal",
+    "num_0 num_1 num_2 num_3 num_4 num_5 num_6 num_7 num_8 num_9 num_period num_enter",
+];
+
+fn keycap(name: &str, key: Key) -> String {
+    match name {
+        "intl_backslash" => "ISO".into(),
+        "insert" => "Ins".into(),
+        "print_screen" => "Impr.".into(),
+        "scroll_lock" => "Défil.".into(),
+        "pause" => "Pause".into(),
+        "num_lock" => "Verr.".into(),
+        "num_slash" => "÷".into(),
+        "num_asterisk" => "×".into(),
+        "num_minus" => "−".into(),
+        "num_plus" => "+".into(),
+        "num_equal" => "=".into(),
+        "num_period" => "N .".into(),
+        "num_enter" => "N ↩".into(),
+        _ if name.starts_with("num_") => format!("N {}", &name[4..]),
+        _ => model::key_label(key),
+    }
+}
+
 impl Studio {
     pub(super) fn preview_stick(&mut self, choice: Option<StickEdit>, w: &mut Window, cx: &mut Context<Self>) {
         match &self.modal {
@@ -66,29 +98,131 @@ impl Studio {
         bar.when(!enabled, |d| d.opacity(0.55))
     }
 
-    pub(super) fn mode_guide(&self, mode: StickMode) -> Div {
+    pub(super) fn mode_guide(&self, mode: StickMode, action: Option<StickAction>, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let (title, hint) = match mode {
-            StickMode::Analog => ("Analogique pur", "Le côté et l’orientation seront relus sur le pavé."),
-            StickMode::FourWay => ("4 directions", "Haut, droite, bas et gauche. Les touches se règlent dans Synapse."),
-            StickMode::EightWay => ("8 directions", "Les quatre diagonales peuvent être affectées dans Synapse."),
-        };
+        let mut info = col().flex_1().gap(px(10.));
+        if matches!(action, Some(StickAction::Mode(_))) {
+            info = info.child(bold("Aperçu du mode", 15., t.text)).child(text(
+                "Le mode du stick sera relu après le changement.",
+                13.,
+                t.sub,
+            ));
+        } else {
+            let click = self.session.keymaps().and_then(|m| m.click);
+            let shown = match action {
+                Some(StickAction::Click { to, .. }) => Some(to),
+                _ => click,
+            };
+            let editable = mode == StickMode::EightWay && click.is_some() && action.is_none();
+            let label = shown.map(model::key_label).unwrap_or_else(|| "Lecture indisponible".into());
+            info = info
+                .child(section("Sur le pavé · Standard", t))
+                .child(
+                    button("center-key", "Clic du stick", cx, move |s, w, cx| {
+                        if editable {
+                            s.open_op(Op::CenterKey, w, cx);
+                        }
+                    })
+                    .w_full()
+                    .h(px(42.))
+                    .px(px(12.))
+                    .bg(rgb(t.raised))
+                    .child(bold("Clic du stick", 14., t.text))
+                    .child(gap())
+                    .child(bold(label, 14., if shown.is_some() { t.green } else { t.sub }))
+                    .when_else(
+                        editable,
+                        |d| d.hover(move |d| d.bg(rgb(t.hover))).child(icon("pen-line", 15., t.sub)),
+                        |d| d.cursor_default(),
+                    ),
+                )
+                .child(text("Les affectations des directions ne sont pas encore lisibles.", 13., t.sub));
+        }
         row()
             .h(px(180.))
-            .gap(px(24.))
+            .gap(px(28.))
             .px(px(28.))
             .bg(rgb(t.bg))
             .rounded(px(12.))
-            .child(diagram(mode, 112., t.green))
+            .child(diagram(mode, 116., t.green))
+            .child(info)
+    }
+
+    pub(crate) fn center_keyboard(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let Some(maps) = s.keymaps() else { return self.back_to_keymaps(cx) };
+        let Some(from) = maps.click else { return self.back_to_keymaps(cx) };
+        if maps.stick.mode != Some(StickMode::EightWay) || s.stick_slot() != Some(1) || s.keypad_blocked().is_some() {
+            return self.back_to_keymaps(cx);
+        }
+        let mut grid = col().gap(px(6.));
+        // On-screen HID positions also work when macOS reserves a function key.
+        for keys in ROWS {
+            let mut strip = row().justify_center().gap(px(5.));
+            for name in keys.split_whitespace() {
+                let to = Key::from_name(name).expect("known keyboard position");
+                let label = keycap(name, to);
+                let choice = StickEdit::new(s, StickAction::Click { from, to });
+                let selected = from == to;
+                let width = match name {
+                    "space" => 190.,
+                    "enter" => 84.,
+                    "scroll_lock" | "print_screen" | "pause" | "num_lock" => 61.,
+                    _ => 39.,
+                };
+                strip = strip.child(
+                    button(
+                        ("center-position", usize::from(to.usage())),
+                        model::key_label(to),
+                        cx,
+                        move |studio, w, cx| {
+                            if let Some(edit) = &choice
+                                && edit.available(&studio.session)
+                            {
+                                studio.open_op(Op::EditStick(edit.clone()), w, cx);
+                            }
+                        },
+                    )
+                    .w(px(width))
+                    .h(px(34.))
+                    .aria_selected(selected)
+                    .when_else(
+                        selected,
+                        |d| d.bg(rgb(t.green)).cursor_default(),
+                        |d| d.bg(rgb(t.raised)).hover(move |d| d.bg(rgb(t.hover))),
+                    )
+                    .child(bold(label, 13., if selected { t.bg } else { t.text })),
+                );
+            }
+            grid = grid.child(strip);
+        }
+        col()
+            .gap(px(16.))
             .child(
-                col()
-                    .flex_1()
-                    .gap(px(9.))
-                    .child(bold(title, 16., t.text))
-                    .child(text(hint, 13., t.sub))
-                    .when(mode != StickMode::Analog, |d| {
-                        d.child(text("Si le clic ne répond plus, vérifie son affectation dans Synapse.", 13., t.sub))
-                    }),
+                row()
+                    .child(bold(format!("Profil 1 · Disposition {}", maps.active), 14., t.text))
+                    .child(gap())
+                    .child(text(format!("Touche actuelle · {}", model::key_label(from)), 13., t.green)),
             )
+            .child(grid)
+            .child(text("Choisis une position du clavier pour prévisualiser le changement.", 13., t.sub))
+            .child(line(t))
+            .child(self.back_to_keymaps(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Key, ROWS};
+    #[test]
+    fn every_readable_center_key_can_be_restored() {
+        let keys: Vec<_> =
+            ROWS.iter().flat_map(|row| row.split_whitespace()).map(|name| Key::from_name(name).unwrap()).collect();
+        for usage in 0..=u8::MAX {
+            let key = Key(u16::from(usage));
+            let selectable = keys.iter().filter(|&&k| k == key).count();
+            assert_eq!(selectable, usize::from(key.name().is_some() && !key.is_modifier()), "{key}");
+        }
     }
 }

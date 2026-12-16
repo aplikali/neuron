@@ -1,6 +1,7 @@
 //! Tartarus V2 Pro firmware 1.02, observed with the physical keymap button.
 //! Profile 0 addresses the live copy. The three LEDs encode the keymap, not the profile.
 use super::report::{Command, commands};
+use neuron_core::Key;
 
 mod edit;
 pub use edit::{AnalogPreview, StickAction, StickChange};
@@ -91,6 +92,32 @@ pub struct Keymaps {
     pub active: u8,
     pub names: Vec<(u8, String)>,
     pub stick: StickSettings,
+    /// Only a plain keyboard assignment on Standard. Never infer one from XInput.
+    pub click: Option<Key>,
+}
+
+pub const CENTER: u8 = 0xdb;
+
+/// Reject late replies from other keys/layers and records we could not reproduce exactly.
+pub fn center_key(profile: u8, record: &[u8]) -> Option<Key> {
+    let [p, CENTER, 0, 2, 2, 0, usage, padding @ ..] = record else { return None };
+    let key = Key(u16::from(*usage));
+    (*p == profile
+        && matches!(record.len(), 7 | 10)
+        && padding.iter().all(|&b| b == 0)
+        && key.name().is_some()
+        && !key.is_modifier())
+    .then_some(key)
+}
+
+fn read_center(profile: u8, get: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> Option<Key> {
+    // Firmware 1.02 declares seven bytes for this GET. Backups have a ten-byte record.
+    let mut read = |slot| {
+        let bytes = get(commands::key_mapping(slot, CENTER, false))?;
+        center_key(slot, &bytes)
+    };
+    let stored = read(profile)?;
+    (read(commands::LIVE)? == stored).then_some(stored)
 }
 
 pub fn selected(profile: u8) -> Command {
@@ -155,7 +182,14 @@ pub fn read(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Opt
     }
     // Report the live value without assuming how Synapse stores it across keymaps.
     let stick = read_stick(commands::LIVE, &mut get);
-    Some(Keymaps { active, names, stick })
+    let click = if matches!(stick.mode, Some(StickMode::FourWay | StickMode::EightWay))
+        && editing_keymap(&mut get) == Some(active)
+    {
+        read_center(profile, &mut get).filter(|_| editing_keymap(&mut get) == Some(active))
+    } else {
+        None
+    };
+    Some(Keymaps { active, names, stick, click })
 }
 
 #[cfg(test)]
@@ -171,6 +205,45 @@ mod tests {
         bytes[8..10].copy_from_slice(&pair);
         bytes[88] = checksum(&bytes);
         Reply::parse(&bytes).unwrap().payload().unwrap().to_vec()
+    }
+
+    #[test]
+    fn standard_center_key_is_separate_from_xinput_and_bound_to_the_editing_keymap() {
+        let f9 = [1, CENTER, 0, 2, 2, 0, 0x42, 0, 0, 0];
+        let key = Key::from_name("f9");
+        assert_eq!(center_key(1, &f9), key);
+        assert_eq!(center_key(1, &f9[..7]), key);
+        for (i, value) in [(0, 4), (1, 0xda), (2, 1), (3, 0), (4, 1), (5, 1), (6, 0), (6, 0xe0), (9, 1)] {
+            let mut other = f9;
+            other[i] = value;
+            assert_eq!(center_key(1, &other), None);
+        }
+        assert_eq!(center_key(1, &f9[..6]), None);
+        for (start, end, expected) in [(1, 1, key), (2, 1, None), (1, 2, None)] {
+            let mut context = start;
+            let maps = read(1, |cmd| {
+                assert!(cmd.is_read());
+                Some(match cmd.id {
+                    0xb6 => vec![1, 1],
+                    0xb2 => vec![1, 1, 1],
+                    0xb5 => return None,
+                    0xb9 => vec![0, 2],
+                    0xb7 => vec![context],
+                    0x8d => {
+                        assert_eq!(context, 1);
+                        let slot = cmd.args[0];
+                        assert_eq!(cmd.args, [slot, CENTER, 0]);
+                        if slot == 0 {
+                            context = end;
+                        }
+                        vec![slot, CENTER, 0, 2, 2, 0, 0x42]
+                    }
+                    _ => panic!(),
+                })
+            })
+            .unwrap();
+            assert_eq!(maps.click, expected);
+        }
     }
 
     #[test]

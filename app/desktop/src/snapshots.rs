@@ -99,6 +99,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "tartarus-keymaps",
             "tartarus-select",
             "tartarus-mode",
+            "tartarus-center",
+            "tartarus-keyboard",
+            "tartarus-center-preview",
             "tartarus-side",
             "tartarus-orientation",
             "tartarus-sticks",
@@ -157,6 +160,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "tartarus-mode" {
                         w.click("mode-eight", cx);
+                    }
+                    if name == "tartarus-keyboard" {
+                        w.click("center-key", cx);
+                    }
+                    if name == "tartarus-center-preview" {
+                        w.click(("center-position", 5usize), cx);
                     }
                     if name == "tartarus-side" {
                         w.click("stick-left", cx);
@@ -614,9 +623,21 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "tartarus-v2" => w.resize(size(px(1060.), px(680.))),
                     "tartarus-v2-small" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
                     "tartarus-keymaps" => {}
-                    "tartarus-select" | "tartarus-mode" | "tartarus-side" => {
+                    "tartarus-mode" | "tartarus-center-preview" => {
+                        use neuron_devices::razer::tartarus::{StickMode, StickSettings};
+                        let s = &mut studio.session;
+                        let maps = s.units[s.slot].reading.as_mut().unwrap().keymaps.as_mut().unwrap();
+                        let directional = name == "tartarus-mode";
+                        maps.stick = if directional {
+                            StickSettings { mode: Some(StickMode::EightWay), ..Default::default() }
+                        } else {
+                            StickSettings { profile: 0, ..sticks()[0] }
+                        };
+                        maps.click = directional.then_some(Key(0x42));
                         studio.open_op(editor::Op::TartarusKeymaps, w, cx)
                     }
+                    "tartarus-center" | "tartarus-keyboard" => {}
+                    "tartarus-select" | "tartarus-side" => studio.open_op(editor::Op::TartarusKeymaps, w, cx),
                     "tartarus-orientation" => {
                         studio.open_op(editor::Op::TartarusSticks(keymaps::Comparison::Ready(sticks())), w, cx)
                     }
@@ -834,6 +855,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                     if kind == Device::TartarusV2 {
                         d.location = Some(42);
                         d.keymaps = Some(neuron_devices::razer::tartarus::Keymaps {
+                            click: None,
                             active: 8,
                             names: [
                                 "Default",
