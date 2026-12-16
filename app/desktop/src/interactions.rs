@@ -2009,6 +2009,45 @@ fn native_drafts_review_a_disconnected_defy_without_switching_or_scanning(cx: &m
 }
 
 #[gpui_kit::test]
+fn native_drafts_discard_refocuses_the_remaining_offboard_binding(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Key, Layer, Signal};
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.devices[0].layer_keys[1][0] = Some(Signal::Key(Key::F17));
+            inv.devices[0].layer_codes[1][0] = Key::F17.usage();
+            inv.profiles[0].1.layers =
+                vec![Layer::new("base", "Base").bind("35ef:0012", "key:f17", Action::Disabled).bind(
+                    "35ef:0012",
+                    "key:f18",
+                    Action::Disabled,
+                )];
+            inv.originals = inv.profiles.iter().cloned().collect();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.select(0);
+            s.stage(super::native::Value::Key(KeymapKey::Disabled));
+            s.native = false;
+            assert_eq!(s.offboard_keys(), [Key::F17, Key::F18]);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("offboard", cx);
+        assert_eq!(view.read(cx).offboard_key(), Some(Key::F17));
+        w.click("native-drafts", cx);
+        w.click(("native-draft", 0usize), cx);
+        w.click("confirm-op", cx);
+        assert_eq!(view.read(cx).session.offboard_keys(), [Key::F18]);
+        assert_eq!(view.read(cx).offboard_key(), Some(Key::F18));
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).offboard_key(), Some(Key::F18));
+    });
+}
+
+#[gpui_kit::test]
 fn native_drafts_menu_confirmation_keeps_the_original_mouse_target(cx: &mut TestAppContext) {
     use super::{editor::Op, native::Value};
     use neuron_devices::razer::mapping::Action;

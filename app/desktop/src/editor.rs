@@ -233,6 +233,7 @@ impl Studio {
             // The list can point at a different device, profile or keymap than the editor.
             if !self.is_saving() {
                 self.session.drafts.remove(target);
+                self.reconcile_list_focus();
                 self.close_op(w, cx);
             }
             return;
