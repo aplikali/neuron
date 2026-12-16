@@ -105,13 +105,14 @@ fn main() {
         println!("{device} {input}{arrow} → {outputs}{layer}");
     });
 
-    let service = match InputService::start(id, profile, shortcuts, models, None, Some(observer), None) {
-        Ok(service) => service,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    };
+    let service =
+        match InputService::start((id, profile), Default::default(), shortcuts, models, None, Some(observer), None) {
+            Ok(service) => service,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
     println!("Routing input through \"{name}\". Press Enter to stop.");
     if secure_input_enabled() {
         println!(

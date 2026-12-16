@@ -19,7 +19,7 @@ use neuron_devices::razer::tartarus::{self, StickSettings};
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
 
-use crate::config::{Config, Settings, StickTuning};
+use crate::config::{Config, Settings, StickRoute, StickTuning};
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
 use crate::dpi::{self, DpiChange, DpiRequest, Holds};
 use crate::onboard::ProfileSwitch;
@@ -150,6 +150,14 @@ struct Identities {
     present: BTreeMap<String, String>,
     /// What the scans last read at each address, named by unit.
     read: BTreeMap<String, DeviceStatus>,
+}
+
+/// If an external route is configured, wait for the first scan before
+/// claiming an unknown USB port. The other driver needs exclusive access.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StickInputs {
+    pub(crate) ports: BTreeMap<u32, (StickSettings, StickTuning)>,
+    pub(crate) wait_for_scan: bool,
 }
 
 impl Identities {
@@ -544,8 +552,15 @@ impl DeviceService {
 
     /// XInput reports identify a USB port. Use the complete inventory even
     /// after a partial scan, so updating a mouse cannot reset a keypad.
-    pub fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (StickSettings, StickTuning)> {
-        self.identities().stick_inputs(settings)
+    pub fn stick_inputs(&self, settings: &Settings) -> StickInputs {
+        StickInputs {
+            ports: self.identities().stick_inputs(settings),
+            wait_for_scan: settings
+                .stick_tuning
+                .values()
+                .flat_map(|slots| slots.values())
+                .any(|t| t.route != StickRoute::Neuron),
+        }
     }
 
     /// What the last scans read of each device, without asking any, each unit where it is listed:

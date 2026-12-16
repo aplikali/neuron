@@ -477,13 +477,19 @@ impl Routing {
             Output::DeviceRelease { device, command } => devices.command(&device.0, *command, true),
             _ => {}
         });
-        let service =
-            InputService::start(id, profile, state.shortcuts(), models, Some(scripts), Some(observer), Some(requests));
+        let service = InputService::start(
+            (id, profile),
+            state.devices.stick_inputs(&state.settings),
+            state.shortcuts(),
+            models,
+            Some(scripts),
+            Some(observer),
+            Some(requests),
+        );
         match service {
             Ok(service) => {
                 // Events name the units Neuron has met.
                 service.set_units(state.units());
-                service.set_stick_inputs(state.devices.stick_inputs(&state.settings));
                 state.service = Some(service);
                 state.status = Status::Active;
             }

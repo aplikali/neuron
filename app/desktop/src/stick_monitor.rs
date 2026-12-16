@@ -173,11 +173,26 @@ impl Studio {
         let Some(reader) = self.live.as_ref().and_then(|l| l.reader.as_ref()) else { return };
         // Coalesce repaints. Click totals travel with the latest state even for fast taps.
         let (tx, rx) = async_channel::bounded(1);
-        let updates = reader
+        use neuron_io::config::StickRoute;
+        let analog = self
+            .session
+            .keymaps()
+            .is_some_and(|m| m.stick.mode == Some(neuron_devices::razer::tartarus::StickMode::Analog));
+        let updates = if analog && unit.stick_tuning.route == StickRoute::Gamepad {
+            Err(
+                "Le stick est réservé à la manette. Choisis « Les deux » dans « Régler dans Neuron » pour l’observer ici.",
+            )
+        } else {
+            reader
             .engine
             .routing
             .observe_stick(&reading.address, move |sample| tx.force_send(sample).is_ok())
-            .map(|()| rx);
+            .map(|()| rx).map_err(|error| {
+                if analog && unit.stick_tuning.route == StickRoute::Both && reader.engine.routing.running() {
+                    "Vérifie qu’OpenJoystickDriver est ouvert, qu’un seul Tartarus V2 Pro est branché et que le profil contient une action du stick. Actualise avec ⌘R."
+                } else { error }
+            })
+        };
         let monitor = cx.new(|cx| Monitor::listen(self.theme, updates, cx));
         self.open_op(editor::Op::StickMonitor(monitor), w, cx);
     }

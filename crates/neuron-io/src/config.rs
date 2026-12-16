@@ -69,9 +69,21 @@ pub enum StickTurn {
     Half,
 }
 
+/// Who owns the Tartarus XInput interface. Only the combined mode reads
+/// OpenJoystickDriver's already published controller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StickRoute {
+    #[default]
+    Neuron,
+    Gamepad,
+    Both,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickTuning {
+    pub route: StickRoute,
     pub cardinal_only: bool,
     pub turn: StickTurn,
     pub deadzone: u8,
@@ -79,7 +91,7 @@ pub struct StickTuning {
 
 impl Default for StickTuning {
     fn default() -> Self {
-        Self { cardinal_only: false, turn: StickTurn::None, deadzone: 30 }
+        Self { route: StickRoute::Neuron, cardinal_only: false, turn: StickTurn::None, deadzone: 30 }
     }
 }
 
@@ -901,7 +913,11 @@ mod tests {
             active_profile: Some("desk".into()),
             stick_tuning: [(
                 "1532:02eb".into(),
-                [(4, StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 20 })].into(),
+                [(
+                    4,
+                    StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 20, route: StickRoute::Both },
+                )]
+                .into(),
             )]
             .into(),
             applications,

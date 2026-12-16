@@ -31,9 +31,8 @@ use objc2_foundation::NSPoint;
 use super::caps_lock::{self, Remapper, Remapping};
 use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
 use super::router::{Router, Trace, Verdict};
-use crate::config::StickTuning;
+use crate::service::StickInputs;
 use crate::{registry, units};
-use neuron_devices::razer::tartarus::StickSettings;
 
 #[path = "stick.rs"]
 mod stick;
@@ -104,7 +103,7 @@ pub struct InputService {
 struct Shared {
     state: Mutex<State>,
     // Independent of the router lock, which may be held by a script.
-    stick_inputs: Mutex<BTreeMap<u32, (StickSettings, StickTuning)>>,
+    stick_inputs: Mutex<StickInputs>,
     observer: Option<Observer>,
     requests: Option<Requests>,
     scripts: Option<Arc<dyn ScriptRunner>>,
@@ -158,8 +157,8 @@ impl InputService {
     /// actions with `scripts`. Asks for the Accessibility permission when the process does not
     /// have it yet.
     pub fn start(
-        profile_id: ProfileId,
-        profile: Profile,
+        (profile_id, profile): (ProfileId, Profile),
+        inputs: StickInputs,
         shortcuts: Shortcuts,
         models: impl IntoIterator<Item = (DeviceId, DeviceModel)>,
         scripts: Option<Arc<dyn ScriptRunner>>,
@@ -187,7 +186,7 @@ impl InputService {
         state.want_caps_lock();
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
-            stick_inputs: Mutex::default(),
+            stick_inputs: Mutex::new(inputs),
             observer,
             requests,
             scripts,
@@ -249,8 +248,12 @@ impl InputService {
         state.want_caps_lock();
     }
 
-    pub fn set_stick_inputs(&self, inputs: BTreeMap<u32, (StickSettings, StickTuning)>) {
+    pub fn set_stick_inputs(&self, inputs: StickInputs) {
+        let mut reader = self.stick.lock().unwrap_or_else(PoisonError::into_inner);
         *self.shared.stick_inputs.lock().unwrap_or_else(PoisonError::into_inner) = inputs;
+        if let Some(reader) = reader.as_mut() {
+            reader.configure(&self.shared);
+        }
     }
 
     /// Subscribe to one port on the existing reader. The callback runs on the input
@@ -258,8 +261,7 @@ impl InputService {
     pub fn observe_stick(&self, location: u32, send: impl Fn(StickActivity) -> bool + Send + 'static) -> bool {
         let reader = self.stick.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(reader) = reader.as_ref() else { return false };
-        reader.observe(location, send);
-        true
+        reader.observe(location, send)
     }
 
     /// Switches profile, releasing first what the previous one held down.

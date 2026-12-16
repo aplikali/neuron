@@ -1340,9 +1340,36 @@ fn tartarus_dial_combines_the_rotated_keymap_with_only_the_requested_turn(cx: &m
 }
 
 #[gpui_kit::test]
+fn tartarus_directional_keymaps_keep_local_controls_with_an_analog_gamepad_preference(cx: &mut TestAppContext) {
+    use neuron_devices::razer::tartarus::StickMode;
+    use neuron_io::config::StickRoute;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        for mode in [StickMode::FourWay, StickMode::EightWay] {
+            view.update(cx, |studio, cx| {
+                studio.prepare_live();
+                let mut inv = reading(&["1532:02eb"]);
+                inv.devices[0].keymaps.as_mut().unwrap().stick.mode = Some(mode);
+                studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+                let slot = studio.session.slot;
+                studio.session.units[slot].stick_tuning.route = StickRoute::Gamepad;
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.click("tune-stick", cx);
+            assert!(w.try_find(("stick-route", 1usize)).is_none());
+            assert!(w.find("stick-dial").visible());
+            w.press("down", cx);
+            w.press("right", cx);
+            assert_eq!(w.find(("stick-turn", 1usize)).selected(), Some(true));
+            w.press("escape", cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     use super::editor::Op;
-    use neuron_io::config::{Config, Settings, StickTuning, StickTurn};
+    use neuron_io::config::{Config, Settings, StickRoute, StickTuning, StickTurn};
     let dir = std::env::temp_dir().join(format!(
         "neuron-stick-{}-{}",
         std::process::id(),
@@ -1361,7 +1388,7 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
         inv.stick_tuning = app.reader().cached().stick_tuning;
         inv
     };
-    let expected = StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 25 };
+    let expected = StickTuning { route: StickRoute::Both, cardinal_only: true, turn: StickTurn::Left, deadzone: 25 };
     cx.update_window(window, |_, w, cx| {
         view.update(cx, |studio, cx| {
             studio.prepare_live();
@@ -1382,6 +1409,12 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
         assert!(app.routing.paused() && !app.routing.running());
         w.click("back-keymaps", cx);
         w.click("keymap-tune-stick", cx);
+        w.click(("stick-route", 1usize), cx);
+        assert!(w.try_find("stick-dial").is_none());
+        assert_eq!(w.find(("stick-route", 1usize)).selected(), Some(true));
+        w.press("right", cx);
+        assert_eq!(w.find(("stick-route", 2usize)).selected(), Some(true));
+        assert!(w.find("stick-dial").visible());
         w.click(("stick-mode", 0usize), cx);
         w.press("left", cx);
         w.press("down", cx);

@@ -480,6 +480,28 @@ apply to all Neuron direction bindings for this keypad and its **active onboard 
 across keymaps and Neuron profiles. The panel shows the slot it will save, even when the
 editor previews another slot. After switching on the keypad, refresh with ⌘R first.
 
+In **Analogique pur**, choose where the stick goes in **Régler dans Neuron**.
+The choice follows the active onboard slot. Changing it leaves the keypad untouched.
+
+- **Neuron** (default) reads the stick directly. Quit OpenJoystickDriver before
+  starting Neuron routing. If needed, pause and resume routing to reopen USB.
+- **Manette** leaves the analog stick and its click to OpenJoystickDriver.
+  The other keypad buttons still use Neuron. Existing stick bindings stay saved.
+- **Les deux** also uses Neuron's local stick actions. A game can receive both
+  a controller movement and a key press. The rotation and dead zone below the
+  selector apply only to Neuron. Connect just one Tartarus V2 Pro for this mode.
+
+For either gamepad option, install
+[OpenJoystickDriver 0.8.0](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases/0.8.0)
+in Applications. Save the choice with the stick at rest, open OpenJoystickDriver
+and check that it publishes the keypad as a gamepad. If it was already open but
+could not claim the keypad, reopen it. Refresh Neuron with ⌘R. In **Les deux**,
+give the active Neuron profile a stick binding and use **En direct** to check it.
+If the connection drops, reopen OpenJoystickDriver and refresh again. Neuron
+never starts or quits the driver. Pausing Neuron leaves the gamepad running.
+In **4 directions** and **8 directions**, the local direction controls remain
+available regardless of the analog preference.
+
 Move the pointer over **Essai à la souris** to try the draft settings. The distance from
 the center simulates stick deflection. The center circle shows the activation threshold.
 The arrows show how Neuron interprets each sector after the extra rotation. Turn the
