@@ -166,7 +166,10 @@ prove that a setting persisted, that a single destination suffices, or that chan
 keymaps leaves other settings intact.
 
 With Neuron closed and one keypad connected, compare the live analog settings with the
-stored settings of the active slot. This example only reads through the device service.
+stored readings of the active slot. This example only reads through the device service.
+The stored `02/C4` and `02/C5` queries specify a profile without a keymap. Matching values
+cannot tell us which keymap was read. The live scan and stored readings are sequential.
+A mismatch suppresses the preview, even if the difference came from a change between reads.
 
 ```sh
 cargo run --locked -p neuron-io --example tartarus_stick

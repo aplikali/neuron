@@ -20,6 +20,7 @@ fn main() -> Result<(), &'static str> {
         .tartarus_sticks(&pad.id, &pad.address(), active, maps.active)
         .map_err(|_| "Cannot confirm the unit, profile and keymap")?;
     println!("Firmware {} · active slot {active} · keymap {}", pad.firmware.as_deref().unwrap_or("?"), maps.active);
+    println!("Slot 0 is live. Stored readings do not identify their keymap.");
     for row in std::iter::once(&maps.stick).chain(&stored) {
         println!("{row:?}");
     }
@@ -31,12 +32,10 @@ fn main() -> Result<(), &'static str> {
     let other_side = if side == StickSide::Right { StickSide::Left } else { StickSide::Right };
     let other_orientation =
         if orientation == Orientation::Default { Orientation::Rotated } else { Orientation::Default };
+    println!("Synapse targeted slots 1 and 4 in the captures. Single-slot behavior is unverified.");
     for edit in [AnalogEdit::Side(other_side), AnalogEdit::Orientation(other_orientation)] {
         if let Some(pair) = edit.preview(active, maps, &stored)? {
-            println!("Preview only · {edit:?}");
-            for cmd in pair {
-                println!("  {:02X}/{:02X} size {:02X} {:02X?}", cmd.class, cmd.id, cmd.size, cmd.args);
-            }
+            println!("Preview only · {edit:?}\n{pair}");
         }
     }
     Ok(())

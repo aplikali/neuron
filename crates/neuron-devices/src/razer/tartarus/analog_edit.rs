@@ -1,5 +1,7 @@
 //! Offline preview of one analog setting. See the Synapse observations in docs/layers.md.
 //! No transport here. In particular, never infer a second destination from Synapse's hybrid slot.
+use std::fmt;
+
 use super::{Keymaps, Orientation, StickMode, StickSettings, StickSide};
 use crate::razer::report::{Command, commands};
 
@@ -9,15 +11,31 @@ pub enum AnalogEdit {
     Orientation(Orientation),
 }
 
+/// Display only. Keep the unverified pair private so it cannot be passed to a transport.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AnalogPreview([Command; 2]);
+
+impl fmt::Display for AnalogPreview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, cmd) in self.0.iter().enumerate() {
+            if i != 0 {
+                writeln!(f)?;
+            }
+            write!(f, "  {:02X}/{:02X} size {:02X} {:02X?}", cmd.class, cmd.id, cmd.size, cmd.args)?;
+        }
+        Ok(())
+    }
+}
+
 impl AnalogEdit {
-    /// Compare a live scan with the stored rows read for the same active profile and keymap.
-    /// This models one observed pair of requests, not a verified standalone write sequence.
+    /// Compare a live scan with the active slot's readings. The stored GETs take only
+    /// a profile number. Matching values cannot establish which keymap they describe.
     pub fn preview(
         self,
         active: u8,
         maps: &Keymaps,
         stored: &[StickSettings],
-    ) -> Result<Option<[Command; 2]>, &'static str> {
+    ) -> Result<Option<AnalogPreview>, &'static str> {
         if !(1..=4).contains(&active)
             || !(1..=8).contains(&maps.active)
             || !maps.names.iter().any(|(n, _)| *n == maps.active)
@@ -45,7 +63,7 @@ impl AnalogEdit {
             Self::Orientation(new) if new != orientation => (0x45, u8::from(new == Orientation::Rotated)),
             _ => return Ok(None),
         };
-        Ok(Some([Command::new(2, 0x37, 1, &[maps.active]), Command::new(2, id, 2, &[active, value])]))
+        Ok(Some(AnalogPreview([Command::new(2, 0x37, 1, &[maps.active]), Command::new(2, id, 2, &[active, value])])))
     }
 }
 
@@ -75,7 +93,7 @@ mod tests {
         let rows = |maps: &Keymaps| [1, 4].map(|profile| StickSettings { profile, ..maps.stick });
         let check = |maps: &Keymaps, edit: AnalogEdit, id, value| {
             for active in [1, 4] {
-                let [select, setting] = edit.preview(active, maps, &rows(maps)).unwrap().unwrap();
+                let AnalogPreview([select, setting]) = edit.preview(active, maps, &rows(maps)).unwrap().unwrap();
                 assert_eq!(&select.to_report(TRANSACTION_ID)[5..9], &[1, 2, 0x37, maps.active]);
                 assert_eq!(&setting.to_report(TRANSACTION_ID)[5..10], &[2, 2, id, active, value]);
             }
@@ -90,6 +108,14 @@ mod tests {
         check(&maps, AnalogEdit::Side(StickSide::Left), 0x44, 1);
         maps.stick.side = Some(StickSide::Left);
         check(&maps, AnalogEdit::Side(StickSide::Right), 0x44, 0);
+    }
+
+    #[test]
+    fn preview_shows_only_the_selected_destination() {
+        let maps = analog();
+        let rows = [1, 4].map(|profile| StickSettings { profile, ..maps.stick });
+        let preview = AnalogEdit::Side(StickSide::Left).preview(4, &maps, &rows).unwrap().unwrap();
+        assert_eq!(preview.to_string(), "  02/37 size 01 [02]\n  02/44 size 02 [04, 01]");
     }
 
     #[test]
