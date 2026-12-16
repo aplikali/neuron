@@ -188,6 +188,11 @@ void neuron_stick_configure(void *handle, const uint32_t *allowed, size_t count)
         reader->allowed = next;
         for (NSNumber *location in reader->present) {
             NRStickPort *port = reader->ports[location];
+            // Refresh the decoder even if ownership stays unchanged. A new
+            // input mode may never send a release on the old channel.
+            if (port || [reader->external isEqual:location]) {
+                reader->receive(reader->context, location.unsignedIntValue, 3, NULL, 0);
+            }
             if (next && ![next containsObject:location]) {
                 if (!port) continue;
                 [reader->ports removeObjectForKey:location];

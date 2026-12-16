@@ -163,7 +163,7 @@ impl Studio {
             let selected = draft.is_some_and(|d| d.selected == n);
             let changed = draft.is_some_and(|d| d.changes.contains_key(&n));
             let ink = if selected { t.bg } else { t.text };
-            let inactive = s.unit().stick_tuning.cardinal_only && n % 2 == 1;
+            let inactive = s.stick_cardinal_only() && n % 2 == 1;
             field = field.child(
                 button(("direction", n), hint.clone(), cx, move |studio, w, cx| studio.choose_direction(n, w, cx))
                     .absolute()
@@ -213,8 +213,8 @@ impl Studio {
             "Effacer"
         };
         let name = s.controls()[index(s, n).unwrap()].name.clone();
-        let hint = if n % 2 == 1 && s.unit().stick_tuning.cardinal_only {
-            "Diagonales désactivées dans Neuron."
+        let hint = if n % 2 == 1 && s.stick_cardinal_only() {
+            s.inactive_diagonals()
         } else if n % 2 == 1 && current.is_none() {
             "Auto · Les deux directions ensemble."
         } else {

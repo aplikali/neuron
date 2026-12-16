@@ -689,7 +689,7 @@ impl Session {
             self.release_test();
             return;
         }
-        let inactive = matches!(signal, Signal::StickDiagonal(_)) && self.unit().stick_tuning.cardinal_only;
+        let inactive = matches!(signal, Signal::StickDiagonal(_)) && self.stick_cardinal_only();
         let layer = if inactive { self.layer } else { self.test_motion_layer(index, signal) };
         let c = self.control();
         if let Signal::StickDiagonal(d) = signal

@@ -2,11 +2,13 @@
 use super::*;
 use gpui_kit::base::TestSupportExt;
 use neuron_core::Direction;
+use neuron_devices::razer::tartarus::StickMode;
 use neuron_io::input::StickActivity;
 use std::time::Duration;
 
 pub struct Monitor {
     theme: Palette,
+    mode: Option<StickMode>,
     sample: StickActivity,
     status: Option<&'static str>,
     _subscription: Option<Task<()>>,
@@ -15,10 +17,11 @@ pub struct Monitor {
 impl Monitor {
     pub(super) fn listen(
         theme: Palette,
+        mode: Option<StickMode>,
         updates: Result<async_channel::Receiver<StickActivity>, &'static str>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut monitor = Self { theme, sample: StickActivity::default(), status: None, _subscription: None };
+        let mut monitor = Self { theme, mode, sample: StickActivity::default(), status: None, _subscription: None };
         match updates {
             Err(message) => monitor.status = Some(message),
             Ok(rx) => {
@@ -53,6 +56,7 @@ impl Monitor {
         let direction = Direction::UP | Direction::RIGHT;
         Self {
             theme,
+            mode: Some(StickMode::Analog),
             sample: StickActivity {
                 direction,
                 xinput: direction,
@@ -95,11 +99,16 @@ impl Render for Monitor {
             return col().id("stick-unavailable").test_support().child(text(message, 13., t.sub).line_height(px(20.)));
         }
         let a = self.sample;
+        let digital = matches!(self.mode, Some(StickMode::FourWay | StickMode::EightWay));
         let mut pad = col().gap(px(5.));
         for (i, y) in [Direction::UP, Direction::NONE, Direction::DOWN].into_iter().enumerate() {
             let mut cells = row().gap(px(5.));
             for (j, x) in [Direction::LEFT, Direction::NONE, Direction::RIGHT].into_iter().enumerate() {
                 let d = y | x;
+                if self.mode == Some(StickMode::FourWay) && d.diagonal().is_some() {
+                    cells = cells.child(div().size(px(44.)));
+                    continue;
+                }
                 let center = d.is_empty();
                 let lit = if center { a.pressed } else { a.direction == d };
                 let symbol = if center { "●".to_string() } else { d.to_string() };
@@ -137,8 +146,26 @@ impl Render for Monitor {
         let details = col()
             .flex_1()
             .gap(px(6.))
-            .child(channel("HID", a.hid, a.hid_axes))
-            .child(channel("XInput", a.xinput, a.xinput_axes))
+            .when_else(
+                digital,
+                |details| {
+                    let name = if self.mode == Some(StickMode::FourWay) {
+                        "D-Pad · 4 directions"
+                    } else {
+                        "D-Pad · 8 directions"
+                    };
+                    details.child(
+                        row().id("live-dpad").test_support().child(bold(name, 14., t.text)).child(gap()).child(bold(
+                            if a.direction.is_empty() { "Au repos".to_string() } else { a.direction.to_string() },
+                            18.,
+                            t.green,
+                        )),
+                    )
+                },
+                |details| {
+                    details.child(channel("HID", a.hid, a.hid_axes)).child(channel("XInput", a.xinput, a.xinput_axes))
+                },
+            )
             .child(line(t))
             .child(row().child(text("Clic", 13., t.sub)).child(gap()).child(bold(
                 if a.pressed { "Enfoncé" } else { "Au repos" },
@@ -154,7 +181,11 @@ impl Render for Monitor {
             .child(row().gap(px(26.)).child(pad).child(details))
             .child(
                 text(
-                    "X augmente vers la droite et Y vers le haut. Les valeurs indiquent le mouvement avant la zone morte. Le clic vient de XInput.",
+                    if digital {
+                        "Les flèches suivent la croix directionnelle après rotation dans Neuron. Un clic affecté à une touche du pavé ne figure pas dans le compteur XInput."
+                    } else {
+                        "X augmente vers la droite et Y vers le haut. Les valeurs indiquent le mouvement avant la zone morte. Le clic vient de XInput."
+                    },
                     13.,
                     t.sub,
                 )
@@ -174,11 +205,9 @@ impl Studio {
         // Coalesce repaints. Click totals travel with the latest state even for fast taps.
         let (tx, rx) = async_channel::bounded(1);
         use neuron_io::config::StickRoute;
-        let analog = self
-            .session
-            .keymaps()
-            .is_some_and(|m| m.stick.mode == Some(neuron_devices::razer::tartarus::StickMode::Analog));
-        let updates = if analog && unit.stick_tuning.route == StickRoute::Gamepad {
+        let mode = self.session.stick_mode();
+        let route = unit.stick_tuning.route_for(mode);
+        let updates = if route == StickRoute::Gamepad {
             Err(
                 "Le stick est réservé à la manette. Choisis « Les deux » dans « Régler dans Neuron » pour l’observer ici.",
             )
@@ -188,12 +217,12 @@ impl Studio {
             .routing
             .observe_stick(&reading.address, move |sample| tx.force_send(sample).is_ok())
             .map(|()| rx).map_err(|error| {
-                if analog && unit.stick_tuning.route == StickRoute::Both && reader.engine.routing.running() {
+                if route == StickRoute::Both && reader.engine.routing.running() {
                     "Vérifie qu’OpenJoystickDriver est ouvert, qu’un seul Tartarus V2 Pro est branché et que le profil contient une action du stick. Actualise avec ⌘R."
                 } else { error }
             })
         };
-        let monitor = cx.new(|cx| Monitor::listen(self.theme, updates, cx));
+        let monitor = cx.new(|cx| Monitor::listen(self.theme, mode, updates, cx));
         self.open_op(editor::Op::StickMonitor(monitor), w, cx);
     }
 }
@@ -212,7 +241,7 @@ mod tests {
             view.update(cx, |studio, cx| {
                 studio.prepare_live();
                 studio.live.as_mut().unwrap().update(&mut studio.session, snapshots::reading(&["1532:02eb"]));
-                let monitor = cx.new(|cx| Monitor::listen(studio.theme, Ok(rx), cx));
+                let monitor = cx.new(|cx| Monitor::listen(studio.theme, studio.session.stick_mode(), Ok(rx), cx));
                 studio.open_op(editor::Op::StickMonitor(monitor), w, cx);
             });
         })
@@ -244,6 +273,18 @@ mod tests {
             let Some(editor::Op::StickMonitor(m)) = &view.read(cx).modal else { panic!() };
             assert_eq!(m.read(cx).sample.releases, 2);
             assert_eq!(w.find("HID").label(), Some("HID · X 100 % · Y -100 %"));
+            let m = m.clone();
+            for mode in [super::StickMode::FourWay, super::StickMode::EightWay] {
+                m.update(cx, |monitor, cx| {
+                    monitor.mode = Some(mode);
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                assert!(w.find("live-dpad").visible());
+                assert!(w.try_find("XInput").is_none());
+                assert!(w.try_find("HID").is_none());
+                assert_eq!(w.try_find(("stick-sector", 0usize)).is_some(), mode == super::StickMode::EightWay);
+            }
             w.press("escape", cx);
             w.render_frame(cx);
             assert!(view.read(cx).modal.is_none());

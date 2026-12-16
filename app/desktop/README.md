@@ -459,9 +459,10 @@ as one undo step. Save with ⌘S. Escape cancels the group before you apply it.
 
 These assignments work across the keypad's keymaps while Neuron routes that profile
 and receives stick movement. Check **En direct** for movement if the keys stay silent.
-The eight arrows are local, even in four-way mode. **Régler dans Neuron** controls
-whether diagonals are active. Editing arrows leaves the onboard center click and
-the keypad's mode unchanged.
+The keypad decides which directions it sends. In **4 directions**, crossing a sector
+boundary releases one direction and presses the next. Corner bindings stay saved but
+inactive. In **8 directions**, a diagonal sends both adjacent directions and can trigger
+its own action. Editing arrows leaves the onboard center click and mode unchanged.
 
 In the **Neuron** view, click a corner around the stick to give that diagonal its own
 action. With W on Up and D on Right, ↗ holds W and D together by default. Bind ↗ to E
@@ -480,12 +481,14 @@ apply to all Neuron direction bindings for this keypad and its **active onboard 
 across keymaps and Neuron profiles. The panel shows the slot it will save, even when the
 editor previews another slot. After switching on the keypad, refresh with ⌘R first.
 
-In **Analogique pur**, choose where the stick goes in **Régler dans Neuron**.
-The choice follows the active onboard slot. Changing it leaves the keypad untouched.
+Choose where the stick goes in **Régler dans Neuron**. The D-pad modes (**4 directions**
+and **8 directions**) share an output and a local rotation. **Analogique pur** has its
+own output and rotation. Each choice follows the active onboard slot. Changing it leaves
+the keypad untouched.
 
 - **Neuron** (default) reads the stick directly. Quit OpenJoystickDriver before
   starting Neuron routing. If needed, pause and resume routing to reopen USB.
-- **Manette** leaves the analog stick and its click to OpenJoystickDriver.
+- **Manette** leaves the XInput stick, D-pad and thumb click to OpenJoystickDriver.
   The other keypad buttons still use Neuron. Existing stick bindings stay saved.
 - **Les deux** also uses Neuron's local stick actions. A game can receive both
   a controller movement and a key press. The rotation and dead zone below the
@@ -499,10 +502,8 @@ could not claim the keypad, reopen it. Refresh Neuron with ⌘R. In **Les deux**
 give the active Neuron profile a stick binding and use **En direct** to check it.
 If the connection drops, reopen OpenJoystickDriver and refresh again. Neuron
 never starts or quits the driver. Pausing Neuron leaves the gamepad running.
-In **4 directions** and **8 directions**, the local direction controls remain
-available regardless of the analog preference.
 
-Move the pointer over **Essai à la souris** to try the draft settings. The distance from
+In **Analogique pur**, move the pointer over **Essai à la souris** to try the draft settings. The distance from
 the center simulates stick deflection. The center circle shows the activation threshold.
 The arrows show how Neuron interprets each sector after the extra rotation. Turn the
 pointer around the center to switch sectors. Once motion starts, it stops when deflection
@@ -510,7 +511,7 @@ falls below the release threshold, five percentage points below activation.
 Leaving the circle resets the simulation. It sends no keys or device commands
 and works while routing is paused. Use **En direct** to inspect actual hardware movement.
 
-- **Diagonales** controls which sectors the stick can reach. **Activées**
+- **Diagonales** in analog mode controls which sectors the stick can reach. **Activées**
   (default) allows custom corners and combines the adjacent directions on unassigned ones.
   **Désactivées** picks one cardinal direction according to the stick angle.
   It keeps the corner bindings saved but inactive. Both options leave the keypad's input
@@ -520,15 +521,15 @@ and works while routing is paused. Use **En direct** to inspect actual hardware 
   in **Pivoté**. The mouse dial simulates the last known orientation. A local turn
   applies on top of it. If you previously compensated for an extra quarter turn,
   try **Aucune** first. Existing local settings are preserved.
-- **Zone morte** controls the deflection needed to start a direction. The default is 30%.
+- **Zone morte** in analog mode controls the deflection needed to start a direction. The default is 30%.
   Adjust it from 10% to 60% in steps of five percentage points. Raise it for drift or lower
   it for a lighter touch.
 
 Use ↑/↓ to select a row and ←/→ to adjust it. **Enregistrer** or Return saves to
 `settings.json` on this Mac. Escape cancels. **Par défaut** followed by **Enregistrer**
-removes the override for this slot. Center the stick to finish a held gesture before testing
-a change. These controls need motion reports. They leave the click, Synapse settings and
-controller output unchanged.
+resets only the current family of settings (analog or D-pad) for this slot. Center the stick
+to finish a held gesture before testing a change. These controls leave the click, Synapse
+settings and controller output unchanged.
 
 Choose **Comparer les profils** to read the stick settings of the occupied hardware slots.
 The highlighted row identifies the active slot. Opening this panel never switches profiles.
@@ -599,17 +600,19 @@ test profile first. **Bindings remain active** while you watch. Routing must be 
 with a stick binding in the active Neuron profile. The panel uses the existing reader
 and never opens a second USB interface.
 
-Each row shows the last X and Y values for HID or XInput, rounded to whole percentages
-after Neuron's rotation. Positive X points right and positive Y points up. Pure analog
-mode uses the axes reported by the keypad directly before any local turn. Directional
-modes and unknown modes retain the earlier calibration that maps positive X to Up.
+In D-pad modes, the grid shows the reported direction after any local rotation. Four-way
+mode shows only the cardinal directions and the center. The keypad handles the threshold.
+
+In analog mode each row shows the last X and Y values for HID or XInput, rounded to whole
+percentages after Neuron's rotation. Positive X points right and positive Y points up.
+Only an unknown mode retains the earlier calibration that maps positive X to Up.
 The bars show travel before the deadzone. Small movements can change the numbers while
 the arrow stays blank. Neuron uses the distance from the center to engage a direction,
 so two small axis values can cross the threshold together. The grid shows the resulting
 direction. A dash means no active direction. A channel that has sent no motion also
 shows zero on both axes. The panel updates at most about 30 times per second.
 
-Press and release the stick once. The center lights while held, and **Appuis** and
+For an XInput click, press and release the stick once. The center lights while held, and **Appuis** and
 **Relâchements** should each increase by one. The counters start at zero each time
 the panel opens. A click already held at opening can add a release without a new press.
 On interruption, close the panel and check the connection and active profile before
