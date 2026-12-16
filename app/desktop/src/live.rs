@@ -476,7 +476,9 @@ impl Studio {
             let routing = &reader.engine.routing;
             let result = match &preference {
                 Preference::Name(id, name) => routing.set_device_name(&id.0, name),
-                Preference::Stick(draft) => routing.set_stick_tuning(&draft.id.0, draft.slot, draft.tuning),
+                Preference::Stick(draft) => {
+                    routing.set_stick_tuning(&draft.id.0, draft.slot, draft.original, draft.tuning)
+                }
                 Preference::Switching(draft) => routing.set_device_switching(&draft.id.0, draft.rule),
             };
             (preference, result)

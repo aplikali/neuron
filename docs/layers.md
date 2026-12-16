@@ -400,6 +400,13 @@ The runtime reads the active settings again after device changes and periodicall
     - `profile`: select an onboard profile on a Razer mouse or Tartarus V2 Pro, numbered from 1
       (`{ "type": "profile", "profile": 2 }`), as its profile button does. The buttons it handles itself at the
       factory then do what that profile makes them do (see [Device models](#device-models));
+    - `tartarus` runs a [Tartarus V2 Pro command](../app/desktop/README.md#tartarus-v2-pro-commands)
+      on press. The nested `action` can select `previous_profile`, `next_profile`, `previous_keymap`,
+      `next_keymap` or `keymap` with a `number`. A `stick` action requires the exact onboard profile
+      and keymap, for example
+      `{ "type": "tartarus", "action": { "type": "stick", "profile": 1, "keymap": 2, "setting": "toggle_orientation" } }`.
+      A `local` action such as `{ "type": "local", "setting": "cycle_route" }` inside the command
+      changes only the Mac's settings for the current profile and input mode.
     - `layer`: engage one of a Dygma keyboard's own layers, numbered from 1 as its software does
       (`{ "type": "layer", "layer": 3, "mode": "hold" }`): `hold` while the input is held, `toggle` at each press,
       or `move_to`, that layer alone. A layer that was on before

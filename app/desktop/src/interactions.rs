@@ -1449,6 +1449,8 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
+    // An older editor cannot overwrite a route changed by a binding.
+    assert!(app.routing.set_stick_tuning("1532:02eb", 1, StickTuning::default(), StickTuning::default()).is_err());
     assert_eq!(config.load_settings().stick_tuning["1532:02eb"], [(1, expected)].into());
     cx.update_window(window, |_, w, cx| {
         view.update(cx, |studio, cx| {
@@ -1478,8 +1480,8 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(config.load_settings().stick_tuning.is_empty());
     assert!(app.routing.paused() && !app.routing.running());
-    assert!(app.routing.set_stick_tuning("1532:02eb@1234", 1, expected).is_err());
-    assert!(app.routing.set_stick_tuning("1532:02eb", 0, expected).is_err());
+    assert!(app.routing.set_stick_tuning("1532:02eb@1234", 1, StickTuning::default(), expected).is_err());
+    assert!(app.routing.set_stick_tuning("1532:02eb", 0, StickTuning::default(), expected).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -3757,6 +3759,75 @@ fn device_command_keeps_target_id_and_never_activates_a_slot(cx: &mut TestAppCon
         assert_eq!(s.visible_binding(s.selected), Some(&expected));
         w.press("cmd-z", cx);
         assert!(!view.read(cx).dirty(0));
+    });
+}
+
+#[gpui_kit::test]
+fn device_command_tartarus_actions_preserve_target_and_never_execute_in_tester(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand, LocalStick, StickSetting, TartarusAction};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let inventory = || {
+            let mut inv = reading(&["razer:B2222", "1532:02eb"]);
+            super::snapshots::identify_pad(&mut inv.devices[1]);
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inventory());
+            s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.input("tartarus", cx);
+        w.press("enter", cx);
+        assert!(w.find(("profile-step", 1usize)).visible());
+        w.click(("pad-tab", 1usize), cx);
+        assert!(w.find(("keymap-step", 0usize)).visible());
+        w.click(("device-keymap", 3usize), cx);
+        view.update(cx, |studio, cx| {
+            let mut inv = inventory();
+            inv.devices[1].keymaps.as_mut().unwrap().names.retain(|(n, _)| *n != 3);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).picker.is_some());
+        assert!(!view.read(cx).dirty(0));
+        w.click(("pad-tab", 2usize), cx);
+        assert!(w.find(("pad-mode", 3usize)).visible());
+        assert!(w.find(("pad-side", 0usize)).visible());
+        w.click(("pad-orientation", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        let expected =
+            |action| Action::Device { device: "razer:TESTPAD".into(), command: DeviceCommand::Tartarus { action } };
+        assert_eq!(
+            s.visible_binding(s.selected),
+            Some(&expected(TartarusAction::Stick { profile: 1, keymap: 2, setting: StickSetting::ToggleOrientation }))
+        );
+        let index = s.selected;
+        w.click("activity", cx);
+        view.update(cx, |studio, _| studio.session.select(index));
+        let s = &view.read(cx).session;
+        assert!(s.trace.as_ref().unwrap()[3].contains("P1 · D2"));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        view.update(cx, |studio, cx| studio.switch(Page::Configure, w, cx));
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        assert_eq!(w.find(("pad-tab", 2usize)).selected(), Some(true));
+        w.click(("pad-tab", 3usize), cx);
+        assert!(w.find(("pad-turn", 4usize)).visible());
+        w.click(("pad-route", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_binding(index), Some(&expected(TartarusAction::Local { setting: LocalStick::Both })));
+        w.press("cmd-z", cx);
+        assert!(view.read(cx).session.visible_label(index).contains("P1 · D2"));
     });
 }
 

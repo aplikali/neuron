@@ -22,7 +22,9 @@ pub use input::{Cardinal, DeviceId, Diagonal, InputId, Signal};
 pub use key::Key;
 pub use layer_engine::{LayerEngine, Output, Reaction};
 pub use media::MediaKey;
-pub use profile::{Action, DeviceCommand, DpiStep, Layer, LayerId, LayerMode, Profile};
+pub use profile::{
+    Action, DeviceCommand, DpiStep, Layer, LayerId, LayerMode, LocalStick, Profile, StickSetting, TartarusAction,
+};
 pub use script::{ScriptCall, ScriptRunner, combo_name};
 pub use shortcut::{Modifiers, ProfileId, Shortcut, ShortcutProblem, Shortcuts, Trigger};
 pub use stick::{Direction, StickMapper, StickMapperConfig};

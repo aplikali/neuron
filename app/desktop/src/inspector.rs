@@ -1,6 +1,7 @@
 mod device;
 mod menu;
 mod script;
+mod tartarus;
 use super::*;
 use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use neuron_core::{LayerMode, MediaKey, Signal};
@@ -81,6 +82,7 @@ pub struct Picker {
     unsupported: bool,
     choice: Option<Binding>,
     target: Option<neuron_core::DeviceId>,
+    pad_page: tartarus::Page,
     cursor: Option<usize>,
     pub(super) dpi: Option<Entity<InputState>>,
     pub(super) dpi_y: Option<Entity<InputState>>,
@@ -170,6 +172,7 @@ impl Picker {
             unsupported: false,
             choice: None,
             target: None,
+            pad_page: tartarus::Page::default(),
             cursor: None,
             dpi: None,
             dpi_y: None,

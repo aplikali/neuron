@@ -4,6 +4,7 @@ mod inventory;
 pub use hardware::{HardwareCommand, StoredActions};
 mod engine;
 mod profiles;
+mod tartarus;
 pub use engine::{Change, Engine};
 pub mod changes;
 pub mod remote;

@@ -86,24 +86,90 @@ pub enum Action {
     },
 }
 
-/// A device action can change Razer mouse DPI, select a mouse or Tartarus V2 Pro profile,
-/// or use a Dygma keyboard's layers and macros. Unsupported commands do nothing.
+/// Explicit changes to the currently selected onboard profile and keymap.
+/// These are persistent, unlike the local stick bindings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StickSetting {
+    Analog,
+    FourWay,
+    EightWay,
+    CycleMode,
+    DefaultOrientation,
+    Rotated,
+    ToggleOrientation,
+    LeftStick,
+    RightStick,
+    ToggleSide,
+}
+
+/// Changes only Neuron's local settings for the current stick mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalStick {
+    Neuron,
+    Gamepad,
+    Both,
+    CycleRoute,
+    NoTurn,
+    Left,
+    Right,
+    Half,
+    CycleTurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TartarusAction {
+    PreviousProfile,
+    NextProfile,
+    Keymap {
+        number: u8,
+    },
+    PreviousKeymap,
+    NextKeymap,
+    /// Never change the settings of another keymap when a binding outlives a switch.
+    Stick {
+        profile: u8,
+        keymap: u8,
+        setting: StickSetting,
+    },
+    Local {
+        setting: LocalStick,
+    },
+}
+
+/// An explicit command to a physical device. Unsupported commands do nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceCommand {
+    Tartarus {
+        action: TartarusAction,
+    },
     /// Moves a mouse through its DPI stages, as its own DPI buttons do.
-    Dpi { step: DpiStep },
+    Dpi {
+        step: DpiStep,
+    },
     /// Holds a mouse at `dpi` while the input is held (a sniper button), then puts back the DPI it
     /// had.
-    DpiHold { dpi: u16 },
+    DpiHold {
+        dpi: u16,
+    },
     /// Puts one of the profiles in the device's memory in use, numbered from 1.
-    Profile { profile: u8 },
+    Profile {
+        profile: u8,
+    },
     /// Engages one of the keyboard's own layers, numbered from 1 as its software does. A keyboard
     /// layer is held, toggled or moved to, not engaged for one press.
-    Layer { layer: u8, mode: LayerMode },
+    Layer {
+        layer: u8,
+        mode: LayerMode,
+    },
     /// Plays one of the macros the keyboard holds, numbered from 1 as its software does: the
     /// keyboard types it.
-    Macro { number: u8 },
+    Macro {
+        number: u8,
+    },
 }
 
 impl DeviceCommand {

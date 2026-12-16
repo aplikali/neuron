@@ -1,4 +1,4 @@
-//! Only explicit UI commands reach this module. Scanning and previewing never write.
+//! Edits come from the UI or explicit Tartarus bindings. Scanning and previewing never write.
 use super::{ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
 use neuron_core::{DeviceCommand, DpiStep};
 use neuron_io::DpiChange;

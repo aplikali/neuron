@@ -20,6 +20,7 @@ const TURNS: [(StickTurn, &str); 4] = [
 pub struct Draft {
     pub id: DeviceId,
     pub slot: u8,
+    pub original: StickTuning,
     pub tuning: StickTuning,
     pub error: Option<String>,
     row: usize,
@@ -94,6 +95,7 @@ impl Draft {
     fn available(&self, s: &Session) -> bool {
         s.stick_slot() == Some(self.slot)
             && s.unit().id == self.id
+            && self.original == s.unit().stick_tuning
             && self.mode == s.stick_mode()
             && s.keymaps().and_then(|m| m.stick.orientation) == self.orientation
     }
@@ -169,6 +171,7 @@ impl Studio {
         let draft = Draft {
             id: u.id.clone(),
             slot,
+            original: u.stick_tuning,
             tuning: u.stick_tuning,
             error: None,
             mode,

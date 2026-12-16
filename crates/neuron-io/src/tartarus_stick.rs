@@ -10,7 +10,7 @@ use serde_json::json;
 
 const STALE: &str = "Le pavé ou ses réglages ont changé. Actualise avec ⌘R.";
 
-pub(crate) fn save(api: &HidApi, device: &str, unit: &str, change: StickChange, config: &Config) -> Result<(), String> {
+fn open(api: &HidApi, device: &str, unit: &str) -> Result<(RazerControl, u8, Vec<u8>), String> {
     let Some(("1532:02eb", Some(port))) = units::split_address(device) else { return Err(STALE.into()) };
     let (control, firmware) =
         RazerControl::open(api, razer::VENDOR_ID, razer::pid::TARTARUS_V2_PRO, Some(port)).map_err(onboard::text)?;
@@ -19,7 +19,27 @@ pub(crate) fn save(api: &HidApi, device: &str, unit: &str, change: StickChange, 
         return Err(STALE.into());
     }
     let (capacity, slots, active) = onboard::read_profiles(&control).map_err(onboard::text)?;
-    if capacity != 4 || active != change.profile || !tartarus::valid_profiles(active, capacity, &slots) {
+    if capacity != 4 || !tartarus::valid_profiles(active, capacity, &slots) {
+        return Err(STALE.into());
+    }
+    Ok((control, active, slots))
+}
+
+/// Recheck the target before resolving relative or local commands. Reading every
+/// key and actuation point here would delay even a local rotation by a full scan.
+pub(crate) fn current(api: &HidApi, device: &str, unit: &str) -> Result<(u8, Vec<u8>, tartarus::Keymaps), String> {
+    let (control, active, slots) = open(api, device, unit)?;
+    let mut get = |cmd| Some(control.call(&cmd, 0).ok()?.payload()?.to_vec());
+    let maps = tartarus::read_selection(active, &mut get).ok_or(STALE)?;
+    if !tartarus::matches_live(active, maps.active, get) {
+        return Err(STALE.into());
+    }
+    Ok((active, slots, maps))
+}
+
+pub(crate) fn save(api: &HidApi, device: &str, unit: &str, change: StickChange, config: &Config) -> Result<(), String> {
+    let (control, active, _) = open(api, device, unit)?;
+    if active != change.profile {
         return Err(STALE.into());
     }
     save_checked(

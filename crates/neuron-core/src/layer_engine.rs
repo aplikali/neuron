@@ -1071,6 +1071,28 @@ mod tests {
     }
 
     #[test]
+    fn tartarus_setting_runs_once_on_press_after_a_profile_round_trip() {
+        let command = DeviceCommand::Tartarus {
+            action: crate::TartarusAction::Stick {
+                profile: 1,
+                keymap: 2,
+                setting: crate::StickSetting::ToggleOrientation,
+            },
+        };
+        let target = "razer:TEST";
+        let profile = Profile {
+            name: "Desk".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", device(target, command))],
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        let mut e = LayerEngine::new(serde_json::from_str(&json).unwrap());
+        assert_eq!(e.press(&naga(), &i("forward")), outputs(&[Output::Device { device: target.into(), command }]));
+        assert_eq!(e.press(&naga(), &i("forward")), Reaction::default());
+        assert_eq!(e.release(&naga(), &i("forward")), Reaction::default());
+        assert!(e.reset().is_empty());
+    }
+
+    #[test]
     fn a_held_device_command_lasts_until_its_release_or_a_reset() {
         // A Naga button holds the Defy on its layer 3, another one toggles it.
         let hold = DeviceCommand::Layer { layer: 3, mode: LayerMode::Hold };

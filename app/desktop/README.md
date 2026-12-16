@@ -329,6 +329,28 @@ Wheel ticks only offer commands that complete on press.
 Editing the draft and using **Tester** leave the hardware unchanged. A disconnected target keeps
 its binding. Reconnect it to edit that command, or choose **Changer** to select another target.
 
+### Tartarus V2 Pro commands
+
+With an identified USB keypad on firmware 1.02, **Commander un appareil → Tartarus V2 Pro**
+offers four tabs. For example, bind a Defy key to **Dispositions → Suivante** to advance the
+keypad without leaving the current Neuron profile.
+
+- **Profils** selects an onboard profile. **Précédent** and **Suivant** wrap around the
+  reported profile numbers, skipping empty slots.
+- **Dispositions** selects a named keymap by number within the active onboard profile.
+  The previous and next choices wrap around the available keymaps.
+- **Stick** writes to the displayed profile and keymap only while both are active. On hybrid
+  profile 1, select analog, four-way or eight-way input, or cycle through them in that order.
+  In analog mode you can also set or toggle the orientation and the left/right assignment.
+- **Neuron** saves the output route or extra rotation on this Mac for the active onboard
+  profile. Four-way and eight-way input share settings separate from analog input.
+  Gamepad output needs OpenJoystickDriver.
+
+These new commands run once on press after the binding is saved. Neuron checks the current
+selection on the keypad first. Keymap and stick changes use the same backup and readback
+as the device editor. Wait for the refresh before pressing again. While one of these commands
+is running, further requests for any of the new commands are ignored across keypads.
+
 ## Controlling a connected device
 
 The status line under the device name shows the active Razer profile or Defy layer,
