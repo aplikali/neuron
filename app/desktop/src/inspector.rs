@@ -86,7 +86,7 @@ pub struct Picker {
     pad_page: tartarus::Page,
     cursor: Option<usize>,
     pub(super) dpi: Option<Entity<InputState>>,
-    pub(super) dpi_y: Option<Entity<InputState>>,
+    pub(super) clutch: Option<hardware::DpiAxes>,
     scroll: ScrollHandle,
     text: Option<Entity<TextareaState>>,
     script: Option<script::Snippet>,
@@ -176,7 +176,7 @@ impl Picker {
             pad_page: tartarus::Page::default(),
             cursor: None,
             dpi: None,
-            dpi_y: None,
+            clutch: None,
             scroll: ScrollHandle::new(),
             text: None,
             script: None,
@@ -276,7 +276,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn dpi_field(initial: u16, w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    pub(super) fn dpi_field(initial: impl ToString, w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let field = cx.new(|cx| InputState::new(w, cx).default_value(initial.to_string()));
         cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         field
@@ -454,7 +454,7 @@ impl Studio {
         p.scroll.scroll_to_item(next);
     }
     pub fn accept_first(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Other && p.dpi.is_some()) {
+        if self.picker.as_ref().is_some_and(|p| p.kind == Kind::Other && p.clutch.is_some()) {
             self.apply(w, cx);
             return;
         }

@@ -2448,6 +2448,44 @@ fn direct_dpi_rejects_a_stale_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn direct_dpi_splits_the_draft_and_links_to_x_only_on_confirmation(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let open = |w: &mut Window, cx: &mut App| {
+            w.click("device-settings", cx);
+            w.click("dpi-edit", cx);
+            assert!(w.find("dpi-axes").visible());
+        };
+        let current = |cx: &App| {
+            let r = view.read(cx).session.unit().reading.as_ref().unwrap();
+            (r.dpi, r.live_dpi_y)
+        };
+        open(w, cx);
+        w.input("2 400", cx);
+        w.click("dpi-axes", cx);
+        let Some(super::editor::Op::Sensitivity(draft)) = &view.read(cx).modal else { panic!() };
+        assert_eq!(draft.axes.values(cx), Some((2400, 2400)));
+        w.input("1251", cx);
+        w.press("enter", cx);
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).modal.is_some());
+        assert_eq!(current(cx), (Some(1600), Some(1600)));
+        w.press("cmd-a", cx);
+        w.input("1250", cx);
+        w.press("enter", cx);
+        assert_eq!(current(cx), (Some(2400), Some(1250)));
+        open(w, cx);
+        w.click("dpi-axes", cx);
+        w.press("escape", cx);
+        assert_eq!(current(cx), (Some(2400), Some(1250)));
+        open(w, cx);
+        w.click("dpi-axes", cx);
+        w.click("confirm-op", cx);
+        assert_eq!(current(cx), (Some(2400), Some(2400)));
+        assert!(!view.read(cx).session.native_dirty());
+    });
+}
+
+#[gpui_kit::test]
 fn direct_dpi_preserves_distinct_axes_and_requires_live_stages(cx: &mut TestAppContext) {
     use neuron_runtime::HardwareCommand as Cmd;
     with_studio(cx, 1060., 680., |view, w, cx| {
@@ -3230,8 +3268,7 @@ fn native_mouse_clutch_validates_reopens_and_undoes_only_the_draft(cx: &mut Test
         w.press("cmd-z", cx);
         open(w, cx);
         let picker = view.read(cx).picker.as_ref().unwrap();
-        assert_eq!(picker.dpi.as_ref().unwrap().read(cx).value(), "400");
-        assert!(picker.dpi_y.is_none());
+        assert_eq!(picker.clutch.as_ref().unwrap().values(cx), Some((400, 400)));
         for invalid in ["99", "30001", "12a00"] {
             w.press("cmd-a", cx);
             w.input(invalid, cx);
@@ -3246,7 +3283,7 @@ fn native_mouse_clutch_validates_reopens_and_undoes_only_the_draft(cx: &mut Test
         let s = &view.read(cx).session;
         assert_eq!(s.native_change(s.selected), Some(&Value::Button(R::DpiClutch { x: 1250, y: 1250 })));
         open(w, cx);
-        assert_eq!(view.read(cx).picker.as_ref().unwrap().dpi.as_ref().unwrap().read(cx).value(), "1250");
+        assert_eq!(view.read(cx).picker.as_ref().unwrap().clutch.as_ref().unwrap().values(cx), Some((1250, 1250)));
         w.input("800", cx);
         w.press("escape", cx);
         let s = &view.read(cx).session;
@@ -3262,6 +3299,45 @@ fn native_mouse_clutch_validates_reopens_and_undoes_only_the_draft(cx: &mut Test
             s.native_change(s.selected),
             Some(&Value::Button(R::SideScroll { direction: 0x68, interval: 0x14 }))
         );
+    });
+}
+
+#[gpui_kit::test]
+fn native_mouse_clutch_splits_and_links_axes_in_the_draft(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("native", cx);
+        let open = |w: &mut Window, cx: &mut App| {
+            w.press("enter", cx);
+            w.click("native-cpu", cx);
+            w.click(("native-choice", 6usize), cx);
+            assert!(w.find("dpi-axes").visible());
+        };
+        let label = |cx: &App| {
+            let s = &view.read(cx).session;
+            s.native_label(s.selected)
+        };
+        open(w, cx);
+        w.input("1250", cx);
+        w.click("dpi-axes", cx);
+        w.input("99", cx);
+        w.press("enter", cx);
+        assert!(!view.read(cx).session.native_dirty());
+        w.press("cmd-a", cx);
+        w.input("925", cx);
+        w.click("apply", cx);
+        assert_eq!(label(cx), "1250 × 925 DPI");
+        open(w, cx);
+        w.click("dpi-axes", cx);
+        w.press("escape", cx);
+        assert_eq!(label(cx), "1250 × 925 DPI");
+        open(w, cx);
+        w.click("dpi-axes", cx);
+        w.press("enter", cx);
+        assert_eq!(label(cx), "1250 DPI");
+        w.press("cmd-z", cx);
+        assert_eq!(label(cx), "1250 × 925 DPI");
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).session.native_dirty());
     });
 }
 
