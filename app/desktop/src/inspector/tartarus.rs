@@ -1,7 +1,6 @@
 //! Only build bindings here. The runtime checks the live target again on press.
 use super::*;
 use neuron_core::{DeviceCommand as Command, LocalStick as Local, StickSetting as Setting, TartarusAction as Action};
-use neuron_devices::razer::tartarus::StickMode;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Page {
@@ -31,31 +30,14 @@ pub(super) fn valid(unit: &model::Unit, action: Action) -> bool {
     if unit.kind != Device::TartarusV2 || !r.supports_stick_edit {
         return false;
     }
-    if matches!(action, Action::PreviousProfile | Action::NextProfile) {
-        return r.razer.as_ref().is_some_and(|p| p.slots.len() > 1);
-    }
-    let Some(maps) = &r.keymaps else { return false };
-    let Some(mode) = maps.stick.mode else { return false };
-    if !matches!(action, Action::Local { .. })
-        && mode == StickMode::Analog
-        && (maps.stick.side.is_none() || maps.stick.orientation.is_none())
-    {
-        return false;
-    }
-    match action {
-        Action::Keymap { number } => maps.names.iter().any(|&(n, _)| n == number),
-        Action::NextKeymap | Action::PreviousKeymap => maps.names.len() > 1,
-        Action::Stick { profile, keymap, setting } => {
-            r.active == Some(profile)
-                && maps.active == keymap
-                && match setting {
-                    Setting::Analog | Setting::FourWay | Setting::EightWay | Setting::CycleMode => profile == 1,
-                    _ => mode == StickMode::Analog && maps.stick.side.is_some() && maps.stick.orientation.is_some(),
-                }
-        }
-        Action::Local { .. } => true,
-        _ => false,
-    }
+    r.active.is_some_and(|active| {
+        neuron_runtime::tartarus_action_available(
+            active,
+            r.razer.as_ref().map_or(0, |p| p.slots.len()),
+            r.keymaps.as_ref(),
+            action,
+        )
+    })
 }
 
 impl Studio {

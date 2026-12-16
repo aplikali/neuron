@@ -42,10 +42,45 @@ After a safety stop, resume routing from Neuron and confirm the 15-second trial.
 
 A device is named as in `device` actions: a Razer device by its serial number (`razer:PM2414H26300793`), which the
 page `/` shows, another one by its USB vendor and product ids (`35ef:0012`). A Razer device's ids name it too
-(`1532:00e8`): the request goes to the device connected by them. Device commands are the `device` action's, except those that last while an input is held: a request is a press without a release.
-They work while Neuron is paused; a layer of the active profile can only be put in effect while Neuron runs. A
+(`1532:00e8`) when only one device uses that connection. Native Tartarus stick edits require the serial number.
+Each request represents one press. Commands that need a release, such as holding a DPI value or layer, are unavailable.
+Device commands work while Neuron is paused. Selecting a Neuron layer requires routing to be active. A
 Dygma keyboard's layers are numbered as in Bazecor, and only while the keyboard uses its own layers alone
 (`keymap.onlyCustom`): with its built-in layers, the numbers would name others, so Neuron refuses.
+
+### Tartarus V2 Pro
+
+Open [the local catalogue](http://127.0.0.1:47811/) with Neuron running and copy an address for
+your keypad. Reload the page after changing profiles or keymaps. The list uses the same eligibility
+checks as **Commander un appareil**. The following commands need an identified USB keypad on firmware 1.02.
+
+For example, a Stream Deck button can advance to the next keymap with
+`http://127.0.0.1:47811/device/1532:02eb/keymap/next` when one keypad is connected.
+Each path below follows `/device/<id>/`. Choose one of the values separated by a vertical bar.
+
+| Path | Effect |
+|---|---|
+| `profile/previous` or `profile/next` | Step through occupied onboard slots, wrapping at either end |
+| `keymap/<n>`, `keymap/previous` or `keymap/next` | Select a reported keymap in the active profile |
+| `profile/<p>/keymap/<k>/stick/mode/<analog\|4\|8\|cycle>` | Set or cycle the mode on hybrid profile 1 |
+| `profile/<p>/keymap/<k>/stick/orientation/<default\|rotated\|toggle>` | Set or toggle analog orientation |
+| `profile/<p>/keymap/<k>/stick/side/<left\|right\|toggle>` | Set or toggle the analog stick assignment |
+| `local/route/<neuron\|gamepad\|both\|cycle>` | Change output on this Mac. Gamepad output needs OpenJoystickDriver |
+| `local/rotation/<none\|left\|right\|half\|cycle>` | Apply an extra rotation on this Mac |
+
+**A stick URL writes to the keypad.** For example,
+`/device/razer:TESTPAD/profile/1/keymap/2/stick/orientation/toggle` requires that exact unit,
+profile 1 and keymap 2 to be active already. It never switches to them first. Keymap selection
+and native stick edits use the editor's backup and verification steps. Local commands save
+preferences for the current onboard profile on this Mac. Analog and directional modes have
+separate preferences, with four and eight directions sharing one set.
+
+These commands share a worker with Tartarus bindings and work while routing is paused. Wait for
+the response. A busy worker returns 503 without queuing a command. An already selected value
+returns 200 without a write. If verification fails or the client times out, check the device
+before trying again. A toggle or cycle sent twice can change the setting twice.
+
+## Responses
 
 Neuron answers `ok` with status 200, or says what went wrong:
 

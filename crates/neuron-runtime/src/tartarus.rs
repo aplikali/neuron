@@ -6,20 +6,69 @@ use neuron_devices::razer::tartarus::{Keymaps, Orientation, StickAction, StickCh
 use neuron_io::config::{StickRoute, StickTuning, StickTurn};
 use std::sync::{Arc, mpsc};
 
+pub(crate) struct Request {
+    pub id: String,
+    pub action: TartarusAction,
+    // HTTP requests wait for readback. Input events never block.
+    pub reply: Option<mpsc::Sender<Result<(), String>>>,
+}
+
 pub(crate) fn listen(engine: &Arc<Engine>) {
     let (tx, rx) = mpsc::sync_channel(0);
     engine.routing.set_tartarus_handler(tx);
     let weak = Arc::downgrade(engine);
     std::thread::spawn(move || {
-        for (id, action) in rx {
+        for Request { id, action, reply } in rx {
             let Some(engine) = weak.upgrade() else { break };
-            if engine.routing.running()
-                && let Err(error) = run(&engine, &id.0, action)
+            if let Some(reply) = reply {
+                let _ = reply.send(run(&engine, &id, action, true));
+            } else if engine.routing.running()
+                && let Err(error) = run(&engine, &id, action, false)
             {
                 eprintln!("[tartarus] {error}");
             }
         }
     });
+}
+
+/// Shared by the picker, HTTP catalogue and the fresh check on the command worker.
+/// An explicit value already in effect is valid and needs no write.
+pub fn tartarus_action_available(active: u8, profiles: usize, maps: Option<&Keymaps>, action: TartarusAction) -> bool {
+    use TartarusAction::*;
+    if matches!(action, PreviousProfile | NextProfile) {
+        return profiles > 1;
+    }
+    let Some(maps) = maps else { return false };
+    let Some(mode) = maps.stick.mode else { return false };
+    if matches!(action, Local { .. }) {
+        return true;
+    }
+    if maps.stick.profile != 0
+        || !maps.names.iter().any(|&(n, _)| n == maps.active)
+        || (mode == StickMode::Analog && (maps.stick.side.is_none() || maps.stick.orientation.is_none()))
+    {
+        return false;
+    }
+    match action {
+        Keymap { number } => maps.names.iter().any(|&(n, _)| n == number),
+        NextKeymap | PreviousKeymap => maps.names.len() > 1,
+        Stick { profile, keymap, setting } if active == profile && maps.active == keymap => {
+            use StickSetting::*;
+            match setting {
+                Analog | FourWay | EightWay | CycleMode => profile == 1,
+                DefaultOrientation | Rotated | ToggleOrientation | LeftStick | RightStick | ToggleSide => {
+                    mode == StickMode::Analog
+                }
+            }
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn available(d: &DeviceStatus, action: TartarusAction) -> bool {
+    d.onboard
+        .as_ref()
+        .is_some_and(|o| tartarus_action_available(o.active, o.profiles.len(), d.keymaps.as_ref(), action))
 }
 
 fn adjacent(mut slots: Vec<u8>, active: u8, next: bool) -> Option<u8> {
@@ -131,35 +180,49 @@ fn refresh(engine: &Engine, address: &str) {
     engine.devices_changed();
 }
 
-fn run(engine: &Arc<Engine>, id: &str, action: TartarusAction) -> Result<(), String> {
-    let Some(mut d) = engine.devices.last_read().into_iter().find(|d| d.id == id) else { return Ok(()) };
-    if d.asleep || d.error.is_some() || !HardwareCommand::supports_stick_edit(&d) {
-        return Ok(());
+const UNAVAILABLE: &str = "Tartarus V2 Pro indisponible ou non identifié. Actualise la liste.";
+const STALE: &str = "Vérifie le profil, la disposition et le mode actifs sur le Tartarus.";
+
+fn resolve(devices: Vec<DeviceStatus>, id: &str, action: TartarusAction) -> Result<DeviceStatus, String> {
+    // A native edit stays pinned to the original unit, even if another keypad takes its port.
+    if matches!(action, TartarusAction::Stick { .. }) && !id.starts_with("razer:") {
+        return Err("Utilise l’adresse du stick avec le numéro de série indiqué dans la liste.".into());
     }
+    let mut matching = devices.into_iter().filter(|d| d.id == id || d.connection == id);
+    let d = matching.next().ok_or(UNAVAILABLE)?;
+    if matching.next().is_some() || d.asleep || d.error.is_some() || !HardwareCommand::supports_stick_edit(&d) {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(d)
+}
+
+fn run(engine: &Arc<Engine>, id: &str, action: TartarusAction, remote: bool) -> Result<(), String> {
+    if engine.stopping() {
+        return Err("Neuron se ferme.".into());
+    }
+    let mut d = resolve(engine.devices.last_read_by_address(), id, action)?;
+    let unit = d.id.clone();
+    let id = unit.as_str();
     let address = d.address();
     let (active, slots, maps) = engine.devices.tartarus_selection(id, &address)?;
     if !agrees(&d, active, &slots, &maps) {
         refresh(engine, &address);
-        let Some(updated) = engine.devices.last_read().into_iter().find(|d| d.id == id && d.address() == address)
-        else {
-            return Ok(());
-        };
-        if updated.asleep
-            || updated.error.is_some()
-            || !HardwareCommand::supports_stick_edit(&updated)
-            || !agrees(&updated, active, &slots, &maps)
-        {
-            return Ok(());
+        let updated = resolve(engine.devices.last_read_by_address(), id, action)?;
+        if updated.address() != address || !agrees(&updated, active, &slots, &maps) {
+            return Err(STALE.into());
         }
         d = updated;
     }
-    if !engine.routing.running() {
-        return Ok(());
+    // Like other device URLs, an explicit API request works with routing paused.
+    if engine.stopping() || (!remote && !engine.routing.running()) {
+        return Err("Routage interrompu.".into());
+    }
+    if !available(&d, action) {
+        return Err(STALE.into());
     }
     if let TartarusAction::Local { setting } = action {
-        let Some(mode) = d.keymaps.as_ref().and_then(|m| m.stick.mode) else { return Ok(()) };
-        let Some(slot) = d.onboard.as_ref().map(|o| o.active) else { return Ok(()) };
-        engine.routing.update_stick_tuning(id, slot, |t| Some(local(t, mode, setting)))?;
+        let mode = maps.stick.mode.ok_or(STALE)?;
+        engine.routing.update_stick_tuning(id, active, |t| Some(local(t, mode, setting)))?;
         engine.devices_changed();
         return Ok(());
     }
@@ -169,6 +232,7 @@ fn run(engine: &Arc<Engine>, id: &str, action: TartarusAction) -> Result<(), Str
     if let HardwareCommand::Activate { from, to } = command {
         if engine.devices.use_profile(id, to, Some(from))?.is_none() {
             refresh(engine, &address);
+            return Err(STALE.into());
         }
         return Ok(());
     }
@@ -186,6 +250,13 @@ mod tests {
 
     fn keypad() -> DeviceStatus {
         DeviceStatus {
+            id: "razer:TESTPAD".into(),
+            serial: Some("TESTPAD".into()),
+            vendor_id: 0x1532,
+            connection: "1532:02eb".into(),
+            kind: Some(crate::DeviceKind::Keypad),
+            location: Some(42),
+            firmware: Some("1.02".into()),
             onboard: Some(crate::OnboardStatus {
                 slots: 4,
                 profiles: vec![4, 1, 3],
@@ -205,6 +276,36 @@ mod tests {
                 },
             }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_a_unique_serial_can_address_an_onboard_stick_edit() {
+        let d = keypad();
+        let stick = Stick { profile: 1, keymap: 2, setting: StickSetting::ToggleSide };
+        assert!(resolve(vec![d.clone()], &d.id, stick).is_ok());
+        assert!(resolve(vec![d.clone()], &d.connection, stick).is_err());
+        assert!(resolve(vec![d.clone()], &d.connection, NextProfile).is_ok());
+        let other =
+            DeviceStatus { id: "razer:OTHER".into(), serial: Some("OTHER".into()), location: Some(43), ..d.clone() };
+        assert!(resolve(vec![d.clone(), other.clone()], &d.connection, NextProfile).is_err());
+        assert!(resolve(vec![d.clone(), other], &d.id, stick).is_ok());
+        assert!(resolve(vec![d.clone(), d.clone()], &d.id, stick).is_err());
+        assert!(resolve(vec![DeviceStatus { serial: None, ..d.clone() }], &d.id, stick).is_err());
+        assert!(resolve(vec![DeviceStatus { firmware: None, ..d.clone() }], &d.id, stick).is_err());
+    }
+
+    #[test]
+    fn unavailable_and_already_applied_have_distinct_outcomes() {
+        let d = keypad();
+        let same = Stick { profile: 1, keymap: 2, setting: StickSetting::RightStick };
+        for action in [Keymap { number: 2 }, same] {
+            assert!(available(&d, action));
+            assert!(plan(&d, action).is_none());
+        }
+        for action in [Keymap { number: 8 }, Stick { profile: 1, keymap: 4, setting: StickSetting::ToggleSide }] {
+            assert!(!available(&d, action));
+            assert!(plan(&d, action).is_none());
         }
     }
 

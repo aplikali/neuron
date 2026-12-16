@@ -1,4 +1,4 @@
-//! Edits come from the UI or explicit Tartarus bindings. Scanning and previewing never write.
+//! Edits come from the UI, explicit Tartarus bindings or their local URLs. Scans and previews never write.
 use super::{ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
 use neuron_core::{DeviceCommand, DpiStep};
 use neuron_io::DpiChange;
