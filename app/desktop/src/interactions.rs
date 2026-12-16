@@ -1596,6 +1596,9 @@ fn tartarus_directions_share_one_local_revision_and_leave_the_keypad_alone(cx: &
             s.visible_label(ur)
         };
         assert_eq!(label(cx), "1 + 3");
+        // Keep a dedicated base action so Combine and Inherit have different results.
+        w.press("cmd-z", cx);
+        assert_eq!(label(cx), "2");
         view.update(cx, |studio, cx| {
             studio.change_layer(1);
             cx.notify();
@@ -1609,8 +1612,10 @@ fn tartarus_directions_share_one_local_revision_and_leave_the_keypad_alone(cx: &
         w.click(("direction-position", 35usize), cx);
         w.click("apply-directions", cx);
         assert_eq!(label(cx), "1 + 6");
+        let s = &view.read(cx).session;
+        assert_eq!(s.profile().layers[1].devices[&s.unit().id][&"stick:up_right".into()], Binding::CombineDirections);
         w.press("cmd-z", cx);
-        assert_eq!(label(cx), "1 + 3");
+        assert_eq!(label(cx), "2");
         w.click("keymaps", cx);
         w.click(("direction", 1usize), cx);
         w.click("direction-off", cx);
@@ -1621,7 +1626,7 @@ fn tartarus_directions_share_one_local_revision_and_leave_the_keypad_alone(cx: &
         w.click(("direction", 1usize), cx);
         w.click("direction-reset", cx);
         w.click("apply-directions", cx);
-        assert_eq!(label(cx), "1 + 3");
+        assert_eq!(label(cx), "2");
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
