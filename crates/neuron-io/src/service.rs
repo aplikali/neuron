@@ -153,7 +153,7 @@ struct Identities {
 }
 
 impl Identities {
-    fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (tartarus::StickSide, StickTuning)> {
+    fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (StickSettings, StickTuning)> {
         let unambiguous = self.read.values().filter(|d| d.connection == "1532:02eb").count() == 1;
         self.read
             .values()
@@ -161,7 +161,7 @@ impl Identities {
                 if d.connection != "1532:02eb" {
                     return None;
                 }
-                let side = d.keymaps.as_ref().and_then(|k| k.stick.side).unwrap_or_default();
+                let stick = d.keymaps.as_ref().map(|k| k.stick).unwrap_or_default();
                 let tuning = settings
                     .stick_tuning
                     .get(&d.id)
@@ -169,7 +169,7 @@ impl Identities {
                     .and_then(|slots| slots.get(&d.onboard.as_ref()?.active))
                     .copied()
                     .unwrap_or_default();
-                Some((d.location?, (side, tuning)))
+                Some((d.location?, (stick, tuning)))
             })
             .collect()
     }
@@ -544,7 +544,7 @@ impl DeviceService {
 
     /// XInput reports identify a USB port. Use the complete inventory even
     /// after a partial scan, so updating a mouse cannot reset a keypad.
-    pub fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (tartarus::StickSide, StickTuning)> {
+    pub fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (StickSettings, StickTuning)> {
         self.identities().stick_inputs(settings)
     }
 
@@ -925,41 +925,48 @@ fn ensure_api(api: &mut Option<HidApi>) -> Result<&HidApi, String> {
 mod tests {
     use super::*;
     use crate::onboard::OnboardStatus;
-    use tartarus::{Keymaps, StickSide};
+    use tartarus::{Keymaps, Orientation, StickMode, StickSide};
 
     #[test]
     fn stick_inputs_follow_each_keypads_active_slot_and_usb_location() {
-        let keypad = |serial: &str, location, active, side| DeviceStatus {
+        let left = StickSettings {
+            mode: Some(StickMode::Analog),
+            side: Some(StickSide::Left),
+            orientation: Some(Orientation::Rotated),
+            ..Default::default()
+        };
+        let right = StickSettings {
+            mode: Some(StickMode::Analog),
+            side: Some(StickSide::Right),
+            orientation: Some(Orientation::Default),
+            ..Default::default()
+        };
+        let keypad = |serial: &str, location, active, stick| DeviceStatus {
             id: format!("razer:{serial}"),
             serial: Some(serial.into()),
             connection: "1532:02eb".into(),
             location: Some(location),
             onboard: Some(OnboardStatus { slots: 4, profiles: vec![1, 4], active, items: vec![], buttons: vec![] }),
-            keymaps: Some(Keymaps {
-                click: None,
-                active: 1,
-                names: vec![],
-                stick: StickSettings { side: Some(side), ..Default::default() },
-            }),
+            keymaps: Some(Keymaps { click: None, active: 1, names: vec![], stick }),
             ..Default::default()
         };
         let mut ids = Identities::default();
         let mut settings = Settings::default();
         let tuning = StickTuning { cardinal_only: true, ..Default::default() };
         settings.stick_tuning.insert("razer:LEFT".into(), [(4, tuning)].into());
-        let a = keypad("LEFT", 1, 4, StickSide::Left);
-        let b = keypad("R2222", 2, 4, StickSide::Right);
+        let a = keypad("LEFT", 1, 4, left);
+        let b = keypad("R2222", 2, 4, right);
         let address = a.address();
         ids.read.insert(address.clone(), a);
         ids.read.insert(b.address(), b);
         let inputs = ids.stick_inputs(&settings);
-        assert_eq!(inputs[&1], (StickSide::Left, tuning));
-        assert_eq!(inputs[&2], (StickSide::Right, StickTuning::default()));
-        ids.read.insert(address.clone(), keypad("LEFT", 1, 1, StickSide::Right));
-        assert_eq!(ids.stick_inputs(&settings)[&1], (StickSide::Right, StickTuning::default()));
-        let mut unknown = keypad("LEFT", 1, 4, StickSide::Left);
+        assert_eq!(inputs[&1], (left, tuning));
+        assert_eq!(inputs[&2], (right, StickTuning::default()));
+        ids.read.insert(address.clone(), keypad("LEFT", 1, 1, right));
+        assert_eq!(ids.stick_inputs(&settings)[&1], (right, StickTuning::default()));
+        let mut unknown = keypad("LEFT", 1, 4, left);
         unknown.serial = None;
         ids.read.insert(address, unknown);
-        assert_eq!(ids.stick_inputs(&settings)[&1], (StickSide::Left, StickTuning::default()));
+        assert_eq!(ids.stick_inputs(&settings)[&1], (left, StickTuning::default()));
     }
 }

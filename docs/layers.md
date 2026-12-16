@@ -29,8 +29,8 @@ finds the device behind each one and posts what the engine decides; device model
   `stick:up`, `stick:right`, `stick:down` and `stick:left`. The optional diagonal inputs are
   `stick:up_left`, `stick:up_right`, `stick:down_left` and `stick:down_right`. Neuron maps the selected XInput
   thumb button to `stick:click` when the active onboard profile sends it.
-  Neuron opens the read-only stick transport only for profiles with stick bindings. Each interface
-  uses the calibrated 90° rotation. By default diagonals press two directions. Disconnect
+  Neuron opens the read-only stick transport only for profiles with stick bindings.
+  Both interfaces use the live stick mode for calibration. By default diagonals press two directions. Disconnect
   releases held directions and click.
 - **Assignment**. Within each Neuron layer the key is the pair of device ID and signal. Every control
   that emits the same signal on that device uses the same assignment, including across onboard profiles.
@@ -59,7 +59,11 @@ The mapper keeps both channels on the same settings through a held gesture. Rele
 five percentage points below the activation threshold. When restricted to one direction,
 the first source to report motion controls the gesture until both HID and XInput center.
 This prevents a stale report from triggering a second press during release.
-The firmware orientation reading alone never adds a software turn.
+In pure analog mode the controller reports oriented axes. Neuron only adds the requested
+local turn, including when the mode read succeeded but the separate orientation read failed.
+For four-way, eight-way and unknown modes, Neuron keeps the historical 90° calibration
+before applying that turn. The mouse preview starts with a physical movement, so it
+simulates the known firmware orientation before applying the same local turn.
 
 On firmware 1.02, HID report 11 carried motion (elements `FB` and `FC`) on two onboard profiles.
 On slot 2, three stick clicks also produced three XInput press/release pairs. In reports
@@ -129,10 +133,13 @@ In the observed USB reports the [XInput](https://learn.microsoft.com/en-us/windo
 left button uses mask `40` in byte 2 with axes at offsets 6 and 8. The right button uses
 `80` with axes at 10 and 12. Neuron selects one pair per USB location after a scan and
 defaults to right when the live analog assignment is unavailable. It ignores triggers and
-the other stick so controller emulation on those channels stays separate. The direction
-mapper keeps its existing calibration. [Razer's rotated layout](https://www.razer.com/blog/new-razer-tartarus-v2-pro-thumbstick-options-guided-by-your-feedback)
-maps physical up to left and right to up. Motion in that mode still needs a hardware
-check before applying any additional software rotation.
+the other stick so controller emulation on those channels stays separate.
+[Razer's rotated layout](https://www.razer.com/blog/new-razer-tartarus-v2-pro-thumbstick-options-guided-by-your-feedback)
+maps physical up to left and right to up. A later test used the cable as the physical
+reference. With no local turn, pushing toward the cable in pure analog mode showed
+Left on Default and Down on Rotated in the old monitor. Both were a quarter turn
+counterclockwise from the diagram. The earlier positive-X sample alone does not
+establish a common reference for all modes.
 
 The [indicator chart](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTARUSV2PRO-00000747-en.pdf#page=7)
 uses orange, green, blue, orange + green, orange + blue, green + blue, all on and all off in

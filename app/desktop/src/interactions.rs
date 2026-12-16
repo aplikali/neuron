@@ -1311,6 +1311,35 @@ fn tartarus_dial_previews_rotation_and_thresholds_without_routing(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn tartarus_dial_combines_the_rotated_keymap_with_only_the_requested_turn(cx: &mut TestAppContext) {
+    use neuron_devices::razer::tartarus::Orientation;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            inv.devices[0].keymaps.as_mut().unwrap().stick.orientation = Some(Orientation::Rotated);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("tune-stick", cx);
+        for (i, label) in [(2, "Gauche"), (0, "Haut"), (6, "Droite"), (4, "Bas")] {
+            assert_eq!(w.find(("stick-sector-preview", i as usize)).label(), Some(label));
+        }
+        let r = w.find("stick-dial").bounds().size.width / 2.;
+        w.click_at("stick-dial", gpui_kit::point(r, r / 2.), cx);
+        assert_eq!(w.find("stick-result").label(), Some("Gauche"));
+        w.press("down", cx);
+        for expected in ["Bas", "Haut", "Droite", "Gauche"] {
+            w.press("right", cx);
+            assert_eq!(w.find("stick-result").label(), Some(expected));
+        }
+        w.press("escape", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
     use super::editor::Op;
     use neuron_io::config::{Config, Settings, StickTuning, StickTurn};

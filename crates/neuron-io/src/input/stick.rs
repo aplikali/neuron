@@ -6,7 +6,7 @@ use crate::config::StickTuning;
 use crate::units;
 use neuron_core::{Cardinal, DeviceId, Diagonal, Direction, Profile, Signal, StickMapper};
 use neuron_devices::razer::analog;
-use neuron_devices::razer::tartarus::StickSide;
+use neuron_devices::razer::tartarus::{StickMode, StickSettings, StickSide};
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -33,7 +33,7 @@ struct Stick {
     // An idle report on one interface must not cancel the other interface.
     channels: [StickMapper; 2],
     exclusive_source: Option<usize>,
-    side: StickSide,
+    settings: StickSettings,
     tuning: StickTuning,
     click: bool,
     bound_diagonal: Option<Diagonal>,
@@ -72,7 +72,7 @@ impl Stick {
             }
             1 if bytes.len() >= 14 && bytes.starts_with(&[0, 0x14]) => {
                 // WASD can emulate the other stick. Never mix the two pairs.
-                let (offset, mask) = match self.side {
+                let (offset, mask) = match self.settings.side.unwrap_or_default() {
                     StickSide::Left => (6, 0x40),
                     StickSide::Right => (10, 0x80),
                 };
@@ -85,8 +85,15 @@ impl Stick {
         // Keep both sources on one calibration until the held gesture ends.
         // A settings change must not turn a held direction into a new press.
         if self.centered() {
+            let mut config = self.tuning.mapper();
+            // Pure analog reports already include the firmware turn, even if
+            // the separate orientation read failed. Keep the historical +X
+            // calibration for directional modes and unrecognized keymaps.
+            if self.settings.mode != Some(StickMode::Analog) {
+                config.rotation = (config.rotation + 90.) % 360.;
+            }
             for mapper in &mut self.channels {
-                mapper.config = self.tuning.mapper();
+                mapper.config = config;
             }
         }
         let channel = &mut self.channels[source as usize];
@@ -305,7 +312,7 @@ unsafe extern "C" fn receive(ctx: *mut c_void, location: u32, source: u8, data: 
     }
     let bytes = if data.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
     let stick = sticks.entry(location).or_default();
-    (stick.side, stick.tuning) = shared
+    (stick.settings, stick.tuning) = shared
         .stick_inputs
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -374,7 +381,7 @@ mod tests {
     fn monitoring_tracks_small_motion_without_routing_or_counting_clicks() {
         let monitor = Mutex::new(Monitor::default());
         let mut stick = Stick::default();
-        // The default calibration turns positive device X into up, even inside the deadzone.
+        // The fallback calibration turns positive device X into up, even inside the deadzone.
         assert_eq!(stick.monitored_read(42, 1, &report(3277, 0, false), &monitor), None);
         let (tx, rx) = std::sync::mpsc::channel();
         monitor.lock().unwrap().start(42, move |a| tx.send(a).is_ok());
@@ -441,7 +448,10 @@ mod tests {
     #[test]
     fn monitoring_reopens_with_no_history_and_ignores_a_transport_release() {
         let monitor = Mutex::new(Monitor::default());
-        let mut stick = Stick { side: StickSide::Left, ..Default::default() };
+        let mut stick = Stick {
+            settings: StickSettings { side: Some(StickSide::Left), ..Default::default() },
+            ..Default::default()
+        };
         let mut down = report(0, 0, false);
         down[2] = 0x40;
         let (tx, rx) = std::sync::mpsc::channel();
@@ -592,7 +602,10 @@ mod tests {
 
     #[test]
     fn left_thumb_ignores_emulated_right_axes_button_and_triggers() {
-        let mut stick = Stick { side: StickSide::Left, ..Default::default() };
+        let mut stick = Stick {
+            settings: StickSettings { side: Some(StickSide::Left), ..Default::default() },
+            ..Default::default()
+        };
         let mut usb = [0u8; 20];
         usb[1] = 0x14;
         usb[2] = 0x80;
@@ -609,7 +622,7 @@ mod tests {
         usb[2] = 0x80;
         assert_eq!(stick.update(1, &usb), [(up, false), (Signal::StickClick, false)]);
         assert!(stick.release().is_empty());
-        stick.side = StickSide::Right;
+        stick.settings.side = Some(StickSide::Right);
         assert_eq!(stick.update(1, &usb), [(Signal::Stick(Cardinal::Right), true), (Signal::StickClick, true)]);
         assert_eq!(stick.release().len(), 2);
     }
@@ -673,11 +686,75 @@ mod tests {
     }
 
     #[test]
-    fn both_xinput_pairs_use_the_same_calibration_and_release_at_center() {
+    fn analog_axes_reach_the_monitor_and_bindings_without_a_second_turn() {
+        use crate::config::StickTurn;
+        use Cardinal::*;
+        use neuron_devices::razer::tartarus::Orientation;
+        let max = i16::MAX;
+        // A physical push toward the cable, then toward the right edge.
+        for (orientation, pushes) in [
+            (Orientation::Default, [(0, max, Up, (0, 100)), (max, 0, Right, (100, 0))]),
+            (Orientation::Rotated, [(-max, 0, Left, (-100, 0)), (0, max, Up, (0, 100))]),
+        ] {
+            for (side, offset) in [(StickSide::Left, 6), (StickSide::Right, 10)] {
+                let settings = StickSettings {
+                    mode: Some(StickMode::Analog),
+                    orientation: Some(orientation),
+                    side: Some(side),
+                    ..Default::default()
+                };
+                let mut stick = Stick { settings, ..Default::default() };
+                let monitor = Mutex::new(Monitor::default());
+                for (x, y, expected, axes) in pushes {
+                    let mut usb = report(0, 0, false);
+                    usb[offset..offset + 2].copy_from_slice(&x.to_le_bytes());
+                    usb[offset + 2..offset + 4].copy_from_slice(&y.to_le_bytes());
+                    let before = stick.monitored_read(42, 1, &usb, &monitor).unwrap();
+                    assert_eq!(stick.changes(before, |_, _| false), [(Signal::Stick(expected), true)]);
+                    let sample = monitor.lock().unwrap().held[&42];
+                    assert_eq!(sample.xinput_axes, axes);
+                    assert_eq!(sample.direction, sample.xinput);
+                    assert_eq!(stick.update(1, &report(0, 0, false)), [(Signal::Stick(expected), false)]);
+                }
+            }
+        }
+        let mut stick = Stick::default();
+        stick.settings.mode = Some(StickMode::Analog);
+        stick.settings.orientation = Some(Orientation::Default);
+        let hid_up = [11, 0xfc, 0x7f, 0xff, 0];
+        assert_eq!(stick.update(0, &hid_up), [(Signal::Stick(Up), true)]);
+        stick.tuning.turn = StickTurn::Right;
+        assert!(stick.update(1, &report(0, max, false)).is_empty());
+        assert!(stick.update(0, &[11, 0]).is_empty());
+        assert_eq!(stick.update(1, &report(0, 0, false)), [(Signal::Stick(Up), false)]);
+        assert_eq!(stick.update(0, &hid_up), [(Signal::Stick(Right), true)]);
+    }
+
+    #[test]
+    fn only_the_live_mode_changes_calibration_and_only_at_rest() {
+        let mut stick = Stick::default();
+        let x = report(i16::MAX, 0, false);
+        let up = Signal::Stick(Cardinal::Up);
+        let right = Signal::Stick(Cardinal::Right);
+        for mode in [StickMode::FourWay, StickMode::EightWay] {
+            stick.settings.mode = Some(mode);
+            assert_eq!(stick.update(1, &x), [(up, true)]);
+            // The scan knows the new mode, but C5 did not return an orientation.
+            stick.settings.mode = Some(StickMode::Analog);
+            assert!(stick.update(1, &x).is_empty());
+            assert_eq!(stick.update(1, &report(0, 0, false)), [(up, false)]);
+            assert_eq!(stick.update(1, &x), [(right, true)]);
+            assert_eq!(stick.update(1, &report(0, 0, false)), [(right, false)]);
+        }
+    }
+
+    #[test]
+    fn both_xinput_pairs_keep_legacy_calibration_without_a_known_mode() {
         use Cardinal::*;
         // Synthetic reports exercise the mapper independently of firmware orientation.
         for (side, offset) in [(StickSide::Left, 6), (StickSide::Right, 10)] {
-            let mut stick = Stick { side, ..Default::default() };
+            let mut stick =
+                Stick { settings: StickSettings { side: Some(side), ..Default::default() }, ..Default::default() };
             for (x, y, expected) in [
                 (24000i16, 0i16, vec![Up]),
                 (24000, -24000, vec![Up, Right]),
@@ -716,7 +793,7 @@ mod tests {
         let mut usb = [0u8; 20];
         usb[..3].copy_from_slice(&[0, 0x14, 0x40]);
         for (side, expected) in [(StickSide::Left, Output::KeyDown(b)), (StickSide::Right, Output::KeyUp(b))] {
-            stick.side = side;
+            stick.settings.side = Some(side);
             let changes = stick.update(1, &usb);
             let [(Signal::StickClick, down)] = changes.as_slice() else { panic!() };
             assert_eq!(router.stick(&target, Signal::StickClick, *down).0, Verdict::Replace(vec![(expected, 0)]));

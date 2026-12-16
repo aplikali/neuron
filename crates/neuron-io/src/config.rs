@@ -88,12 +88,12 @@ impl StickTuning {
     pub const MAX: u8 = 60;
 
     pub fn mapper(self) -> neuron_core::StickMapperConfig {
-        // The default Tartarus orientation sends +X forward on either stick.
+        // User-selected turn relative to the directions the controller reports.
         let rotation = match self.turn {
-            StickTurn::None => 90.,
-            StickTurn::Left => 180.,
-            StickTurn::Right => 0.,
-            StickTurn::Half => 270.,
+            StickTurn::None => 0.,
+            StickTurn::Left => 90.,
+            StickTurn::Right => 270.,
+            StickTurn::Half => 180.,
         };
         neuron_core::StickMapperConfig {
             rotation,
