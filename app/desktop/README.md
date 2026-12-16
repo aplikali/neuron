@@ -492,6 +492,24 @@ Only **Analogique pur** uses **Affectation** (left or right controller stick) an
 (default or rotated). A dash marks an inapplicable setting. An unknown value means the
 reading was unavailable or unrecognized. The comparison does not enumerate every keymap.
 
+To change the **onboard** stick, show the active profile and open **Disposition**.
+On an identified USB Tartarus V2 Pro running firmware 1.02 in **Analogique pur**, choose
+**Stick gauche** or **Stick droit**, or preview **Par défaut** or **Pivoté**. The diagram
+labels the four physical directions as in Synapse, before Neuron's local rotation.
+Choose the original option or **Annuler** to return to the current settings. Escape closes
+the panel. Check the device, active profile number, keymap and old and new values.
+Only **Écrire sur le pavé** commits the change.
+Leave the profile and keymap selected until Neuron has finished reading back the edit.
+Each confirmation changes one setting. Neuron never mirrors it to a second slot.
+
+Neuron saves the previous analog values, Standard and Hypershift key records and
+available actuation points in a timestamped file under the configuration folder's
+`backups/`. To reverse an edit, select the previous value and confirm again. After
+an uncertain result, refresh with ⌘R before deciding what to do. Neuron never retries
+the write automatically. The hardware checks covered slot 1 on keymap 2. Orientation
+survived reconnection and differed between keymaps 2 and 3. Whether a side change
+also affects other keymaps is still unknown.
+
 After a refresh Neuron uses the live analog assignment for both the XInput axes and click.
 It keeps the historical right stick fallback when the side cannot be determined. The other
 stick and triggers do not drive these bindings. If Synapse maps WASD to the same controller

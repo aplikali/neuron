@@ -1338,6 +1338,118 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tartarus_analog_edit_requires_a_click_and_the_original_target(cx: &mut TestAppContext) {
+    use super::{editor::Op, snapshots::identify_pad};
+    use neuron_devices::razer::tartarus::{AnalogEdit, Orientation, StickSide};
+    use neuron_runtime::HardwareCommand;
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let scan = || {
+            let mut inv = reading(&["1532:02eb"]);
+            identify_pad(&mut inv.devices[0]);
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, scan());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("keymaps", cx);
+        let guide = w.find("stick-guide").bounds();
+        w.click("stick-right", cx);
+        w.click("stick-default", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::TartarusKeymaps)));
+        assert!(w.try_find("confirm-op").is_none());
+        w.click("stick-rotated", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::EditStick(_))));
+        assert_eq!(w.find("stick-guide").bounds(), guide);
+        assert!(w.find("confirm-op").bounds().bottom() <= w.viewport_size().height - px(20.));
+        w.click("stick-default", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::TartarusKeymaps)));
+        w.click("stick-left", cx);
+        w.click("cancel-op", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::TartarusKeymaps)));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("stick-left", cx);
+        w.press("enter", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::EditStick(_))));
+        w.press("escape", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        for mutate in 0..3 {
+            w.click("keymaps", cx);
+            w.click("stick-rotated", cx);
+            view.update(cx, |studio, cx| {
+                let mut inv = scan();
+                let pad = &mut inv.devices[0];
+                match mutate {
+                    0 => pad.location = Some(43),
+                    1 => pad.keymaps.as_mut().unwrap().active = 3,
+                    _ => pad.keymaps.as_mut().unwrap().stick.side = Some(StickSide::Left),
+                }
+                studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+                cx.notify();
+            });
+            w.click("confirm-op", cx);
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            w.press("escape", cx);
+            view.update(cx, |studio, cx| {
+                studio.live.as_mut().unwrap().update(&mut studio.session, scan());
+                cx.notify();
+            });
+            w.render_frame(cx);
+        }
+        for (button, edit) in [
+            ("stick-left", AnalogEdit::Side(StickSide::Left)),
+            ("stick-rotated", AnalogEdit::Orientation(Orientation::Rotated)),
+        ] {
+            w.click("keymaps", cx);
+            w.click(button, cx);
+            w.click("confirm-op", cx);
+            view.update(cx, |studio, cx| {
+                let Some(HardwareCommand::SetStick(change)) = studio.live.as_mut().unwrap().test_command.take() else {
+                    panic!()
+                };
+                assert_eq!((change.profile, change.keymap, change.edit), (1, 2, edit));
+                assert_eq!(studio.session.keymaps().unwrap().stick, change.before);
+                assert!(!studio.session.native_dirty());
+                let mut inv = scan();
+                inv.devices[0].keymaps.as_mut().unwrap().stick = change.after();
+                let id = studio.session.unit().id.clone();
+                studio.complete_command(id, HardwareCommand::SetStick(change), Ok(None), inv, cx);
+                assert!(matches!(studio.modal, Some(Op::TartarusKeymaps)));
+                assert_eq!(studio.session.keymaps().unwrap().stick, change.after());
+            });
+            w.render_frame(cx);
+            w.click(button, cx);
+            assert!(w.try_find("confirm-op").is_none());
+            w.press("escape", cx);
+        }
+        for missing in 0..3 {
+            view.update(cx, |studio, cx| {
+                let mut inv = scan();
+                let stick = &mut inv.devices[0].keymaps.as_mut().unwrap().stick;
+                match missing {
+                    0 => stick.mode = None,
+                    1 => stick.side = None,
+                    _ => stick.orientation = None,
+                }
+                studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.click("keymaps", cx);
+            assert!(w.find("stick-incomplete").visible());
+            assert!(w.find("refresh-keymaps").visible());
+            assert!(w.try_find("stick-left").is_none());
+            assert!(w.try_find("stick-rotated").is_none());
+            w.press("escape", cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_keymaps_refresh_in_place_without_moving_a_draft(cx: &mut TestAppContext) {
     use super::{editor::Op, live::InventoryRead, native::Value};
     use neuron_devices::razer::mapping::Action;

@@ -200,6 +200,7 @@ impl Studio {
         let text = match command {
             Cmd::Activate { .. } => "Activation sur l’appareil…",
             Cmd::Dpi(_) => "Changement de palier DPI…",
+            Cmd::SetStick(_) => "Sauvegarde et écriture du stick… Ne débranche pas le pavé.",
             Cmd::SetDpi(_) => "Réglage de la sensibilité…",
             Cmd::Create => "Création du profil sur l’appareil…",
             Cmd::Delete(_) => "Sauvegarde et suppression du profil…",
@@ -285,6 +286,9 @@ impl Studio {
                 } else {
                     self.modal = Some(Op::Error(format!("Le profil {number} a été créé. Actualise pour le relire.")));
                 }
+            }
+            Ok(None) if matches!(command, Cmd::SetStick(_)) && s.device_ready() && s.unit().id == id => {
+                self.modal = Some(Op::TartarusKeymaps);
             }
             Ok(None) => {}
         }

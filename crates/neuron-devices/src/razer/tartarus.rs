@@ -3,7 +3,7 @@
 use super::report::{Command, commands};
 
 mod analog_edit;
-pub use analog_edit::{AnalogEdit, AnalogPreview};
+pub use analog_edit::{AnalogChange, AnalogEdit, AnalogPreview};
 
 /// Observed in Synapse and on firmware 1.02. This does not describe the center button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,12 @@ fn read_stick(profile: u8, get: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> 
     settings
 }
 
+pub fn valid_profiles(active: u8, capacity: u8, slots: &[u8]) -> bool {
+    (1..=4).contains(&capacity)
+        && slots.contains(&active)
+        && slots.iter().enumerate().all(|(i, n)| (1..=capacity).contains(n) && !slots[..i].contains(n))
+}
+
 /// On demand only. Read each stored slot directly, even when it is inactive.
 pub fn stick_settings(
     active: u8,
@@ -60,10 +66,7 @@ pub fn stick_settings(
     slots: &[u8],
     mut get: impl FnMut(Command) -> Option<Vec<u8>>,
 ) -> Option<Vec<StickSettings>> {
-    if !(1..=4).contains(&capacity)
-        || !slots.contains(&active)
-        || slots.iter().enumerate().any(|(i, n)| !(1..=capacity).contains(n) || slots[..i].contains(n))
-        || selection(commands::LIVE, &get(selected(commands::LIVE))?)? != keymap
+    if !valid_profiles(active, capacity, slots) || selection(commands::LIVE, &get(selected(commands::LIVE))?)? != keymap
     {
         return None;
     }

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="344" height="180" viewBox="0 0 344 180">
+  <!-- Thumb module viewed from above, with the three selectors on the left. -->
+  <g fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <g opacity=".43">
+      <path d="M92 48 101 53 108 39 Q116 26 134 31 L201 50 Q217 54 230 42 M91 131 Q98 142 122 146 L164 152 Q190 155 206 138 L230 109"/>
+      <path d="M108 43 Q116 34 134 39 L201 57 Q216 60 230 51 M98 130 Q107 136 125 139 L165 145 Q187 147 200 132 L230 97"/>
+      <path d="M93 48 Q97 50 99 57 L96 73 M96 102 94 124 90 129"/>
+      <circle cx="119" cy="62" r="13"/>
+      <circle cx="119" cy="62" r="9" opacity=".56"/>
+      <circle cx="112" cy="102" r="8.5"/>
+      <circle cx="115" cy="125" r="8.5"/>
+      <circle cx="172" cy="90" r="41"/>
+    </g>
+    <g opacity=".82" stroke-width="1.25">
+      <path d="M172 34V62 M172 118V146 M83 90H144 M200 90H261"/>
+    </g>
+  </g>
+  <g fill="black">
+    <circle cx="172" cy="34" r="2.6"/><circle cx="172" cy="146" r="2.6"/>
+    <circle cx="83" cy="90" r="2.6"/><circle cx="261" cy="90" r="2.6"/>
+  </g>
+</svg>

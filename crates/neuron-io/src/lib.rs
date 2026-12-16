@@ -30,6 +30,7 @@ mod razer_buttons;
 mod registry;
 pub mod scan;
 pub mod service;
+mod tartarus_stick;
 pub mod units;
 
 pub use defy_layer::{KeyChange, KeymapStatus, is_dygma};

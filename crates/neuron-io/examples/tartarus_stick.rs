@@ -32,7 +32,7 @@ fn main() -> Result<(), &'static str> {
     let other_side = if side == StickSide::Right { StickSide::Left } else { StickSide::Right };
     let other_orientation =
         if orientation == Orientation::Default { Orientation::Rotated } else { Orientation::Default };
-    println!("Synapse targeted slots 1 and 4 in the captures. Single-slot behavior is unverified.");
+    println!("Synapse targeted slots 1 and 4. Single-slot edits were checked only on firmware 1.02, slot 1, keymap 2.");
     for edit in [AnalogEdit::Side(other_side), AnalogEdit::Orientation(other_orientation)] {
         if let Some(pair) = edit.preview(active, maps, &stored)? {
             println!("Preview only · {edit:?}\n{pair}");

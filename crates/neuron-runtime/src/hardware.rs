@@ -8,6 +8,7 @@ pub enum HardwareCommand {
     Activate { from: u8, to: u8 },
     Dpi(DpiStep),
     SetDpi(DpiChange),
+    SetStick(neuron_devices::razer::tartarus::AnalogChange),
     Create,
     Delete(u8),
     Rename { slot: u8, name: String },
@@ -16,6 +17,18 @@ pub enum HardwareCommand {
 }
 
 impl HardwareCommand {
+    pub fn supports_stick_edit(d: &DeviceStatus) -> bool {
+        d.connection == "1532:02eb"
+            && d.kind == Some(DeviceKind::Keypad)
+            && d.firmware.as_deref() == Some("1.02")
+            && d.location.is_some()
+            && !d.bluetooth
+            && neuron_io::units::read_by_serial(d)
+            && d.onboard.as_ref().is_some_and(|o| {
+                o.slots == 4 && neuron_devices::razer::tartarus::valid_profiles(o.active, o.slots, &o.profiles)
+            })
+    }
+
     fn takes_profile_control(&self) -> bool {
         matches!(self, Self::Activate { .. } | Self::Delete(_))
     }
@@ -36,6 +49,9 @@ impl HardwareCommand {
         let holds = |n: &u8| (1..=o.slots).contains(n) && o.profiles.contains(n);
         let valid = match self {
             Self::Activate { from, to } => o.active == *from && holds(to),
+            Self::SetStick(change) => {
+                Self::supports_stick_edit(d) && d.keymaps.as_ref().is_some_and(|maps| change.matches(o.active, maps))
+            }
             Self::SetDpi(change) => {
                 mouse
                     && !d.bluetooth
@@ -130,6 +146,9 @@ impl Reader {
                     .ok_or("La sélection active a changé sur l’appareil. Réessaie.")?;
             }
             HardwareCommand::Dpi(step) => self.devices.run_command(id, DeviceCommand::Dpi { step })?,
+            HardwareCommand::SetStick(change) => {
+                self.devices.set_tartarus_stick(id, address, change, self.config.clone())?;
+            }
             HardwareCommand::SetDpi(change) => self.devices.set_current_dpi(id, address, change)?,
             HardwareCommand::Create => return self.devices.edit_profiles(id, None).map(Some),
             HardwareCommand::Delete(slot) => {
@@ -205,6 +224,47 @@ mod tests {
         d.kind = Some(DeviceKind::Mouse);
         assert!(edit(3, Some(8)).validate(&d).is_err());
         assert!(edit(3, None).validate(&d).is_ok());
+    }
+
+    #[test]
+    fn stick_edit_requires_identified_usb_keypad_and_exact_live_analog_reading() {
+        use neuron_devices::razer::tartarus::*;
+        let mut d = device(DeviceKind::Keypad);
+        d.id = "razer:TEST".into();
+        d.serial = Some("TEST".into());
+        d.firmware = Some("1.02".into());
+        d.connection = "1532:02eb".into();
+        d.location = Some(42);
+        d.onboard.as_mut().unwrap().slots = 4;
+        d.onboard.as_mut().unwrap().active = 1;
+        let before = StickSettings {
+            profile: 0,
+            mode: Some(StickMode::Analog),
+            side: Some(StickSide::Right),
+            orientation: Some(Orientation::Default),
+        };
+        d.keymaps = Some(Keymaps { active: 2, names: vec![(2, String::new())], stick: before });
+        let cmd = SetStick(AnalogChange { profile: 1, keymap: 2, before, edit: AnalogEdit::Side(StickSide::Left) });
+        assert!(cmd.validate(&d).is_ok());
+        assert!(!cmd.takes_profile_control());
+        let reject = |modify: fn(&mut DeviceStatus)| {
+            let mut other = d.clone();
+            modify(&mut other);
+            assert!(cmd.validate(&other).is_err());
+        };
+        reject(|d| d.serial = None);
+        reject(|d| d.firmware = None);
+        reject(|d| d.location = None);
+        reject(|d| d.bluetooth = true);
+        reject(|d| d.connection = "1532:0244".into());
+        reject(|d| d.onboard.as_mut().unwrap().slots = 3);
+        reject(|d| d.onboard.as_mut().unwrap().profiles = vec![1, 1]);
+        reject(|d| d.onboard.as_mut().unwrap().profiles = vec![1, 5]);
+        reject(|d| d.onboard.as_mut().unwrap().profiles = vec![2, 4]);
+        reject(|d| d.onboard.as_mut().unwrap().active = 3);
+        reject(|d| d.keymaps.as_mut().unwrap().active = 3);
+        reject(|d| d.keymaps.as_mut().unwrap().stick.orientation = Some(Orientation::Rotated));
+        reject(|d| d.keymaps.as_mut().unwrap().stick.mode = Some(StickMode::EightWay));
     }
 
     #[test]

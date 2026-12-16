@@ -35,6 +35,7 @@ pub struct Reading {
     pub issue: Option<String>,
     pub model: String,
     pub razer: Option<razer::Profiles>,
+    pub supports_stick_edit: bool,
     pub keymaps: Option<neuron_devices::razer::tartarus::Keymaps>,
     pub active: Option<u8>,
     pub codes: Vec<Vec<u16>>,
@@ -209,6 +210,7 @@ pub(super) fn read_unit(
     let native_layer = device.active_layer.filter(|&n| n < layers.len()).unwrap_or(0);
     let last_key = base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0);
     let reading = Reading {
+        supports_stick_edit: neuron_runtime::HardwareCommand::supports_stick_edit(&device),
         stats,
         connection,
         status,

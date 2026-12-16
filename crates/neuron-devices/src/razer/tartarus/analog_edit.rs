@@ -1,4 +1,4 @@
-//! Offline preview of one analog setting. See the Synapse observations in docs/layers.md.
+//! One explicit analog setting at a time. See the Synapse observations in docs/layers.md.
 //! No transport here. In particular, never infer a second destination from Synapse's hybrid slot.
 use std::fmt;
 
@@ -11,7 +11,7 @@ pub enum AnalogEdit {
     Orientation(Orientation),
 }
 
-/// Display only. Keep the unverified pair private so it cannot be passed to a transport.
+/// Display-only preview. The checked transaction below owns the underlying requests.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AnalogPreview([Command; 2]);
 
@@ -36,6 +36,15 @@ impl AnalogEdit {
         maps: &Keymaps,
         stored: &[StickSettings],
     ) -> Result<Option<AnalogPreview>, &'static str> {
+        let mut rows = stored.iter().filter(|row| row.profile == active);
+        let expected = StickSettings { profile: active, ..maps.stick };
+        if rows.next() != Some(&expected) || rows.next().is_some() {
+            return Err("Missing, ambiguous or different stored settings for the active profile");
+        }
+        self.plan(active, maps)
+    }
+
+    fn plan(self, active: u8, maps: &Keymaps) -> Result<Option<AnalogPreview>, &'static str> {
         if !(1..=4).contains(&active)
             || !(1..=8).contains(&maps.active)
             || !maps.names.iter().any(|(n, _)| *n == maps.active)
@@ -51,11 +60,6 @@ impl AnalogEdit {
         else {
             return Err("Both live analog settings are required");
         };
-        let mut rows = stored.iter().filter(|row| row.profile == active);
-        let expected = StickSettings { profile: active, ..maps.stick };
-        if rows.next() != Some(&expected) || rows.next().is_some() {
-            return Err("Missing, ambiguous or different stored settings for the active profile");
-        }
         // USBPcap, Synapse 4, interface 3. 02/37 precedes each individual edit. 02/36
         // also appeared during *selection* and 02/38 during mode changes. Omit both.
         let (id, value) = match self {
@@ -64,6 +68,67 @@ impl AnalogEdit {
             _ => return Ok(None),
         };
         Ok(Some(AnalogPreview([Command::new(2, 0x37, 1, &[maps.active]), Command::new(2, id, 2, &[active, value])])))
+    }
+}
+
+/// The exact live reading the user confirmed, including the field that must stay unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnalogChange {
+    pub profile: u8,
+    pub keymap: u8,
+    pub before: StickSettings,
+    pub edit: AnalogEdit,
+}
+
+impl AnalogChange {
+    pub fn matches(&self, active: u8, maps: &Keymaps) -> bool {
+        self.profile == active
+            && self.keymap == maps.active
+            && self.before == maps.stick
+            && self.edit.plan(active, maps).is_ok_and(|pair| pair.is_some())
+    }
+
+    pub fn after(&self) -> StickSettings {
+        match self.edit {
+            AnalogEdit::Side(side) => StickSettings { side: Some(side), ..self.before },
+            AnalogEdit::Orientation(orientation) => StickSettings { orientation: Some(orientation), ..self.before },
+        }
+    }
+
+    /// Issue only the confirmed pair, with a second check between requests. Compare both
+    /// readings because the stored GET does not echo the keymap. Never mirror another slot.
+    pub fn apply(
+        &self,
+        maps: &Keymaps,
+        mut exchange: impl FnMut(Command) -> Option<Vec<u8>>,
+    ) -> Result<(), &'static str> {
+        const STALE: &str = "Le profil, la disposition ou le stick a changé. Actualise le pavé avec ⌘R.";
+        const UNCERTAIN: &str = "Écriture du stick non confirmée. Vérifie le réglage sur le pavé avant de réessayer.";
+        if !self.matches(self.profile, maps) {
+            return Err(STALE);
+        }
+        let check = |expected: StickSettings, get: &mut dyn FnMut(Command) -> Option<Vec<u8>>| {
+            let mut read = |cmd| get(cmd);
+            super::matches_live(self.profile, self.keymap, &mut read)
+                && super::read_stick(commands::LIVE, &mut read) == expected
+                && super::read_stick(self.profile, &mut read) == StickSettings { profile: self.profile, ..expected }
+                && read(super::selected(self.profile)).and_then(|a| super::selection(self.profile, &a))
+                    == Some(self.keymap)
+                && super::matches_live(self.profile, self.keymap, &mut read)
+        };
+        if !check(self.before, &mut exchange) {
+            return Err(STALE);
+        }
+        let AnalogPreview([context, setting]) = self.edit.plan(self.profile, maps)?.ok_or(STALE)?;
+        let selected = exchange(context).is_some();
+        if !check(self.before, &mut exchange) || !selected {
+            return Err(UNCERTAIN);
+        }
+        let acknowledged = exchange(setting).is_some();
+        if !check(self.after(), &mut exchange) || !acknowledged {
+            return Err(UNCERTAIN);
+        }
+        Ok(())
     }
 }
 
@@ -82,6 +147,76 @@ mod tests {
                 side: Some(StickSide::Right),
                 orientation: Some(Orientation::Default),
             },
+        }
+    }
+
+    #[test]
+    fn guarded_edit_checks_both_readings_and_never_resends() {
+        for (edit, id) in
+            [(AnalogEdit::Side(StickSide::Left), 0x44), (AnalogEdit::Orientation(Orientation::Rotated), 0x45)]
+        {
+            let maps = analog();
+            let change = AnalogChange { profile: 1, keymap: 2, before: maps.stick, edit };
+            for (fault, count) in [
+                ("ok", 2),
+                ("stored mismatch", 0),
+                ("profile change", 0),
+                ("context timeout", 1),
+                ("selector moved", 1),
+                ("mode changed", 1),
+                ("write timeout", 2),
+                ("live unchanged", 2),
+                ("stored unchanged", 2),
+                ("other field changed", 2),
+                ("selector moved after write", 2),
+            ] {
+                let mut writes = vec![];
+                let mut checked_after = false;
+                let result = change.apply(&maps, |cmd| {
+                    let n = writes.len();
+                    if !cmd.is_read() {
+                        writes.push(cmd);
+                        return if matches!((n, fault), (0, "context timeout") | (1, "write timeout")) {
+                            None
+                        } else {
+                            Some(vec![])
+                        };
+                    }
+                    if n == 2 {
+                        checked_after = true
+                    }
+                    if cmd == commands::active_profile() {
+                        return Some(vec![if fault == "profile change" { 4 } else { 1 }]);
+                    }
+                    let p = cmd.args[0];
+                    let value = match cmd.id {
+                        0xb6 if (n == 1 && fault == "selector moved")
+                            || (n == 2 && fault == "selector moved after write") =>
+                        {
+                            3
+                        }
+                        0xb6 => 2,
+                        0xb9 => u8::from(n == 1 && fault == "mode changed"),
+                        0xc4 | 0xc5 if n == 0 => u8::from(fault == "stored mismatch" && p == 1),
+                        0xc4 | 0xc5 if n == 1 => 0,
+                        0xc4 | 0xc5 if cmd.id == (id | 0x80) => {
+                            u8::from(!matches!((fault, p), ("live unchanged", 0) | ("stored unchanged", 1)))
+                        }
+                        0xc4 | 0xc5 => u8::from(fault == "other field changed"),
+                        _ => panic!("unexpected GET"),
+                    };
+                    Some(vec![p, value])
+                });
+                assert_eq!(result.is_ok(), fault == "ok", "{fault}");
+                assert_eq!(writes.len(), count, "{fault}");
+                if count > 0 {
+                    assert_eq!(writes[0], Command::new(2, 0x37, 1, &[2]))
+                }
+                if count == 2 {
+                    assert_eq!(writes[1], Command::new(2, id, 2, &[1, 1]));
+                    assert!(checked_after);
+                }
+            }
         }
     }
 
