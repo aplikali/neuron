@@ -2,9 +2,71 @@
 //! independent of switching the slot in use. Only explicit actions call run.
 use super::*;
 use editor::Op;
+use gpui_kit::component::input::Input;
 use neuron_core::{DeviceId, DpiStep};
 use neuron_io::DpiChange;
 use neuron_runtime::{HardwareCommand as Cmd, Inventory};
+
+/// Shared by the live sensitivity and onboard clutch editors. Each caller
+/// validates the pair against its own device command before applying it.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct DpiAxes {
+    pub x: Entity<InputState>,
+    y: Option<Entity<InputState>>,
+}
+
+impl DpiAxes {
+    pub fn new((x, y): (u16, u16), w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        Self { x: Studio::dpi_field(x, w, cx), y: (x != y).then(|| Studio::dpi_field(y, w, cx)) }
+    }
+
+    pub fn values(&self, cx: &App) -> Option<(u16, u16)> {
+        let x = Studio::read_dpi(&self.x, cx)?;
+        let y = self.y.as_ref().map_or(Some(x), |field| Studio::read_dpi(field, cx))?;
+        Some((x, y))
+    }
+
+    fn toggle(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
+        let field = if self.y.take().is_some() {
+            &self.x
+        } else {
+            let draft = self.x.read(cx).value();
+            self.y.insert(Studio::dpi_field(draft, w, cx))
+        };
+        field.update(cx, |f, cx| {
+            f.focus(w, cx);
+            f.select_all(w, cx);
+        });
+    }
+
+    pub fn fields(&self, t: Palette, cx: &Context<Studio>, axes: fn(&mut Studio) -> Option<&mut Self>) -> Div {
+        let field = |f, label| div().w(px(84.)).child(Input::new(f).aria_label(label));
+        let mut fields = row().gap(px(8.));
+        let label = if let Some(y) = &self.y {
+            fields = fields
+                .child(bold("X", 13., t.sub))
+                .child(field(&self.x, "DPI X"))
+                .child(bold("Y", 13., t.sub))
+                .child(field(y, "DPI Y"));
+            "Lier à X"
+        } else {
+            fields = fields.child(field(&self.x, "DPI X et Y"));
+            "Séparer X et Y"
+        };
+        fields.child(bold("DPI", 13., t.sub)).child(gap()).child(
+            button("dpi-axes", label, cx, move |studio, w, cx| {
+                if let Some(axes) = axes(studio) {
+                    axes.toggle(w, cx);
+                }
+            })
+            .h(px(32.))
+            .px(px(10.))
+            .bg(rgb(t.raised))
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .child(bold(label, 13., t.text)),
+        )
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Sensitivity {
@@ -12,8 +74,7 @@ pub struct Sensitivity {
     profile: u8,
     stage: u8,
     before: (u16, u16),
-    pub x: Entity<InputState>,
-    pub y: Option<Entity<InputState>>,
+    pub axes: DpiAxes,
 }
 
 impl Sensitivity {
@@ -30,12 +91,8 @@ impl Sensitivity {
         if !self.available(s) {
             return None;
         }
-        let x = Studio::read_dpi(&self.x, cx)?;
-        let y = match &self.y {
-            Some(field) => Studio::read_dpi(field, cx)?,
-            None => x,
-        };
-        let change = DpiChange { profile: self.profile, stage: self.stage, before: self.before, after: (x, y) };
+        let after = self.axes.values(cx)?;
+        let change = DpiChange { profile: self.profile, stage: self.stage, before: self.before, after };
         change.valid().then_some(change)
     }
 }
@@ -137,13 +194,9 @@ impl Studio {
         if !unit.identified || self.page != Page::Configure || self.is_saving() {
             return;
         }
-        let x = Self::dpi_field(before.0, w, cx);
-        let y = (before.0 != before.1).then(|| Self::dpi_field(before.1, w, cx));
-        self.open_op(
-            Op::Sensitivity(Sensitivity { id: unit.id.clone(), profile, stage, before, x: x.clone(), y }),
-            w,
-            cx,
-        );
+        let axes = DpiAxes::new(before, w, cx);
+        let x = axes.x.clone();
+        self.open_op(Op::Sensitivity(Sensitivity { id: unit.id.clone(), profile, stage, before, axes }), w, cx);
         x.update(cx, |field, cx| {
             field.focus(w, cx);
             field.select_all(w, cx);

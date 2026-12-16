@@ -211,6 +211,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if name == "native-clutch" {
                         w.click(("native-choice", 6usize), cx);
                         w.input("1250", cx);
+                        w.click("dpi-axes", cx);
+                        w.input("925", cx);
                     }
                     if name == "native-side-scroll" {
                         w.click(("native-choice", 8usize), cx);
@@ -705,7 +707,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "dpi-settings" => {
                         studio.edit_dpi(w, cx);
                         let Some(editor::Op::Sensitivity(draft)) = &studio.modal else { panic!() };
-                        draft.x.update(cx, |f, cx| f.set_value("2400", w, cx));
+                        draft.axes.x.update(cx, |f, cx| f.set_value("2400", w, cx));
                     }
                     "dpi-current" => {
                         studio.close_op(w, cx);

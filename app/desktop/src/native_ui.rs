@@ -1,7 +1,7 @@
 //! Native firmware actions have different semantics and encodings from Neuron bindings.
 use super::*;
 use editor::Op;
-use gpui_kit::component::input::Input;
+use hardware::DpiAxes;
 use inspector::{Kind, Picker};
 use native::Value;
 use neuron_core::{LayerMode, MediaKey};
@@ -55,8 +55,7 @@ impl Studio {
             Kind::Inherit => Some(Value::Key(K::Transparent)),
             Kind::Other if matches!(p.native, Some(Value::Button(R::DpiClutch { .. }))) => {
                 let error = "DPI de 100 à 30 000";
-                let x = p.dpi.as_ref().and_then(|f| Self::read_dpi(f, cx)).ok_or(error)?;
-                let y = p.dpi_y.as_ref().map_or(Some(x), |f| Self::read_dpi(f, cx)).ok_or(error)?;
+                let (x, y) = p.clutch.as_ref().and_then(|axes| axes.values(cx)).ok_or(error)?;
                 let action = R::DpiClutch { x, y };
                 action.check().map_err(|_| error)?;
                 Some(Value::Button(action))
@@ -231,11 +230,8 @@ impl Studio {
                             let p = studio.picker.as_mut().unwrap();
                             p.native = Some(v.clone());
                             if let Value::Button(R::DpiClutch { x, y }) = v {
-                                let field = p.dpi.get_or_insert_with(|| Self::dpi_field(x, w, cx));
-                                if x != y {
-                                    p.dpi_y.get_or_insert_with(|| Self::dpi_field(y, w, cx));
-                                }
-                                field.update(cx, |f, cx| {
+                                let axes = p.clutch.get_or_insert_with(|| DpiAxes::new((x, y), w, cx));
+                                axes.x.update(cx, |f, cx| {
                                     f.focus(w, cx);
                                     f.select_all(w, cx);
                                 });
@@ -257,20 +253,9 @@ impl Studio {
             }
         }
         if matches!(p.native, Some(Value::Button(R::DpiClutch { .. })))
-            && let Some(x) = &p.dpi
+            && let Some(axes) = &p.clutch
         {
-            let field = |f, label| div().w(px(96.)).child(Input::new(f).aria_label(label));
-            let mut fields = row().gap(px(8.));
-            if let Some(y) = &p.dpi_y {
-                fields = fields
-                    .child(bold("X", 13., t.sub))
-                    .child(field(x, "DPI X"))
-                    .child(bold("Y", 13., t.sub))
-                    .child(field(y, "DPI Y"));
-            } else {
-                fields = fields.child(field(x, "DPI maintenus"));
-            }
-            panel = panel.child(fields.child(text("DPI jusqu’au relâchement", 13., t.sub)));
+            panel = panel.child(axes.fields(t, cx, |studio| studio.picker.as_mut()?.clutch.as_mut()));
         }
         let value = self.native_value(p, cx);
         panel = panel.children(match &value {

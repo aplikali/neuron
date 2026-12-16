@@ -599,19 +599,12 @@ impl Studio {
                 let r = s.unit().reading.as_ref().unwrap();
                 enabled = draft.change(s, cx).is_some();
                 let target = format!("{} · {}", s.unit().name, r.active_name().unwrap_or_default());
-                let mut fields = row().gap(px(8.));
-                if let Some(y) = &draft.y {
-                    fields = fields
-                        .child(bold("X", 13., t.sub))
-                        .child(Input::new(&draft.x).aria_label("DPI X"))
-                        .child(bold("Y", 13., t.sub))
-                        .child(Input::new(y).aria_label("DPI Y"));
-                } else {
-                    fields = fields.child(Input::new(&draft.x).aria_label("Sensibilité en DPI"));
-                }
                 panel = panel
                     .child(bold(target, 13., t.sub).truncate())
-                    .child(fields.child(bold("DPI", 13., t.sub)))
+                    .child(draft.axes.fields(t, cx, |studio| match &mut studio.modal {
+                        Some(Op::Sensitivity(draft)) => Some(&mut draft.axes),
+                        _ => None,
+                    }))
                     .child(text("De 100 à 30 000 DPI, par pas de 50.", 12., t.dim));
                 ("Appliquer", "Ce réglage est temporaire. Un changement de palier ou de profil, ou la fin d’un maintien des DPI, peut rétablir la valeur enregistrée.".into())
             }

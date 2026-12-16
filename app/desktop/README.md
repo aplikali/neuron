@@ -369,7 +369,9 @@ On supported USB and HyperSpeed mice, **−** and **+** move between DPI presets
 To use 2400 DPI between the 1600 and 3200 presets, click the value beside **Sensibilité**,
 type `2400` and choose **Appliquer**. This sets the mouse's current sensitivity immediately,
 even when you are previewing a different profile. The range is 100 to 30,000 in steps of 50.
-If the mouse reports different X and Y values, you can edit them separately.
+Choose **Séparer X et Y** to start both axes at the value you typed, then edit Y.
+Different values open in separate fields. **Lier à X** replaces Y with X in the form.
+Only **Appliquer** sends the change.
 Neuron checks the active profile, stage and sensitivity before applying and reads both axes
 back afterwards. Direct entry needs a readable live stage table and active profile.
 
@@ -424,8 +426,9 @@ if directions work but the click does not.
   number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
   the saved mappings on the device, even when the editor has a draft.
 - On a mouse, choose **Fonction de l’appareil** and **Maintenir les DPI** to set the sensitivity
-  while the button is down (100 to 30,000 DPI). A new assignment starts at 400. An existing
-  assignment with different horizontal and vertical values shows separate X and Y fields.
+  while the button is down (100 to 30,000 DPI). A new assignment starts at 400.
+  **Séparer X et Y** and **Lier à X** work as in **Sensibilité**. Existing assignments
+  with different horizontal and vertical values open with both fields visible.
   **Défilement continu à gauche** and **Défilement continu à droite** repeat while held.
   For a single horizontal wheel event, use **Souris** instead. Applying these choices only
   changes the native draft.
