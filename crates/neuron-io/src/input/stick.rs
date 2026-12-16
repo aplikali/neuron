@@ -2,7 +2,7 @@
 //! No USB configuration writes or polling. The transport retries transient failures.
 use super::super::router::Verdict;
 use super::{Shared, Via, named, run_scripts};
-use crate::config::{StickRoute, StickTuning};
+use crate::config::{StickRoute, StickTuning, StickTurn};
 use crate::service::StickInputs;
 #[path = "ojd.rs"]
 mod ojd;
@@ -31,8 +31,33 @@ const AXES: [(Direction, Cardinal); 4] = [
     (Direction::RIGHT, Cardinal::Right),
 ];
 
+// XINPUT_GAMEPAD.wButtons, low nibble. The keypad already applied its
+// thresholds and orientation. Only rotate by the explicit local preference.
+fn dpad(buttons: u8, four_way: bool, turn: StickTurn) -> Direction {
+    let bits = buttons & 0x0f;
+    if (four_way && bits.count_ones() > 1) || bits & 3 == 3 || bits & 12 == 12 {
+        return Direction::NONE;
+    }
+    let directions = [Direction::UP, Direction::RIGHT, Direction::DOWN, Direction::LEFT];
+    let offset = match turn {
+        StickTurn::None => 0,
+        StickTurn::Right => 1,
+        StickTurn::Half => 2,
+        StickTurn::Left => 3,
+    };
+    let mut result = Direction::NONE;
+    for (i, mask) in [1, 8, 2, 4].into_iter().enumerate() {
+        if bits & mask != 0 {
+            result = result | directions[(i + offset) % 4];
+        }
+    }
+    result
+}
+
 #[derive(Default)]
 struct Stick {
+    pad: Direction,
+    pad_turn: StickTurn,
     // An idle report on one interface must not cancel the other interface.
     channels: [StickMapper; 2],
     exclusive_source: Option<usize>,
@@ -45,6 +70,9 @@ struct Stick {
 
 impl Stick {
     fn direction(&self) -> Direction {
+        if !self.pad.is_empty() {
+            return self.pad;
+        }
         match self.exclusive_source {
             Some(source) => self.channels[source].direction(),
             None => self.channels[0].direction() | self.channels[1].direction(),
@@ -52,7 +80,7 @@ impl Stick {
     }
 
     fn centered(&self) -> bool {
-        self.channels.iter().all(|m| m.direction().is_empty())
+        self.pad.is_empty() && self.channels.iter().all(|m| m.direction().is_empty())
     }
 
     // Keep repeated reports off the routing lock.
@@ -60,12 +88,18 @@ impl Stick {
         let before = self.direction();
         let clicked = self.click;
         if source == 2 {
+            self.pad = Direction::NONE;
             for channel in &mut self.channels {
                 channel.reset();
             }
             self.exclusive_source = None;
             self.click = false;
             return (!before.is_empty() || clicked).then_some((before, clicked));
+        }
+        let digital = matches!(self.settings.mode, Some(StickMode::FourWay | StickMode::EightWay));
+        // Ignore keyboard motion and emulated thumb axes in D-pad modes.
+        if digital && source == 0 {
+            return None;
         }
         let (x, y) = match source {
             0 => analog::stick(&analog::parse(bytes)),
@@ -85,13 +119,22 @@ impl Stick {
             }
             _ => return None,
         };
+        if digital {
+            if self.pad.is_empty() {
+                self.pad_turn = self.tuning.dpad_turn;
+            }
+            self.pad =
+                dpad(bytes.get(2).copied().unwrap_or(0), self.settings.mode == Some(StickMode::FourWay), self.pad_turn);
+            return (before != self.pad || clicked != self.click).then_some((before, clicked));
+        }
+        self.pad = Direction::NONE;
         // Keep both sources on one calibration until the held gesture ends.
         // A settings change must not turn a held direction into a new press.
         if self.centered() {
             let mut config = self.tuning.mapper();
             // Pure analog reports already include the firmware turn, even if
             // the separate orientation read failed. Keep the historical +X
-            // calibration for directional modes and unrecognized keymaps.
+            // calibration for unrecognized keymaps.
             if self.settings.mode != Some(StickMode::Analog) {
                 config.rotation = (config.rotation + 90.) % 360.;
             }
@@ -109,6 +152,22 @@ impl Stick {
             self.exclusive_source = None;
         }
         (before != self.direction() || clicked != self.click).then_some((before, clicked))
+    }
+
+    fn configure(
+        &mut self,
+        location: u32,
+        (settings, tuning): (StickSettings, StickTuning),
+        monitor: &Mutex<Monitor>,
+    ) -> Option<(Direction, bool)> {
+        let changed = self.settings.mode != settings.mode;
+        self.settings = settings;
+        self.tuning = tuning;
+        if changed {
+            // End the previous gesture now, even with no further USB reports.
+            return self.monitored_read(location, 2, &[], monitor);
+        }
+        None
     }
 
     fn monitored_read(
@@ -143,7 +202,7 @@ impl Stick {
         if before != after {
             self.bound_diagonal = after
                 .diagonal()
-                .filter(|_| self.channels.iter().any(|m| m.direction() == after))
+                .filter(|_| self.pad == after || self.channels.iter().any(|m| m.direction() == after))
                 .filter(|&d| binds(d, clicked && !self.click));
         }
         let from = if old.is_some() { Direction::NONE } else { before };
@@ -221,7 +280,7 @@ impl Monitor {
     fn update(&mut self, location: u32, stick: &Stick, previous_click: bool, lost: bool) {
         let mut sample = StickActivity {
             hid: stick.channels[0].direction(),
-            xinput: stick.channels[1].direction(),
+            xinput: stick.channels[1].direction() | stick.pad,
             hid_axes: percentages(&stick.channels[0]),
             xinput_axes: percentages(&stick.channels[1]),
             direction: stick.direction(),
@@ -283,18 +342,21 @@ impl Routes {
                 .ports
                 .iter()
                 .filter_map(|(&port, (settings, t))| {
-                    (t.route == StickRoute::Neuron
-                        || matches!(settings.mode, Some(StickMode::FourWay | StickMode::EightWay)))
-                    .then_some(port)
+                    (t.route_for(settings.mode) == StickRoute::Neuron
+                        && (settings.mode.is_some() || t.dpad_route == StickRoute::Neuron))
+                        .then_some(port)
                 })
                 .collect()
         });
         // The CLI addresses a model, not a port. Never pick between two keypads.
         let combined = inputs.ports.first_key_value().and_then(|(&port, (settings, t))| {
             (inputs.ports.len() == 1
-                && t.route == StickRoute::Both
-                && settings.mode == Some(StickMode::Analog)
-                && settings.side.is_some())
+                && t.route_for(settings.mode) == StickRoute::Both
+                && match settings.mode {
+                    Some(StickMode::Analog) => settings.side.is_some(),
+                    Some(StickMode::FourWay | StickMode::EightWay) => true,
+                    None => false,
+                })
             .then_some(port)
         });
         Self { direct, combined }
@@ -357,7 +419,7 @@ impl Reader {
                 if allowed.is_null() || count > 0 || routes.combined.is_some() {
                     self.handle = neuron_stick_start(self.context.cast(), receive, allowed, count);
                 }
-            } else if routes.direct != self.routes.direct {
+            } else {
                 neuron_stick_configure(self.handle, allowed, count);
             }
         }
@@ -411,16 +473,27 @@ impl Context {
         if !shared.running.load(Ordering::Acquire) {
             return;
         }
-        let stick = sticks.entry(location).or_default();
-        (stick.settings, stick.tuning) = shared
-            .stick_inputs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ports
-            .get(&location)
-            .copied()
-            .unwrap_or_default();
-        if let Some(before) = stick.monitored_read(location, source, bytes, monitor) {
+        // Settings change on this serial queue, between complete reports.
+        let current = || {
+            shared
+                .stick_inputs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ports
+                .get(&location)
+                .copied()
+                .unwrap_or_default()
+        };
+        let stick = sticks.entry(location).or_insert_with(|| {
+            let (settings, tuning) = current();
+            Stick { settings, tuning, ..Default::default() }
+        });
+        let change = if source == 3 {
+            stick.configure(location, current(), monitor)
+        } else {
+            stick.monitored_read(location, source, bytes, monitor)
+        };
+        if let Some(before) = change {
             let mut state = shared.state();
             let device = stick.held_by.take().unwrap_or_else(|| {
                 let address = DeviceId::new(units::address("1532:02eb", Some(location)));
@@ -454,7 +527,7 @@ mod tests {
     use neuron_core::{Action, Key, Layer, Output};
 
     #[test]
-    fn external_routes_never_claim_the_analog_usb_port() {
+    fn external_routes_never_claim_the_selected_usb_port() {
         let mut inputs = StickInputs::default();
         assert_eq!(Routes::new(&inputs).direct, None);
         inputs.wait_for_scan = true;
@@ -474,8 +547,19 @@ mod tests {
         inputs.ports.get_mut(&42).unwrap().0.side = None;
         assert_eq!(Routes::new(&inputs), idle);
         for mode in [StickMode::FourWay, StickMode::EightWay] {
-            inputs.ports.get_mut(&42).unwrap().0.mode = Some(mode);
+            let digital = StickSettings { mode: Some(mode), ..Default::default() };
+            inputs.ports.insert(42, (digital, tuning));
             assert_eq!(Routes::new(&inputs), Routes { direct: Some(vec![42]), combined: None });
+            inputs.ports.insert(42, (digital, StickTuning { dpad_route: StickRoute::Both, ..Default::default() }));
+            assert_eq!(Routes::new(&inputs), Routes { direct: Some(vec![]), combined: Some(42) });
+            inputs.ports.insert(9, (digital, StickTuning::default()));
+            assert_eq!(Routes::new(&inputs), Routes { direct: Some(vec![9]), combined: None });
+            inputs.ports.remove(&9);
+            let external = StickTuning { dpad_route: StickRoute::Gamepad, ..Default::default() };
+            inputs.ports.insert(42, (digital, external));
+            assert_eq!(Routes::new(&inputs), idle);
+            inputs.ports.insert(42, (StickSettings::default(), external));
+            assert_eq!(Routes::new(&inputs), idle);
         }
     }
 
@@ -634,6 +718,29 @@ mod tests {
             assert!(route_report(&mut stick, &mut router, 1, &report(0, 0, false)).is_empty());
         }
         assert_eq!(route_report(&mut stick, &mut router, 0, &[11, 0]), [KeyUp(digit(7))]);
+        assert!(router.reset().is_empty());
+    }
+
+    #[test]
+    fn dpad_diagonals_combine_or_replace_keys_and_release_on_disconnect() {
+        use Output::{KeyDown, KeyUp};
+        let layer = Layer::new("base", "Base")
+            .bind("pad", "stick:up", Action::keys(&[Key::W]))
+            .bind("pad", "stick:left", Action::keys(&[Key::A]))
+            .bind("pad", "stick:up_right", Action::keys(&[Key::E]));
+        let mut router = Router::new(Profile { name: "Test".into(), layers: vec![layer] }, []);
+        let mut stick = Stick::default();
+        stick.settings.mode = Some(StickMode::EightWay);
+        let mut send = |bits| {
+            let mut usb = report(0, 0, false);
+            usb[2] = bits;
+            route_report(&mut stick, &mut router, 1, &usb)
+        };
+        assert_eq!(send(1), [KeyDown(Key::W)]);
+        assert_eq!(send(5), [KeyDown(Key::A)]);
+        assert_eq!(send(9), [KeyUp(Key::W), KeyUp(Key::A), KeyDown(Key::E)]);
+        assert!(send(9).is_empty());
+        assert_eq!(route_report(&mut stick, &mut router, 2, &[]), [KeyUp(Key::E)]);
         assert!(router.reset().is_empty());
     }
 
@@ -859,21 +966,71 @@ mod tests {
     }
 
     #[test]
-    fn only_the_live_mode_changes_calibration_and_only_at_rest() {
+    fn pure_analog_needs_no_orientation_read_for_calibration() {
         let mut stick = Stick::default();
         let x = report(i16::MAX, 0, false);
-        let up = Signal::Stick(Cardinal::Up);
         let right = Signal::Stick(Cardinal::Right);
-        for mode in [StickMode::FourWay, StickMode::EightWay] {
-            stick.settings.mode = Some(mode);
-            assert_eq!(stick.update(1, &x), [(up, true)]);
-            // The scan knows the new mode, but C5 did not return an orientation.
-            stick.settings.mode = Some(StickMode::Analog);
-            assert!(stick.update(1, &x).is_empty());
-            assert_eq!(stick.update(1, &report(0, 0, false)), [(up, false)]);
-            assert_eq!(stick.update(1, &x), [(right, true)]);
-            assert_eq!(stick.update(1, &report(0, 0, false)), [(right, false)]);
+        stick.settings.mode = Some(StickMode::Analog);
+        assert_eq!(stick.update(1, &x), [(right, true)]);
+        assert_eq!(stick.update(1, &report(0, 0, false)), [(right, false)]);
+    }
+
+    #[test]
+    fn changing_modes_releases_only_the_previous_gesture_without_a_new_report() {
+        let mut stick = Stick::default();
+        let monitor = Mutex::new(Monitor::default());
+        let analog = StickSettings { mode: Some(StickMode::Analog), ..Default::default() };
+        let eight = StickSettings { mode: Some(StickMode::EightWay), ..Default::default() };
+        let four = StickSettings { mode: Some(StickMode::FourWay), ..Default::default() };
+        let defaults = StickTuning::default();
+        stick.configure(42, (analog, defaults), &monitor);
+        let hid_up = [11, 0xfc, 0x7f, 0xff, 0];
+        let up = Signal::Stick(Cardinal::Up);
+        assert_eq!(stick.update(0, &hid_up), [(up, true)]);
+        assert!(stick.configure(42, (analog, defaults), &monitor).is_none());
+        let before = stick.configure(42, (eight, defaults), &monitor).unwrap();
+        assert_eq!(stick.changes(before, |_, _| false), [(up, false)]);
+        assert!(stick.update(0, &hid_up).is_empty());
+        let mut usb = report(0, 0, false);
+        usb[2] = 9;
+        let before = stick.read(1, &usb).unwrap();
+        let diagonal = Signal::StickDiagonal(Diagonal::UpRight);
+        assert_eq!(stick.changes(before, |_, _| true), [(diagonal, true)]);
+        let before = stick.configure(42, (four, defaults), &monitor).unwrap();
+        assert_eq!(stick.changes(before, |_, _| false), [(diagonal, false)]);
+        assert!(stick.release().is_empty());
+    }
+
+    #[test]
+    fn dpad_uses_only_the_live_modes_directions_and_releases_on_loss() {
+        use Cardinal::*;
+        let mut stick = Stick::default();
+        stick.settings.mode = Some(StickMode::FourWay);
+        let mut usb = report(i16::MAX, i16::MAX, false);
+        assert!(stick.update(1, &usb).is_empty());
+        usb[2] = 1;
+        assert_eq!(stick.update(1, &usb), [(Signal::Stick(Up), true)]);
+        usb[2] = 8;
+        assert_eq!(stick.update(1, &usb), [(Signal::Stick(Up), false), (Signal::Stick(Right), true)]);
+        usb[2] = 9;
+        assert_eq!(stick.update(1, &usb), [(Signal::Stick(Right), false)]);
+        stick.settings.mode = Some(StickMode::EightWay);
+        stick.tuning.cardinal_only = true;
+        stick.tuning.turn = StickTurn::Half;
+        assert_eq!(stick.update(1, &usb), [(Signal::Stick(Up), true), (Signal::Stick(Right), true)]);
+        assert!(stick.update(0, &[11, 0]).is_empty());
+        assert_eq!(stick.update(1, &[]), [(Signal::Stick(Up), false), (Signal::Stick(Right), false)]);
+        for invalid in [3, 12, 15] {
+            usb[2] = invalid;
+            assert!(stick.update(1, &usb).is_empty());
         }
+        usb[2] = 4;
+        stick.tuning.dpad_turn = StickTurn::Right;
+        assert_eq!(stick.update(1, &usb), [(Signal::Stick(Up), true)]);
+        stick.tuning.dpad_turn = StickTurn::None;
+        assert!(stick.update(1, &usb).is_empty());
+        assert_eq!(stick.release(), [(Signal::Stick(Up), false)]);
+        assert!(stick.release().is_empty());
     }
 
     #[test]

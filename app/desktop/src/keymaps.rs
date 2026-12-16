@@ -3,6 +3,7 @@ mod analog;
 mod directions;
 pub(crate) use directions::Directions;
 mod modes;
+pub(crate) use modes::diagram;
 
 use super::*;
 use editor::Op;
@@ -476,8 +477,8 @@ impl Studio {
         if editable || mode_enabled {
             let hint = if matches!(shown, Some(StickMode::FourWay | StickMode::EightWay)) && self.directions_available()
             {
-                if s.unit().stick_tuning.cardinal_only {
-                    "Diagonales désactivées · Active-les dans « Régler dans Neuron »."
+                if shown == Some(StickMode::FourWay) {
+                    "Une direction à la fois. Clique sur une flèche pour lui attribuer une action dans Neuron."
                 } else {
                     "Clique sur une direction pour la régler dans Neuron. Les diagonales Auto combinent deux touches."
                 }
@@ -486,7 +487,7 @@ impl Studio {
             } else if editable {
                 "Le schéma montre les directions du pavé avant la rotation dans Neuron."
             } else {
-                "Le mode du pavé est indépendant du réglage des diagonales dans Neuron."
+                "Les réglages analogiques de Neuron sont conservés quand tu changes de mode."
             };
             panel.child(col().min_h(px(64.)).justify_between().child(actions).child(text(hint, 12., t.sub)))
         } else {

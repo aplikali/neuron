@@ -559,7 +559,7 @@ impl DeviceService {
                 .stick_tuning
                 .values()
                 .flat_map(|slots| slots.values())
-                .any(|t| t.route != StickRoute::Neuron),
+                .any(|t| t.route != StickRoute::Neuron || t.dpad_route != StickRoute::Neuron),
         }
     }
 

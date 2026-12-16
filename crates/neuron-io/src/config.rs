@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub use neuron_core::ProfileId;
 use neuron_core::{Profile, Shortcuts};
+use neuron_devices::razer::tartarus::StickMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -84,6 +85,10 @@ pub enum StickRoute {
 #[serde(default)]
 pub struct StickTuning {
     pub route: StickRoute,
+    // Both digital modes use the same D-pad. An existing analog gamepad
+    // preference must not silently disable local directions on upgrade.
+    pub dpad_route: StickRoute,
+    pub dpad_turn: StickTurn,
     pub cardinal_only: bool,
     pub turn: StickTurn,
     pub deadzone: u8,
@@ -91,13 +96,27 @@ pub struct StickTuning {
 
 impl Default for StickTuning {
     fn default() -> Self {
-        Self { route: StickRoute::Neuron, cardinal_only: false, turn: StickTurn::None, deadzone: 30 }
+        Self {
+            route: StickRoute::Neuron,
+            dpad_route: StickRoute::Neuron,
+            dpad_turn: StickTurn::None,
+            cardinal_only: false,
+            turn: StickTurn::None,
+            deadzone: 30,
+        }
     }
 }
 
 impl StickTuning {
     pub const MIN: u8 = 10;
     pub const MAX: u8 = 60;
+
+    pub fn route_for(self, mode: Option<StickMode>) -> StickRoute {
+        match mode {
+            Some(StickMode::FourWay | StickMode::EightWay) => self.dpad_route,
+            _ => self.route,
+        }
+    }
 
     pub fn mapper(self) -> neuron_core::StickMapperConfig {
         // User-selected turn relative to the directions the controller reports.
@@ -915,7 +934,14 @@ mod tests {
                 "1532:02eb".into(),
                 [(
                     4,
-                    StickTuning { cardinal_only: true, turn: StickTurn::Left, deadzone: 20, route: StickRoute::Both },
+                    StickTuning {
+                        cardinal_only: true,
+                        turn: StickTurn::Left,
+                        deadzone: 20,
+                        route: StickRoute::Both,
+                        dpad_route: StickRoute::Gamepad,
+                        dpad_turn: StickTurn::Right,
+                    },
                 )]
                 .into(),
             )]

@@ -1356,11 +1356,25 @@ fn tartarus_directional_keymaps_keep_local_controls_with_an_analog_gamepad_prefe
             });
             w.render_frame(cx);
             w.click("tune-stick", cx);
-            assert!(w.try_find(("stick-route", 1usize)).is_none());
-            assert!(w.find("stick-dial").visible());
+            assert_eq!(view.read(cx).session.stick_cardinal_only(), mode == StickMode::FourWay);
+            assert_eq!(w.find(("stick-route", 0usize)).selected(), Some(true));
+            assert!(w.try_find("stick-dial").is_none());
+            assert!(w.try_find("stick-more").is_none());
+            assert!(w.try_find(("stick-mode", 0usize)).is_none());
+            w.press("right", cx);
+            assert_eq!(w.find(("stick-route", 1usize)).selected(), Some(true));
+            assert!(w.try_find(("stick-turn", 0usize)).is_none());
+            w.click(("stick-route", 2usize), cx);
             w.press("down", cx);
             w.press("right", cx);
             assert_eq!(w.find(("stick-turn", 1usize)).selected(), Some(true));
+            let Some(super::editor::Op::Stick(draft)) = &view.read(cx).modal else { panic!() };
+            assert_eq!(draft.tuning.route, StickRoute::Gamepad);
+            assert_eq!(draft.tuning.dpad_route, StickRoute::Both);
+            w.click("reset-stick", cx);
+            let Some(super::editor::Op::Stick(draft)) = &view.read(cx).modal else { panic!() };
+            assert_eq!(draft.tuning.route, StickRoute::Gamepad);
+            assert_eq!(draft.tuning.dpad_route, StickRoute::Neuron);
             w.press("escape", cx);
         }
     });
@@ -1388,7 +1402,13 @@ fn tartarus_stick_tuning_is_local_to_the_active_slot(cx: &mut TestAppContext) {
         inv.stick_tuning = app.reader().cached().stick_tuning;
         inv
     };
-    let expected = StickTuning { route: StickRoute::Both, cardinal_only: true, turn: StickTurn::Left, deadzone: 25 };
+    let expected = StickTuning {
+        route: StickRoute::Both,
+        cardinal_only: true,
+        turn: StickTurn::Left,
+        deadzone: 25,
+        ..Default::default()
+    };
     cx.update_window(window, |_, w, cx| {
         view.update(cx, |studio, cx| {
             studio.prepare_live();

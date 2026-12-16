@@ -58,9 +58,10 @@ Windows support, sharing the same configuration, is planned.
   activating it. In pure analog mode Neuron follows the detected left or right XInput stick
   for both movement and click. On firmware 1.02, **Disposition** lets you select a keymap
   on the active profile and change the analog stick assignment or orientation. On hybrid
-  slot 1 you can also switch between analog, four-way and eight-way input. Each diagonal can
-  trigger its own action or combine the two adjacent directions. **Régler dans Neuron** adjusts
-  diagonal behavior, rotation and dead zone locally for the active onboard slot.
+  slot 1 you can also switch between analog, four-way and eight-way input. Neuron reads
+  the D-pad in both digital modes. Eight-way diagonals can trigger their own actions or
+  combine adjacent directions. **Régler dans Neuron** lets you choose Neuron actions,
+  an OpenJoystickDriver gamepad or both, separately for analog and D-pad input.
 
 ## Devices
 

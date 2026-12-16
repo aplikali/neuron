@@ -45,17 +45,18 @@ control and bind that signal to a Neuron `hold` action.
 ### Tartarus V2 Pro stick reports
 
 The [local stick controls](../app/desktop/README.md#tartarus-v2-pro-stick) apply an optional
-turn after calibration and a radial dead zone. A diagonal activates the two adjacent
+turn after calibration and, for analog input, a radial dead zone. A diagonal activates the two adjacent
 direction bindings by default. Crossing into an unassigned corner keeps any shared direction
 held. An explicit diagonal action (including Disabled) replaces both directions. Neuron
 checks for the binding on the layer that will remain after releasing any previous stick
 motion on that device. The click stays independent. The binding is held until the sector
 changes or the stick centers. A diagonal must be present on at least one motion source
-to trigger its own action. Users can also restrict motion to one cardinal direction at a
+to trigger its own action. In analog mode users can restrict motion to one cardinal direction at a
 time, which bypasses all four diagonal bindings.
 Neuron resolves the USB location, physical unit and active onboard slot from the latest
 scan. Local settings are stored under `stick_tuning` by unit and slot in `settings.json`.
-The optional analog `route` defaults to `neuron`. Both `gamepad` and `both` leave
+The optional analog `route` and digital `dpad_route` each default to `neuron`.
+The two digital modes share `dpad_turn` (default `none`). Both `gamepad` and `both` leave
 USB interface 0 and the stick's HID motion to OpenJoystickDriver (OJD). On a Mac
 with the Tartarus V2 Pro, OJD 0.8.0 reported exclusive raw USB ownership. Its
 virtual Xbox controller delivered the physical axes and click to GameController
@@ -70,13 +71,22 @@ samples approximately every 16 ms, so very brief taps can be missed on the Neuro
 Losing the keypad, receiving invalid data or losing the stream releases held actions.
 Refresh to reconnect. No second virtual controller or global CLI installation is needed.
 
-The mapper keeps both channels on the same settings through a held gesture. Release occurs
+In four-way and eight-way mode Neuron reads the [XInput D-pad bits](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_gamepad)
+in the low nibble of byte 2 or their OJD `hat` equivalents. HID motion and emulated
+thumb axes do not contribute. The keypad handles sector boundaries. In four-way mode
+the maintainer observed one direction at a time. In eight-way mode with the orientation
+set to Rotated, a clockwise sweep from the cable produced `West`, `NorthWest`, `North`,
+`NorthEast`, `East`, `SouthEast`, `South`, `SouthWest`, `West`, then `Neutral` in OJD.
+Neuron applies only the extra local D-pad turn. Invalid combinations fall back to neutral.
+A detected mode change ends the previous gesture even if the old channel goes silent.
+
+The analog mapper keeps both channels on the same settings through a held gesture. Release occurs
 five percentage points below the activation threshold. When restricted to one direction,
 the first source to report motion controls the gesture until both HID and XInput center.
 This prevents a stale report from triggering a second press during release.
 In pure analog mode the controller reports oriented axes. Neuron only adds the requested
 local turn, including when the mode read succeeded but the separate orientation read failed.
-For four-way, eight-way and unknown modes, Neuron keeps the historical 90° calibration
+Only an unknown mode keeps the historical 90° calibration
 before applying that turn. The mouse preview starts with a physical movement, so it
 simulates the known firmware orientation before applying the same local turn.
 

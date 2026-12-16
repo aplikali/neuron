@@ -27,6 +27,7 @@ struct Frame {
     left_stick: Axes,
     right_stick: Axes,
     pressed: Vec<String>,
+    hat: String,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +51,18 @@ fn report(line: &[u8]) -> Option<[u8; 20]> {
     }
     let mut bytes = [0; 20];
     bytes[1] = 0x14;
+    bytes[2] = match frame.hat.as_str() {
+        "Neutral" => 0,
+        "North" => 1,
+        "NorthEast" => 1 | 8,
+        "East" => 8,
+        "SouthEast" => 2 | 8,
+        "South" => 2,
+        "SouthWest" => 2 | 4,
+        "West" => 4,
+        "NorthWest" => 1 | 4,
+        _ => return None,
+    };
     for (axes, offset, button, mask) in
         [(frame.left_stick, 6, "LeftStickClick", 0x40), (frame.right_stick, 10, "RightStickClick", 0x80)]
     {
@@ -170,7 +183,7 @@ mod tests {
 
     // Minimal projection of a Tartarus watch sample on OJD 0.8.0. Axis
     // values here are signed 16-bit integers, unlike the virtual feed API.
-    const SAMPLE: &str = r#"{"apiVersion":"openjoystickdriver/v1alpha6","connection":{"isConnected":true,"backend":"RawUSB","transport":"USB"},"leftStick":{"x":-26622,"y":-5909},"rightStick":{"x":0,"y":0},"pressed":["LeftStickClick"]}"#;
+    const SAMPLE: &str = r#"{"apiVersion":"openjoystickdriver/v1alpha6","connection":{"isConnected":true,"backend":"RawUSB","transport":"USB"},"leftStick":{"x":-26622,"y":-5909},"rightStick":{"x":0,"y":0},"hat":"Neutral","pressed":["LeftStickClick"]}"#;
 
     #[test]
     fn selected_stick_reaches_bindings_and_disconnect_releases_them() {
@@ -196,6 +209,34 @@ mod tests {
     }
 
     #[test]
+    fn rotated_eight_way_sweep_preserves_every_hat_and_ignores_axes() {
+        use neuron_core::Direction as D;
+        let mut stick = Stick::default();
+        stick.settings.mode = Some(StickMode::EightWay);
+        // Cable first, clockwise, with the keypad set to Rotated.
+        for (hat, direction) in [
+            ("West", D::LEFT),
+            ("NorthWest", D::UP | D::LEFT),
+            ("North", D::UP),
+            ("NorthEast", D::UP | D::RIGHT),
+            ("East", D::RIGHT),
+            ("SouthEast", D::DOWN | D::RIGHT),
+            ("South", D::DOWN),
+            ("SouthWest", D::DOWN | D::LEFT),
+            ("West", D::LEFT),
+            ("Neutral", D::NONE),
+        ] {
+            let frame = SAMPLE.replace("Neutral", hat);
+            let bytes = report(frame.as_bytes()).unwrap();
+            stick.update(1, &bytes);
+            assert_eq!(stick.direction(), direction);
+            assert!(stick.update(1, &bytes).is_empty());
+        }
+        stick.settings.mode = Some(StickMode::Analog);
+        assert!(stick.update(1, &report(SAMPLE.replace("Neutral", "North").as_bytes()).unwrap()).is_empty());
+    }
+
+    #[test]
     fn reject_invalid_or_disconnected_watch_data() {
         for (a, b) in [
             ("true", "false"),
@@ -203,6 +244,7 @@ mod tests {
             ("RawUSB", "other"),
             ("-26622", "32768"),
             ("pressed", "missing"),
+            ("Neutral", "unknown"),
         ] {
             assert!(report(SAMPLE.replace(a, b).as_bytes()).is_none());
         }

@@ -1,7 +1,7 @@
-//! The native input mode is independent of Neuron's local diagonal policy.
+//! The keypad selects the available D-pad directions.
 use super::*;
 
-fn diagram(mode: StickMode, size: f32, ink: u32) -> Svg {
+pub(crate) fn diagram(mode: StickMode, size: f32, ink: u32) -> Svg {
     let count = match mode {
         StickMode::Analog => 0,
         StickMode::FourWay => 4,
