@@ -566,7 +566,8 @@ impl DeviceService {
     }
 
     /// One reading per physical address, including receivers whose unit is still unknown.
-    /// For read-only inventories only. Routing and commands must use the resolved unit list.
+    /// For inventory and detecting ambiguous targets before resolving a command.
+    /// Always verify the resolved unit through the service before acting on a reading.
     pub fn last_read_by_address(&self) -> Vec<DeviceStatus> {
         self.identities().read.values().cloned().collect()
     }

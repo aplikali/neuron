@@ -6,6 +6,7 @@ mod engine;
 mod profiles;
 mod tartarus;
 pub use engine::{Change, Engine};
+pub use tartarus::tartarus_action_available;
 pub mod changes;
 pub mod remote;
 pub use profiles::ProfileStore;

@@ -103,6 +103,9 @@ impl Engine {
         });
         let _ = wait.recv_timeout(Duration::from_secs(4));
     }
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
     pub(crate) fn devices_changed(&self) {
         if !self.stopping.load(Ordering::SeqCst) {
             (self.changed)(Change::Devices);

@@ -176,7 +176,7 @@ struct State {
     /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
     // A rendezvous channel prevents queued writes when the user holds or repeats a key.
-    tartarus: Option<mpsc::SyncSender<(DeviceId, neuron_core::TartarusAction)>>,
+    tartarus: Option<mpsc::SyncSender<crate::tartarus::Request>>,
     /// Where `device` actions go.
     devices: DeviceService,
     /// The device models shipped with Neuron, by connection.
@@ -390,8 +390,17 @@ impl Routing {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn set_tartarus_handler(&self, tx: mpsc::SyncSender<(DeviceId, neuron_core::TartarusAction)>) {
+    pub(crate) fn set_tartarus_handler(&self, tx: mpsc::SyncSender<crate::tartarus::Request>) {
         self.state().tartarus = Some(tx);
+    }
+
+    pub(crate) fn remote_tartarus(&self, id: String, action: neuron_core::TartarusAction) -> Result<(), String> {
+        // Drop the routing lock before waiting. A local stick command needs it to save settings.
+        let tx = self.state().tartarus.clone().ok_or("Commandes du Tartarus indisponibles.")?;
+        let (reply, result) = mpsc::channel();
+        tx.try_send(crate::tartarus::Request { id, action, reply: Some(reply) })
+            .map_err(|_| "Une commande du Tartarus est déjà en cours ou le service est arrêté.")?;
+        result.recv().map_err(|_| "Lecture interrompue. Vérifie le pavé avant de réessayer.")?
     }
 
     pub fn config_dir(&self) -> PathBuf {
@@ -480,7 +489,8 @@ impl Routing {
         let requests: Requests = Box::new(move |output| match output {
             Output::Device { device, command: neuron_core::DeviceCommand::Tartarus { action } } => {
                 if let Some(tx) = &tartarus {
-                    let _ = tx.try_send((device.clone(), *action));
+                    let _ =
+                        tx.try_send(crate::tartarus::Request { id: device.0.clone(), action: *action, reply: None });
                 }
             }
             Output::Profile(id) => {

@@ -346,6 +346,9 @@ keypad without leaving the current Neuron profile.
   profile. Four-way and eight-way input share settings separate from analog input.
   Gamepad output needs OpenJoystickDriver.
 
+The [local API](../../docs/remote.md#tartarus-v2-pro) also lists these commands for the Stream Deck.
+The catalogue shows the current profile and keymap in each address that writes a stick setting.
+
 These new commands run once on press after the binding is saved. Neuron checks the current
 selection on the keypad first. Keymap and stick changes use the same backup and readback
 as the device editor. Wait for the refresh before pressing again. While one of these commands

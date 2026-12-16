@@ -72,7 +72,8 @@ These rules protect real hardware. They apply to code, tests, probes and manual 
   the profile in the configuration folder's `backups/` and writes only the buttons the user saves on the
   device page. Never overwrite a button that changed on the device since the page read it. Creating or
   deleting a profile also requires an explicit request.
-- Tartarus keymap selection and stick edits can also come from a saved device binding on press. Recheck
+- Tartarus keymap selection and stick edits can also come from a saved binding or an explicit local API request.
+  Include the device serial, profile and keymap in every API address that edits a stick setting. Recheck
   the selection, use the same backup and verification as the device page and restrict stick edits to the
   bound profile and keymap.
 - On the Dygma Defy, the app writes layers only when the user saves them in the keymap editor, after a

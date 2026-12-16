@@ -4,6 +4,8 @@
 //! to the front: opening a `neuron://` link would bring Neuron there, and the game would lose the
 //! focus. The page `/` lists the commands, for the connected devices. See `docs/remote.md`.
 
+mod tartarus;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
@@ -96,6 +98,9 @@ fn device_id(id: &str) -> Option<String> {
 /// A device command that does not last while held: a request has no release.
 fn device_command(parts: &[&str]) -> Option<DeviceCommand> {
     let number = |n: &str| n.parse::<u8>().ok().filter(|&n| n > 0);
+    if let Some(action) = tartarus::parse(parts) {
+        return Some(DeviceCommand::Tartarus { action });
+    }
     Some(match *parts {
         ["profile", n] => DeviceCommand::Profile { profile: number(n)? },
         ["dpi", "up"] => DeviceCommand::Dpi { step: DpiStep::Up },
@@ -302,6 +307,9 @@ fn answer(app: &Arc<Engine>, target: Target, dispatch: Dispatch) -> (u16, String
     let done = |result: Result<(), (u16, String)>| result.map_or_else(|e| e, |()| (200, "ok".to_string()));
     match target {
         Target::Index => (200, index(app)),
+        Target::Device { device, command: DeviceCommand::Tartarus { action } } => {
+            done(app.routing.remote_tartarus(device, action).map_err(|e| (503, e)))
+        }
         Target::Device { device, command } => done(app.devices.run_command(&device, command).map_err(|e| (503, e))),
         Target::App(command) => {
             run_on_main_thread(app, command, dispatch).map_or_else(|e| e, |body| (200, body.into()))
@@ -449,9 +457,7 @@ fn index(app: &Arc<Engine>) -> String {
     page
 }
 
-/// The commands `device` takes: a Razer mouse its DPI stages and its profiles, only its profiles
-/// over Bluetooth, a Razer keypad its profiles, a Dygma keyboard its layers and its macros. `names`
-/// names its profiles or layers.
+/// Copyable URLs for this device, with the user's names for profiles and layers.
 fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, String>>) -> Vec<(String, String)> {
     let url = |command: &str| format!("{base}/device/{}/{command}", device.id);
     let named = |what: &str, n: u8| match names.and_then(|names| names.get(&n)) {
@@ -489,6 +495,7 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
     for n in profiles {
         lines.push((url(&format!("profile/{n}")), named("Profil", n)));
     }
+    tartarus::lines(device, |path, label| lines.push((url(path), label)));
     lines
 }
 
@@ -523,6 +530,32 @@ mod tests {
             assert_eq!(apply(&app, AppCommand::Pause(request)).unwrap_err().0, 503);
             assert_eq!(app.routing.snapshot().status, crate::routing::Status::Interrupted);
         }
+        // A missing pad is an error even for local commands. Nothing resumes routing.
+        let unavailable = parse("/device/razer:TESTPAD/local/route/cycle").unwrap();
+        assert_eq!(answer(&app, unavailable, |_| panic!()).0, 503);
+        assert_eq!(app.routing.snapshot().status, crate::routing::Status::Interrupted);
+        // No receiver is available to run this command. HTTP must return immediately.
+        let (busy, rx) = mpsc::sync_channel(0);
+        app.routing.set_tartarus_handler(busy);
+        let target = parse("/device/razer:TESTPAD/profile/next").unwrap();
+        assert_eq!(answer(&app, target, |_| panic!()).0, 503);
+        assert!(rx.try_recv().is_err());
+        // A simulated worker accepts the request, then refuses the actual edit.
+        // Merely sending it to the worker cannot produce a successful HTTP response.
+        let (worker, rx) = mpsc::sync_channel(1);
+        app.routing.set_tartarus_handler(worker);
+        let responder = thread::spawn(move || {
+            for result in [Err("Disposition modifiée".to_string()), Ok(())] {
+                let job = rx.recv().unwrap();
+                assert_eq!(job.id, "razer:TESTPAD");
+                assert_eq!(job.action, neuron_core::TartarusAction::NextKeymap);
+                job.reply.unwrap().send(result).unwrap();
+            }
+        });
+        let next = || answer(&app, parse("/device/razer:TESTPAD/keymap/next").unwrap(), |_| panic!());
+        assert_eq!(next(), (503, "Disposition modifiée".into()));
+        assert_eq!(next(), (200, "ok".into()));
+        responder.join().unwrap();
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -581,7 +614,7 @@ mod tests {
     fn a_request_gets_its_answer() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let asked = 6;
+        let asked = 8;
         let server = thread::spawn(move || {
             for _ in 0..asked {
                 let (stream, _) = listener.accept().unwrap();
@@ -600,6 +633,12 @@ mod tests {
         let reply = ask(b"GET /device/1532:00e8/dpi/up HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
         assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
         assert!(reply.ends_with("\r\n\r\nDevice { device: \"1532:00e8\", command: Dpi { step: Up } }\n"), "{reply}");
+        let reply = ask(b"GET /device/razer:TESTPAD/profile/1/keymap/2/stick/side/toggle HTTP/1.1\r\nHost: 127.0.0.1:47811\r\nSec-Fetch-Site: cross-site\r\n\r\n");
+        assert!(reply.starts_with("HTTP/1.1 403 Forbidden"), "{reply}");
+        let reply = ask(
+            b"GET /device/razer:TESTPAD/profile/1/keymap/2/stick/side/toggle HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n",
+        );
+        assert!(reply.starts_with("HTTP/1.1 200 OK") && reply.contains("ToggleSide"), "{reply}");
         let reply = ask(b"GET /pause HTTP/1.1\r\nHost: 127.0.0.1:47811\r\nSec-Fetch-Site: cross-site\r\n\r\n");
         assert!(reply.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{reply}");
         let reply = ask(b"GET /nowhere HTTP/1.1\r\nHost: 127.0.0.1:47811\r\n\r\n");
