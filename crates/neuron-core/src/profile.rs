@@ -46,6 +46,9 @@ pub enum LayerMode {
 pub enum Action {
     /// Does nothing. Unlike a transparent input, it hides what the layers below define.
     Disabled,
+    /// On a stick diagonal, use the two cardinal bindings of the current
+    /// layer even when a lower layer assigns an action to this corner.
+    CombineDirections,
     /// Presses the keys in order (modifiers first) and releases them in reverse order.
     Keys {
         keys: Vec<Key>,
@@ -192,6 +195,12 @@ pub enum DpiStep {
 }
 
 impl Action {
+    /// An unassigned corner and an explicit pair both follow the axes.
+    /// Disabled consumes the diagonal, suppressing both cardinal actions.
+    pub fn combines_directions(binding: Option<&Self>) -> bool {
+        matches!(binding, None | Some(Self::CombineDirections))
+    }
+
     pub fn keys(keys: &[Key]) -> Action {
         Action::Keys { keys: keys.to_vec() }
     }
@@ -436,6 +445,26 @@ mod tests {
                 Layer::new("numpad", "Numpad").bind(DEFY, "r3c8", Action::keys(&[key("1")])),
             ],
         }
+    }
+
+    #[test]
+    fn a_combined_diagonal_masks_lower_actions_and_can_itself_be_inherited() {
+        let p = Profile {
+            name: "Stick".into(),
+            layers: vec![
+                Layer::new("base", "Base").bind("pad", "stick:up_right", Action::Disabled),
+                Layer::new("game", "Game").bind("pad", "stick:up_right", Action::CombineDirections),
+                Layer::new("overlay", "Overlay"),
+            ],
+        };
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains("combine_directions"));
+        let saved: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved, p);
+        let corner = |l| saved.lookup(l, &"pad".into(), &input("stick:up_right"));
+        assert_eq!(corner(0), Some((0, &Action::Disabled)));
+        assert_eq!(corner(1), Some((1, &Action::CombineDirections)));
+        assert_eq!(corner(2), corner(1));
     }
 
     #[test]

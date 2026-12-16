@@ -63,7 +63,7 @@ fn binding<'a>(s: &'a Session, draft: Option<&'a Directions>, n: usize) -> Optio
 }
 
 fn legend(s: &Session, draft: Option<&Directions>, n: usize) -> String {
-    if let Some(action) = binding(s, draft, n) {
+    if let Some(action) = binding(s, draft, n).filter(|a| **a != Binding::CombineDirections) {
         return s.action_label(action);
     }
     if let StickDiagonal(diagonal) = POINTS[n] {
@@ -113,6 +113,11 @@ impl Studio {
 
     pub(super) fn direction_action(&mut self, value: Option<Binding>) {
         let Some(Op::Directions(d)) = &mut self.modal else { return };
+        if value == Some(Binding::CombineDirections)
+            && (d.layer == 0 || !matches!(POINTS[d.selected], StickDiagonal(_)))
+        {
+            return;
+        }
         if local(&self.session, d.selected) == value.as_ref() {
             d.changes.remove(&d.selected);
         } else {
@@ -215,7 +220,7 @@ impl Studio {
         let name = s.controls()[index(s, n).unwrap()].name.clone();
         let hint = if n % 2 == 1 && s.stick_cardinal_only() {
             s.inactive_diagonals()
-        } else if n % 2 == 1 && current.is_none() {
+        } else if n % 2 == 1 && Binding::combines_directions(current) {
             "Auto · Les deux directions ensemble."
         } else {
             "Choisis une touche ci-dessous."
@@ -230,6 +235,18 @@ impl Studio {
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .child(bold(reset, 12., t.text)),
             )
+            .when(s.layer > 0 && n % 2 == 1, |row| {
+                row.child(
+                    button("direction-combine", "Combiner les deux directions", cx, |studio, _, _| {
+                        studio.direction_action(Some(Binding::CombineDirections))
+                    })
+                    .h(px(29.))
+                    .px(px(10.))
+                    .bg(rgb(t.raised))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(bold("Combiner", 12., t.text)),
+                )
+            })
             .child(
                 button("direction-off", "Désactiver", cx, |studio, _, _| {
                     studio.direction_action(Some(Binding::Disabled))

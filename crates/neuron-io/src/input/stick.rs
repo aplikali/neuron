@@ -771,6 +771,32 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_can_restore_both_axes_without_changing_the_base_corner() {
+        use Output::{KeyDown, KeyUp};
+        let base = Layer::new("base", "Base")
+            .bind("pad", "stick:up", Action::keys(&[Key::W]))
+            .bind("pad", "stick:right", Action::keys(&[Key::D]))
+            .bind("pad", "stick:up_right", Action::keys(&[Key::E]));
+        let game = Layer::new("game", "Game").bind("pad", "stick:up_right", Action::CombineDirections).bind(
+            "pad",
+            "stick:right",
+            Action::keys(&[Key::A]),
+        );
+        let mut router = Router::new(Profile { name: "Test".into(), layers: vec![base, game] }, []);
+        let mut stick = Stick::default();
+        let diagonal = report(24000, -24000, false);
+        router.move_to(&"game".into());
+        assert_eq!(route_report(&mut stick, &mut router, 1, &report(24000, 0, false)), [KeyDown(Key::W)]);
+        assert_eq!(route_report(&mut stick, &mut router, 1, &diagonal), [KeyDown(Key::A)]);
+        assert!(route_report(&mut stick, &mut router, 1, &diagonal).is_empty());
+        router.move_to(&"base".into());
+        assert_eq!(route_report(&mut stick, &mut router, 1, &report(0, 0, false)), [KeyUp(Key::W), KeyUp(Key::A)]);
+        assert_eq!(route_report(&mut stick, &mut router, 1, &diagonal), [KeyDown(Key::E)]);
+        assert_eq!(route_report(&mut stick, &mut router, 2, &[]), [KeyUp(Key::E)]);
+        assert!(router.reset().is_empty());
+    }
+
+    #[test]
     fn diagonal_uses_the_layer_after_releasing_motion_and_stays_bound_until_release() {
         use neuron_core::LayerMode;
         let base = Layer::new("base", "Base").bind("pad", "stick:up", Action::layer(LayerMode::Hold, "game")).bind(
