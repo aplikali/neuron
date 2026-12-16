@@ -43,6 +43,7 @@ impl Studio {
 
     pub(super) fn set_target(&self, p: &mut Picker, id: DeviceId, w: &mut Window, cx: &mut Context<Self>) {
         p.target = Some(id.clone());
+        p.pad_page = tartarus::Page::for_command(p.command());
         w.focus(&self.focus, cx);
         let Some(unit) = self.session.units.iter().find(|u| u.id == id && available(u)) else { return };
         if unit.kind == Device::Keyboard {
@@ -84,6 +85,7 @@ impl Studio {
                 }
                 command = Command::DpiHold { dpi };
             }
+            Command::Tartarus { action } if tartarus::valid(unit, action) => {}
             Command::Profile { profile } if r.razer.as_ref()?.slots.iter().any(|s| s.number == profile) => {}
             Command::Layer { layer, mode }
                 if unit.kind == Device::Keyboard
@@ -267,7 +269,13 @@ impl Studio {
             } else if r.bluetooth {
                 body = body.child(text("En Bluetooth, seuls les profils natifs sont disponibles.", 13., t.sub));
             }
-            if let Some(profiles) = &r.razer {
+            let pad = unit.kind == Device::TartarusV2 && r.supports_stick_edit;
+            if pad {
+                panel = panel.child(self.pad_tabs(p.pad_page, cx));
+            }
+            if (!pad || p.pad_page == tartarus::Page::Profiles)
+                && let Some(profiles) = &r.razer
+            {
                 body = body.child(section("Profil natif", t));
                 let columns = if unit.kind == Device::TartarusV2 { 2 } else { 3 };
                 for slots in profiles.slots.chunks(columns) {
@@ -280,6 +288,9 @@ impl Studio {
                         )
                     })));
                 }
+            }
+            if pad {
+                body = self.pad_options(p.pad_page, unit, body, option);
             }
         } else {
             let mut modes = row().gap(px(6.)).flex_shrink_0();

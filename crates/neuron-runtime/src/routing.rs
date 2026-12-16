@@ -175,6 +175,8 @@ struct State {
     require_monitoring: bool,
     /// Told what inputs ask of the app (`InputEvent`).
     events: mpsc::Sender<InputEvent>,
+    // A rendezvous channel prevents queued writes when the user holds or repeats a key.
+    tartarus: Option<mpsc::SyncSender<(DeviceId, neuron_core::TartarusAction)>>,
     /// Where `device` actions go.
     devices: DeviceService,
     /// The device models shipped with Neuron, by connection.
@@ -367,6 +369,7 @@ impl Routing {
             status: Status::Paused,
             require_monitoring: false,
             events,
+            tartarus: None,
             devices,
             models,
             read: Arc::default(),
@@ -385,6 +388,10 @@ impl Routing {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_tartarus_handler(&self, tx: mpsc::SyncSender<(DeviceId, neuron_core::TartarusAction)>) {
+        self.state().tartarus = Some(tx);
     }
 
     pub fn config_dir(&self) -> PathBuf {
@@ -469,7 +476,13 @@ impl Routing {
             }
         });
         let (events, devices) = (state.events.clone(), state.devices.clone());
+        let tartarus = state.tartarus.clone();
         let requests: Requests = Box::new(move |output| match output {
+            Output::Device { device, command: neuron_core::DeviceCommand::Tartarus { action } } => {
+                if let Some(tx) = &tartarus {
+                    let _ = tx.try_send((device.clone(), *action));
+                }
+            }
             Output::Profile(id) => {
                 let _ = events.send(InputEvent::Profile(id.clone()));
             }
@@ -983,9 +996,27 @@ impl Routing {
     }
 
     /// Software mapping for a specific onboard slot. Saving never activates that slot.
-    pub fn set_stick_tuning(&self, device: &str, slot: u8, tuning: StickTuning) -> Result<(), String> {
+    pub fn set_stick_tuning(
+        &self,
+        device: &str,
+        slot: u8,
+        original: StickTuning,
+        tuning: StickTuning,
+    ) -> Result<(), String> {
+        self.update_stick_tuning(device, slot, |current| (original == current).then_some(tuning))
+    }
+
+    pub(crate) fn update_stick_tuning(
+        &self,
+        device: &str,
+        slot: u8,
+        update: impl FnOnce(StickTuning) -> Option<StickTuning>,
+    ) -> Result<(), String> {
         let mut state = self.state();
         state.check_device_id(device)?;
+        let current =
+            state.settings.stick_tuning.get(device).and_then(|slots| slots.get(&slot)).copied().unwrap_or_default();
+        let tuning = update(current).ok_or("Le réglage du stick a changé. Rouvre les réglages.")?;
         if !(1..=4).contains(&slot) || !(StickTuning::MIN..=StickTuning::MAX).contains(&tuning.deadzone) {
             return Err("Vérifie le profil et la zone morte.".into());
         }
@@ -1011,6 +1042,9 @@ impl Routing {
             remove(device);
         } else {
             settings.stick_tuning.entry(device.to_string()).or_default().insert(slot, tuning);
+        }
+        if settings == state.settings {
+            return Ok(());
         }
         self.config.save_settings(&settings).map_err(|e| e.to_string())?;
         state.settings = settings;

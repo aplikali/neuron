@@ -41,6 +41,7 @@ impl Engine {
             changed: Box::new(changed),
             stopping: AtomicBool::new(false),
         });
+        crate::tartarus::listen(&app);
         let (refresh, refreshes) = mpsc::channel();
         let told = refresh.clone();
         app.devices.watch(move |device| {
@@ -101,6 +102,11 @@ impl Engine {
             let _ = done.send(());
         });
         let _ = wait.recv_timeout(Duration::from_secs(4));
+    }
+    pub(crate) fn devices_changed(&self) {
+        if !self.stopping.load(Ordering::SeqCst) {
+            (self.changed)(Change::Devices);
+        }
     }
     pub(crate) fn forget(&self, id: &str) {
         self.pending.forget(id);
@@ -291,7 +297,7 @@ fn switch_devices(app: &Engine) {
                 }
             });
             if changed {
-                (app.changed)(Change::Devices);
+                app.devices_changed();
             }
             if switched.waiting.is_empty() {
                 return;
@@ -368,7 +374,7 @@ fn follow_buttons(weak: std::sync::Weak<Engine>, refreshes: mpsc::Receiver<Refre
             let read_from = Instant::now();
             let statuses = service.scan(Some(&device));
             app.learn(&statuses, read_from);
-            (app.changed)(Change::Devices);
+            app.devices_changed();
         }
     }
 }

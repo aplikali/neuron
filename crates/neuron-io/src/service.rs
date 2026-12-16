@@ -36,7 +36,14 @@ struct ButtonSave {
     keymap: Option<u8>,
 }
 
+type PadSelection = (u8, Vec<u8>, tartarus::Keymaps);
+
 enum Request {
+    PadSelection {
+        device: String,
+        unit: String,
+        reply: mpsc::Sender<Result<PadSelection, String>>,
+    },
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
     TartarusSticks {
         device: String,
@@ -74,6 +81,7 @@ enum Request {
     /// Puts a device on one of its profiles (a layer, on a keyboard), when routing starts or stops.
     Use {
         device: String,
+        verify_unit: Option<String>,
         profile: u8,
         from: Option<u8>,
         reply: mpsc::Sender<Result<ProfileSwitch, String>>,
@@ -219,6 +227,11 @@ impl DeviceService {
                             };
                             let _ = reply.send(result);
                         }
+                        Request::PadSelection { device, unit, reply } => {
+                            let result = ensure_api(&mut api)
+                                .and_then(|api| crate::tartarus_stick::current(api, &device, &unit));
+                            let _ = reply.send(result);
+                        }
                         Request::TartarusSticks { device, unit, active, keymap, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
                                 if unit.starts_with("razer:") {
@@ -284,6 +297,10 @@ impl DeviceService {
                                         if release { DpiRequest::Release(dpi) } else { DpiRequest::Hold(dpi) };
                                     dpi::apply(ensure_api(&mut api), &mut holds, &unit, &device, request)
                                 }
+                                // The desktop engine must resolve the live keymap, backups and local preferences.
+                                DeviceCommand::Tartarus { .. } => {
+                                    Err("Tartarus actions require desktop routing".into())
+                                }
                                 DeviceCommand::Profile { profile } => ensure_api(&mut api)
                                     .and_then(|api| onboard::use_profile(api, &device, profile, None))
                                     .and_then(ProfileSwitch::checked)
@@ -300,7 +317,7 @@ impl DeviceService {
                                 }
                             }
                         }
-                        Request::Use { device, profile, from, reply } if defy_layer::is_dygma(&device) => {
+                        Request::Use { device, profile, from, reply, .. } if defy_layer::is_dygma(&device) => {
                             let result = defy_layer::use_layer(&device, profile, from);
                             // The keyboard is on that layer alone: the layers inputs hold are off,
                             // none is Neuron's to turn off at their release.
@@ -311,9 +328,13 @@ impl DeviceService {
                                 result.map(|previous| previous.map_or(ProfileSwitch::Skipped, ProfileSwitch::Selected)),
                             );
                         }
-                        Request::Use { device, profile, from, reply } => {
-                            let result =
-                                ensure_api(&mut api).and_then(|api| onboard::use_profile(api, &device, profile, from));
+                        Request::Use { device, verify_unit, profile, from, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| {
+                                if let Some(unit) = verify_unit {
+                                    unit_there(razer_serial(api, &device), &device, Some(&unit))?;
+                                }
+                                onboard::use_profile(api, &device, profile, from)
+                            });
                             let _ = reply.send(result);
                         }
                         Request::Keymap { device, save, reply } => {
@@ -618,6 +639,16 @@ impl DeviceService {
         self.ask(Request::TartarusSticks { device, unit, active, keymap, reply }, answer)
     }
 
+    /// Confirm profile, available slots, keymap and mode without changing the editing selector.
+    pub fn tartarus_selection(&self, id: &str, address: &str) -> Result<PadSelection, String> {
+        let (device, unit) = self.reach(id)?;
+        if unit != id || device != address || !unit.starts_with("razer:") {
+            return Err("Actualise la connexion du Tartarus.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::PadSelection { device, unit, reply }, answer)
+    }
+
     pub fn set_tartarus_stick(
         &self,
         id: &str,
@@ -684,7 +715,9 @@ impl DeviceService {
             self.bluetooth.run(move |link| razer_ble::use_profile(link, &at, profile, from))?
         } else {
             let (reply, answer) = mpsc::channel();
-            self.ask(Request::Use { device: at, profile, from, reply }, answer)
+            let verify_unit =
+                (units::connection(&at) == "1532:02eb" && device.starts_with("razer:")).then(|| device.to_string());
+            self.ask(Request::Use { device: at, verify_unit, profile, from, reply }, answer)
         };
         if matches!(result, Ok(ProfileSwitch::Selected(used)) if used != profile) {
             self.changed(device);

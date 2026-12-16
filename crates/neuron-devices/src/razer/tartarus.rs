@@ -155,9 +155,14 @@ pub fn indicators(number: u8) -> Option<[bool; 3]> {
     Some([1, 2, 4].map(|bit| mask & bit != 0))
 }
 
-/// GETs only. A late name must never be attached to a different slot. A missing name or
-/// unknown stick setting does not invalidate the independently verified selector.
-pub fn read(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Option<Keymaps> {
+/// Fast read for an action on the input path. Only the slot numbers matter.
+pub fn read_selection(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Option<Keymaps> {
+    let (active, slots) = selectors(profile, &mut get)?;
+    let stick = read_stick(commands::LIVE, &mut get);
+    Some(Keymaps { active, names: slots.into_iter().map(|n| (n, String::new())).collect(), stick, click: None })
+}
+
+fn selectors(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Option<(u8, Vec<u8>)> {
     let active = selection(profile, &get(selected(profile))?)?;
     let list = get(Command::new(2, 0xb2, 0x50, &[profile]))?;
     if list.len() < 2 || list[0] != profile || !(1..=8).contains(&list[1]) {
@@ -168,8 +173,15 @@ pub fn read(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Opt
     {
         return None;
     }
+    Some((active, slots.to_vec()))
+}
+
+/// GETs only. A late name must never be attached to a different slot. A missing name or
+/// unknown stick setting does not invalidate the independently verified selector.
+pub fn read(profile: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Option<Keymaps> {
+    let (active, slots) = selectors(profile, &mut get)?;
     let mut names = Vec::new();
-    for &slot in slots {
+    for slot in slots {
         let name = get(Command::new(2, 0xb5, 0x50, &[profile, slot])).and_then(|bytes| {
             if !bytes.starts_with(&[profile, slot]) {
                 return None;
@@ -319,6 +331,26 @@ mod tests {
             });
             assert_eq!((row.side, row.orientation), (None, None));
         }
+    }
+
+    #[test]
+    fn binding_checks_the_live_mode_without_reading_names_or_keys() {
+        let maps = read_selection(1, |cmd| {
+            assert!(cmd.is_read());
+            Some(match (cmd.id, cmd.args.as_slice()) {
+                (0xb6, [1]) => vec![1, 2],
+                (0xb2, [1]) => vec![1, 2, 2, 4],
+                (0xb9 | 0xc5, [0]) => vec![0, 0],
+                (0xc4, [0]) => vec![0, 1],
+                _ => panic!(),
+            })
+        })
+        .unwrap();
+        assert_eq!(maps.active, 2);
+        assert_eq!(maps.names, [(2, String::new()), (4, String::new())]);
+        assert_eq!(maps.stick.side, Some(StickSide::Left));
+        assert_eq!(maps.stick.orientation, Some(Orientation::Default));
+        assert!(read_selection(1, |_| Some(vec![1, 0])).is_none());
     }
 
     #[test]

@@ -229,8 +229,44 @@ pub fn script_title(code: &str) -> Option<String> {
     .then(|| text_preview(name))
 }
 
+fn pad_label(action: neuron_core::TartarusAction) -> String {
+    use neuron_core::{LocalStick, StickSetting as Setting, TartarusAction::*};
+    match action {
+        NextProfile => "Profil suivant",
+        PreviousProfile => "Profil précédent",
+        Keymap { number } => return format!("Disposition {number}"),
+        NextKeymap => "Disposition suivante",
+        PreviousKeymap => "Disposition précédente",
+        Stick { setting, .. } => match setting {
+            Setting::Analog => "Analogique pur",
+            Setting::FourWay => "4 directions",
+            Setting::EightWay => "8 directions",
+            Setting::CycleMode => "Mode suivant",
+            Setting::DefaultOrientation => "Orientation par défaut",
+            Setting::Rotated => "Orientation pivotée",
+            Setting::ToggleOrientation => "Basculer l’orientation",
+            Setting::LeftStick => "Stick gauche",
+            Setting::RightStick => "Stick droit",
+            Setting::ToggleSide => "Basculer gauche/droite",
+        },
+        Local { setting } => match setting {
+            LocalStick::Neuron => "Sortie Neuron",
+            LocalStick::Gamepad => "Sortie manette",
+            LocalStick::Both => "Sortie Neuron + manette",
+            LocalStick::CycleRoute => "Sortie suivante",
+            LocalStick::NoTurn => "Sans rotation",
+            LocalStick::Left => "Rotation 90° à gauche",
+            LocalStick::Right => "Rotation 90° à droite",
+            LocalStick::Half => "Rotation 180°",
+            LocalStick::CycleTurn => "Rotation suivante",
+        },
+    }
+    .into()
+}
+
 pub fn command_legend(command: DeviceCommand) -> String {
     match command {
+        DeviceCommand::Tartarus { action } => pad_label(action),
         DeviceCommand::Dpi { step: DpiStep::Up } => "DPI+".into(),
         DeviceCommand::Dpi { step: DpiStep::Down } => "DPI−".into(),
         DeviceCommand::Dpi { step: DpiStep::Cycle } => "DPI↻".into(),
@@ -419,6 +455,12 @@ impl Session {
             let name = unit.map_or("Appareil déconnecté", |u| u.name.as_str());
             let reading = unit.and_then(|u| u.reading.as_ref());
             let command = match *command {
+                DeviceCommand::Tartarus { action } => match action {
+                    neuron_core::TartarusAction::Stick { profile, keymap, .. } => {
+                        format!("{} · P{profile} · D{keymap}", pad_label(action))
+                    }
+                    _ => pad_label(action),
+                },
                 DeviceCommand::Profile { profile } => reading
                     .and_then(|r| r.razer.as_ref())
                     .and_then(|p| p.slots.iter().find(|s| s.number == profile))
