@@ -80,7 +80,7 @@ impl Usb {
     pub(crate) fn expect_keymap(&mut self, profile: u8, number: Option<u8>) -> Result<(), String> {
         let expected = edit_keymap(self.keymap, number)?;
         if let Some(n) = expected {
-            crate::onboard::check_keymap(&self.control, profile, n)?;
+            crate::onboard::check_editing_keymap(&self.control, profile, n)?;
         }
         self.expected = expected;
         Ok(())
@@ -106,7 +106,7 @@ impl ProfileMemory for Usb {
     fn records(&mut self, profile: u8) -> Result<Vec<(u8, [Record; 2])>, String> {
         let records = records(&self.control, self.keymap, profile, &self.buttons)?;
         if let Some(number) = self.expected {
-            crate::onboard::check_keymap(&self.control, profile, number)?;
+            crate::onboard::check_editing_keymap(&self.control, profile, number)?;
         }
         Ok(records)
     }

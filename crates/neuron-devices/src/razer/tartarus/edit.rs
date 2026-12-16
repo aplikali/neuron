@@ -72,7 +72,7 @@ impl StickAction {
             Self::Orientation(new) if new != orientation => (0x45, u8::from(new == Orientation::Rotated)),
             _ => return Ok(None),
         };
-        Ok(Some(AnalogPreview([Command::new(2, 0x37, 1, &[maps.active]), Command::new(2, id, 2, &[active, value])])))
+        Ok(Some(AnalogPreview([super::target_keymap(maps.active), Command::new(2, id, 2, &[active, value])])))
     }
 }
 
@@ -92,6 +92,8 @@ fn complete(stick: StickSettings) -> bool {
         None => false,
     }
 }
+
+const STALE: &str = "Le profil, la disposition ou le stick a changé. Actualise le pavé avec ⌘R.";
 
 impl StickChange {
     pub fn matches(&self, active: u8, maps: &Keymaps) -> bool {
@@ -123,61 +125,101 @@ impl StickChange {
         }
     }
 
-    /// Re-read both selectors around the settings. Stored stick GETs do not echo the keymap.
-    fn checked(&self, keymap: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Option<StickSettings> {
-        let p = self.profile;
-        if !super::matches_live(p, keymap, &mut get) {
+    fn selected(&self, keymap: u8, get: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> bool {
+        super::matches_live(self.profile, keymap, &mut *get)
+            && get(super::selected(self.profile)).and_then(|a| super::selection(self.profile, &a)) == Some(keymap)
+    }
+
+    // Stored B9 and actuation points can describe the previous editing context
+    // even when both B6 selectors agree. Never use equal settings as proof of B7.
+    fn checked(&self, keymap: u8, get: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> Option<StickSettings> {
+        if !self.selected(keymap, get) || super::editing_keymap(&mut *get)? != keymap {
             return None;
         }
-        let live = super::read_stick(commands::LIVE, &mut get);
+        let live = super::read_stick(commands::LIVE, get);
+        let stored = super::read_stick(self.profile, get);
         (complete(live)
-            && super::read_stick(p, &mut get) == StickSettings { profile: p, ..live }
-            && super::selection(p, &get(super::selected(p))?) == Some(keymap)
-            && super::matches_live(p, keymap, get))
+            && stored == (StickSettings { profile: self.profile, ..live })
+            && super::editing_keymap(&mut *get)? == keymap
+            && super::matches_live(self.profile, keymap, get))
         .then_some(live)
     }
 
-    /// Never mirror the Synapse hybrid slot or retry a SET, even on timeout.
+    fn target(&self, keymap: u8, exchange: &mut impl FnMut(Command) -> Option<Vec<u8>>) -> Option<StickSettings> {
+        let ack = exchange(super::target_keymap(keymap));
+        let actual = self.checked(keymap, exchange)?;
+        ack.map(|_| actual)
+    }
+
+    /// Call after backing up the selector, before reading context-dependent key data.
+    /// No stick setting is sent here. A changed live value requires fresh confirmation.
+    pub fn prepare(
+        &self,
+        maps: &Keymaps,
+        context: u8,
+        mut exchange: impl FnMut(Command) -> Option<Vec<u8>>,
+    ) -> Result<(), &'static str> {
+        if !self.matches(self.profile, maps) {
+            return Err(STALE);
+        }
+        if context == self.keymap {
+            if self.checked(self.keymap, &mut exchange) != Some(self.before) {
+                return Err(STALE);
+            }
+            if matches!(self.edit, StickAction::Keymap(_)) {
+                return Ok(());
+            }
+        } else if !self.selected(self.keymap, &mut exchange)
+            || super::read_stick(commands::LIVE, &mut exchange) != self.before
+            || super::editing_keymap(&mut exchange) != Some(context)
+            || !self.selected(self.keymap, &mut exchange)
+        {
+            return Err(STALE);
+        }
+        if self.target(self.keymap, &mut exchange) != Some(self.before) {
+            return Err(
+                "Disposition d’édition non confirmée. Aucun réglage du stick n’a été envoyé. Actualise avec ⌘R.",
+            );
+        }
+        Ok(())
+    }
+
+    /// Recheck after the full backup. Never mirror the hybrid slot or retry a SET.
     pub fn apply(
         &self,
         maps: &Keymaps,
         mut exchange: impl FnMut(Command) -> Option<Vec<u8>>,
     ) -> Result<(), &'static str> {
-        const STALE: &str = "Le profil, la disposition ou le stick a changé. Actualise le pavé avec ⌘R.";
         const UNCERTAIN: &str = "Modification non confirmée. Vérifie la disposition et le mode du stick avec ⌘R.";
         if !self.matches(self.profile, maps) || self.checked(self.keymap, &mut exchange) != Some(self.before) {
             return Err(STALE);
         }
-        let select = |k| Command::new(2, 0x36, 2, &[self.profile, k]);
-        let mut prepare = |cmd| {
-            let ack = exchange(cmd).is_some();
-            if self.checked(self.keymap, &mut exchange) != Some(self.before) || !ack {
-                return Err(UNCERTAIN);
-            }
-            Ok(())
-        };
-        let (keymap, command) = match self.edit {
-            StickAction::Keymap(k) => (k, select(k)),
+        let command = match self.edit {
+            StickAction::Keymap(k) => Command::new(2, 0x36, 2, &[self.profile, k]),
             StickAction::Mode(mode) => {
-                // Only change the active slot. Synapse also sent a flag (38) with
-                // no slot number and reselected two keymaps. Neither is requested here.
                 let value = match mode {
                     StickMode::Analog => 0,
                     StickMode::FourWay => 1,
                     StickMode::EightWay => 2,
                 };
-                (self.keymap, Command::new(2, 0x39, 2, &[self.profile, value]))
+                Command::new(2, 0x39, 2, &[self.profile, value])
             }
             _ => {
-                let AnalogPreview([context, setting]) = self.edit.plan(self.profile, maps)?.ok_or(STALE)?;
-                prepare(context)?;
-                (self.keymap, setting)
+                let AnalogPreview([_, setting]) = self.edit.plan(self.profile, maps)?.ok_or(STALE)?;
+                setting
             }
         };
         let acknowledged = exchange(command).is_some();
-        let actual = self.checked(keymap, exchange).ok_or(UNCERTAIN)?;
+        if let StickAction::Keymap(k) = self.edit {
+            // On K7 → K2, B6 changed before the live mode did. Only compare
+            // settings after both selectors and the editing context have moved.
+            if !self.selected(k, &mut exchange) || !acknowledged || self.target(k, &mut exchange).is_none() {
+                return Err(UNCERTAIN);
+            }
+            return Ok(());
+        }
+        let actual = self.checked(self.keymap, &mut exchange).ok_or(UNCERTAIN)?;
         let verified = match self.edit {
-            StickAction::Keymap(_) => true, // A newly selected keymap can have different settings.
             StickAction::Mode(mode) => actual.mode == Some(mode),
             _ => actual == self.after(),
         };
@@ -193,6 +235,16 @@ mod tests {
     use super::*;
     use crate::razer::report::TRANSACTION_ID;
 
+    fn edit_stick(
+        change: StickChange,
+        maps: &Keymaps,
+        context: u8,
+        mut exchange: impl FnMut(Command) -> Option<Vec<u8>>,
+    ) -> Result<(), &'static str> {
+        change.prepare(maps, context, &mut exchange)?;
+        change.apply(maps, exchange)
+    }
+
     fn analog() -> Keymaps {
         Keymaps {
             active: 2,
@@ -207,7 +259,84 @@ mod tests {
     }
 
     #[test]
-    fn one_target_and_one_submission_for_each_observed_selector_change() {
+    fn mode_edit_targets_keymap_seven_even_when_the_last_edit_was_on_two() {
+        let mut maps = analog();
+        maps.active = 7;
+        maps.names.push((7, "Default".into()));
+        let change =
+            StickChange { profile: 1, keymap: 7, before: maps.stick, edit: StickAction::Mode(StickMode::FourWay) };
+        for fault in [
+            "none",
+            "context timeout",
+            "selector moved",
+            "mode changed",
+            "unchanged",
+            "wrong context",
+            "same mode",
+            "missing context",
+            "late context",
+        ] {
+            let mut context = 2;
+            let mut modes = [0; 9];
+            let previous = if fault == "same mode" { 0 } else { 2 };
+            modes[2] = previous;
+            let mut writes = vec![];
+            let result = edit_stick(change, &maps, 2, |cmd| {
+                if cmd == commands::active_profile() {
+                    return Some(vec![1]);
+                }
+                let p = cmd.args[0];
+                if !cmd.is_read() {
+                    writes.push(cmd.clone());
+                    match cmd.id {
+                        0x37 => {
+                            if fault == "context timeout" {
+                                return None;
+                            }
+                            if !matches!(fault, "wrong context" | "same mode") {
+                                context = p;
+                            }
+                        }
+                        0x39 if fault != "unchanged" => modes[usize::from(context)] = cmd.args[1],
+                        0x39 => {}
+                        _ => panic!("unexpected write"),
+                    }
+                    return Some(vec![]);
+                }
+                let value = match cmd.id {
+                    0xb6 if !writes.is_empty() && fault == "selector moved" => 2,
+                    0xb6 => 7,
+                    0xb9 if !writes.is_empty() && fault == "mode changed" => 2,
+                    0xb9 => {
+                        if p == 0 {
+                            modes[7]
+                        } else {
+                            modes[usize::from(context)]
+                        }
+                    }
+                    0xb7 if fault == "missing context" => return None,
+                    0xb7 if fault == "late context" && writes.len() == 2 => return Some(vec![2]),
+                    0xb7 => return Some(vec![context]),
+                    0xc4 | 0xc5 => 0,
+                    _ => panic!("unexpected GET"),
+                };
+                Some(vec![p, value])
+            });
+            assert_eq!(modes[2], previous);
+            let mut expected = vec![];
+            if fault != "missing context" {
+                expected.push(Command::new(2, 0x37, 1, &[7]));
+            }
+            if matches!(fault, "none" | "unchanged" | "late context") {
+                expected.push(Command::new(2, 0x39, 2, &[1, 1]));
+            }
+            assert_eq!(writes, expected);
+            assert_eq!(result.is_ok(), fault == "none");
+        }
+    }
+
+    #[test]
+    fn one_setting_submission_per_change_after_targeting_the_keymap() {
         use StickAction::{Keymap, Mode};
         use StickMode::{Analog, EightWay, FourWay};
         // Firmware 1.02, slot 1. Reconstruct the observed GET payloads around
@@ -227,17 +356,25 @@ mod tests {
                     StickSettings { mode: Some(if from == 1 { FourWay } else { EightWay }), ..Default::default() };
             }
             let change = StickChange { profile: 1, keymap: k, before: maps.stick, edit };
-            for fault in ["none", "stale", "timeout", "wrong profile", "old live", "old stored", "missing"] {
+            for fault in
+                ["none", "stale", "timeout", "wrong profile", "old live", "old stored", "missing", "context lost"]
+            {
                 let mut writes = vec![];
                 let mut verified = false;
-                let result = change.apply(&maps, |cmd| {
+                let result = edit_stick(change, &maps, k, |cmd| {
                     if !cmd.is_read() {
                         writes.push(cmd);
-                        return (fault != "timeout").then(Vec::new);
+                        return (writes.last().unwrap().id != id || fault != "timeout").then(Vec::new);
                     }
-                    let sent = !writes.is_empty();
+                    let sent = writes.iter().any(|c| c.id == id);
                     if cmd == commands::active_profile() {
                         return Some(vec![if sent && fault == "wrong profile" { 2 } else { 1 }]);
+                    }
+                    if cmd.id == 0xb7 {
+                        if sent && fault == "context lost" {
+                            return Some(vec![8]);
+                        }
+                        return Some(vec![if id == 0x36 && writes.len() == 2 { value } else { k }]);
                     }
                     let p = cmd.args[0];
                     assert!(p <= 1);
@@ -248,6 +385,7 @@ mod tests {
                         0xb6 => k,
                         0xb9 if sent && fault == "missing" => return None,
                         0xb9 if updated && id == 0x39 => value,
+                        0xb9 if id == 0x36 && writes.len() == 2 => 1,
                         0xb9 => from,
                         0xc4 | 0xc5 => 0,
                         _ => panic!("unexpected GET"),
@@ -259,7 +397,15 @@ mod tests {
                 if fault == "stale" {
                     assert!(writes.is_empty());
                 } else {
-                    assert_eq!(writes, [Command::new(2, id, 2, &[1, value])]);
+                    let mut expected = Vec::new();
+                    if id == 0x39 {
+                        expected.push(Command::new(2, 0x37, 1, &[k]));
+                    }
+                    expected.push(Command::new(2, id, 2, &[1, value]));
+                    if id == 0x36 && matches!(fault, "none" | "missing" | "context lost") {
+                        expected.push(Command::new(2, 0x37, 1, &[value]));
+                    }
+                    assert_eq!(writes, expected);
                     assert!(verified || fault == "wrong profile");
                 }
             }
@@ -303,7 +449,7 @@ mod tests {
             ] {
                 let mut writes = vec![];
                 let mut checked_after = false;
-                let result = change.apply(&maps, |cmd| {
+                let result = edit_stick(change, &maps, 2, |cmd| {
                     let n = writes.len();
                     if !cmd.is_read() {
                         writes.push(cmd);
@@ -328,8 +474,8 @@ mod tests {
                         }
                         0xb6 => 2,
                         0xb9 => u8::from(n == 1 && fault == "mode changed"),
-                        0xc4 | 0xc5 if n == 0 => u8::from(fault == "stored mismatch" && p == 1),
-                        0xc4 | 0xc5 if n == 1 => 0,
+                        0xb7 => return Some(vec![2]),
+                        0xc4 | 0xc5 if n < 2 => u8::from(fault == "stored mismatch" && p == 1),
                         0xc4 | 0xc5 if cmd.id == (id | 0x80) => {
                             u8::from(!matches!((fault, p), ("live unchanged", 0) | ("stored unchanged", 1)))
                         }

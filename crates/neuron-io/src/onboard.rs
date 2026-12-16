@@ -171,6 +171,16 @@ pub(crate) fn check_keymap(control: &RazerControl, profile: u8, keymap: u8) -> R
     Ok(())
 }
 
+// A physical keymap switch can leave 02/92 and keypad writes aimed at
+// another keymap. Never copy those actuation points into the live one.
+pub(crate) fn check_editing_keymap(control: &RazerControl, profile: u8, keymap: u8) -> Result<(), String> {
+    check_keymap(control, profile, keymap)?;
+    if tartarus::editing_keymap(|c| Some(control.call(&c, 0).ok()?.payload()?.to_vec())) != Some(keymap) {
+        return Err("Disposition d’édition incertaine. Sélectionne une autre disposition dans Neuron puis reviens sur celle-ci avant d’enregistrer.".into());
+    }
+    Ok(())
+}
+
 /// Writes `record`, on the layer its mode byte names, and checks that the device keeps its action,
 /// and an analog key its points.
 pub(crate) fn write_record(
@@ -186,6 +196,9 @@ pub(crate) fn write_record(
         record[3] = 0x11;
     }
     let record = &record;
+    if let Some(n) = expected {
+        check_editing_keymap(control, record[0], n)?;
+    }
     let points = match keymap {
         Keymap::Buttons => None,
         Keymap::Keys => analog_points(control, record).map_err(failed)?,
@@ -196,7 +209,7 @@ pub(crate) fn write_record(
         (Keymap::Keys, None) => commands::set_key_mapping(record),
     };
     if let Some(n) = expected {
-        check_keymap(control, record[0], n)?;
+        check_editing_keymap(control, record[0], n)?;
     }
     control.call(&command, u32::from(expected.is_none())).map_err(failed)?;
     thread::sleep(Duration::from_millis(40));
@@ -208,7 +221,7 @@ pub(crate) fn write_record(
         return Err(format!("key {:#04x} did not keep its actuation and release points", record[1]));
     }
     if let Some(n) = expected {
-        check_keymap(control, record[0], n)?;
+        check_editing_keymap(control, record[0], n)?;
     }
     Ok(())
 }

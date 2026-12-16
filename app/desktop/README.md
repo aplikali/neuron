@@ -498,7 +498,8 @@ Choose **Comparer les profils** to read the stick settings of the occupied hardw
 The highlighted row identifies the active slot. Opening this panel never switches profiles.
 Only **Analogique pur** uses **Affectation** (left or right controller stick) and **Orientation**
 (default or rotated). A dash marks an inapplicable setting. An unknown value means the
-reading was unavailable or unrecognized. The comparison does not enumerate every keymap.
+reading was unavailable or unrecognized. A stored slot can report the last keymap selected
+for editing, even if a different keymap is active. The comparison does not enumerate every keymap.
 
 To edit the **onboard** settings, show the active profile and open **Disposition** on an
 identified USB Tartarus V2 Pro running firmware 1.02. Make one change at a time.
@@ -519,16 +520,23 @@ original option or **Annuler** to cancel. Escape closes the panel. Only **Écrir
 commits the change. Leave the keypad alone until the editor finishes reading it back.
 Neuron never mirrors the change to a second slot.
 
-Before writing, Neuron saves the current profile and keymap numbers, mode, applicable
+The keypad can keep editing a different keymap from the one indicated by its lights.
+If they differ, Neuron saves the original selector and live settings in a separate
+`-context` backup and targets the active keymap before reading its actuation points.
+If the mode changes during this step, refresh and check it before confirming again.
+For native key assignments, Neuron blocks a save when these selectors disagree.
+Select another keymap in Neuron and switch back there to realign them.
+
+Before changing a setting, Neuron saves the current profile and keymap numbers, mode, applicable
 analog settings, Standard and Hypershift key records and available actuation points in
 a timestamped file under the configuration folder's `backups/`. To reverse an edit,
 select the previous value and confirm again. After an uncertain result, refresh with
 ⌘R before deciding what to do. Neuron never retries the write automatically.
 
 The [hardware checks](../../docs/layers.md#single-slot-checks-on-firmware-102) covered
-slot 1, keymaps 2 and 3. Orientation survived reconnection and differed between those
-keymaps. The mode round trip was verified by reading keymap 2. Whether changing the
-mode or side affects other keymaps is still unknown.
+slot 1, keymaps 2, 3 and 7. Orientation survived reconnection and differed between 2 and 3.
+We verified mode changes by reading keymaps 2 and 7. Mode persistence after reconnecting
+and the scope of side changes still need verification.
 
 After a refresh Neuron uses the live analog assignment for both the XInput axes and click.
 It keeps the historical right stick fallback when the side cannot be determined. The other
