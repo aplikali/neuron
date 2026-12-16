@@ -1247,6 +1247,53 @@ fn tartarus_diagonals_edit_test_and_restore_the_two_adjacent_actions(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn tartarus_upper_layer_can_combine_or_inherit_the_same_corner(cx: &mut TestAppContext) {
+    use neuron_core::{Action, Key, Layer};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = super::snapshots::stick_reading(&["1532:02eb"]);
+            inv.profiles[0].1.layers.push(Layer::new("game", "Game").bind(
+                "1532:02eb",
+                "stick:right",
+                Action::keys(&[Key::A]),
+            ));
+            inv.originals = inv.profiles.iter().cloned().collect();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.change_layer(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let ur = view.read(cx).session.controls().iter().position(|c| c.id.0 == "stick_up_right").unwrap();
+        let label = |cx: &App| view.read(cx).session.visible_label(ur);
+        assert_eq!(label(cx), "E");
+        w.click(("detail", ur), cx);
+        w.input("combiner", cx);
+        w.click("kind-combine", cx);
+        w.click("apply", cx);
+        assert_eq!(label(cx), "W + A");
+        w.press("cmd-z", cx);
+        assert_eq!(label(cx), "E");
+        w.press("cmd-shift-z", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.resolve(ur, 1), Some((1, &Action::CombineDirections)));
+        assert_eq!(s.display(ur, 0), "E");
+        assert_eq!(s.inherited_label(ur), "E");
+        w.click(("detail", ur), cx);
+        w.input("hériter", cx);
+        w.click("kind-rotate-ccw", cx);
+        w.click("apply", cx);
+        assert_eq!(label(cx), "E");
+        w.press("cmd-z", cx);
+        w.click("activity", cx);
+        w.click(("detail", ur), cx);
+        assert_eq!(view.read(cx).session.trace.as_ref().unwrap()[3], "W + A");
+        assert!(!view.read(cx).session.native_dirty());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn tartarus_dial_previews_rotation_and_thresholds_without_routing(cx: &mut TestAppContext) {
     use super::editor::Op;
     use gpui_kit::point;
@@ -1554,6 +1601,16 @@ fn tartarus_directions_share_one_local_revision_and_leave_the_keypad_alone(cx: &
             cx.notify();
         });
         w.render_frame(cx);
+        w.click("keymaps", cx);
+        w.click(("direction", 1usize), cx);
+        w.click("direction-combine", cx);
+        w.click(("direction", 2usize), cx);
+        assert!(w.try_find("direction-combine").is_none());
+        w.click(("direction-position", 35usize), cx);
+        w.click("apply-directions", cx);
+        assert_eq!(label(cx), "1 + 6");
+        w.press("cmd-z", cx);
+        assert_eq!(label(cx), "1 + 3");
         w.click("keymaps", cx);
         w.click(("direction", 1usize), cx);
         w.click("direction-off", cx);

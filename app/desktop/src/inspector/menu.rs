@@ -18,7 +18,7 @@ impl Choice {
     fn group(&self) -> u8 {
         match self.item {
             Item::Capture | Item::Edit(Kind::Keys | Kind::Mouse | Kind::Media | Kind::Text) => 0,
-            Item::Edit(Kind::Off | Kind::Inherit) | Item::Restore => 2,
+            Item::Edit(Kind::Off | Kind::Inherit | Kind::Combine) | Item::Restore => 2,
             _ => 1,
         }
     }
@@ -73,6 +73,9 @@ fn choices(s: &Session, query: &str) -> Vec<Choice> {
     }
     add(Edit(Off), "circle-slash", "Désactiver", "bloquer");
     if !s.native {
+        if s.layer > 0 && matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {
+            add(Edit(Combine), "combine", "Combiner les deux directions", "diagonale automatique ensemble");
+        }
         let title = if s.layer > 0 {
             "Hériter de la couche précédente"
         } else if matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {

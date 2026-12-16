@@ -46,8 +46,11 @@ control and bind that signal to a Neuron `hold` action.
 
 The [local stick controls](../app/desktop/README.md#tartarus-v2-pro-stick) apply an optional
 turn after calibration and, for analog input, a radial dead zone. A diagonal activates the two adjacent
-direction bindings by default. Crossing into an unassigned corner keeps any shared direction
-held. An explicit diagonal action (including Disabled) replaces both directions. Neuron
+direction bindings by default. On a higher layer, `"stick:up_right": {"type":"combine_directions"}`
+restores this pair even if a lower layer assigns a dedicated action to that corner. The pair
+uses the current layer's axes and keeps any shared direction held when crossing sectors.
+Omitting the entry inherits the closest definition. Other diagonal actions replace both
+directions, including `disabled`, which suppresses them. Neuron
 checks for the binding on the layer that will remain after releasing any previous stick
 motion on that device. The click stays independent. The binding is held until the sector
 changes or the stick centers. A diagonal must be present on at least one motion source

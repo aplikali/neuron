@@ -314,7 +314,8 @@ impl Router {
         });
         let signal = Signal::StickDiagonal(diagonal);
         let input = self.input_at(device, signal, layer);
-        self.engine.profile().lookup(layer, device, &input).is_some()
+        let binding = self.engine.profile().lookup(layer, device, &input).map(|(_, action)| action);
+        !neuron_core::Action::combines_directions(binding)
     }
 
     /// One wheel notch, vertical or horizontal.

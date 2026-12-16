@@ -498,9 +498,10 @@ and it holds E alone. Moving from Up to ↗ then releases W before pressing E. M
 back to Up releases E and presses W again. The other three corners keep their own behavior.
 
 Use **Combiner les deux directions** on the base layer to remove a diagonal override.
-On higher layers, **Hériter de la couche précédente** restores the inherited binding.
-If the base layer assigns E to ↗, higher layers inherit E until they override or disable it.
-To restore the automatic pair, remove the binding on the layer that defines it.
+On a higher layer, choose **Combiner les deux directions** in the inspector or **Combiner**
+in the directions panel to use that layer's two cardinal actions together. For example, leave
+E on ↗ in Base and combine W and D on ↗ in Game. Changing Right to A in Game then makes
+↗ hold W and A. Choose **Hériter** to get E back. Changes on Game leave Base intact.
 **Désactiver** suppresses both actions in that sector. Save the Neuron profile as usual.
 **Tester** lets you try a corner without sending keys to other apps.
 

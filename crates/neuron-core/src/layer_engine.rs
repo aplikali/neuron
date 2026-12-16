@@ -387,7 +387,9 @@ impl LayerEngine {
         reaction: &mut Reaction,
     ) -> Pressed {
         match action {
-            None => {
+            // The stick resolves combined corners before dispatching individual inputs.
+            // A misplaced combination in a hand-edited profile must not swallow a key.
+            None | Some(Action::CombineDirections) => {
                 reaction.pass_through = true;
                 Pressed::PassThrough
             }

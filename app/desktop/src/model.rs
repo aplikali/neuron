@@ -286,6 +286,7 @@ fn label(action: &Action, profile: Option<&Profile>) -> String {
             .and_then(|p| p.layers.get(p.layer_index(layer)?))
             .map_or_else(|| "Couche inconnue".into(), |l| l.name.clone()),
         Action::Disabled => "Désactivé".into(),
+        Action::CombineDirections => "Directions combinées".into(),
         Action::Text { text } => format!("« {} »", text_preview(text)),
         Action::Script { code } => {
             script_title(code).map_or_else(|| "Script".into(), |title| format!("Script · {title}"))
@@ -487,7 +488,20 @@ impl Session {
         label(action, self.profiles.get(self.profile))
     }
     pub fn display(&self, index: usize, layer: usize) -> String {
-        self.resolve(index, layer).map_or_else(|| self.default_label(index, layer), |(_, a)| self.action_label(a))
+        self.binding_label(index, layer, self.resolve(index, layer))
+    }
+
+    pub fn inherited_label(&self, index: usize) -> String {
+        // Only the corner is inherited. Its two axes still use the current layer.
+        let lower = self.layer.checked_sub(1).and_then(|layer| self.resolve(index, layer));
+        self.binding_label(index, self.layer, lower)
+    }
+
+    fn binding_label(&self, index: usize, layer: usize, binding: Option<(usize, &Action)>) -> String {
+        match binding {
+            None | Some((_, Action::CombineDirections)) => self.default_label(index, layer),
+            Some((_, action)) => self.action_label(action),
+        }
     }
 
     pub fn default_label(&self, index: usize, layer: usize) -> String {
@@ -709,7 +723,7 @@ impl Session {
         let layer = self.engine.as_ref().unwrap().layer_without(|d, i| d == device && i == input);
         if let (Signal::StickDiagonal(diagonal), Signal::Stick(axis)) = (signal, held)
             && diagonal.axes().contains(axis)
-            && self.resolve(index, layer).is_none()
+            && Action::combines_directions(self.resolve(index, layer).map(|(_, a)| a))
         {
             return layer;
         }
@@ -735,7 +749,7 @@ impl Session {
         let layer = if inactive { self.layer } else { self.test_motion_layer(index, signal) };
         let c = self.control();
         if let Signal::StickDiagonal(d) = signal
-            && (inactive || self.resolve(index, layer).is_none())
+            && (inactive || Action::combines_directions(self.resolve(index, layer).map(|(_, a)| a)))
         {
             let mut trace = [
                 format!("{} · {}", self.unit().name, c.name),

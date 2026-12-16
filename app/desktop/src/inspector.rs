@@ -18,6 +18,7 @@ pub(super) enum Kind {
     Script,
     Off,
     Inherit,
+    Combine,
     Other,
 }
 
@@ -214,6 +215,7 @@ pub(super) fn kind(a: Option<&Binding>) -> Kind {
         Some(Binding::Profile { .. }) => Kind::Profile,
         Some(Binding::Device { .. }) => Kind::Device,
         Some(Binding::Disabled) => Kind::Off,
+        Some(Binding::CombineDirections) => Kind::Combine,
         None => Kind::Inherit,
         Some(Binding::Script { .. }) => Kind::Script,
     }
@@ -517,6 +519,8 @@ impl Studio {
         let binding = match p.kind {
             Kind::Off => Some(Binding::Disabled),
             Kind::Inherit => None,
+            Kind::Combine if self.can_combine() => Some(Binding::CombineDirections),
+            Kind::Combine => return,
             _ => {
                 let Some(b) = self.assignment(p, cx) else { return };
                 Some(b)
@@ -580,6 +584,13 @@ impl Studio {
             None => s.can_edit() || s.native_editable(),
         }
     }
+    fn can_combine(&self) -> bool {
+        self.shortcuts.is_none()
+            && !self.session.native
+            && self.session.layer > 0
+            && matches!(self.inspected_signal(), Some(Signal::StickDiagonal(_)))
+    }
+
     fn inspected_signal(&self) -> Option<Signal> {
         self.offboard_key().map(Signal::Key).or_else(|| self.session.signal(self.session.selected))
     }
@@ -691,6 +702,8 @@ impl Studio {
         if !s.native && matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {
             let hint = if s.stick_cardinal_only() {
                 s.inactive_diagonals()
+            } else if matches!(resolved, Some((_, Binding::CombineDirections))) {
+                "Les deux directions utilisent les actions de cette couche."
             } else if resolved.is_some() {
                 "Cette action remplace les deux directions."
             } else {
@@ -790,6 +803,7 @@ impl Studio {
             Kind::Media => "Commandes multimédias",
             Kind::Layer => "Changer de couche",
             Kind::Off => "Désactiver cette entrée ?",
+            Kind::Combine => "Combiner les deux directions ?",
             Kind::Inherit if s.layer > 0 => "Hériter de la couche précédente ?",
             Kind::Inherit if matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) => {
                 "Combiner les deux directions ?"
@@ -1001,15 +1015,14 @@ impl Studio {
         }
         let result = match p.kind {
             Kind::Off => Some("Désactivé".into()),
+            Kind::Combine => self.can_combine().then(|| s.default_label(s.selected, s.layer)),
             Kind::Inherit if p.offboard.is_some() => Some(
                 s.layer
                     .checked_sub(1)
                     .and_then(|l| self.inspected_binding(l))
                     .map_or_else(|| model::key_label(p.offboard.unwrap()), |(_, a)| s.action_label(a)),
             ),
-            Kind::Inherit => {
-                Some(if s.layer == 0 { s.default_label(s.selected, 0) } else { s.display(s.selected, s.layer - 1) })
-            }
+            Kind::Inherit => Some(s.inherited_label(s.selected)),
             _ => self.assignment(p, cx).map(|b| {
                 shortcut.map_or_else(|| s.action_label(&b), |e| self.shortcut_label(&b, e.profiles.as_deref()))
             }),
