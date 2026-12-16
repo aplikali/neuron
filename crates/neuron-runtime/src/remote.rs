@@ -47,6 +47,11 @@ enum Target {
         device: String,
         command: DeviceCommand,
     },
+    Hold {
+        device: String,
+        command: DeviceCommand,
+        release: bool,
+    },
     App(AppCommand),
 }
 
@@ -75,6 +80,22 @@ fn parse(target: &str) -> Option<Target> {
         ["toggle-pause"] => app(AppCommand::Pause(None)),
         ["profile", id] => app(AppCommand::Profile(id.to_string())),
         ["layer", id] => app(AppCommand::Layer(id.to_string())),
+        ["device", device, kind, a, b, edge @ ("press" | "release")] => {
+            let device = device_id(device)?;
+            let command = match (*kind, *a, *b) {
+                ("dpi", "hold", value) if device.starts_with("razer:") => {
+                    let dpi = value.parse::<u16>().ok().filter(|n| (100..=30_000).contains(n) && n % 50 == 0)?;
+                    DeviceCommand::DpiHold { dpi }
+                }
+                ("layer", value, "hold") if is_dygma(&device) => {
+                    let layer =
+                        value.parse::<u8>().ok().filter(|n| (1..=neuron_devices::defy::LAYERS as u8).contains(n))?;
+                    DeviceCommand::Layer { layer, mode: LayerMode::Hold }
+                }
+                _ => return None,
+            };
+            Some(Target::Hold { device, command, release: *edge == "release" })
+        }
         ["device", device, command @ ..] => {
             Some(Target::Device { device: device_id(device)?, command: device_command(command)? })
         }
@@ -95,7 +116,7 @@ fn device_id(id: &str) -> Option<String> {
     (hex(vendor) && hex(product)).then(|| id.to_ascii_lowercase())
 }
 
-/// A device command that does not last while held: a request has no release.
+/// Single-press commands. Holds always require an explicit edge.
 fn device_command(parts: &[&str]) -> Option<DeviceCommand> {
     let number = |n: &str| n.parse::<u8>().ok().filter(|&n| n > 0);
     if let Some(action) = tartarus::parse(parts) {
@@ -307,6 +328,9 @@ fn answer(app: &Arc<Engine>, target: Target, dispatch: Dispatch) -> (u16, String
     let done = |result: Result<(), (u16, String)>| result.map_or_else(|e| e, |()| (200, "ok".to_string()));
     match target {
         Target::Index => (200, index(app)),
+        Target::Hold { device, command, release } => {
+            done(app.devices.remote_hold(&device, command, release).map_err(|e| (503, e)))
+        }
         Target::Device { device, command: DeviceCommand::Tartarus { action } } => {
             done(app.routing.remote_tartarus(device, action).map_err(|e| (503, e)))
         }
@@ -469,9 +493,20 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
         // Known only while the keyboard uses its own layers alone, whose numbers are Bazecor's.
         if let Some(onboard) = &device.onboard {
             for n in 1..=onboard.slots {
-                lines.push((url(&format!("layer/{n}")), named("Layer", n)));
+                let label = named("Layer", n);
+                lines.push((url(&format!("layer/{n}")), label.clone()));
+                lines.push((url(&format!("layer/{n}/toggle")), format!("Basculer · {label}")));
+                if neuron_io::service::supports_remote_hold(
+                    device,
+                    DeviceCommand::Layer { layer: n, mode: LayerMode::Hold },
+                ) {
+                    lines.push((
+                        url(&format!("layer/{n}/hold/press")),
+                        format!("Maintenir · {label} (relâchement après 30 s)"),
+                    ));
+                    lines.push((url(&format!("layer/{n}/hold/release")), format!("Relâcher · {label}")));
+                }
             }
-            lines.push((url("layer/2/toggle"), "Active ou désactive le layer 2 (de même pour les autres)".into()));
         }
         lines.push((url("macro/1"), "Joue la macro 1 (de même pour les autres)".into()));
         return lines;
@@ -485,6 +520,13 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
         lines.push((url("dpi/up"), "Palier DPI suivant".into()));
         lines.push((url("dpi/down"), "Palier DPI précédent".into()));
         lines.push((url("dpi/cycle"), "Palier DPI suivant, puis le premier après le dernier".into()));
+        if neuron_io::service::supports_remote_hold(device, DeviceCommand::DpiHold { dpi: 400 }) {
+            lines.push((
+                url("dpi/hold/400/press"),
+                "Maintenir 400 DPI (relâchement après 30 s) · de 100 à 30 000 par 50".into(),
+            ));
+            lines.push((url("dpi/hold/400/release"), "Relâcher les 400 DPI · même valeur qu’à l’appui".into()));
+        }
     }
     // A mouse asleep does not say which profiles it holds: up to five.
     let profiles = match &device.onboard {
@@ -584,6 +626,100 @@ mod tests {
     }
 
     #[test]
+    fn held_commands_require_a_matching_device_range_and_explicit_edge() {
+        let mouse = "razer:TESTMOUSE";
+        let keyboard = "35ef:0012";
+        for (edge, release) in [("press", false), ("release", true)] {
+            for dpi in [100, 400, 2450, 30_000] {
+                assert_eq!(
+                    parse(&format!("/device/{mouse}/dpi/hold/{dpi}/{edge}")),
+                    Some(Target::Hold { device: mouse.into(), command: DeviceCommand::DpiHold { dpi }, release })
+                );
+            }
+            for layer in [1, 10] {
+                assert_eq!(
+                    parse(&format!("/device/{keyboard}/layer/{layer}/hold/{edge}")),
+                    Some(Target::Hold {
+                        device: keyboard.into(),
+                        command: DeviceCommand::Layer { layer, mode: LayerMode::Hold },
+                        release
+                    })
+                );
+            }
+        }
+        for path in [
+            "35ef:0012/layer/0/hold/press",
+            "35ef:0012/layer/11/hold/release",
+            "35ef:0012/layer/2/hold/up",
+            "35ef:0012/dpi/hold/400/press",
+            "1532:00e8/dpi/hold/400/press",
+            "razer:TEST/layer/2/hold/press",
+            "razer:TEST/dpi/hold/400",
+            "razer:TEST/dpi/hold/50/press",
+            "razer:TEST/dpi/hold/405/press",
+            "razer:TEST/dpi/hold/30050/press",
+            "razer:TEST/dpi/hold/65536/press",
+        ] {
+            assert_eq!(parse(&format!("/device/{path}")), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn only_available_devices_advertise_pairs_of_hold_urls() {
+        let pairs = |d: &DeviceStatus| {
+            device_lines("", d, None)
+                .into_iter()
+                .filter(|(path, _)| path.contains("/hold/"))
+                .map(|(path, _)| {
+                    let Some(Target::Hold { device, command, release }) = parse(&path) else { panic!("{path}") };
+                    assert_eq!(device, d.id);
+                    assert!(command.held());
+                    (command, release)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut mouse = DeviceStatus {
+            id: "razer:MOUSE".into(),
+            serial: Some("MOUSE".into()),
+            location: Some(12),
+            vendor_id: 0x1532,
+            connection: "1532:00e8".into(),
+            kind: Some(DeviceKind::Mouse),
+            ..Default::default()
+        };
+        let dpi = DeviceCommand::DpiHold { dpi: 400 };
+        assert_eq!(pairs(&mouse), [(dpi, false), (dpi, true)]);
+        mouse.asleep = true;
+        assert!(pairs(&mouse).is_empty());
+        mouse.asleep = false;
+        mouse.bluetooth = true;
+        assert!(pairs(&mouse).is_empty());
+        mouse.bluetooth = false;
+        mouse.serial = None;
+        assert!(pairs(&mouse).is_empty());
+        let mut keyboard = DeviceStatus {
+            id: "35ef:0012".into(),
+            connection: "35ef:0012".into(),
+            onboard: Some(crate::OnboardStatus {
+                active: 1,
+                profiles: (1..=10).collect(),
+                slots: 10,
+                items: vec![],
+                buttons: vec![],
+            }),
+            ..Default::default()
+        };
+        let all = pairs(&keyboard);
+        assert_eq!(all.len(), 20);
+        for (i, pair) in all.as_chunks::<2>().0.iter().enumerate() {
+            let hold = DeviceCommand::Layer { layer: i as u8 + 1, mode: LayerMode::Hold };
+            assert_eq!(*pair, [(hold, false), (hold, true)]);
+        }
+        keyboard.onboard = None;
+        assert!(pairs(&keyboard).is_empty());
+    }
+
+    #[test]
     fn anything_else_names_nothing() {
         for target in [
             "/pause/now",
@@ -595,7 +731,7 @@ mod tests {
             "/device/1532:00e8/dpi/left",
             "/device/1532:00e8/profile/0",
             "/device/1532:00e8/profile/256",
-            // Held while the input is: a request has no release.
+            // A hold needs a press or release suffix.
             "/device/35ef:0012/layer/2/hold",
             "/profile/%FF",
             "/profile/%4",

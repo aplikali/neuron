@@ -324,7 +324,10 @@ Held modifiers appear with the keys they modify. A modifier pressed and released
 can be omitted. The preview skips pauses and does not show how long keys overlap or how
 the firmware groups reports.
 Choose **Maintenir** to hold a DPI value or layer until release.
-Wheel ticks only offer commands that complete on press.
+Wheel ticks only offer commands that complete on press. The
+[local API](../../docs/remote.md#hold-a-dpi-value-or-a-defy-layer) lists separate press and release
+addresses for DPI and Defy layer holds. It attempts to release a remote hold after 30 seconds.
+Physical inputs stay held until you release them.
 
 Editing the draft and using **Tester** leave the hardware unchanged. A disconnected target keeps
 its binding. Reconnect it to edit that command, or choose **Changer** to select another target.

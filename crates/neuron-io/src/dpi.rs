@@ -14,6 +14,7 @@ use neuron_devices::razer::{
 
 use crate::onboard::{self, ids, read_dpi_stages, write_dpi_stages};
 use crate::razer::RazerControl;
+use crate::service::RemoteEdge;
 
 /// A one-time sensitivity change, with the values seen when the editor opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,23 +39,49 @@ impl DpiChange {
     }
 }
 
+/// A remote release cannot remove a later physical press at the same DPI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    Input(u16),
+    Remote(u16),
+}
+
+impl Press {
+    fn value(self) -> u16 {
+        match self {
+            Self::Input(dpi) | Self::Remote(dpi) => dpi,
+        }
+    }
+
+    fn open(self, api: &HidApi, unit: &str, device: &str) -> Result<RazerControl, String> {
+        let control = open(api, device)?;
+        if matches!(self, Self::Remote(_)) {
+            let serial = decode::serial(&control.call(&commands::serial(), 1).map_err(|e| e.to_string())?);
+            if crate::units::razer_unit(&serial).as_deref() != Some(unit) {
+                return Err("La souris a changé de connexion.".into());
+            }
+        }
+        Ok(control)
+    }
+}
+
 /// What a `dpi` or `dpi_hold` command asks of a mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DpiRequest {
     /// Move to another stage. Nothing while a `Hold` lasts: the held DPI wins.
     Step(DpiStep),
     /// Hold the mouse at this DPI until the `Release` at the same DPI.
-    Hold(u16),
+    Hold(Press),
     /// End a `Hold` at this DPI. The latest hold still on is back in effect, and once none is left,
     /// the stages the mouse had before the first one.
-    Release(u16),
+    Release(Press),
 }
 
 /// A mouse held at a DPI.
 #[derive(Default)]
 struct Held {
     /// The DPI of each hold still on, oldest first: the last one is in effect.
-    dpis: Vec<u16>,
+    dpis: Vec<Press>,
     /// The onboard profile in use and its stages before the first hold, to put back. Kept until
     /// they are, so that a mouse that did not answer then gets them back later.
     before: Option<(u8, Vec<u8>)>,
@@ -62,11 +89,11 @@ struct Held {
 
 impl Held {
     /// Ends the hold at `dpi`. Returns the DPI now in effect, if a hold is still on.
-    fn release(&mut self, dpi: u16) -> Option<u16> {
+    fn release(&mut self, dpi: Press) -> Option<u16> {
         if let Some(i) = self.dpis.iter().rposition(|&held| held == dpi) {
             self.dpis.remove(i);
         }
-        self.dpis.last().copied()
+        self.dpis.last().copied().map(Press::value)
     }
 }
 
@@ -75,10 +102,9 @@ impl Held {
 pub(crate) struct Holds(HashMap<String, Held>);
 
 /// Carries out `request` on the mouse `unit`, on the connection `device` (`1532:00e8`). Holds and
-/// releases are counted before talking to the mouse, so that one it cannot reach leaves no hold
-/// behind. A mouse that switched onboard profile since the first hold got that profile's own stages:
-/// the holds from before no longer apply, and their releases leave it alone. Only call it from the
-/// device thread.
+/// releases from physical inputs are counted before talking to the mouse, even when offline.
+/// Switching onboard profiles restores the new profile's stages. Discard holds from the old
+/// profile and ignore their releases. Only call this from the device thread.
 pub(crate) fn apply(
     api: Result<&HidApi, String>,
     holds: &mut Holds,
@@ -95,37 +121,79 @@ pub(crate) fn apply(
             put_back(&control, holds, unit)?;
             move_stage(&control, step)
         }
-        DpiRequest::Hold(dpi) => {
+        DpiRequest::Hold(press) => {
             let held = holds.0.entry(unit.to_string()).or_default();
-            held.dpis.push(dpi);
-            let control = open(api?, device)?;
+            // Physical presses have a matching release even on failure. HTTP
+            // presses only need cleanup once a write might have reached the mouse.
+            if matches!(press, Press::Input(_)) {
+                held.dpis.push(press);
+            }
+            let control = press.open(api?, unit, device)?;
             let active = active_profile(&control)?;
             if held.before.as_ref().is_none_or(|(profile, _)| *profile != active) {
-                // Held on another profile before: those holds no longer apply.
+                let stages = read_dpi_stages(&control, LIVE)?;
                 if held.before.is_some() {
-                    held.dpis = vec![dpi];
+                    held.dpis.clear();
+                    if matches!(press, Press::Input(_)) {
+                        held.dpis.push(press);
+                    }
                 }
-                held.before = Some((active, read_dpi_stages(&control, LIVE)?));
+                held.before = Some((active, stages));
             }
+            if matches!(press, Press::Remote(_)) {
+                held.dpis.push(press);
+            }
+            let dpi = press.value();
             set_dpi(&control, (dpi, dpi))
         }
-        DpiRequest::Release(dpi) => {
+        DpiRequest::Release(press) => {
             let Some(held) = holds.0.get_mut(unit) else { return Ok(()) };
-            let still = held.release(dpi);
-            let before = held.before.as_ref().map(|(profile, _)| *profile);
-            let control = open(api?, device)?;
-            match still {
-                None => put_back(&control, holds, unit),
-                Some(dpi) => {
-                    if before.is_some() && before != Some(active_profile(&control)?) {
-                        holds.0.remove(unit);
-                        return Ok(());
-                    }
-                    set_dpi(&control, (dpi, dpi))
-                }
+            if !held.dpis.contains(&press) {
+                return Ok(());
             }
+            held.release(press);
+            restore(api, holds, unit, device, press)
         }
     }
+}
+
+/// Retry restoration without popping another press. A profile change supersedes
+/// both the saved stages and the previous profile's outstanding holds.
+fn restore(
+    api: Result<&HidApi, String>,
+    holds: &mut Holds,
+    unit: &str,
+    device: &str,
+    press: Press,
+) -> Result<(), String> {
+    let Some(held) = holds.0.get(unit) else { return Ok(()) };
+    let control = press.open(api?, unit, device)?;
+    let Some(last) = held.dpis.last() else { return put_back(&control, holds, unit) };
+    if let Some((profile, _)) = &held.before
+        && *profile != active_profile(&control)?
+    {
+        holds.0.remove(unit);
+        return Ok(());
+    }
+    let dpi = last.value();
+    set_dpi(&control, (dpi, dpi))
+}
+
+pub(crate) fn remote_hold(
+    api: Result<&HidApi, String>,
+    holds: &mut Holds,
+    unit: &str,
+    device: &str,
+    dpi: u16,
+    edge: RemoteEdge,
+) -> Result<(), String> {
+    let press = Press::Remote(dpi);
+    let request = match edge {
+        RemoteEdge::Press => DpiRequest::Hold(press),
+        RemoteEdge::Release => DpiRequest::Release(press),
+        RemoteEdge::Retry => return restore(api, holds, unit, device, press),
+    };
+    apply(api, holds, unit, device, request)
 }
 
 /// Puts back the stages the mouse `unit` had before its holds, once none is left. Not when the
@@ -254,12 +322,39 @@ mod tests {
 
     #[test]
     fn the_latest_hold_still_on_wins() {
-        let mut held = Held { dpis: vec![400, 800, 400], before: None };
-        assert_eq!(held.release(800), Some(400));
-        assert_eq!(held.release(400), Some(400));
+        use Press::Input;
+        let mut held = Held { dpis: vec![Input(400), Input(800), Input(400)], before: None };
+        assert_eq!(held.release(Input(800)), Some(400));
+        assert_eq!(held.release(Input(400)), Some(400));
         // A release whose hold never counted changes nothing.
-        assert_eq!(held.release(1600), Some(400));
-        assert_eq!(held.release(400), None);
+        assert_eq!(held.release(Input(1600)), Some(400));
+        assert_eq!(held.release(Input(400)), None);
+    }
+
+    #[test]
+    fn remote_and_physical_holds_at_the_same_dpi_are_distinct() {
+        use Press::{Input, Remote};
+        for (first, last) in [(Input(400), Remote(400)), (Remote(400), Input(400))] {
+            let mut held = Held { dpis: vec![first, Input(800), last], before: None };
+            assert_eq!(held.release(first), Some(400));
+            assert_eq!(held.dpis, [Input(800), last]);
+            assert_eq!(held.release(last), Some(800));
+            assert_eq!(held.release(Input(800)), None);
+        }
+    }
+
+    #[test]
+    fn an_unreachable_mouse_does_not_keep_a_remote_press() {
+        let mut holds = Holds::default();
+        let unit = "razer:TESTPAD";
+        holds.0.entry(unit.into()).or_default().dpis.push(Press::Input(400));
+        assert!(remote_hold(Err("offline".into()), &mut holds, unit, "", 400, RemoteEdge::Press).is_err());
+        assert_eq!(holds.0[unit].dpis, [Press::Input(400)]);
+        remote_hold(Err("offline".into()), &mut holds, unit, "", 400, RemoteEdge::Release).unwrap();
+        holds.0.get_mut(unit).unwrap().dpis.push(Press::Remote(400));
+        assert!(remote_hold(Err("offline".into()), &mut holds, unit, "", 400, RemoteEdge::Release).is_err());
+        assert!(remote_hold(Err("offline".into()), &mut holds, unit, "", 400, RemoteEdge::Retry).is_err());
+        assert_eq!(holds.0[unit].dpis, [Press::Input(400)]);
     }
 
     #[test]

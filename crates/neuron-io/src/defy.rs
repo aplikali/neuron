@@ -40,6 +40,44 @@ pub fn find_port(product_id: u16) -> Option<String> {
     dygma.into_iter().next()
 }
 
+/// Keep the same serial endpoint throughout a remote hold. macOS lists
+/// both a dial-in and a call-out node for one USB port.
+#[derive(PartialEq, Eq, Clone)]
+pub(crate) struct Endpoint {
+    path: String,
+    serial: Option<String>,
+}
+
+impl Endpoint {
+    #[cfg(test)]
+    pub(crate) fn test_port(serial: &str) -> Self {
+        Self { path: "test".into(), serial: Some(serial.into()) }
+    }
+
+    pub(crate) fn unique(product: u16) -> Result<Self, String> {
+        let ports = serialport::available_ports().map_err(|e| e.to_string())?;
+        let candidates = ports.into_iter().filter_map(|p| {
+            let SerialPortType::UsbPort(usb) = p.port_type else { return None };
+            (usb.vid == defy::VENDOR_ID && usb.pid == product)
+                .then_some(Self { path: p.port_name, serial: usb.serial_number })
+        });
+        Self::select(candidates)
+    }
+
+    fn select(ports: impl Iterator<Item = Self>) -> Result<Self, String> {
+        let mut endpoints = ports.filter(|p| !p.path.starts_with("/dev/tty."));
+        let target = endpoints.next().ok_or("Port du Defy indisponible.")?;
+        if endpoints.next().is_some() {
+            return Err("Plusieurs Defy identiques sont connectés.".into());
+        }
+        Ok(target)
+    }
+
+    pub(crate) fn open(&self) -> Result<FocusPort, String> {
+        FocusPort::open(&self.path).map_err(|e| e.to_string())
+    }
+}
+
 pub struct FocusPort {
     port: Box<dyn SerialPort>,
 }
@@ -76,5 +114,22 @@ impl FocusPort {
             }
         }
         Err(Error::Timeout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_serial_endpoint_with_its_mac_alias_but_no_ambiguous_pair() {
+        let port = |path: &str, id: &str| Endpoint { path: path.into(), serial: Some(id.into()) };
+        let a = port("/dev/cu.defy", "A");
+        let alias = port("/dev/tty.defy", "A");
+        let b = port("/dev/cu.other", "B");
+        assert!(Endpoint::select([alias, a.clone()].into_iter()).unwrap() == a);
+        assert!(Endpoint::select([a.clone(), b].into_iter()).is_err());
+        assert!(Endpoint::select(std::iter::empty()).is_err());
+        assert!(a != port("/dev/cu.defy", "B"));
     }
 }
