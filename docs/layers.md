@@ -139,9 +139,44 @@ though that slot's B6 stayed at 1. The desktop editor therefore restricts native
 the active profile and checks the live selector before and after each write. These checks cannot
 make the USB sequence atomic. Do not switch profiles or keymaps during a save.
 
-No keymap selector or stick mode write is implemented. Before adding one, verify the actual
-Synapse transaction for a single change and its reversal, including the destination slot,
-keymap, center button and unrelated assignments. Never infer a write from a GET number.
+#### Synapse 4 observations on the Tartarus V2 Pro
+
+On 2026-12-16 the maintainer compared USBPcap summaries for reversible changes on
+interface 3. Synapse showed Profile4 twice in **On-board Memory**. Its tooltip described
+the first slot as hybrid storage for the last profile used. The fourth slot also held
+Profile4. This explains why many requests targeted 1 and 4 in this session. It does
+not establish a permanent link between those slots. Slot 0 in the GETs above is still
+the live reading.
+
+The following are class `02` requests in the filtered summaries. Numbers are hexadecimal.
+`p` is the observed destination, `k` the keymap. These observations describe what Synapse
+sent, not a procedure for writing to the keypad.
+
+| Action in Synapse | Requests observed in order |
+| --- | --- |
+| Rotate and revert, keymaps 1 and 2 | For each of `p=01` then `04`, `37 [k]` followed by `45 [p, value]`. Rotated was `01`, default `00`. |
+| Switch sides and revert, keymap 2 | Same pattern with `44 [p, value]`. Left was `01`, right `00`. |
+| Four directions, eight directions, then pure analog on keymap 2 | Each time, `38 [flag]`, `36 [01, 02]`, `39 [01, mode]`, `36 [04, 02]`. The flag/mode pairs were `01/01`, `01/02`, `00/00`. No `39 [04, …]` appeared. |
+| Select keymap 1 then 2, both right/default | For each selection, the pair `36 [01, k]`, `36 [04, k]` appeared twice. Synapse then repeated the side and orientation requests above with value `00`, each preceded by `37 [k]`. No `38` or `39` appeared. |
+
+The maintainer checked the one-byte arguments in Wireshark. In particular `37` followed
+the chosen keymap before an edit. Whether it also changes the live selector is unknown.
+Replies sometimes reported busy before OK without another submission. An OK does not
+prove that a setting persisted, that a single destination suffices, or that changing
+keymaps leaves other settings intact.
+
+With Neuron closed and one keypad connected, compare the live analog settings with the
+stored settings of the active slot. This example only reads through the device service.
+
+```sh
+cargo run --locked -p neuron-io --example tartarus_stick
+```
+
+The preview formats a proposed side change and a proposed rotation separately. It never
+sends either pair, mirrors another slot or selects a keymap. The example has no write
+option. The desktop app does not write these controls. Before enabling writes, verify the
+target slot and keymap, back up the original state, and check readback, reversal, the center
+button and unrelated assignments on hardware with explicit permission for each change.
 
 #### Compare private Synapse requests offline
 

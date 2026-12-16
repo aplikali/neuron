@@ -447,7 +447,9 @@ The keypad has four onboard profiles. Each has up to eight keymaps (**Dispositio
 A Neuron layer is a separate software mapping. Open **Disposition** above the stick or in
 the keypad's **Réglages** to see the last reading, including the active profile, keymap,
 indicator colors and detected stick mode. All three lights off means keymap 8 on firmware
-1.02. A Synapse profile name may differ from its onboard slot number.
+1.02. In Synapse 4, the first slot in **On-board Memory** is hybrid storage for the last
+profile used. The same profile can also occupy a numbered slot of its own. Check the
+active slot on the Mac after reconnecting instead of relying on a name like Profile4.
 
 In the **Neuron** view, click a corner around the stick to give that diagonal its own
 action. With W on Up and D on Right, ↗ holds W and D together by default. Bind ↗ to E
