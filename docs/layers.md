@@ -77,14 +77,15 @@ cargo run --locked -p neuron-io --example razerget -- 1532:02eb \
   02:b6:50:01 02:b6:50:02 02:b9:50:01 02:b9:50:02 02:b1:50:01 02:b1:50:02 05:84:01
 ```
 
-The following observations apply to firmware 1.02. The first byte of these replies echoes
-the onboard profile slot. Slot zero reads the live state.
+The following observations apply to firmware 1.02. Except for B7, the first byte of these
+replies echoes the onboard profile slot. Slot zero reads the live state.
 
 | GET | Observation |
 | --- | --- |
 | `02/B2` | Count followed by keymap numbers, observed as `08 01 02 03 04 05 06 07 08`. |
 | `02/B5` | Request a profile and keymap. Both numbers are echoed. The label starts at argument offset 20. |
 | `02/B6` | Selected keymap. Both the live copy and active slot 1 followed the physical selector through 1, 2, 4, 5, 1 and 8. Intermediate selections were skipped. |
+| `02/B7` | Editing keymap. A size-one request with argument `00` returned a single keymap number, with no profile prefix. |
 | `02/B9` | Observed stick modes: `00` analog, `01` four directions, `02` eight directions. This byte does not establish the center button assignment. |
 | `02/C4` | Analog stick assignment. Observed `00` right and `01` left. |
 | `02/C5` | Analog orientation. Observed `00` default and `01` rotated. |
@@ -92,8 +93,8 @@ the onboard profile slot. Slot zero reads the live state.
 For B6, B9, C4 and C5 the request size was `50` hex. Byte 5 of each 90-byte reply declared `02`
 bytes of payload. For example, with all lights off B6 returned `00 08` live and `01 08`
 on the active profile. With orange and green lit the pair was `00 04` and `01 04`, while
-inactive slot 2 still returned `02 01`. The editor reads B9 live because the scope of
-the stored mode across keymaps has not been established.
+inactive slot 2 still returned `02 01`. The editor reads B9 live. The stored B9 on slot 1 can
+follow the editing keymap even when another keymap is active.
 
 The initial comparison showed keymap 1 on both slots. Synapse showed four directions and a
 disabled click on the profile without XInput clicks. The analog profile sent clicks. After a
@@ -137,7 +138,8 @@ The [indicator chart](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTA
 uses orange, green, blue, orange + green, orange + blue, green + blue, all on and all off in
 that order. Changing the live keymap also changed key records read for an inactive slot even
 though that slot's B6 stayed at 1. The desktop editor therefore restricts native key edits to
-the active profile and checks the live selector before and after each write. These checks cannot
+the active profile and requires B6 and B7 to agree before reading actuation points, immediately
+before writing a key and after readback. These checks cannot
 make the USB sequence atomic. Do not switch profiles or keymaps during a save.
 
 #### Synapse 4 observations on the Tartarus V2 Pro
@@ -182,7 +184,7 @@ option. The [desktop editor](../app/desktop#tartarus-v2-pro-stick) has a separat
 confirmation for each setting. It verifies the serial number on the selected USB port
 and limits writes to firmware 1.02. Side and orientation require pure analog mode.
 The service backs up the active keymap and checks both live and stored readings before
-and after each write. It sends each write at most once, even when the response times
+and after each setting change. It sends each write at most once, even when the response times
 out. These checks cannot make physical selector changes atomic.
 
 #### Single-slot checks on firmware 1.02
@@ -210,7 +212,7 @@ included both layers, the center record and analog actuation data where availabl
 This checks configuration readback only. It does not test physical motion or clicks.
 
 Two additional authorized round trips on the same unit used the device service with
-Neuron closed. A single SET per step was sufficient for immediate readback. The live
+Neuron closed. In these tests the editing context was already suitable for the mode changes. The live
 and slot 1 selectors and stick readings agreed after each step.
 
 | Change on hybrid slot 1 | Class 02 requests, in order | Observed result |
@@ -223,8 +225,29 @@ It sends `36` only for an explicit keymap selection. It limits `39` to slot 1 be
 the captures never showed another destination for that command. Slots 2 through 4
 continued to report analog, right and default. After each round trip the backup of
 slot 1, keymap 2 matched the original byte for byte, including all 62 key records.
-These readings leave physical motion, clicks, persistence after reconnecting and the
-scope of the mode across keymaps unverified.
+Those mode tests alone did not reveal which keymap would receive a change after
+switching away from keymap 2.
+
+#### Active and editing keymaps on firmware 1.02
+
+After a failed mode edit on hybrid slot 1, live and stored B6 both indicated keymap 7.
+B7 still returned 2. Live B9 indicated pure analog and stored B9 indicated four directions.
+With the maintainer's approval, targeting 7 with `37 [07]` made B7 return 7 and both
+modes agree on analog. A single `39 [01, 01]` then selected four directions on 7.
+Targeting 7 again and sending `39 [01, 00]` restored analog.
+
+On the authorized return to keymap 2, `36 [01, 02]` changed B6 while the first live B9
+still showed analog. After `37 [02]`, live and stored B9 both showed four directions.
+Neuron now verifies both B6 selectors before targeting the new keymap and only then
+compares its live and stored settings. The earlier reading alone cannot distinguish
+a delayed update from an effect of changing the editing context.
+
+We restored keymap 2 to its backed-up analog mode and returned to 7. Both keymaps
+matched their respective reference backups, including 62 key records each. For the
+60 records with actuation points, `02/92` returned decimal 76 and 70 while editing 2,
+and 127 and 121 while editing 7. No key or actuation points were written. These checks
+cover immediate readback on one unit. They do not establish mode persistence after
+reconnection, physical input behavior or the scope of every other setting.
 
 #### Compare private Synapse requests offline
 

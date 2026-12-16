@@ -561,7 +561,7 @@ impl Studio {
                 }
                 panel.child(table).child(
                     text(
-                        "L’affectation et l’orientation s’appliquent en mode analogique pur. Après un changement sur le pavé, reviens aux dispositions et actualise avec ⌘R.",
+                        "Ces valeurs peuvent correspondre à la dernière disposition modifiée. Pour voir le mode en cours, reviens aux dispositions et actualise avec ⌘R.",
                         13.,
                         t.sub,
                     )

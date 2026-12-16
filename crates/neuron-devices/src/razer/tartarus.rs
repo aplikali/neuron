@@ -104,6 +104,19 @@ pub fn selection(profile: u8, args: &[u8]) -> Option<u8> {
     }
 }
 
+/// Firmware 1.02 returns one byte for the editing context. Switching the live
+/// keymap (B6) can leave this pointing at the last keymap edited in Synapse.
+pub fn editing_keymap(mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> Option<u8> {
+    match get(Command::new(2, 0xb7, 1, &[0]))?.as_slice() {
+        [k @ 1..=8] => Some(*k),
+        _ => None,
+    }
+}
+
+fn target_keymap(keymap: u8) -> Command {
+    Command::new(2, 0x37, 1, &[keymap])
+}
+
 /// Recheck the hardware, even when the cached scan still matches the editor.
 pub fn matches_live(profile: u8, keymap: u8, mut get: impl FnMut(Command) -> Option<Vec<u8>>) -> bool {
     get(commands::active_profile()).as_deref() == Some(&[profile])
@@ -158,6 +171,22 @@ mod tests {
         bytes[8..10].copy_from_slice(&pair);
         bytes[88] = checksum(&bytes);
         Reply::parse(&bytes).unwrap().payload().unwrap().to_vec()
+    }
+
+    #[test]
+    fn editing_context_is_a_single_keymap_number() {
+        for value in [vec![], vec![0], vec![9], vec![1, 7]] {
+            assert_eq!(editing_keymap(|_| Some(value.clone())), None);
+        }
+        for k in [2, 7, 8] {
+            assert_eq!(
+                editing_keymap(|cmd| {
+                    assert_eq!(cmd, Command::new(2, 0xb7, 1, &[0]));
+                    Some(vec![k])
+                }),
+                Some(k)
+            );
+        }
     }
 
     #[test]
