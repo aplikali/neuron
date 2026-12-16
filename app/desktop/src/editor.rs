@@ -67,6 +67,9 @@ impl Op {
             Automatic(_) => "Changement automatique",
             Stick(_) => "Stick dans Neuron",
             StickMonitor(_) => "Stick en direct",
+            EditStick(d) if matches!(d.change.edit, neuron_devices::razer::tartarus::StickAction::Keymap(_)) => {
+                "Changer de disposition"
+            }
             EditStick(_) => "Modifier le stick sur le pavé",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",

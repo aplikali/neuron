@@ -1,11 +1,12 @@
-//! Inspect keymaps and edit one analog setting on the active profile.
+//! Choose a keymap or edit one stick setting on the active profile.
 mod analog;
+mod modes;
 
 use super::*;
 use editor::Op;
 use gpui_kit::base::TestSupportExt;
 use neuron_devices::razer::tartarus::{
-    AnalogChange, AnalogEdit, Keymaps, Orientation, StickMode, StickSettings, StickSide, indicators,
+    Keymaps, Orientation, StickAction, StickChange, StickMode, StickSettings, StickSide, indicators,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -38,15 +39,15 @@ fn labels(stick: StickSettings) -> (&'static str, &'static str, &'static str) {
 pub struct StickEdit {
     id: neuron_core::DeviceId,
     address: String,
-    pub change: AnalogChange,
+    pub change: StickChange,
 }
 
 impl StickEdit {
-    fn new(s: &Session, edit: AnalogEdit) -> Option<Self> {
+    fn new(s: &Session, edit: StickAction) -> Option<Self> {
         let profile = s.stick_slot()?;
         let reading = s.unit().reading.as_ref()?;
         let maps = s.keymaps()?;
-        let change = AnalogChange { profile, keymap: maps.active, before: maps.stick, edit };
+        let change = StickChange { profile, keymap: maps.active, before: maps.stick, edit };
         if !reading.supports_stick_edit || s.keypad_blocked().is_some() || !change.matches(profile, maps) {
             return None;
         }
@@ -58,11 +59,13 @@ impl StickEdit {
     }
 
     pub fn summary(&self) -> String {
-        let (_, side, orientation) = labels(self.change.before);
-        let (_, new_side, new_orientation) = labels(self.change.after());
+        let (mode, side, orientation) = labels(self.change.before);
+        let (new_mode, new_side, new_orientation) = labels(self.change.after());
         match self.change.edit {
-            AnalogEdit::Side(_) => format!("Affectation du stick · {side} → {new_side}"),
-            AnalogEdit::Orientation(_) => format!("Orientation · {orientation} → {new_orientation}"),
+            StickAction::Keymap(k) => format!("Disposition {} → {k}", self.change.keymap),
+            StickAction::Mode(_) => format!("{mode} → {new_mode}"),
+            StickAction::Side(_) => format!("Affectation du stick · {side} → {new_side}"),
+            StickAction::Orientation(_) => format!("Orientation · {orientation} → {new_orientation}"),
         }
     }
 }
@@ -209,6 +212,11 @@ impl Studio {
             Some(Op::EditStick(draft)) => Some(draft),
             _ => None,
         };
+        let action = draft.map(|d| d.change.edit);
+        let picking = match action {
+            Some(StickAction::Keymap(k)) => Some(k),
+            _ => None,
+        };
         let mut panel = col().gap(px(12.));
         let active = s.unit().reading.as_ref().and_then(|r| r.active);
         let targeted = self.keymap_address().is_some();
@@ -272,12 +280,24 @@ impl Studio {
                     let on = *n == maps.active;
                     let dirty = s.drafts.get(&(s.unit().id.clone(), active, Some(*n))).is_some_and(|d| d.count() > 0);
                     let name = if name.is_empty() { "Sans nom" } else { name };
+                    let selected = picking == Some(*n);
+                    let choice = StickEdit::new(s, StickAction::Keymap(*n));
+                    let enabled = targeted
+                        && (draft.is_none() || picking.is_some())
+                        && (choice.is_some() || (on && picking.is_some()));
                     cards = cards.child(
                         row()
                             .id(("keymap", usize::from(*n)))
                             .test_support()
                             .aria_label(format!("Disposition {n} · {name} · {}", indicator_label(*n)))
-                            .aria_selected(on)
+                            .aria_selected(selected || (picking.is_none() && on))
+                            .when(enabled, |card| {
+                                card.role(Role::Button).cursor_pointer().hover(move |d| d.bg(rgb(t.hover))).on_click(
+                                    cx.listener(move |studio, _, w, cx| {
+                                        studio.preview_stick(choice.clone(), w, cx);
+                                    }),
+                                )
+                            })
                             .flex_1()
                             .min_w_0()
                             .h(px(34.))
@@ -285,8 +305,9 @@ impl Studio {
                             .px(px(11.))
                             .gap(px(9.))
                             .border_1()
-                            .border_color(rgb(if on { t.green } else { t.stroke }))
-                            .when(on, |d| d.bg(rgb(t.tint)))
+                            .border_color(rgb(if selected || on { t.green } else { t.stroke }))
+                            .when(selected || (picking.is_none() && on), |d| d.bg(rgb(t.tint)))
+                            .when(selected, |d| d.child(icon("arrow-right", 13., t.green)))
                             .child(bold(n.to_string(), 13., t.sub).w(px(10.)))
                             .child(lights(*n, t))
                             .child(text(name.to_owned(), 13., t.text).min_w_0().truncate())
@@ -309,20 +330,55 @@ impl Studio {
         {
             panel = panel.child(text(reason, 13., t.text));
         }
+        if let (Some(k), Some(draft)) = (picking, draft) {
+            let name = s
+                .keymaps()
+                .and_then(|m| m.names.iter().find(|(n, _)| *n == k))
+                .map(|(_, name)| name.as_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Sans nom");
+            return panel
+                .child(line(t))
+                .child(
+                    col()
+                        .h(px(222.))
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .child(lights(k, t))
+                        .child(bold(format!("Disposition {k} · {name}"), 18., t.text).max_w(px(580.)).truncate())
+                        .child(text(
+                            if k == 8 {
+                                indicator_label(k)
+                            } else {
+                                format!("Voyants attendus · {}", indicator_label(k))
+                            },
+                            13.,
+                            t.sub,
+                        ))
+                        .child(text("Les touches et le mode du stick seront relus après activation.", 13., t.sub)),
+                )
+                .child(line(t))
+                .child(self.stick_confirmation(draft, cx));
+        }
         let stick = s.keymaps().map(|m| m.stick).unwrap_or_default();
         let (mode, side, orientation) = labels(stick);
-        let mut heading = row()
-            .gap(px(10.))
-            .h(px(26.))
-            .child(bold("Stick", 16., t.text))
-            .when(stick.mode == Some(StickMode::Analog), |r| {
-                r.child(row().rounded_full().bg(rgb(t.raised)).px(px(9.)).h(px(22.)).child(bold(
-                    "Analogique pur",
-                    12.,
-                    t.sub,
-                )))
-            })
-            .child(gap());
+        let mode_edit = matches!(action, Some(StickAction::Mode(_)));
+        let mode_enabled = targeted
+            && [StickMode::Analog, StickMode::FourWay]
+                .into_iter()
+                .any(|m| StickEdit::new(s, StickAction::Mode(m)).is_some());
+        let shown = match action {
+            Some(StickAction::Mode(m)) => Some(m),
+            _ => stick.mode,
+        };
+        let mut heading = row().gap(px(8.)).h(px(30.)).child(bold("Stick", 16., t.text));
+        if mode_enabled && let Some(shown) = shown {
+            heading = heading.child(self.mode_options(shown, draft.is_none() || mode_edit, cx));
+        } else if stick.mode == Some(StickMode::Analog) {
+            heading = heading.child(bold(mode, 13., t.sub));
+        }
+        heading = heading.child(gap());
         if draft.is_none() && self.live.as_ref().is_some_and(|l| l.reader.is_some()) && s.device_ready() {
             heading = heading.child(
                 button("observe-stick", "Observer le stick en direct", cx, Self::observe_stick)
@@ -338,12 +394,19 @@ impl Studio {
         }
         panel = panel.child(line(t)).child(heading);
         let editable = targeted && StickEdit::supported(s);
-        if editable {
+        if (mode_edit || (mode_enabled && !editable))
+            && let Some(shown) = shown
+        {
+            panel = panel.child(self.mode_guide(shown));
+        } else if editable {
             panel = panel.child(self.analog_controls(stick, draft, cx));
         } else {
             let description = match stick.mode {
                 Some(StickMode::Analog) => format!("Affectation · {side}     Orientation · {orientation}"),
                 None => "Mode inconnu".to_owned(),
+                _ if targeted && active.is_some_and(|p| p != 1) => {
+                    format!("{mode} · Mode modifiable sur le profil hybride 1 uniquement.")
+                }
                 _ => mode.to_owned(),
             };
             panel = panel.child(bold(description, 13., t.text));
@@ -398,12 +461,15 @@ impl Studio {
                 .child(bold("Affecter le clic dans Neuron", 13., t.bg)),
             );
         }
-        if editable {
-            panel.child(col().min_h(px(64.)).justify_between().child(actions).child(text(
-                "Le schéma montre les directions du pavé avant la rotation dans Neuron.",
-                12.,
-                t.sub,
-            )))
+        if editable || mode_enabled {
+            let hint = if !mode_enabled {
+                "Le mode d’entrée est modifiable sur le profil hybride 1 uniquement."
+            } else if editable {
+                "Le schéma montre les directions du pavé avant la rotation dans Neuron."
+            } else {
+                "Le mode du pavé est indépendant du réglage des diagonales dans Neuron."
+            };
+            panel.child(col().min_h(px(64.)).justify_between().child(actions).child(text(hint, 12., t.sub)))
         } else {
             panel.child(actions)
         }

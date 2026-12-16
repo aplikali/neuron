@@ -1,7 +1,7 @@
 //! Read-only check after leaving Synapse. Quit Neuron and connect one Tartarus V2 Pro.
 //! cargo run --locked -p neuron-io --example tartarus_stick
 //! No write option. The two alternative edits are only formatted for comparison.
-use neuron_devices::razer::tartarus::{AnalogEdit, Orientation, StickSide};
+use neuron_devices::razer::tartarus::{Orientation, StickAction, StickSide};
 use neuron_io::DeviceService;
 
 fn main() -> Result<(), &'static str> {
@@ -33,7 +33,7 @@ fn main() -> Result<(), &'static str> {
     let other_orientation =
         if orientation == Orientation::Default { Orientation::Rotated } else { Orientation::Default };
     println!("Synapse targeted slots 1 and 4. Single-slot edits were checked only on firmware 1.02, slot 1, keymap 2.");
-    for edit in [AnalogEdit::Side(other_side), AnalogEdit::Orientation(other_orientation)] {
+    for edit in [StickAction::Side(other_side), StickAction::Orientation(other_orientation)] {
         if let Some(pair) = edit.preview(active, maps, &stored)? {
             println!("Preview only · {edit:?}\n{pair}");
         }

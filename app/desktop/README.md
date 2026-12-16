@@ -500,23 +500,35 @@ Only **Analogique pur** uses **Affectation** (left or right controller stick) an
 (default or rotated). A dash marks an inapplicable setting. An unknown value means the
 reading was unavailable or unrecognized. The comparison does not enumerate every keymap.
 
-To change the **onboard** stick, show the active profile and open **Disposition**.
-On an identified USB Tartarus V2 Pro running firmware 1.02 in **Analogique pur**, choose
-**Stick gauche** or **Stick droit**, or preview **Par défaut** or **Pivoté**. The diagram
-labels the four physical directions as in Synapse, before Neuron's local rotation.
-Choose the original option or **Annuler** to return to the current settings. Escape closes
-the panel. Check the device, active profile number, keymap and old and new values.
-Only **Écrire sur le pavé** commits the change.
-Leave the profile and keymap selected until Neuron has finished reading back the edit.
-Each confirmation changes one setting. Neuron never mirrors it to a second slot.
+To edit the **onboard** settings, show the active profile and open **Disposition** on an
+identified USB Tartarus V2 Pro running firmware 1.02. Make one change at a time.
 
-Neuron saves the previous analog values, Standard and Hypershift key records and
-available actuation points in a timestamped file under the configuration folder's
-`backups/`. To reverse an edit, select the previous value and confirm again. After
-an uncertain result, refresh with ⌘R before deciding what to do. Neuron never retries
-the write automatically. The hardware checks covered slot 1 on keymap 2. Orientation
-survived reconnection and differed between keymaps 2 and 3. Whether a side change
-also affects other keymaps is still unknown.
+- Click a keymap to preview its name, number and lights. The check mark stays on the
+  current keymap until you confirm. Neuron reads the new keys and stick mode from
+  the keypad after switching. Each native draft stays with its original keymap.
+- On **hybrid slot 1**, choose **Analogique pur**, **4 directions** or **8 directions**.
+  Only this slot was observed as a mode destination. Other profiles show the detected
+  mode. Changing modes can affect movement and the center click. Configure the keypad's
+  directional assignments in Synapse. Neuron's own diagonal settings stay unchanged.
+- In **Analogique pur**, choose **Stick gauche** or **Stick droit**, or preview
+  **Par défaut** or **Pivoté**. The diagram shows the physical directions before
+  Neuron's local rotation.
+
+Check the device, active profile number, keymap and old and new values. Choose the
+original option or **Annuler** to cancel. Escape closes the panel. Only **Écrire sur le pavé**
+commits the change. Leave the keypad alone until the editor finishes reading it back.
+Neuron never mirrors the change to a second slot.
+
+Before writing, Neuron saves the current profile and keymap numbers, mode, applicable
+analog settings, Standard and Hypershift key records and available actuation points in
+a timestamped file under the configuration folder's `backups/`. To reverse an edit,
+select the previous value and confirm again. After an uncertain result, refresh with
+⌘R before deciding what to do. Neuron never retries the write automatically.
+
+The [hardware checks](../../docs/layers.md#single-slot-checks-on-firmware-102) covered
+slot 1, keymaps 2 and 3. Orientation survived reconnection and differed between those
+keymaps. The mode round trip was verified by reading keymap 2. Whether changing the
+mode or side affects other keymaps is still unknown.
 
 After a refresh Neuron uses the live analog assignment for both the XInput axes and click.
 It keeps the historical right stick fallback when the side cannot be determined. The other
@@ -562,8 +574,8 @@ thumb button. In Synapse 4, back up the profile, select the intended profile and
 then open **Personnaliser → Stick**. In directional mode, check whether the center action is
 **Désactiver**. Try **Analogique pur** (leftmost icon) and sync the intended onboard slot.
 Avoid resetting the entire profile, which also replaces custom key assignments. Reconnect
-to the Mac, refresh and test again. Neuron reads the mode but cannot change it, select a
-keymap or infer the center assignment. See the [read-only comparison](../../docs/layers.md#tartarus-v2-pro-stick-reports).
+to the Mac, refresh and test again. The mode alone cannot identify the center assignment.
+See the [read-only comparison](../../docs/layers.md#tartarus-v2-pro-stick-reports).
 
 ## Demo
 

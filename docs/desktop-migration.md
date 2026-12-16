@@ -72,6 +72,10 @@ A [configuration backup](../app/desktop/README.md#configuration-backups) exclude
 
 - Verify a reversible button or key edit on each writable device. On a mouse, check held DPI
   and continuous side scrolling. Restore the original assignments when done.
+- On a Tartarus V2 Pro running firmware 1.02, note the active profile, keymap, lights and
+  mode. In **Disposition**, preview a different keymap, cancel, then confirm and check
+  the lights and keys. Return to the original keymap. On hybrid slot 1, test each stick
+  mode with actual motion and clicks. Restore the original mode and check the other slots.
 - On a spare mouse profile, verify creation and deletion. Start on the spare, let Neuron
   switch away automatically, then delete the inactive spare. Pause and verify that Neuron
   never tries to restore the deleted slot. Restore the original switching rules afterwards.

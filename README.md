@@ -56,8 +56,9 @@ Windows support, sharing the same configuration, is planned.
   callbacks. **Disposition** shows the available keymaps, their lights and the detected stick mode.
   [Comparer les profils](app/desktop#tartarus-v2-pro-stick) reads each onboard slot without
   activating it. In pure analog mode Neuron follows the detected left or right XInput stick
-  for both movement and click. On firmware 1.02, **Disposition** also lets you change
-  the active keypad's stick assignment or orientation after confirmation. Each diagonal can
+  for both movement and click. On firmware 1.02, **Disposition** lets you select a keymap
+  on the active profile and change the analog stick assignment or orientation. On hybrid
+  slot 1 you can also switch between analog, four-way and eight-way input. Each diagonal can
   trigger its own action or combine the two adjacent directions. **Régler dans Neuron** adjusts
   diagonal behavior, rotation and dead zone locally for the active onboard slot.
 
