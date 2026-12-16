@@ -1,5 +1,7 @@
 //! Choose a keymap or edit one stick setting on the active profile.
 mod analog;
+mod directions;
+pub(crate) use directions::Directions;
 mod modes;
 
 use super::*;
@@ -378,7 +380,7 @@ impl Studio {
         let mut heading = row().gap(px(8.)).h(px(30.)).child(bold("Stick", 16., t.text));
         if mode_enabled && let Some(shown) = shown {
             heading = heading.child(self.mode_options(shown, draft.is_none() || mode_edit, cx));
-        } else if stick.mode == Some(StickMode::Analog) {
+        } else if stick.mode.is_some() {
             heading = heading.child(bold(mode, 13., t.sub));
         }
         heading = heading.child(gap());
@@ -397,29 +399,22 @@ impl Studio {
         }
         panel = panel.child(line(t)).child(heading);
         let editable = targeted && StickEdit::supported(s);
-        if (mode_edit || (mode_enabled && !editable))
+        if (mode_edit
+            || (draft.is_none() && matches!(shown, Some(StickMode::FourWay | StickMode::EightWay)))
+            || (mode_enabled && !editable))
             && let Some(shown) = shown
         {
             panel = panel.child(self.mode_guide(shown, action, cx));
         } else if editable {
             panel = panel.child(self.analog_controls(stick, draft, cx));
         } else {
-            let description = match stick.mode {
-                Some(StickMode::Analog) => format!("Affectation · {side}     Orientation · {orientation}"),
-                None => "Mode inconnu".to_owned(),
-                _ if targeted && active.is_some_and(|p| p != 1) => {
-                    format!("{mode} · Mode modifiable sur le profil hybride 1 uniquement.")
-                }
-                _ => mode.to_owned(),
+            let description = if stick.mode.is_some() {
+                format!("Affectation · {side}     Orientation · {orientation}")
+            } else {
+                "Mode inconnu".to_owned()
             };
             panel = panel.child(bold(description, 13., t.text));
-            if matches!(stick.mode, Some(StickMode::FourWay | StickMode::EightWay)) {
-                let hint = concat!(
-                    "Si le clic ne répond pas, vérifie son affectation dans Synapse. ",
-                    "Sauvegarde le profil avant d’essayer le mode Analogique pur, sans le réinitialiser."
-                );
-                panel = panel.child(text(hint, 13., t.sub).line_height(px(19.)));
-            } else if targeted && s.keypad_blocked().is_none() {
+            if targeted && s.keypad_blocked().is_none() {
                 let (id, hint) = if stick.mode.is_none() || stick.side.is_none() || stick.orientation.is_none() {
                     ("stick-incomplete", "Lecture incomplète du stick. Actualise le pavé avec ⌘R.")
                 } else {
@@ -446,6 +441,19 @@ impl Studio {
                     .child(bold("Comparer les profils", 13., t.text)),
             );
         }
+        if self.directions_available() && !matches!(shown, Some(StickMode::FourWay | StickMode::EightWay)) {
+            actions = actions.child(
+                button("edit-directions", "Directions dans Neuron", cx, |studio, w, cx| {
+                    studio.choose_direction(0, w, cx)
+                })
+                .ml(px(8.))
+                .h(px(34.))
+                .px(px(10.))
+                .bg(rgb(t.raised))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(bold("Directions", 13., t.text)),
+            );
+        }
         if s.keymaps().is_none_or(|m| m.click.is_none())
             && !s.profiles.is_empty()
             && s.device_ready()
@@ -466,7 +474,14 @@ impl Studio {
             );
         }
         if editable || mode_enabled {
-            let hint = if !mode_enabled {
+            let hint = if matches!(shown, Some(StickMode::FourWay | StickMode::EightWay)) && self.directions_available()
+            {
+                if s.unit().stick_tuning.cardinal_only {
+                    "Diagonales désactivées · Active-les dans « Régler dans Neuron »."
+                } else {
+                    "Clique sur une direction pour la régler dans Neuron. Les diagonales Auto combinent deux touches."
+                }
+            } else if !mode_enabled {
                 "Le mode d’entrée est modifiable sur le profil hybride 1 uniquement."
             } else if editable {
                 "Le schéma montre les directions du pavé avant la rotation dans Neuron."

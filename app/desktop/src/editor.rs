@@ -13,6 +13,7 @@ pub enum Op {
     StickMonitor(Entity<stick_monitor::Monitor>),
     TartarusKeymaps,
     CenterKey,
+    Directions(Box<keymaps::Directions>),
     EditStick(keymaps::StickEdit),
     ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
@@ -40,7 +41,7 @@ pub enum Op {
     AddModule,
     DeleteModule,
     DiscardModule,
-    Quit,
+    Quit(Option<Box<keymaps::Directions>>),
     Error(String),
     SyncFailed(String),
 }
@@ -72,6 +73,7 @@ impl Op {
                 "Changer de disposition"
             }
             EditStick(_) => "Modifier le stick sur le pavé",
+            Directions(_) => "Directions du stick · Neuron",
             CenterKey => "Clic du stick · Standard",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
@@ -99,7 +101,7 @@ impl Op {
             AddModule => "Nouveau module",
             DeleteModule => "Supprimer le module ?",
             DiscardModule => "Abandonner les modifications ?",
-            Quit => "Quitter Neuron ?",
+            Quit(_) => "Quitter Neuron ?",
             Error(_) => "Opération impossible",
             SyncFailed(_) => "Profil enregistré sur le Mac",
         }
@@ -122,13 +124,22 @@ impl Studio {
         if self.is_saving() {
             return false;
         }
+        if matches!(self.modal, Some(Quit(_))) {
+            return false;
+        }
+        if let Some(Directions(draft)) = &self.modal
+            && draft.changed()
+        {
+            self.open_op(Quit(Some(draft.clone())), w, cx);
+            return false;
+        }
         if self.live.as_ref().is_some_and(|l| {
             self.session.native_dirty()
                 || l.docs.unsaved(&self.session)
                 || self.shortcut_edit().is_some()
                 || self.modules.dirty(cx)
         }) {
-            self.open_op(Quit, w, cx);
+            self.open_op(Quit(None), w, cx);
             return false;
         }
         true
@@ -161,6 +172,7 @@ impl Studio {
     }
     pub fn close_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.modal.take() {
+            Some(Quit(Some(draft))) => return self.open_op(Directions(draft), w, cx),
             Some(Preferences { return_to, .. }) => w.focus(&return_to, cx),
             _ => w.focus(&self.focus, cx),
         }
@@ -289,9 +301,9 @@ impl Studio {
                 live.docs.discard(s);
                 self.refresh(cx);
             }
-            Quit => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | CenterKey | TartarusKeymaps
-            | ReadingKeymaps(_) | TartarusSticks(_) | StickMonitor(_) => (),
+            Quit(_) => cx.quit(),
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | Directions(_) | CenterKey
+            | TartarusKeymaps | ReadingKeymaps(_) | TartarusSticks(_) | StickMonitor(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -447,6 +459,9 @@ impl Studio {
         }
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
+        }
+        if let Directions(draft) = op {
+            return frame.child(panel.w(px(686.)).child(self.directions_panel(draft, cx)));
         }
         if matches!(op, CenterKey) {
             return frame.child(panel.w(px(686.)).child(self.center_keyboard(cx)));
@@ -706,7 +721,7 @@ impl Studio {
                     self.modules.name()
                 ),
             ),
-            Quit => ("Quitter sans enregistrer", "Tous les brouillons non enregistrés seront perdus.".into()),
+            Quit(_) => ("Quitter sans enregistrer", "Tous les brouillons non enregistrés seront perdus.".into()),
             Error(e) => ("Fermer", e.clone()),
             SyncFailed(e) => {
                 ("Fermer", format!("{e} Clique ensuite sur « Réessayer » pour vérifier la synchronisation."))
@@ -749,7 +764,7 @@ impl Studio {
                 | DiscardNative
                 | DeleteLayer
                 | DeleteProfile
-                | Quit
+                | Quit(_)
                 | Discard
                 | RemoveBinding(_)
         );

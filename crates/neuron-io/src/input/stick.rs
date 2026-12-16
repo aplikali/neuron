@@ -460,6 +460,46 @@ mod tests {
     }
 
     #[test]
+    fn eight_hid_sectors_emit_eight_distinct_keys_without_a_controller_click() {
+        use Output::{KeyDown, KeyUp};
+        let sectors = [
+            ("up", 1, 0),
+            ("up_right", 1, -1),
+            ("right", 0, -1),
+            ("down_right", -1, -1),
+            ("down", -1, 0),
+            ("down_left", -1, 1),
+            ("left", 0, 1),
+            ("up_left", 1, 1),
+        ];
+        let mut layer = Layer::new("base", "Base");
+        let digit = |i: usize| Key(30 + i as u16);
+        for (i, (name, _, _)) in sectors.iter().enumerate() {
+            layer = layer.bind("pad", format!("stick:{name}").as_str(), Action::keys(&[digit(i)]));
+        }
+        let profile = Profile { name: "Test".into(), layers: vec![layer] };
+        assert!(needed(&profile));
+        let mut router = Router::new(profile, []);
+        let mut stick = Stick::default();
+        for (i, (_, x, y)) in sectors.into_iter().enumerate() {
+            // Report 11, signed big-endian X and Y in the keypad's physical orientation.
+            let [xh, xl] = (x * 22000i16).to_be_bytes();
+            let [yh, yl] = (y * 22000i16).to_be_bytes();
+            let hid = [11, 0xfb, xh, xl, 0xfc, yh, yl, 0];
+            let mut expected = Vec::new();
+            if i > 0 {
+                expected.push(KeyUp(digit(i - 1)));
+            }
+            expected.push(KeyDown(digit(i)));
+            assert_eq!(route_report(&mut stick, &mut router, 0, &hid), expected);
+            assert!(route_report(&mut stick, &mut router, 0, &hid).is_empty());
+            assert!(route_report(&mut stick, &mut router, 1, &report(0, 0, false)).is_empty());
+        }
+        assert_eq!(route_report(&mut stick, &mut router, 0, &[11, 0]), [KeyUp(digit(7))]);
+        assert!(router.reset().is_empty());
+    }
+
+    #[test]
     fn bound_diagonal_replaces_both_axes_and_unbound_diagonal_keeps_shared_keys() {
         use Output::{KeyDown, KeyUp};
         let layer = Layer::new("base", "Base")
