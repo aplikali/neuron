@@ -57,11 +57,10 @@ impl Studio {
             bar = bar.child(target);
         }
         let mut right = row().gap(px(8.)).justify_end().flex_shrink_0();
-        if self.via_mode() {
-            right = right.child(self.via_layers(width, cx));
-        } else if s.has_native() {
+        let via_layer = s.via_preview().and_then(|p| p.names.get(p.layer));
+        if s.has_native() || via_layer.is_some() {
             let razer = s.native_profiles().is_some();
-            let current = s.native_name();
+            let current = via_layer.cloned().unwrap_or_else(|| s.native_name());
             let preview = unit.reading.as_ref().and_then(|r| r.active).is_some_and(|n| Some(n) != s.native_number());
             let hint = format!("{} · {current}", if razer { "Profil natif   ⇧⌘P" } else { "Couche du clavier   ⇧⌘L" });
             if preview && (width >= 1010. || !razer) {
@@ -74,7 +73,7 @@ impl Studio {
                 .h(px(33.))
                 .px(px(10.))
                 .gap(px(6.))
-                .max_w(px(if width < 920. { 112. } else { 164. }))
+                .max_w(px(if razer && width < 920. { 112. } else { 164. }))
                 .bg(rgb(t.raised))
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
@@ -102,7 +101,7 @@ impl Studio {
                 }
                 right = right.child(modes);
             }
-            if s.connected && s.device_ready() && self.page == Page::Configure {
+            if !via && s.connected && s.device_ready() && self.page == Page::Configure {
                 right = right.child(
                     button("manage-native", "Gérer la mémoire de l’appareil", cx, |s, w, cx| {
                         s.open_op(editor::Op::ManageNative, w, cx)
@@ -112,20 +111,25 @@ impl Studio {
                     .child(icon("ellipsis", 17., t.sub)),
                 );
             }
+        }
+        if self.via_mode() {
+            right = right.child(tool("refresh-cw", "Relire le clavier   ⌘R", t, cx, |s, _, cx| s.refresh(cx)));
         } else if unit.kind.standard_keyboard() {
+            let hint =
+                if self.page == Page::Configure { "Rechercher une touche   ⌘F" } else { "Rechercher une touche" };
             right = right.child(
                 button("find-key", "Rechercher une touche", cx, |studio, w, cx| {
                     studio.open_library(Library::Keys, w, cx)
                 })
                 .h(px(32.))
                 .gap(px(7.))
-                .px(px(12.))
-                .bg(rgb(t.panel))
+                .when_else(via_layer.is_some(), |d| d.w(px(32.)), |d| d.px(px(12.)).bg(rgb(t.panel)))
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .child(icon("search", 15., t.sub))
-                .child(bold("Rechercher une touche", 13., t.text)),
+                .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                .when(via_layer.is_none(), |d| d.child(bold("Rechercher une touche", 13., t.text))),
             );
-        } else if !unit.kind.neuron_only() {
+        } else if !s.has_native() && !unit.kind.neuron_only() {
             right = right.child(text("Mémoire indisponible", 12., t.dim));
         }
         bar.child(right)
@@ -530,6 +534,7 @@ impl Studio {
                 break;
             }
         }
+        self.remember_via_control();
     }
 
     pub(super) fn control_selected(&self, i: usize) -> bool {

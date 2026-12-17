@@ -723,8 +723,10 @@ A fresh final read matched all 816 initial cells. The test did not activate laye
 
 The desktop keeps the preview in memory for the lifetime of the Raw HID registry
 entry. A verified write updates the diagram. A failed write, explicit refresh or
-different connection discards it. Layer 0 is a reference for local Neuron signals.
-VIA does not tell this view which layers the user currently holds.
+different connection discards it. The shared keyboard layer menu starts on layer 0.
+Neuron uses the selected layer's keycodes to choose local signals. VIA edits the
+same layer by matrix position. Transparent keys stay marked as inherited because
+VIA does not tell this view which lower layers are active.
 
 The observed `0x5221` on the Mac base layer is [QMK MO(1)](https://docs.qmk.fm/feature_layers).
 For a new position, layer 1 must pass that same momentary action through or repeat it.

@@ -218,19 +218,36 @@ impl Studio {
         self.preferences.french_diagram(&unit.id.0, detected)
     }
 
-    pub(super) fn via_base(&self) -> Option<[u16; 84]> {
-        let p = self.via_preview()?;
-        if self.via_mode() {
-            return p.keys(p.layer);
-        }
-        if p.reference || self.list {
+    pub(super) fn via_keys(&self) -> Option<[u16; 84]> {
+        let p = self.session.via_preview()?;
+        if !self.via_mode() && (p.reference || self.list) {
             return None;
         }
-        p.keys(0)
+        p.keys(p.layer)
     }
 
     fn via_control(&self, code: u16) -> Option<usize> {
         self.session.controls().iter().position(|c| c.signal == Some(neuron_core::Signal::Key(Key(code))))
+    }
+
+    fn via_anchor(&self, keys: &[u16]) -> Option<usize> {
+        let signal = self.session.controls().get(self.session.selected)?.signal.as_ref()?;
+        let neuron_core::Signal::Key(key) = signal else { return None };
+        let code = key.usage();
+        self.session
+            .via_preview()?
+            .focus
+            .filter(|&p| keys.get(p) == Some(&code))
+            .or_else(|| keys.iter().position(|&k| k == code))
+    }
+
+    pub(super) fn remember_via_control(&mut self) {
+        let Some(keys) = self.via_keys() else { return };
+        let position = self.via_anchor(&keys);
+        if let Some(p) = self.via_preview_mut() {
+            p.focus = position;
+        }
+        self.key_focus = if position.is_some() { ControlFocus::Physical } else { ControlFocus::None };
     }
 
     pub(super) fn keyboard_position_hidden(&self, index: usize) -> bool {
@@ -240,7 +257,7 @@ impl Studio {
         let Some(neuron_core::Signal::Key(key)) = self.session.controls().get(index).and_then(|c| c.signal) else {
             return false;
         };
-        if let Some(keys) = self.via_base() {
+        if let Some(keys) = self.via_keys() {
             return !keys.contains(&key.usage());
         }
         !Board::for_unit(self.session.unit()).layout(self.french_diagram()).contains_key(&key)
@@ -252,7 +269,7 @@ impl Studio {
         let native = self.via_mode();
         let mut positions = Vec::new();
         let board = Board::for_unit(self.session.unit()).layout(self.french_diagram());
-        if let Some(keys) = self.via_base() {
+        if let Some(keys) = self.via_keys() {
             for (p, (_, cap)) in via::caps().enumerate() {
                 if native {
                     positions.push((p, cap, Some(p)));
@@ -269,9 +286,12 @@ impl Studio {
                 }
             }
         }
-        let focus = self.via_preview().and_then(|p| p.focus);
-        let current =
-            if native { self.via_preview().and_then(|p| p.selected).unwrap_or(0) } else { self.session.selected };
+        let focus = self.session.via_preview().and_then(|p| p.focus);
+        let current = if native {
+            self.session.via_preview().and_then(|p| p.selected).unwrap_or(0)
+        } else {
+            self.session.selected
+        };
         let from = positions
             .iter()
             .filter(|(i, _, _)| *i == current)
@@ -310,7 +330,7 @@ impl Studio {
     pub(super) fn keyboard_guide_name(&self, control: &model::Control) -> Option<String> {
         if self.list
             || !self.session.unit().kind.standard_keyboard()
-            || self.via_base().is_some()
+            || self.via_keys().is_some()
             || !self.french_diagram()
         {
             return None;
@@ -324,10 +344,10 @@ impl Studio {
         let t = self.theme;
         let mut group = row().rounded(px(9.)).bg(rgb(t.panel)).p(px(3.));
         let current = self.french_diagram();
-        let via = self.via_base().is_some();
-        if self.via_preview().is_some_and(|p| p.keys(0).is_some()) {
+        let via = self.via_keys().is_some();
+        if self.session.via_preview().is_some_and(|p| !p.names.is_empty()) {
             group = group.child(
-                button("via-base", "Aperçu de la couche 0 du clavier", cx, |s, _, _| {
+                button("via-diagram", "Afficher la couche choisie sur le clavier", cx, |s, _, _| {
                     if let Some(p) = s.via_preview_mut() {
                         p.reference = false;
                     }
@@ -337,7 +357,7 @@ impl Studio {
                 .px(px(10.))
                 .when(via, |d| d.bg(rgb(t.raised)))
                 .hover(move |d| d.bg(rgb(t.hover)))
-                .child(bold("VIA · 0", 11., if via { t.text } else { t.sub })),
+                .child(bold("Clavier", 11., if via { t.text } else { t.sub })),
             );
         }
         for (french, label) in [(false, "US · ANSI"), (true, "FR · ISO")] {
@@ -386,17 +406,13 @@ impl Studio {
             .border_color(rgb(t.stroke))
             .shadow_lg();
         let radius = px((pitch * 0.15).min(9.));
-        if let Some(keys) = self.via_base() {
+        if let Some(keys) = self.via_keys() {
             // Multiple physical positions can emit the same signal. They share the binding
             // and highlight, but keyboard navigation needs one unambiguous anchor.
             let native = self.via_mode();
-            let preview = self.via_preview().unwrap();
-            let layer = if native { preview.layer } else { 0 };
-            let focus = self
-                .via_preview()
-                .and_then(|p| p.focus)
-                .filter(|&p| self.via_control(keys[p]) == Some(s.selected))
-                .or_else(|| keys.iter().position(|&code| self.via_control(code) == Some(s.selected)));
+            let preview = self.session.via_preview().unwrap();
+            let layer = preview.layer;
+            let focus = self.via_anchor(&keys);
             for (p, (name, cap)) in via::caps().enumerate() {
                 let code = keys[p];
                 let key = Key::from_name(name);
@@ -410,6 +426,9 @@ impl Studio {
                     index.is_some_and(|i| self.control_selected(i)) && (self.page != Page::Test || s.trace.is_some())
                 };
                 let mut hint = format!("{} · VIA {layer} → {label}", via::physical(name));
+                if code == 1 {
+                    hint.push_str(" · Hérite des couches actives inférieures");
+                }
                 if keys.iter().filter(|&&c| c == code).count() > 1 && index.is_some() {
                     hint.push_str(" · Affectation Neuron partagée");
                 }
@@ -444,10 +463,6 @@ impl Studio {
                         } else if studio.page == Page::Configure {
                             if !native {
                                 studio.set_via_mode(true, w, cx);
-                                // The Neuron diagram always shows the base layer.
-                                if let Some(view) = studio.via_preview_mut() {
-                                    view.layer = 0;
-                                }
                             }
                             studio.open_via_at(p, w, cx);
                         }

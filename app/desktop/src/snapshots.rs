@@ -133,6 +133,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-via",
             "air75-edit",
             "air75-base",
+            "air75-layers",
             "air75-fn",
             "mac-iso",
         ];
@@ -796,7 +797,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.set_via_mode(false, w, cx);
                         w.resize(size(px(980.), px(620.)));
                     }
-                    "air75-base" => {
+                    "air75-base" => studio.open_library(Library::NativeLayers, w, cx),
+                    "air75-layers" => {
+                        studio.close_library(w, cx);
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
                         studio.set_via_mode(true, w, cx);
                     }

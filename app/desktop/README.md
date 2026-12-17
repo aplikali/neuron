@@ -225,15 +225,19 @@ Low Energy. Live key routing still needs confirmation on that model.
 
 Connect one Air75 V2 by USB, select wired mode, close VIA and refresh with ⌘R.
 Select the keyboard. The **Neuron / VIA** switch sits next to the device name.
-In **Neuron**, the **VIA · 0** diagram shows the last USB read of layer 0. If Insert
-was changed to P, that position shows P with a small Ins. Both P keys open the
-same Neuron binding because the OS receives the same signal. Keys without a
-Neuron signal open their VIA position on layer 0. The US and French
-guides and the complete list remain available. On Bluetooth, use those guides
-to edit Neuron bindings. Use ⌘R after changes in another configurator.
+The **Couche** menu (⇧⌘L) previews one of the layers read over USB (0–7 on the
+tested unit). Both workspaces keep that selection. Choosing a layer brings back
+the keyboard diagram and leaves the active layers on the device unchanged.
 
-In **VIA**, choose a layer (0–7) next to the switch. Previewing a layer leaves
-the keyboard's active layers alone. Click a physical key and choose a replacement,
+In **Neuron**, click a key on the selected layer to bind its signal. If Insert
+was changed to P, that position shows P with a small Ins. Both P keys open the
+same Neuron binding, even across VIA layers. Keys without a Neuron signal open
+their physical VIA position on the selected layer. A ▽ inherits from the lower
+active layers. Select the layer that supplies the key to bind its signal.
+The US and French guides and the complete list remain available. On Bluetooth,
+use those guides to edit Neuron bindings. Use ⌘R after changes in another configurator.
+
+In **VIA**, click a physical key on the selected layer and choose a replacement,
 a media action, **Aucune** to disable the key, or **Hériter** to fall through to
 a lower active layer (above layer 0). Check the position and layer, confirm with
 **Écrire sur le clavier**, and keep the cable connected until verification finishes.

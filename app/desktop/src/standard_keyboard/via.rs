@@ -12,7 +12,8 @@ pub(crate) struct Preview {
     snapshot: Option<std::sync::Arc<ViaSnapshot>>,
     error: Option<String>,
     workspace: bool,
-    pub(super) layer: usize,
+    pub(crate) layer: usize,
+    pub(crate) names: Vec<String>,
     pub(super) reference: bool,
     pub(super) focus: Option<usize>,
     pub(crate) selected: Option<usize>,
@@ -32,6 +33,7 @@ impl Preview {
     pub(crate) fn invalidate(&mut self) {
         self.request = None;
         self.snapshot = None;
+        self.names.clear();
         self.error = None;
         self.saved = false;
         self.focus = None;
@@ -43,6 +45,7 @@ impl Preview {
         match result {
             Ok(s) if self.connection == s.connection() && !s.map.layers.is_empty() => {
                 self.layer = self.layer.min(s.map.layers.len() - 1);
+                self.names = (0..s.map.layers.len()).map(|i| format!("Couche {i}")).collect();
                 self.snapshot = Some(std::sync::Arc::new(s));
             }
             Ok(_) => self.error = Some("Connexion USB modifiée. Actualise avec ⌘R.".into()),
@@ -162,15 +165,17 @@ pub(super) fn label(code: u16) -> String {
     .into()
 }
 
+impl Session {
+    pub(crate) fn via_preview(&self) -> Option<&Preview> {
+        let reading = self.units.get(self.slot)?.reading.as_ref()?;
+        (reading.via_usb && self.device_ready()).then_some(&reading.via)
+    }
+}
+
 impl Studio {
     pub(crate) fn via_available(&self) -> bool {
         let u = self.session.unit();
         u.id.0 == via::AIR75 && Board::for_unit(u) == Board::Air75
-    }
-
-    pub(crate) fn via_preview(&self) -> Option<&Preview> {
-        let reading = self.session.units.get(self.session.slot)?.reading.as_ref()?;
-        (reading.via_usb && self.session.device_ready()).then_some(&reading.via)
     }
 
     pub(crate) fn via_preview_mut(&mut self) -> Option<&mut Preview> {
@@ -179,7 +184,7 @@ impl Studio {
     }
 
     pub(crate) fn load_via_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.via_preview() else { return };
+        let Some(p) = self.session.via_preview() else { return };
         if p.connection.is_none() || p.request.is_some() || p.snapshot.is_some() || p.error.is_some() {
             return;
         }
@@ -209,20 +214,25 @@ impl Studio {
     }
 
     pub(crate) fn via_mode(&self) -> bool {
-        self.page == Page::Configure && self.via_preview().is_some_and(|p| p.workspace)
+        self.page == Page::Configure && self.session.via_preview().is_some_and(|p| p.workspace)
     }
 
     pub(crate) fn set_via_mode(&mut self, on: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.is_saving() {
             return;
         }
-        if self.via_preview().is_none() {
+        if self.session.via_preview().is_none() {
             if on {
                 self.open_op(Op::Error("Branche le NuPhy en USB, passe en mode filaire et actualise avec ⌘R. En Bluetooth, les affectations Neuron restent disponibles.".into()),w,cx);
             }
             return;
         }
         let p = self.via_preview_mut().unwrap();
+        if on {
+            p.selected = p.focus;
+        } else {
+            p.focus = p.selected;
+        }
         p.workspace = on;
         p.reference = false;
         p.saved = false;
@@ -231,43 +241,40 @@ impl Studio {
         self.hovered = None;
         self.popup = None;
         self.load_via_preview(cx);
+        self.align_via_focus();
         cx.notify();
     }
 
-    pub(crate) fn via_layers(&self, width: f32, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        let mut group = row().gap(px(2.)).p(px(3.)).rounded(px(9.)).bg(rgb(t.panel));
-        let Some(p) = self.via_preview() else { return group };
-        let Some(snapshot) = &p.snapshot else { return row() };
-        let count = snapshot.map.layers.len();
-        let size = if width < 880. { 26. } else { 32. };
-        if width >= 920. {
-            group = group.child(text("Couche", 12., t.sub).mx(px(8.)));
+    // Neuron binds the emitted signal. Keep the physical anchor as the layer changes.
+    fn align_via_focus(&mut self) {
+        self.key_focus = ControlFocus::None;
+        if !self.via_mode()
+            && let Some(p) = self.session.via_preview()
+            && let Some(position) = p.focus
+            && let Some(code) = p.snapshot.as_ref().and_then(|s| s.map.code(p.layer, position))
+            && let Some(index) = self.via_control(code)
+        {
+            self.session.selected = index;
+            self.key_focus = ControlFocus::Physical;
         }
-        for layer in 0..count {
-            let on = p.layer == layer;
-            group = group.child(
-                button(("via-layer", layer), format!("Couche VIA {layer}"), cx, move |s, _, _| {
-                    if let Some(p) = s.via_preview_mut() {
-                        p.layer = layer;
-                        p.selected = None;
-                        p.saved = false;
-                    }
-                })
-                .aria_selected(on)
-                .w(px(size))
-                .h(px(30.))
-                .when(on, |d| d.bg(rgb(t.green)))
-                .when(!on, |d| d.hover(move |d| d.bg(rgb(t.hover))))
-                .child(bold(layer.to_string(), 13., if on { t.bg } else { t.text })),
-            );
+    }
+
+    pub(crate) fn preview_via_layer(&mut self, layer: usize) {
+        let Some(p) = self.via_preview_mut() else { return };
+        if layer >= p.names.len() {
+            return;
         }
-        group
+        p.layer = layer;
+        p.reference = false;
+        p.saved = false;
+        self.list = false;
+        self.align_via_focus();
+        self.hovered = None;
     }
 
     pub(crate) fn via_board(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let p = self.via_preview().unwrap();
+        let p = self.session.via_preview().unwrap();
         let mut body = col().flex_1().min_w_0().h_full().child(self.context_bar(width, cx));
         let Some(snapshot) = &p.snapshot else {
             let message = p.error.as_deref().unwrap_or(if p.request.is_some() {
@@ -310,8 +317,7 @@ impl Studio {
                 .child(bold(format!("Couche {}", p.layer), 13., t.text))
                 .child(text(detail, 12., if p.saved { t.green } else { t.sub }).truncate())
                 .child(gap())
-                .child(text("▽ Hériter", 12., t.dim))
-                .child(tool("refresh-cw", "Relire le clavier   ⌘R", t, cx, |s, _, cx| s.refresh(cx))),
+                .child(text("▽ Hériter", 12., t.dim)),
         )
     }
 

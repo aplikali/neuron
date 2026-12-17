@@ -6794,11 +6794,12 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
             studio.live.as_mut().unwrap().update(&mut studio.session, wired());
             let mut snapshot = sample();
             snapshot.map.layers[0][15] = 0x13;
+            snapshot.map.layers[7][15] = 0x14; // Same physical position, Q on layer 7.
             studio.via_preview_mut().unwrap().set(Ok(snapshot));
             cx.notify();
         });
         w.render_frame(cx);
-        assert_eq!(w.find("via-base").selected(), Some(true));
+        assert_eq!(w.find("via-diagram").selected(), Some(true));
         for position in [14usize, 41] {
             let key = ("via-position", position);
             assert!(w.find(key).label().unwrap().contains("→ P · Affectation Neuron partagée"));
@@ -6807,12 +6808,32 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
             assert!(!view.read(cx).list);
             w.press("escape", cx);
         }
+        w.click(("via-position", 14usize), cx);
+        w.press("escape", cx);
         w.click(("keyboard-guide", 0usize), cx);
         assert!(w.try_find(("keyboard-key", 0x49usize)).is_some());
-        w.click("via-base", cx);
+        w.click("native-layers", cx);
+        assert_eq!(w.find(("option", 0usize)).selected(), Some(true));
+        assert_eq!(w.find(("option", 7usize)).label(), Some("Couche 7"));
+        w.click(("option", 7usize), cx);
+        assert!(!view.read(cx).via_mode());
+        assert_eq!(w.find("via-diagram").selected(), Some(true));
+        assert!(w.find(("via-position", 14usize)).label().unwrap().contains("VIA 7 → Q"));
+        w.press("enter", cx);
+        assert!(view.read(cx).popup.is_some() && !view.read(cx).list);
+        assert_eq!(view.read(cx).session.control().id.0, "key:q");
+        w.press("escape", cx);
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_some());
+        assert_eq!(view.read(cx).session.control().id.0, "key:q");
+        w.press("escape", cx);
         w.click("native", cx);
         assert!(view.read(cx).via_mode());
-        assert_eq!(w.find(("via-layer", 0usize)).selected(), Some(true));
+        assert!(w.find(("via-slot", 14usize)).label().unwrap().contains("VIA 7 → Q"));
+        w.press("cmd-shift-l", cx);
+        assert_eq!(w.find(("option", 7usize)).selected(), Some(true));
+        w.input("0", cx);
+        w.press("enter", cx);
         w.click(("via-slot", 47usize), cx);
         w.click(("via-key", 79usize), cx);
         assert_eq!(w.find(("via-key", 79usize)).selected(), Some(true));
@@ -6822,7 +6843,9 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         assert_eq!(w.find("via-save").label(), Some("Écrire sans Fn 1"));
         assert!(w.find("via-save").bounds().bottom() <= px(620.));
         w.press("escape", cx);
-        w.click(("via-layer", 7usize), cx);
+        w.click("native-layers", cx);
+        w.press("up", cx);
+        w.press("enter", cx);
         w.click(("via-slot", 79usize), cx);
         assert!(view.read(cx).modal.is_none());
         w.press("right", cx);
@@ -6830,32 +6853,38 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         assert!(w.try_find(("via-key", 79usize)).is_none());
         assert!(w.try_find("via-save").is_some());
         w.press("escape", cx);
-        assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
         w.click("neuron", cx);
-        assert!(w.find(("via-position", 14usize)).label().unwrap().contains("→ P"));
-        // An explicit workspace switch preserves layer 7, a base-key shortcut targets 0.
-        for position in [79usize, 46] {
-            w.click("native", cx);
-            w.click(("via-layer", 7usize), cx);
-            w.click("neuron", cx);
-            w.click("native", cx);
-            assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
-            w.click("neuron", cx);
-            w.click(("via-position", position), cx);
-            assert!(w.try_find(("via-key", 79usize)).is_some());
-            w.press("escape", cx);
-            assert_eq!(w.find(("via-layer", 0usize)).selected(), Some(true));
-            w.click("neuron", cx);
-        }
+        assert!(w.find(("via-position", 14usize)).label().unwrap().contains("VIA 7 → Q"));
+        // A transparent key opens the exact cell shown, not the base layer.
+        w.click(("via-position", 46usize), cx);
+        assert!(w.try_find("via-save").is_some());
+        assert!(w.try_find(("via-key", 79usize)).is_none());
+        w.press("escape", cx);
+        w.click("neuron", cx);
+        w.press("cmd-shift-l", cx);
+        assert_eq!(w.find(("option", 7usize)).selected(), Some(true));
+        w.input("0", cx);
+        w.press("enter", cx);
+        assert!(w.find(("via-position", 14usize)).label().unwrap().contains("VIA 0 → P"));
+        w.click(("via-position", 79usize), cx);
+        assert!(w.try_find(("via-key", 79usize)).is_some());
+        w.press("escape", cx);
+        w.click("neuron", cx);
+        w.click("native-layers", cx);
+        w.click(("option", 6usize), cx);
+        w.press("tab", cx);
+        w.press("enter", cx);
+        w.press("cmd-k", cx);
+        assert!(!view.read(cx).list && view.read(cx).popup.is_none() && view.read(cx).picker.is_none());
         view.update(cx, |studio, cx| {
             studio.live.as_mut().unwrap().update(&mut studio.session, wired());
-            assert!(studio.via_base().is_some());
+            assert!(studio.via_keys().is_some());
             let mut swapped = wired();
             swapped.devices[2].via_connection = Some(4);
             studio.live.as_mut().unwrap().update(&mut studio.session, swapped);
-            assert!(studio.via_base().is_none());
+            assert!(studio.via_keys().is_none());
             studio.via_preview_mut().unwrap().set(Ok(sample()));
-            assert!(studio.via_base().is_none());
+            assert!(studio.via_keys().is_none());
             cx.notify();
         });
         w.render_frame(cx);
