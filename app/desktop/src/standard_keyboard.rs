@@ -198,8 +198,7 @@ impl Studio {
             let source = self.keyboard_guide_name(control).unwrap_or_else(|| control.name.clone());
             let bound = s.visible_binding(i).is_some();
             let hint = if bound { format!("{source} → {}", s.visible_label(i)) } else { source };
-            let selected =
-                self.control_selected(i) || (self.page == Page::Test && i == s.selected && s.trace.is_some());
+            let selected = self.control_selected(i) && (self.page != Page::Test || s.trace.is_some());
             let ink = if bound { t.green } else { t.text };
             let font = (pitch * if label.chars().count() > 2 { 0.26 } else { 0.33 }).clamp(10., 16.);
             face = face.child(

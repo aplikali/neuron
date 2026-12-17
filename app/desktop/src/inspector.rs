@@ -25,7 +25,7 @@ pub(super) enum Kind {
 const MODS: [Key; 4] = [Key(0xe0), Key(0xe1), Key(0xe2), Key(0xe3)];
 
 // GPUI translates the key to the active layout and can fold Shift into a symbol.
-// Read the key-down being dispatched to this window only during explicit capture.
+// Use only the key-down already being dispatched to this window during capture or simulation.
 fn current_mac_key() -> Option<(u16, bool)> {
     #[cfg(target_os = "macos")]
     if !cfg!(test) {
@@ -59,6 +59,12 @@ fn captured_key(k: &Keystroke, mac_key: Option<(u16, bool)>) -> Option<(Key, [bo
         key => key,
     };
     Some((Key::from_name(name)?, [m.control, m.shift, m.alt, m.platform]))
+}
+
+// The printed AZERTY letter and the current input source can differ.
+// Match the same physical position as a click on the keyboard diagram.
+pub(super) fn keyboard_test_key(k: &Keystroke) -> Option<Key> {
+    captured_key(k, current_mac_key()).map(|(key, _)| key)
 }
 
 // End suspension on capture, cancellation, focus loss or replacement of the picker.
@@ -557,7 +563,11 @@ impl Studio {
         if i >= self.session.controls().len() {
             return;
         }
-        self.key_focus = ControlFocus::None;
+        self.key_focus = if self.page == Page::Test && self.session.unit().kind.standard_keyboard() {
+            ControlFocus::Physical
+        } else {
+            ControlFocus::None
+        };
         self.session.select(i);
         if self.page == Page::Configure {
             self.open_inspector(None, w, cx);

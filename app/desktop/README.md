@@ -161,7 +161,8 @@ reading after it is written before Neuron can resolve it. See [layers](../../doc
 **Schéma** shows a reference keyboard with the positions Neuron can map. Compact
 models may have fewer keys. Click a key or move with the arrows and press Enter.
 A green dot marks an assignment. Hover to see the action or use **Liste** to compare
-all the assignments. **Tester** simulates a click on the same position.
+all the assignments. In **Tester**, click the diagram or press a key while the window has
+focus. The keyboard simulation uses the physical position when macOS supplies a key code.
 
 Choose **AZERTY** to locate the French letters on the diagram. Hover over A, for
 example, to see its US position Q. The assignment menu also gives both names.

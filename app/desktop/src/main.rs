@@ -502,11 +502,16 @@ impl Studio {
         } else if key.key == "escape" {
             self.switch(Page::Configure, w, cx);
         } else if self.page == Page::Test && !key.modifiers.platform && !ev.is_held {
-            if let Some(key) = Key::from_name(&key.key)
+            let position = if self.session.unit().kind.standard_keyboard() {
+                inspector::keyboard_test_key(key)
+            } else {
+                Key::from_name(&key.key)
+            };
+            if let Some(key) = position
                 && let Some(i) = (0..self.session.controls().len())
                     .find(|&i| self.session.signal(i) == Some(neuron_core::Signal::Key(key)))
             {
-                self.session.select(i);
+                self.pick_control(i, w, cx);
             }
         } else if self.page == Page::Configure && matches!(key.key.as_str(), "left" | "right" | "up" | "down") {
             if !self.list && self.session.unit().kind.standard_keyboard() {

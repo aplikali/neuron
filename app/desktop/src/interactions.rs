@@ -949,6 +949,12 @@ fn keyboard_diagram_changes_letter_guides_without_retargeting_a_binding(cx: &mut
         w.click("activity", cx);
         w.click(("keyboard-guide", 1usize), cx);
         w.click(q, cx);
+        assert_eq!(w.find(q).selected(), Some(true));
+        w.press("a", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:a");
+        assert_eq!(w.find(q).selected(), Some(false));
+        w.press("q", cx);
+        assert_eq!(w.find(q).selected(), Some(true));
         let studio = view.read(cx);
         assert!(studio.session.trace.is_some() && studio.popup.is_none());
         assert_eq!(studio.session.control().id.0, "key:q");
@@ -1033,8 +1039,17 @@ fn mac_keyboard_stays_in_neuron_when_leaving_a_simulation_started_on_the_defy(cx
         w.render_frame(cx);
         w.click("native", cx);
         w.click("activity", cx);
+        w.click(("key", 0usize), cx);
+        assert!(view.read(cx).session.trace.is_some());
         w.click("devices", cx);
         w.click(("option", 1usize), cx);
+        assert!(
+            view.read(cx)
+                .session
+                .controls()
+                .iter()
+                .all(|c| { w.find(("keyboard-key", c.position)).selected() == Some(false) })
+        );
         w.click("find-key", cx);
         w.input("commande droite", cx);
         w.press("enter", cx);
