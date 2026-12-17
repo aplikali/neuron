@@ -12,6 +12,7 @@ pub enum Device {
     Mouse,
     Keyboard,
     MacKeyboard,
+    ExternalKeyboard,
     Naga,
     Tartarus,
     TartarusV2,
@@ -22,11 +23,14 @@ impl Device {
     pub fn is_mouse(self) -> bool {
         matches!(self, Self::Mouse | Self::Naga)
     }
+    pub fn standard_keyboard(self) -> bool {
+        matches!(self, Self::MacKeyboard | Self::ExternalKeyboard)
+    }
     pub fn neuron_only(self) -> bool {
-        matches!(self, Self::Tartarus | Self::MacKeyboard)
+        self == Self::Tartarus || self.standard_keyboard()
     }
     pub fn list_only(self) -> bool {
-        matches!(self, Self::Other | Self::MacKeyboard)
+        self == Self::Other || self.standard_keyboard()
     }
     pub fn from_connection(id: &str) -> Self {
         match id {
@@ -47,7 +51,7 @@ impl Device {
             Self::Naga => "1532:00e8",
             Self::Tartarus => "1532:0244",
             Self::TartarusV2 => "1532:02eb",
-            Self::Other => unreachable!("only simulated devices have a sample ID"),
+            Self::Other | Self::ExternalKeyboard => unreachable!("only simulated devices have a sample ID"),
         }
     }
     pub fn name(self) -> &'static str {
@@ -55,6 +59,7 @@ impl Device {
             Self::Mouse => "Basilisk V3 Pro",
             Self::Keyboard => "Defy",
             Self::MacKeyboard => "Clavier intégré",
+            Self::ExternalKeyboard => "Clavier externe",
             Self::Naga => "Naga V3 Pro",
             Self::Tartarus => "Tartarus Pro",
             Self::TartarusV2 => "Tartarus V2 Pro",
@@ -448,7 +453,7 @@ impl Session {
         self.unit()
             .reading
             .as_ref()
-            .filter(|_| !matches!(self.unit().kind, Device::Keyboard | Device::MacKeyboard))
+            .filter(|_| self.unit().kind != Device::Keyboard && !self.unit().kind.standard_keyboard())
             .and_then(|r| r.base.iter().find(|c| c.signal == Some(signal)).map(|c| &c.id))
     }
     pub fn resolve(&self, index: usize, layer: usize) -> Option<(usize, &Action)> {

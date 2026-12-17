@@ -14,6 +14,17 @@ use crate::razer::{Error, RazerControl};
 use crate::razer_ble::razer_bluetooth;
 use crate::units;
 
+#[cfg(target_os = "macos")]
+mod keyboards;
+
+/// Descriptive only. The Bluetooth flag on DeviceStatus selects a Razer protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardTransport {
+    Usb,
+    Bluetooth,
+    Both,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceKind {
@@ -40,6 +51,8 @@ pub struct DeviceStatus {
     pub serial: Option<String>,
     pub name: String,
     pub kind: Option<DeviceKind>,
+    #[serde(skip)]
+    pub keyboard_transport: Option<KeyboardTransport>,
     pub vendor_id: u16,
     pub product_id: u16,
     pub firmware: Option<String>,
@@ -108,8 +121,8 @@ fn built_in_keyboard(api: &HidApi, only: Option<&str>) -> Option<DeviceStatus> {
 /// (`1532:00ab@02144140`) or a connection (`1532:00e8`), but the Razer ones over Bluetooth, which
 /// `DeviceService::scan` asks on the Bluetooth thread. Each is named by its connection:
 /// `DeviceService::scan` names the units. Only call it from the device thread (`DeviceService`): see
-/// the note there about hidapi and run loops. Also lists the built-in Mac keyboard from its
-/// descriptors without sending it any commands.
+/// the note there about hidapi and run loops. Also lists standard keyboards from passive HID
+/// descriptors without sending them commands.
 pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface), two identical ones told
@@ -138,7 +151,7 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
             }
         });
     #[cfg(target_os = "macos")]
-    let devices = devices.chain(built_in_keyboard(api, only));
+    let devices = devices.chain(built_in_keyboard(api, only)).chain(keyboards::external(api, only));
     devices.collect()
 }
 

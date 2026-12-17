@@ -3,6 +3,7 @@ use super::*;
 use model::{Control, Unit, key_label};
 use neuron_core::{DeviceId, Signal};
 use neuron_devices::razer::mapping::Action;
+use neuron_io::scan::KeyboardTransport;
 use neuron_runtime::{DeviceStatus, Inventory, Reader, changes::HostStatus};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -96,21 +97,22 @@ pub(super) fn action_name(action: &Action) -> String {
     }
 }
 
-/// Positional names, like the event tap. Exclude keypad, media, Fn, Caps Lock
-/// (requires a separate system remap) and extra keys absent on Mac notebooks.
-fn mac_controls() -> Vec<Control> {
-    (0x04..=0x38)
-        .chain(0x3a..=0x45)
-        .chain(0x4f..=0x52)
-        .chain([0x64])
-        .chain(0xe0..=0xe7)
+/// Positional names, like the event tap. Exclude Caps Lock (a separate system
+/// remap), Fn and media. External keyboards can also have a keypad and F13–20.
+fn standard_controls(kind: Device) -> Vec<Control> {
+    (0x04..=0xe7)
+        .filter(|&usage| {
+            kind == Device::ExternalKeyboard
+                || matches!(usage, 0x04..=0x38 | 0x3a..=0x45 | 0x4f..=0x52 | 0x64 | 0xe0..=0xe7)
+        })
         .filter_map(|usage| {
             let key = Key(usage);
             let signal = Signal::Key(key);
-            if !neuron_runtime::observable(&signal) {
+            if key == Key::CAPS_LOCK || !neuron_runtime::observable(&signal) {
                 return None;
             }
             let native = key_label(key);
+            let digit;
             let name = match key.name()? {
                 "left_shift" => "Maj gauche",
                 "right_shift" => "Maj droite",
@@ -129,6 +131,24 @@ fn mac_controls() -> Vec<Control> {
                 "left" => "Flèche gauche",
                 "right" => "Flèche droite",
                 "intl_backslash" => "Section ISO",
+                "insert" => "Insertion",
+                "home" => "Début",
+                "end" => "Fin",
+                "page_up" => "Page précédente",
+                "page_down" => "Page suivante",
+                "delete" => "Supprimer",
+                "num_lock" => "Verr. num.",
+                "num_enter" => "Pavé · Entrée",
+                "num_slash" => "Pavé · /",
+                "num_asterisk" => "Pavé · *",
+                "num_minus" => "Pavé · −",
+                "num_plus" => "Pavé · +",
+                "num_period" => "Pavé · .",
+                "num_equal" => "Pavé · =",
+                name if name.starts_with("num_") => {
+                    digit = format!("Pavé · {}", &name[4..]);
+                    &digit
+                }
                 _ => &native,
             }
             .to_owned();
@@ -191,9 +211,18 @@ pub(super) fn read_unit(
     known: &neuron_io::units::Units,
 ) -> Unit {
     let identified = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
-    let kind = Device::from_connection(&device.connection);
+    let kind = match Device::from_connection(&device.connection) {
+        Device::Other if device.kind == Some(neuron_runtime::DeviceKind::StandardKeyboard) => Device::ExternalKeyboard,
+        kind => kind,
+    };
     let connection = match device.connection.as_str() {
         neuron_io::units::BUILT_IN_KEYBOARD => "Interne",
+        _ if kind == Device::ExternalKeyboard => match device.keyboard_transport {
+            Some(KeyboardTransport::Usb) => "USB",
+            Some(KeyboardTransport::Bluetooth) => "Bluetooth",
+            Some(KeyboardTransport::Both) => "USB et Bluetooth",
+            None => "Externe",
+        },
         _ if device.bluetooth => "Bluetooth",
         "1532:00ab" | "1532:00e8" => "HyperSpeed",
         _ => "USB",
@@ -232,8 +261,8 @@ pub(super) fn read_unit(
     };
     let mut razer = None;
     let mut layers = vec![];
-    let base = if kind == Device::MacKeyboard {
-        mac_controls()
+    let base = if kind.standard_keyboard() {
+        standard_controls(kind)
     } else if kind == Device::Keyboard {
         for (i, keys) in device.layer_keys.iter().enumerate() {
             layers.push((layer_name(i as u8 + 1), defy_controls(keys)));
@@ -252,7 +281,7 @@ pub(super) fn read_unit(
         }
     };
     let native_layer = device.active_layer.filter(|&n| n < layers.len()).unwrap_or(0);
-    let last_key = if kind == Device::MacKeyboard {
+    let last_key = if kind.standard_keyboard() {
         0
     } else {
         base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)

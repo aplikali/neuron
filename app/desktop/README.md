@@ -172,6 +172,25 @@ SPI transport. They share the profile ID `apple:internal-keyboard` even when the
 and product IDs are missing or zero. Discovery was checked on a FIFO Mac. Live remapping
 and SPI detection still need confirmation.
 
+### External keyboards
+
+Search for `clavier externe` with ⌘D or choose the keyboard by its product name.
+**Rechercher une touche** includes the navigation cluster, numeric keypad and F13–F20.
+Try `pave 7` for the keypad or `7` for the number row. The list shows standard US
+positions macOS can report. Compact keyboards may lack some of them. Fn, Caps Lock
+and media controls are omitted. These are Neuron profile bindings only.
+
+The footer shows the vendor and product ID that macOS uses for routing. Devices with
+the same pair share one entry and the same bindings, even across USB and Bluetooth.
+A different ID on another transport needs its own bindings. No serial number is used.
+
+Discovery uses the existing HID inventory. It requires a keyboard collection, nonzero
+IDs and USB or Bluetooth transport. Razer and Dygma keep their existing handlers.
+To avoid listing mice and receivers as keyboards, Neuron skips ambiguous products
+and accepts a keyboard with pointer controls only if its name includes `keyboard`.
+Some wireless receivers and programmable keyboards may therefore be absent. Discovery
+and routing on external models still need confirmation with physical devices.
+
 ## Application profiles
 
 Open the apps you want to link. Choose a saved Neuron profile with ⌘P, then **Gérer le profil →

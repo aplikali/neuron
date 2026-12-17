@@ -5,7 +5,7 @@ use gpui_kit::component::input::Input;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Library {
     Devices,
-    MacKeys,
+    Keys,
     NativeProfiles,
     NativeLayers,
     KeyLayers(usize),
@@ -38,7 +38,7 @@ impl Library {
     }
     fn count(self, s: &Session) -> usize {
         match self {
-            MacKeys => s.controls().len(),
+            Keys => s.controls().len(),
             Devices => s.units.len(),
             DeviceSettings => {
                 s.unit().reading.as_ref().filter(|r| r.active_name().is_some()).map_or(0, |r| r.choices().len())
@@ -51,7 +51,7 @@ impl Library {
     }
     fn active(self, s: &Session) -> usize {
         match self {
-            MacKeys => s.selected,
+            Keys => s.selected,
             Devices => s.slot,
             DeviceSettings => {
                 let r = s.unit().reading.as_ref().unwrap();
@@ -65,7 +65,7 @@ impl Library {
     }
     fn item(self, s: &Session, i: usize) -> (&str, &'static str) {
         match self {
-            MacKeys => (&s.controls()[i].name, "keyboard"),
+            Keys => (&s.controls()[i].name, "keyboard"),
             Devices => (
                 &s.units[i].name,
                 match s.units[i].kind {
@@ -86,7 +86,7 @@ impl Library {
         if query.trim().is_empty() {
             return items.collect();
         }
-        if self == MacKeys {
+        if self == Keys {
             // Enter should select D even when A sends D. Keep the remaining
             // matches, including action names, in physical list order.
             let mut found = Vec::new();
@@ -146,6 +146,7 @@ fn manufacturer(kind: Device) -> &'static str {
         Device::Mouse | Device::Naga | Device::Tartarus | Device::TartarusV2 | Device::Other => "Razer",
         Device::Keyboard => "Dygma",
         Device::MacKeyboard => "Apple MacBook",
+        Device::ExternalKeyboard => "clavier externe keyboard",
     }
 }
 
@@ -247,9 +248,9 @@ impl Studio {
                 self.session.select_profile(i);
             }
             Layers => self.change_layer(i),
-            MacKeys => {
+            Keys => {
                 self.close_library(w, cx);
-                if self.session.unit().kind == Device::MacKeyboard {
+                if self.session.unit().kind.standard_keyboard() {
                     self.input_scroll.scroll_to_item(i + 1);
                     self.pick_control(i, w, cx);
                 }
@@ -540,7 +541,7 @@ impl Studio {
         let cursor = p.position(s, &query);
         let (title, shortcut, left, top) = match library {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
-            MacKeys => ("Touches du clavier", "", 24., BAR + 60.),
+            Keys => ("Touches du clavier", "", 24., BAR + 60.),
             NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
             KeyLayers(_) => ("Aperçu par couche", "", 24., BAR + 60.),
             DeviceSettings => (
@@ -625,7 +626,7 @@ impl Studio {
                 }
                 Profiles => format!("{} couches", s.profiles[i].layers.len()),
                 DeviceSettings if active => if s.native_profiles().is_some() { "Actif" } else { "Active" }.into(),
-                MacKeys => s.visible_binding(i).map_or_else(String::new, |a| s.action_label(a)),
+                Keys => s.visible_binding(i).map_or_else(String::new, |a| s.action_label(a)),
                 NativeLayers if s.defy_layer_active(i) => "Active".into(),
                 DeviceSettings if Some(s.unit().reading.as_ref().unwrap().choices()[i].0) == s.native_number() => {
                     "Aperçu".into()
@@ -681,7 +682,7 @@ impl Studio {
                                     t.dim
                                 },
                             )
-                            .when(library == MacKeys, |d| d.max_w(px(116.)).truncate())
+                            .when(library == Keys, |d| d.max_w(px(116.)).truncate())
                             .flex_shrink_0(),
                         )
                     })
@@ -691,7 +692,7 @@ impl Studio {
         let panel = col()
             .absolute()
             .when_else(
-                matches!(library, NativeProfiles | NativeLayers | KeyLayers(_) | MacKeys),
+                matches!(library, NativeProfiles | NativeLayers | KeyLayers(_) | Keys),
                 |d| d.right(px(left)),
                 |d| d.left(px(left)),
             )
