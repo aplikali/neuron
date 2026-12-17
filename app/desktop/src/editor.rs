@@ -23,7 +23,7 @@ pub enum Op {
     CreateNative,
     DeleteNative,
     RenameNative,
-    SaveNative,
+    SaveNative(native::Review),
     NativeDrafts,
     DiscardNative { target: native::Target, from_list: bool },
     Profiles,
@@ -84,7 +84,7 @@ impl Op {
             CreateNative => "Nouveau profil natif",
             DeleteNative => "Supprimer le profil natif",
             RenameNative => "Renommer dans Neuron",
-            SaveNative => "Écrire sur l’appareil ?",
+            SaveNative(_) => "Écrire sur l’appareil ?",
             NativeDrafts => "Brouillons natifs",
             DiscardNative { from_list: true, .. } => "Modifications du brouillon",
             DiscardNative { .. } => "Abandonner le brouillon natif",
@@ -229,6 +229,17 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if let SaveNative(review) = &op {
+            if !self.is_saving()
+                && self.live.is_some()
+                && review.matches(&self.session)
+                && let Some(cmd) = self.session.native_save()
+            {
+                self.close_op(w, cx);
+                self.run(cmd, cx);
+            }
+            return;
+        }
         if let DiscardNative { target, .. } = &op {
             // The list can point at a different device, profile or keymap than the editor.
             if !self.is_saving() {
@@ -299,11 +310,6 @@ impl Studio {
                 if s.can_delete_slot() {
                     let n = s.native_number().unwrap();
                     self.run(Cmd::Delete(n), cx)
-                }
-            }
-            SaveNative => {
-                if let Some(cmd) = s.native_save() {
-                    self.run(cmd, cx)
                 }
             }
             Discard => {
@@ -672,14 +678,13 @@ impl Studio {
                     s.unit().name
                 ),
             ),
-            SaveNative => {
-                let target = if let Some((_, _, Some(n))) = s.target() {
-                    format!("{} · {} · Disposition {n}", s.unit().name, s.native_name())
-                } else if s.native_profiles().is_some() {
-                    format!("{} · {}", s.unit().name, s.native_name())
-                } else {
-                    format!("{} · Toutes les couches modifiées", s.unit().name)
-                };
+            SaveNative(review) if !review.matches(s) => {
+                enabled = false;
+                ("Écrire", "La cible ou le brouillon a changé. Annule et vérifie les modifications.".into())
+            }
+            SaveNative(review) => {
+                let valid = !s.native_conflicts();
+                enabled = !self.is_saving() && self.live.is_some() && valid;
                 if s.draft().is_some_and(|d| d.removes_click()) && s.unit().reading.as_ref().unwrap().mouse {
                     panel = panel.child(bold(
                         "Le bouton gauche ne fera plus de clic principal. Vérifie que tu peux encore cliquer.",
@@ -687,18 +692,22 @@ impl Studio {
                         t.accent,
                     ));
                 }
-                panel = panel.child(bold(target, 14., t.text));
+                panel = panel.w(px(562.)).child(self.native_draft_details(&review.target, Some(cx)));
                 let count = s.native_count();
                 let noun = if count == 1 { "modification" } else { "modifications" };
                 (
                     "Écrire",
-                    format!(
-                        "Écrire {count} {noun} ? Les affectations actuelles seront sauvegardées sur ce Mac avant l’écriture."
-                    ),
+                    if !valid {
+                        "Une affectation a changé ou n’a pas pu être lue. Retire la ligne concernée ou annule et actualise avec ⌘R.".into()
+                    } else {
+                        format!(
+                            "Écrire {count} {noun} ? Les affectations actuelles seront sauvegardées sur ce Mac avant l’écriture."
+                        )
+                    },
                 )
             }
             DiscardNative { target, .. } => {
-                panel = panel.w(px(562.)).child(self.native_draft_details(target));
+                panel = panel.w(px(562.)).child(self.native_draft_details(target, None));
                 (
                     "Abandonner le brouillon",
                     "L’abandon efface ces modifications sans toucher à la mémoire de l’appareil.".into(),

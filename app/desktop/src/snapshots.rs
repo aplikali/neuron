@@ -573,7 +573,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "native-clutch" => {}
                     "native-side-scroll" => {
                         studio.close_picker(w, cx);
-                        studio.open_op(editor::Op::SaveNative, w, cx);
+                        studio.review_native(w, cx);
                     }
                     "native-save" => studio.open_op(editor::Op::NativeDrafts, w, cx),
                     "native-drafts" => {

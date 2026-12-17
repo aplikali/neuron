@@ -504,7 +504,11 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   one Tartarus profile and keymap pair, or the full Defy keymap. Drafts are held in memory
   across scans and device switches.
   **Écrire sur l’appareil** (⌘S) asks for confirmation before writing the edited profile's
-  two layers together or all edited Defy layers. The service checks the original assignments,
+  two layers together or all edited Defy layers. Review the original and proposed values
+  for each control. A missing reading or a conflicting value blocks confirmation. Cancel and
+  refresh with ⌘R, or use **×** to drop just that edit. Back in the editor, ⌘Z restores it.
+  A value already applied during an earlier attempt is safe to retry.
+  The service checks the original assignments again,
   backs up pre-write data in the configuration folder's `backups/` and reads back the result.
   Tartarus key backups include the onboard profile and keymap numbers in the filename.
   After a failed write, review the draft against the latest reading before retrying.
