@@ -24,7 +24,8 @@ pub enum Op {
     DeleteNative,
     RenameNative,
     SaveNative,
-    DiscardNative,
+    NativeDrafts,
+    DiscardNative { target: native::Target, from_list: bool },
     Profiles,
     Bindings(bindings::List),
     RemoveBinding(Box<bindings::Entry>),
@@ -84,7 +85,9 @@ impl Op {
             DeleteNative => "Supprimer le profil natif",
             RenameNative => "Renommer dans Neuron",
             SaveNative => "Écrire sur l’appareil ?",
-            DiscardNative => "Abandonner le brouillon natif",
+            NativeDrafts => "Brouillons natifs",
+            DiscardNative { from_list: true, .. } => "Modifications du brouillon",
+            DiscardNative { .. } => "Abandonner le brouillon natif",
             Profiles => "Gérer le profil",
             Bindings(_) => "Affectations du profil",
             RemoveBinding(_) => "Retirer cette affectation ?",
@@ -172,6 +175,9 @@ impl Studio {
     }
     pub fn close_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.modal.take() {
+            Some(DiscardNative { from_list: true, .. }) if self.session.native_dirty() => {
+                return self.open_op(NativeDrafts, w, cx);
+            }
             Some(Quit(Some(draft))) => return self.open_op(Directions(draft), w, cx),
             Some(Preferences { return_to, .. }) => w.focus(&return_to, cx),
             _ => w.focus(&self.focus, cx),
@@ -223,6 +229,15 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if let DiscardNative { target, .. } = &op {
+            // The list can point at a different device, profile or keymap than the editor.
+            if !self.is_saving() {
+                self.session.drafts.remove(target);
+                self.reconcile_list_focus();
+                self.close_op(w, cx);
+            }
+            return;
+        }
         if let EditStick(draft) = &op {
             if draft.available(&self.session) && !self.is_saving() && self.live.is_some() {
                 self.close_op(w, cx);
@@ -270,7 +285,7 @@ impl Studio {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
             RemoveBinding(entry) => self.remove_binding(&entry, cx),
-            ManageNative => (),
+            ManageNative | NativeDrafts => (),
             CreateNative => {
                 if s.can_create_slot() {
                     self.run(Cmd::Create, cx)
@@ -290,12 +305,6 @@ impl Studio {
                 if let Some(cmd) = s.native_save() {
                     self.run(cmd, cx)
                 }
-            }
-            DiscardNative => {
-                if let Some(target) = s.target() {
-                    s.drafts.remove(&target);
-                }
-                self.refresh(cx);
             }
             Discard => {
                 live.docs.discard(s);
@@ -457,6 +466,9 @@ impl Studio {
                     .when(self.is_saving(), |p| p.child(div().absolute().inset_0().occlude())),
             );
         }
+        if matches!(op, NativeDrafts) {
+            return frame.child(panel.w(px(520.)).child(self.native_drafts_panel(cx)));
+        }
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));
         }
@@ -493,8 +505,10 @@ impl Studio {
                     items.push(("plus", CreateNative));
                 }
                 items.push(("pen-line", RenameNative));
-                if s.native_count() > 0 {
-                    items.push(("undo-2", DiscardNative));
+                if let Some(target) = s.target()
+                    && s.native_count() > 0
+                {
+                    items.push(("undo-2", DiscardNative { target, from_list: false }));
                 }
                 if s.can_delete_slot() {
                     items.push(("trash", DeleteNative));
@@ -551,11 +565,12 @@ impl Studio {
                 );
             }
             for (id, action) in items {
-                let color = if matches!(action, DeleteNative | DiscardNative | DeleteLayer | DeleteProfile | Discard) {
-                    t.accent
-                } else {
-                    t.text
-                };
+                let color =
+                    if matches!(action, DeleteNative | DiscardNative { .. } | DeleteLayer | DeleteProfile | Discard) {
+                        t.accent
+                    } else {
+                        t.text
+                    };
                 let title = action.title();
                 actions = actions.child(
                     button(format!("op-{id}"), title, cx, move |s, w, cx| s.open_op(action.clone(), w, cx))
@@ -682,7 +697,13 @@ impl Studio {
                     ),
                 )
             }
-            DiscardNative => ("Abandonner", "Les modifications non écrites de cette mémoire seront perdues.".into()),
+            DiscardNative { target, .. } => {
+                panel = panel.w(px(562.)).child(self.native_draft_details(target));
+                (
+                    "Abandonner le brouillon",
+                    "L’abandon efface ces modifications sans toucher à la mémoire de l’appareil.".into(),
+                )
+            }
             RemoveBinding(entry) => {
                 panel = panel.child(entry.summary(&s.profile().name, t));
                 ("Retirer du brouillon", "Utilise ⌘Z pour annuler et ⌘S pour enregistrer le profil.".into())
@@ -754,7 +775,7 @@ impl Studio {
             DeleteModule
                 | DiscardModule
                 | DeleteNative
-                | DiscardNative
+                | DiscardNative { .. }
                 | DeleteLayer
                 | DeleteProfile
                 | Quit(_)

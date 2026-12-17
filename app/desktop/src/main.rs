@@ -20,6 +20,7 @@ mod login;
 mod model;
 mod naga;
 mod native;
+mod native_drafts;
 mod native_ui;
 mod navigation;
 mod preferences;

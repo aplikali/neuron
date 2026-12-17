@@ -422,6 +422,13 @@ shows the Neuron editor. The Tartarus V2 Pro exposes its fixed onboard profile s
 Stick directions use the same Neuron layers as the keys. See [Tartarus V2 Pro stick](#tartarus-v2-pro-stick)
 if directions work but the click does not.
 
+When there are pending edits, **Brouillons natifs** appears below the device list.
+Choose a draft to compare the original assignments with your edits. Each Razer draft
+belongs to one device and profile, and to one keymap on the Tartarus V2 Pro. A Defy
+draft covers all its layers. **Abandonner le brouillon** drops only the displayed
+draft and its undo history. This also works for disconnected devices and inactive
+keymaps. Reviewing and discarding drafts never switches profiles or writes to a device.
+
 - On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
   number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
   the saved mappings on the device, even when the editor has a draft.
@@ -623,7 +630,8 @@ keypad again without closing the panel. This requires an identified USB port. If
 button is unavailable, close the panel and press ⌘R for a full scan.
 
 Neuron keeps a separate native draft for each profile and keymap. Return to that pair to
-resume or discard its edits. An inactive profile can show the active keymap's keys, so
+resume editing, or open **Brouillons natifs** to discard it from any keymap.
+An inactive profile can show the active keymap's keys, so
 native key editing requires an active profile and a known keymap. Leave both unchanged
 during a save.
 

@@ -90,6 +90,9 @@ impl Draft {
     pub fn count(&self) -> usize {
         self.current.len()
     }
+    pub(super) fn changes(&self) -> impl Iterator<Item = (Location, &Value, &Value)> {
+        self.current.iter().map(|(&at, patch)| (at, &patch.was, &patch.now))
+    }
     pub fn touches_layer(&self, layer: usize) -> bool {
         self.current.keys().any(|(l, _)| *l == layer)
     }
@@ -176,8 +179,11 @@ impl Session {
     pub fn draft(&self) -> Option<&Draft> {
         self.drafts.get(&self.target()?)
     }
+    pub(super) fn native_drafts(&self) -> impl Iterator<Item = (&Target, &Draft)> {
+        self.drafts.iter().filter(|(_, d)| d.count() > 0)
+    }
     pub fn native_dirty(&self) -> bool {
-        self.drafts.values().any(|d| d.count() > 0)
+        self.native_drafts().next().is_some()
     }
     pub fn native_count(&self) -> usize {
         self.draft().map_or(0, Draft::count)

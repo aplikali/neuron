@@ -617,9 +617,10 @@ too, with a warning on the normal layer: set to something else there, the mouse 
 Neuron. The page reads the buttons the mouse lists (`02/84`), each on both layers (`02/8C`), in about half a
 second for the Basilisk. Changes stay in the page until the user saves. Neuron then reads the profile again and
 writes only the buttons the user changed: if one of them changed on the mouse since the page read it (in Synapse,
-for instance), nothing is written, and "Annuler" reads the mouse again. Otherwise the profile as the mouse holds
-it goes to `backups/razer-<vendor>-<product>-profile-<n>-<UTC date>.txt` in the configuration folder, and each
-button is written (`02/0C`, the layer in the record's third byte) and read back.
+for instance), nothing is written. Press ⌘R in the editor for a fresh reading. Discarding a draft only clears
+local edits. On a successful check, Neuron backs up the current profile in the configuration folder under
+`backups/razer-<vendor>-<product>-profile-<n>-<UTC date>.txt`. Each changed button is then written
+(`02/0C`, the layer in the record's third byte) and read back.
 
 The profile menu also creates a profile in the first empty slot, with the mouse's own settings and the DPI
 stages in use, and deletes one after a second click, after a backup of its buttons. The mouse keeps one profile
@@ -652,9 +653,10 @@ each superkey does by gesture and what each macro types. The other keys the keyb
 one thing tapped and another held, one-shot keys, light effects, mouse keys) are shown and kept as they are until
 replaced. Changes stay in the page until the user saves. Neuron then reads the keymap again and applies only the
 keys the user changed to it: if one of them changed on the keyboard since the page read it (in Bazecor, for
-instance), nothing is written, and "Annuler" reads the keyboard again. Otherwise Neuron copies the keymap as the
-keyboard holds it to `backups/defy-keymap-<UTC date>.txt` in the configuration folder (never over an earlier
-backup), writes every layer at once (`keymap.custom`), and reads it back to check. Profiles see the
+instance), nothing is written. Press ⌘R in the editor for a fresh reading. Discarding a draft only clears
+local edits. On a successful check, Neuron copies the current keymap to `backups/defy-keymap-<UTC date>.txt`
+in the configuration folder (never over an earlier backup), writes every layer at once (`keymap.custom`),
+and reads it back to check. Profiles see the
 keys the keyboard sends: a key the keyboard handles itself (a layer key, a superkey) or one that sends the same key
 as another one gets a key of its own there, such as F13, for a profile to give it an action.
 
