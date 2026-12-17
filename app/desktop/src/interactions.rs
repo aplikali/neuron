@@ -906,6 +906,32 @@ fn mac_keyboard_edits_a_neuron_profile_only(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn mac_keyboard_search_prefers_the_physical_key_to_another_keys_action(cx: &mut TestAppContext) {
+    with_studio(cx, 1024., 660., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = with_mac_keyboard();
+            inv.profiles[0].1.layers[0] = neuron_core::Layer::new("base", "Base").bind(
+                neuron_io::units::BUILT_IN_KEYBOARD,
+                "key:a",
+                neuron_core::Action::keys(&[neuron_core::Key::D]),
+            );
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let s = &view.read(cx).session;
+        let found = super::Library::MacKeys.results(s, "d");
+        assert!(found.iter().any(|&i| s.controls()[i].id.0 == "key:a"));
+        w.click("find-key", cx);
+        w.input("d", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:d");
+    });
+}
+
+#[gpui_kit::test]
 fn mac_keyboard_stays_in_neuron_when_leaving_a_simulation_started_on_the_defy(cx: &mut TestAppContext) {
     with_studio(cx, 1024., 660., |view, w, cx| {
         view.update(cx, |studio, cx| {

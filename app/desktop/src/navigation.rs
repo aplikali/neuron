@@ -86,22 +86,30 @@ impl Library {
         if query.trim().is_empty() {
             return items.collect();
         }
+        if self == MacKeys {
+            // Enter should select D even when A sends D. Keep the remaining
+            // matches, including action names, in physical list order.
+            let mut found = Vec::new();
+            for (i, control) in s.controls().iter().enumerate() {
+                let name = searchable(&control.name);
+                let symbol = searchable(&control.native);
+                let key = control.id.0.trim_start_matches("key:").replace('_', " ");
+                if [name.as_str(), &symbol, &key].contains(&query.trim()) {
+                    found.insert(0, i);
+                    continue;
+                }
+                let action = s.visible_binding(i).map_or_else(String::new, |a| searchable(&s.action_label(a)));
+                let terms = format!("{name} {symbol} {key} {action}");
+                if query.split_whitespace().all(|word| terms.contains(word)) {
+                    found.push(i);
+                }
+            }
+            return found;
+        }
         items
             .filter(|&i| {
                 let (name, _) = self.item(s, i);
                 let mut terms = searchable(name);
-                if self == MacKeys {
-                    let control = &s.controls()[i];
-                    terms.push_str(&format!(
-                        " {} {}",
-                        searchable(&control.native),
-                        control.id.0.trim_start_matches("key:").replace('_', " ")
-                    ));
-                    if let Some(action) = s.visible_binding(i) {
-                        terms.push(' ');
-                        terms.push_str(&searchable(&s.action_label(action)));
-                    }
-                }
                 if self == NativeProfiles {
                     let p = s.native_profiles().unwrap();
                     let n = p.slots[i].number;
@@ -673,6 +681,7 @@ impl Studio {
                                     t.dim
                                 },
                             )
+                            .when(library == MacKeys, |d| d.max_w(px(116.)).truncate())
                             .flex_shrink_0(),
                         )
                     })
