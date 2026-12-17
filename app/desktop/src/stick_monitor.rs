@@ -273,6 +273,42 @@ mod tests {
     use gpui_kit::{AppContext, TestAppContext};
 
     #[gpui_kit::test]
+    fn live_stick_keeps_a_brief_diagonal_when_only_the_center_reaches_the_frame(cx: &mut TestAppContext) {
+        use super::{Direction, StickMode};
+        let (window, view) = interactions::mount(cx, 1060., 680.);
+        let (tx, rx) = async_channel::bounded(1);
+        cx.update_window(window, |_, w, cx| {
+            view.update(cx, |studio, cx| {
+                studio.prepare_live();
+                studio.live.as_mut().unwrap().update(&mut studio.session, snapshots::reading(&["1532:02eb"]));
+                let monitor = cx.new(|cx| Monitor::listen(studio.theme, Some(StickMode::EightWay), Ok(rx), cx));
+                studio.open_op(editor::Op::StickMonitor(monitor), w, cx);
+            });
+        })
+        .unwrap();
+
+        let direction = Direction::UP | Direction::RIGHT;
+        let mut brief = StickActivity { direction, xinput: direction, ..Default::default() };
+        brief.dpad_seen.insert(direction);
+        let centered = StickActivity { dpad_seen: brief.dpad_seen, ..Default::default() };
+        tx.force_send(brief).unwrap();
+        assert_eq!(tx.force_send(centered).unwrap(), Some(brief));
+        cx.run_until_parked();
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            assert_eq!(w.find("dpad-progress").label(), Some("Directions détectées · 1 / 8"));
+            let corner = w.find(("stick-sector", 2usize));
+            assert_eq!(corner.selected(), Some(false));
+            assert!(corner.label().unwrap().ends_with("Détectée"));
+            for index in [1usize, 5] {
+                assert!(!w.find(("stick-sector", index)).label().unwrap().contains("Détectée"));
+            }
+            w.press("escape", cx);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn live_stick_coalesces_updates_and_stops_with_the_panel(cx: &mut TestAppContext) {
         let (window, view) = interactions::mount(cx, 1060., 680.);
         let (tx, rx) = async_channel::bounded(1);
