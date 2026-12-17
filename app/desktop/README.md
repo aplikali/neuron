@@ -156,14 +156,28 @@ Neuron never infers Hypershift from a device event. Internal actions and chords 
 bind. Transparent Defy keys use the keyboard reading. A newly staged transparent key needs a fresh
 reading after it is written before Neuron can resolve it. See [layers](../../docs/layers.md).
 
+### Standard keyboard diagram
+
+**Schéma** shows a reference keyboard with the positions Neuron can map. Compact
+models may have fewer keys. Click a key or move with the arrows and press Enter.
+A green dot marks an assignment. Hover to see the action or use **Liste** to compare
+all the assignments. **Tester** simulates a click on the same position.
+
+Choose **AZERTY** to locate the French letters on the diagram. Hover over A, for
+example, to see its US position Q. The assignment menu also gives both names.
+This guide only changes the diagram for the current session. It does not detect
+the physical keyboard, change the macOS input source or translate output text.
+**Liste**, **Rechercher une touche**, bindings and action labels use US positions.
+Number and symbol legends are approximate on regional keyboards.
+
 ### Built-in Mac keyboard
 
 Choose **Clavier intégré** in the sidebar or search for `MacBook` with ⌘D. Click a key
-in the list or use **Rechercher une touche**. Try `fleche haut`, `commande droite` or
+on the diagram or use **Rechercher une touche**. Try `fleche haut`, `commande droite` or
 the name of an assigned action. Enter opens the assignment menu. Changes belong to the
 current Neuron profile and layer. The keyboard has no onboard editor or device commands.
 
-The labels follow US physical positions regardless of the current text input language.
+The mappings follow US physical positions regardless of the current text input language.
 ISO Section and Grave may be swapped. Some keys can be absent, such as right Control.
 F1–F12 require macOS to send function keys. Fn, Caps Lock and media controls are omitted.
 

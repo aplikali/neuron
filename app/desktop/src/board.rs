@@ -192,6 +192,8 @@ impl Studio {
             text("Aucune commande disponible pour cet appareil", 14., t.dim).into_any_element()
         } else if list {
             self.list_view(&offboard, cx).into_any_element()
+        } else if s.unit().kind.standard_keyboard() {
+            self.standard_keyboard(width, height, cx).into_any_element()
         } else if s.unit().kind == Device::Keyboard {
             self.keyboard_view(width, height, cx).into_any_element()
         } else if let Some(art) = &self.art {
@@ -228,10 +230,12 @@ impl Studio {
         if s.unit().kind.standard_keyboard() {
             let hint = if s.unit().kind == Device::ExternalKeyboard {
                 format!("Réglages Neuron partagés par les claviers de même identifiant ({})", s.unit().id.0)
+            } else if !list && self.azerty {
+                "Lettres AZERTY · Affectations en positions US".to_owned()
             } else {
                 "Positions du clavier américain · Réglages dans Neuron".to_owned()
             };
-            footer = footer.child(text(hint, 12., t.sub).truncate());
+            footer = footer.child(text(hint, 12., t.sub).truncate().min_w_0());
         }
         if !list && let Some(&first) = offboard.first() {
             footer = footer.child(
@@ -256,7 +260,9 @@ impl Studio {
         {
             footer = footer.child(self.mouse_switch(art, cx)).child(gap());
         }
-        if !list {
+        if !list && s.unit().kind.standard_keyboard() {
+            footer = footer.child(self.keyboard_guide(cx).flex_shrink_0());
+        } else if !list {
             let max = if mouse { 110 } else { 140 };
             for (id, title, step) in [("minus", "Réduire", -10), ("plus", "Agrandir", 10)] {
                 let next = (self.zoom + step).clamp(70, max);

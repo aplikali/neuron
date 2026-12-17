@@ -876,7 +876,7 @@ fn mac_keyboard_edits_a_neuron_profile_only(cx: &mut TestAppContext) {
         let s = &view.read(cx).session;
         assert_eq!(s.unit().id.0, neuron_io::units::BUILT_IN_KEYBOARD);
         assert!(!s.native && !s.has_native() && !s.can_switch_automatically());
-        assert!(w.try_find("native").is_none() && w.try_find("crosshair").is_none());
+        assert!(w.try_find("native").is_none() && w.find("crosshair").visible());
         for (i, c) in s.controls().iter().enumerate() {
             assert_ne!(c.signal, Some(Signal::Key(Key::CAPS_LOCK)));
             assert_eq!(s.signal(i), c.signal);
@@ -902,6 +902,97 @@ fn mac_keyboard_edits_a_neuron_profile_only(cx: &mut TestAppContext) {
         w.press("cmd-shift-z", cx);
         assert!(view.read(cx).dirty(0));
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn keyboard_diagram_changes_letter_guides_without_retargeting_a_binding(cx: &mut TestAppContext) {
+    use neuron_core::Key;
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, with_mac_keyboard());
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let q = ("keyboard-key", Key::Q.usage() as usize);
+        assert_eq!(w.find(q).label(), Some("Q"));
+        w.click(("keyboard-guide", 1usize), cx);
+        assert_eq!(w.find(q).label(), Some("A · Position US Q"));
+        assert!(!view.read(cx).dirty(0));
+        w.click(q, cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:q");
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        assert_eq!(w.find(q).label(), Some("A · Position US Q → Désactivé"));
+        w.click(("keyboard-guide", 0usize), cx);
+        assert_eq!(w.find(q).label(), Some("Q → Désactivé"));
+        w.click("list", cx);
+        assert!(w.try_find(q).is_none());
+        w.click("find-key", cx);
+        w.input("q", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:q");
+        w.press("escape", cx);
+        w.click("crosshair", cx);
+        w.press("cmd-z", cx);
+        assert_eq!(w.find(q).label(), Some("Q"));
+        assert!(!view.read(cx).dirty(0));
+        for (arrow, position) in [("right", "key:w"), ("down", "key:s"), ("left", "key:a"), ("up", "key:q")] {
+            w.press(arrow, cx);
+            assert_eq!(view.read(cx).session.control().id.0, position);
+        }
+        w.press("enter", cx);
+        assert!(view.read(cx).popup.is_some());
+        w.press("escape", cx);
+        w.click("activity", cx);
+        w.click(("keyboard-guide", 1usize), cx);
+        w.click(q, cx);
+        let studio = view.read(cx);
+        assert!(studio.session.trace.is_some() && studio.popup.is_none());
+        assert_eq!(studio.session.control().id.0, "key:q");
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn keyboard_diagram_fits_every_observable_position_without_overlap(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = with_mac_keyboard();
+            inv.devices.push(neuron_runtime::DeviceStatus {
+                id: "1234:abcd".into(),
+                connection: "1234:abcd".into(),
+                name: "Example keyboard".into(),
+                kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+                ..Default::default()
+            });
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        for slot in [1, 2] {
+            view.update(cx, |studio, cx| {
+                studio.session.select_slot(slot);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            let mut rects = Vec::new();
+            for c in view.read(cx).session.controls() {
+                let key = w.find(("keyboard-key", c.position));
+                assert!(key.visible(), "{}", c.name);
+                let b = key.bounds();
+                assert!(b.left() >= px(super::NAV) && b.right() <= w.viewport_size().width);
+                assert!(b.top() >= px(super::BAR + 78.) && b.bottom() <= w.viewport_size().height - px(64.));
+                assert!(rects.iter().all(|other| !b.intersects(other)), "{}", c.name);
+                rects.push(b);
+            }
+            assert!(rects.len() > 70);
+        }
+        w.click(("keyboard-key", 0x5fusize), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:num_7");
+        assert!(view.read(cx).popup.is_some());
     });
 }
 

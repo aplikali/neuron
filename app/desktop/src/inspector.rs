@@ -639,7 +639,7 @@ impl Studio {
         } else if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
         } else {
-            c.name.clone()
+            self.keyboard_guide_name(c).unwrap_or_else(|| c.name.clone())
         };
         let mut pane = col()
             .id("inspector")

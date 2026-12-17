@@ -28,6 +28,7 @@ mod razer;
 mod recovery;
 mod scripts;
 mod shortcuts;
+mod standard_keyboard;
 mod startup;
 mod stick;
 mod stick_monitor;
@@ -108,6 +109,7 @@ struct Studio {
     preferences: preferences::Preferences,
     hud: hud::Hud,
     list: bool,
+    azerty: bool,
     zoom: i32,
     hovered: Option<usize>,
     popup: Option<Point<Pixels>>,
@@ -215,6 +217,7 @@ impl Studio {
             preferences: Default::default(),
             hud: Default::default(),
             list: false,
+            azerty: false,
             zoom: 100,
             hovered: None,
             popup: None,
@@ -506,7 +509,11 @@ impl Studio {
                 self.session.select(i);
             }
         } else if self.page == Page::Configure && matches!(key.key.as_str(), "left" | "right" | "up" | "down") {
-            self.step_control(matches!(key.key.as_str(), "left" | "up"));
+            if !self.list && self.session.unit().kind.standard_keyboard() {
+                self.move_on_keyboard(&key.key);
+            } else {
+                self.step_control(matches!(key.key.as_str(), "left" | "up"));
+            }
         } else if self.page == Page::Configure && key.key == "enter" {
             if let Some(key) = self.offboard_key() {
                 self.open_inspector(Some(key), w, cx);

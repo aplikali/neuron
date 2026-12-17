@@ -30,7 +30,7 @@ impl Device {
         self == Self::Tartarus || self.standard_keyboard()
     }
     pub fn list_only(self) -> bool {
-        self == Self::Other || self.standard_keyboard()
+        self == Self::Other
     }
     pub fn from_connection(id: &str) -> Self {
         match id {
