@@ -2989,6 +2989,116 @@ fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn defy_key_layers_filter_one_position_and_preview_without_activation(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_core::Key;
+    use neuron_devices::defy::{KeymapKey as K, TRANSPARENT};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.devices[0].layer_codes[0][70] = TRANSPARENT;
+            inv.layer_names.insert("35ef:0012".into(), [(1, "Écriture".into())].into());
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.preview_layer(0);
+            let index = s.controls().iter().position(|c| c.position == 70).unwrap();
+            assert_ne!(index, 70);
+            s.select(index);
+            s.stage(Value::Key(K::Keys { keys: vec![Key::F17] }));
+            s.preview_layer(1);
+            s.select(0);
+            s.stage(Value::Key(K::Disabled));
+            s.select(index);
+            assert_eq!(s.defy_assignment(0, 70), ("F17".into(), true));
+            assert!(!s.defy_assignment(1, 70).1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("key-layers", cx);
+        w.input("brouillon", cx);
+        assert!(w.find(("option", 0usize)).visible());
+        assert!(w.try_find(("option", 1usize)).is_none());
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.active_layer(), 1);
+        w.press("enter", cx);
+        w.press("cmd-shift-l", cx);
+        w.input("ecriture f17", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.active_layer(), 0);
+        assert_eq!(s.unit().reading.as_ref().unwrap().active, Some(2));
+        assert_eq!(s.control().position, 70);
+        assert_eq!(s.native_label(s.selected), "F17");
+        assert_eq!(s.native_count(), 2);
+        w.click("key-layers", cx);
+        w.input("active", cx);
+        assert!(w.try_find(("option", 0usize)).is_none());
+        assert!(w.find(("option", 1usize)).visible());
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        w.press("cmd-z", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.defy_assignment(0, 70), ("Transparent".into(), false));
+        assert!(!s.native_dirty());
+        w.press("enter", cx);
+        w.click("key-layers", cx);
+        w.click(("option", 1usize), cx);
+        let studio = view.read(cx);
+        assert_eq!(studio.session.active_layer(), 1);
+        assert_eq!(studio.session.control().position, 70);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.press("escape", cx);
+        w.click("neuron", cx);
+        w.press("enter", cx);
+        assert!(w.try_find("key-layers").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn defy_key_layers_label_preserved_special_keys_and_missing_readings(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.devices[0].layer_codes[0][..4].copy_from_slice(&[49211, 49153, 17152, 42000]);
+            inv.devices[0].layer_codes[1].clear();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.preview_layer(0);
+            for (i, label) in
+                ["Double fonction · 49211", "À usage unique · 49153", "Effet lumineux · 17152", "Spécial · 42000"]
+                    .into_iter()
+                    .enumerate()
+            {
+                assert_eq!(s.defy_assignment(0, i), (label.to_owned(), false));
+                assert_eq!(s.native_label(i), label);
+            }
+            s.select(0);
+            assert_eq!(s.defy_assignment(1, 0), ("Non lu".into(), false));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("key-layers", cx);
+        w.input("double fonction", cx);
+        assert!(w.find(("option", 0usize)).visible());
+        assert!(w.try_find(("option", 1usize)).is_none());
+        w.press("cmd-a", cx);
+        w.input("non lu", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.active_layer(), 1);
+        assert_eq!(view.read(cx).session.native_label(0), "Non lu");
+        assert!(!view.read(cx).can_inspect());
+        assert!(!view.read(cx).session.native_dirty());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn defy_activation_and_keymap_edits_use_distinct_numbering(cx: &mut TestAppContext) {
     use neuron_devices::defy::{KeymapKey as K, TRANSPARENT};
     use neuron_runtime::HardwareCommand as Cmd;

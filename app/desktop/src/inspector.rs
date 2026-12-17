@@ -684,6 +684,21 @@ impl Studio {
         } else {
             s.visible_label(s.selected)
         };
+        let mut heading = row().gap(px(6.)).child(text(scope, 12., t.dim).flex_1().min_w_0().truncate());
+        if let Some(library) = self.inspected_key_layers() {
+            heading = heading.child(
+                button("key-layers", "Voir cette touche sur toutes les couches", cx, move |studio, w, cx| {
+                    studio.open_library(library, w, cx)
+                })
+                .h(px(24.))
+                .px(px(5.))
+                .gap(px(3.))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .tooltip(|w, cx| Tooltip::new("Voir cette touche sur toutes les couches   ⇧⌘L").build(w, cx))
+                .child(bold("Toutes les couches", 12., t.sub))
+                .child(icon("chevron-right", 13., t.dim)),
+            );
+        }
         pane = pane.child(
             col()
                 .p(px(11.))
@@ -691,7 +706,7 @@ impl Studio {
                 .mb(px(5.))
                 .rounded(px(9.))
                 .bg(rgb(t.bg))
-                .child(text(scope, 12., t.dim).truncate())
+                .child(heading)
                 .child(bold(shown, 16., t.text).truncate())
                 .when(!s.native, |d| {
                     d.when_some(resolved.filter(|(l, _)| *l != s.layer), |d, (l, _)| {

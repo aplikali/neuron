@@ -460,7 +460,7 @@ impl Studio {
                     "d" => Library::Devices,
                     "p" if key.modifiers.shift => Library::NativeProfiles,
                     "p" => Library::Profiles,
-                    "l" if key.modifiers.shift => Library::NativeLayers,
+                    "l" if key.modifiers.shift => self.inspected_key_layers().unwrap_or(Library::NativeLayers),
                     _ => Library::Layers,
                 },
                 w,

@@ -7,6 +7,7 @@ pub enum Library {
     Devices,
     NativeProfiles,
     NativeLayers,
+    KeyLayers(usize),
     DeviceSettings,
     Profiles,
     Layers,
@@ -43,7 +44,7 @@ impl Library {
             NativeProfiles => s.native_profiles().map_or(0, |p| p.slots.len()),
             Profiles => s.profiles.len(),
             Layers => s.neuron_layers().len(),
-            NativeLayers => s.native_layers().len(),
+            NativeLayers | KeyLayers(_) => s.native_layers().len(),
         }
     }
     fn active(self, s: &Session) -> usize {
@@ -56,7 +57,7 @@ impl Library {
             NativeProfiles => s.native_profiles().unwrap().selected,
             Profiles => s.profile,
             Layers => s.layer,
-            NativeLayers => s.unit().native_layer,
+            NativeLayers | KeyLayers(_) => s.unit().native_layer,
         }
     }
     fn item(self, s: &Session, i: usize) -> (&str, &'static str) {
@@ -72,7 +73,7 @@ impl Library {
             NativeProfiles => (&s.native_profiles().unwrap().slots[i].name, "cpu"),
             Profiles => (&s.profiles[i].name, profile_icon(&s.profiles[i].name)),
             Layers => (&s.neuron_layers()[i].name, "layers"),
-            NativeLayers => (&s.native_layers()[i].0, "cpu"),
+            NativeLayers | KeyLayers(_) => (&s.native_layers()[i].0, "cpu"),
         }
     }
     pub(super) fn results(self, s: &Session, query: &str) -> Vec<usize> {
@@ -91,6 +92,16 @@ impl Library {
                     terms.push_str(&format!(" profil {n}"));
                     if n == p.active {
                         terms.push_str(" actif");
+                    }
+                }
+                if let KeyLayers(pos) = self {
+                    let (label, modified) = s.defy_assignment(i, pos);
+                    terms.push_str(&format!(" couche {} {}", i + 1, searchable(&label)));
+                    if modified {
+                        terms.push_str(" brouillon");
+                    }
+                    if s.defy_layer_active(i) {
+                        terms.push_str(" active");
                     }
                 }
                 if self == Devices {
@@ -150,7 +161,29 @@ pub(super) fn searchable(text: &str) -> String {
         .collect()
 }
 
+impl Session {
+    fn defy_layer_active(&self, index: usize) -> bool {
+        self.unit()
+            .reading
+            .as_ref()
+            .is_some_and(|r| r.status == live::State::Ready && r.active == Some(index as u8 + 1))
+    }
+}
+
 impl Studio {
+    pub(super) fn inspected_key_layers(&self) -> Option<Library> {
+        let s = &self.session;
+        if self.popup.is_some()
+            && s.native
+            && s.units.get(s.slot)?.kind == Device::Keyboard
+            && s.native_layers().len() > 1
+        {
+            Some(KeyLayers(s.controls().get(s.selected)?.position))
+        } else {
+            None
+        }
+    }
+
     pub fn open_library(&mut self, library: Library, w: &mut Window, cx: &mut Context<Self>) {
         if library != DeviceSettings && library.count(&self.session) == 0 {
             return;
@@ -190,6 +223,23 @@ impl Studio {
             }
             Layers => self.change_layer(i),
             NativeLayers => self.session.preview_layer(i),
+            KeyLayers(pos) => {
+                self.close_library(w, cx);
+                let s = &mut self.session;
+                if self.page == Page::Configure
+                    && s.native
+                    && s.unit().kind == Device::Keyboard
+                    && let Some((_, keys)) = s.native_layers().get(i)
+                    && let Some(index) = keys.iter().position(|key| key.position == pos)
+                {
+                    s.preview_layer(i);
+                    self.pick_control(index, w, cx);
+                    if let Some(center) = self.control_center.get() {
+                        self.popup = Some(center);
+                    }
+                }
+                return;
+            }
             DeviceSettings => self.activate(self.session.unit().reading.as_ref().unwrap().choices()[i].0, cx),
             NativeProfiles => self.select_native_profile(i, cx),
         }
@@ -458,6 +508,7 @@ impl Studio {
         let (title, shortcut, left, top) = match library {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
             NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
+            KeyLayers(_) => ("Aperçu par couche", "", 24., BAR + 60.),
             DeviceSettings => (
                 if s.native_profiles().is_some() { "Profil actif" } else { "Couche active" },
                 "",
@@ -488,6 +539,31 @@ impl Studio {
             let active = library.active(s) == i;
             let ready =
                 s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);
+            if let KeyLayers(pos) = library {
+                let (label, modified) = s.defy_assignment(i, pos);
+                let live = s.defy_layer_active(i);
+                let status = if modified { " · Brouillon" } else { "" };
+                let state = if live { " · Active" } else { "" };
+                let hint = format!("{} · {name} · {label}{status}{state}", i + 1);
+                list = list.child(
+                    button(("option", i), hint.clone(), cx, move |studio, w, cx| studio.choose(library, i, w, cx))
+                        .aria_selected(active)
+                        .w_full()
+                        .h(px(40.))
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .when(rank == cursor, |d| d.bg(rgb(t.raised)))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                        .child(text((i + 1).to_string(), 12., t.dim).w(px(20.)))
+                        .child(bold(name.to_owned(), 13., t.text).w(px(128.)).truncate())
+                        .child(text(label, 13., t.sub).flex_1().min_w_0().truncate())
+                        .when(modified, |d| d.child(dot(t.accent).flex_shrink_0()))
+                        .when(live, |d| d.child(text("Active", 12., t.green).flex_shrink_0()))
+                        .when(active, |d| d.child(icon("check", 15., t.accent))),
+                );
+                continue;
+            }
             let detail = match library {
                 Devices => s.units[i].reading.as_ref().map_or_else(
                     || manufacturer(s.units[i].kind).to_owned(),
@@ -515,13 +591,11 @@ impl Studio {
                 }
                 Profiles => format!("{} couches", s.profiles[i].layers.len()),
                 DeviceSettings if active => if s.native_profiles().is_some() { "Actif" } else { "Active" }.into(),
-                NativeLayers if ready && s.unit().reading.as_ref().unwrap().active == Some(i as u8 + 1) => {
-                    "Active".into()
-                }
+                NativeLayers if s.defy_layer_active(i) => "Active".into(),
                 DeviceSettings if Some(s.unit().reading.as_ref().unwrap().choices()[i].0) == s.native_number() => {
                     "Aperçu".into()
                 }
-                NativeLayers | DeviceSettings | Layers => String::new(),
+                NativeLayers | KeyLayers(_) | DeviceSettings | Layers => String::new(),
             };
             let modified = match library {
                 Devices => s.drafts.iter().any(|((id, ..), draft)| *id == s.units[i].id && draft.count() > 0),
@@ -580,9 +654,17 @@ impl Studio {
         }
         let panel = col()
             .absolute()
-            .when_else(matches!(library, NativeProfiles | NativeLayers), |d| d.right(px(left)), |d| d.left(px(left)))
+            .when_else(
+                matches!(library, NativeProfiles | NativeLayers | KeyLayers(_)),
+                |d| d.right(px(left)),
+                |d| d.left(px(left)),
+            )
             .top(px(top))
-            .w(px(if library == Devices { 350. } else { 312. }))
+            .w(px(match library {
+                Devices => 350.,
+                KeyLayers(_) => 488.,
+                _ => 312.,
+            }))
             .bg(rgb(t.panel))
             .rounded(px(12.))
             .shadow_xl()
@@ -615,7 +697,14 @@ impl Studio {
                         .child(bold(title, 13., t.sub))
                         .child(text(count, 11., t.dim))
                         .child(gap())
-                        .child(text(shortcut, 11., t.dim)),
+                        .child(text(
+                            match library {
+                                KeyLayers(pos) => format!("Touche {}", pos + 1),
+                                _ => shortcut.to_owned(),
+                            },
+                            11.,
+                            t.dim,
+                        )),
                 )
                 .when(library.show_search(s), |d| d.child(Input::new(&self.filter).aria_label(title)))
                 .child(list)
