@@ -241,7 +241,9 @@ impl Studio {
             );
         }
         if s.unit().kind.standard_keyboard() {
-            let hint = if s.unit().kind == Device::ExternalKeyboard {
+            let hint = if self.via_available() {
+                format!("Réglages Neuron partagés · {}", s.unit().id.0)
+            } else if s.unit().kind == Device::ExternalKeyboard {
                 format!("Réglages Neuron partagés par les claviers de même identifiant ({})", s.unit().id.0)
             } else if !list && self.french_diagram() {
                 "Clavier français · Affectations en positions US".to_owned()
@@ -272,6 +274,9 @@ impl Studio {
             && let Some(art) = &self.art
         {
             footer = footer.child(self.mouse_switch(art, cx)).child(gap());
+        }
+        if self.page == Page::Configure && self.via_available() {
+            footer = footer.child(self.via_button(cx));
         }
         if !list && s.unit().kind.standard_keyboard() {
             footer = footer.child(self.keyboard_guide(cx).flex_shrink_0());

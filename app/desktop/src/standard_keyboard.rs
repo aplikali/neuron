@@ -1,4 +1,5 @@
 //! Physical guides share the same binding IDs and the same complete list of observable keys.
+pub(crate) mod via;
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

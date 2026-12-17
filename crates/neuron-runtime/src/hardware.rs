@@ -100,6 +100,18 @@ pub struct StoredActions {
 }
 
 impl Reader {
+    pub fn via_keymap(&self) -> Result<neuron_io::ViaSnapshot, String> {
+        self.devices.via_keymap()
+    }
+
+    pub fn save_via(
+        &self,
+        before: neuron_io::ViaSnapshot,
+        edit: neuron_devices::via::Change,
+    ) -> Result<neuron_io::ViaSnapshot, String> {
+        self.devices.save_via(before, edit, self.config.clone())
+    }
+
     pub fn tartarus_sticks(
         &self,
         id: &str,

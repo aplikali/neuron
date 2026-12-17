@@ -40,3 +40,5 @@ pub use razer_buttons::{ButtonActions, ButtonChange, ProfileButtons};
 pub use scan::{DeviceKind, DeviceStatus};
 pub use service::DeviceService;
 pub use units::Units;
+mod via;
+pub use via::ViaSnapshot;

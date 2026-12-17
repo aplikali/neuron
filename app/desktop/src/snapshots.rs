@@ -130,6 +130,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "recovery-review",
             "recovery-done",
             "air75",
+            "air75-via",
+            "air75-edit",
             "mac-iso",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
@@ -166,6 +168,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "air75-edit" {
+                        w.click(("via-key", 47usize), cx);
+                        w.click("via-edit", cx);
+                        w.click(("via-extra", 0x68usize), cx);
+                    }
                     if name == "device-macro" {
                         w.click(("device-macro", 2usize), cx);
                     }
@@ -768,6 +775,17 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.resize(size(px(1060.), px(680.)));
                     }
                     "air75" => {
+                        let mut inv = keyboard_inventory();
+                        inv.devices[2].name = "NuPhy Air75 V2".into();
+                        inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+                        studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+                        studio.open_via(w, cx);
+                        let token = studio.live.as_ref().unwrap().preview_token;
+                        studio.finish_via(token, Ok(super::standard_keyboard::via::sample()), cx);
+                    }
+                    "air75-via" => {}
+                    "air75-edit" => {
+                        studio.close_op(w, cx);
                         studio.session.select_slot(1);
                         w.resize(size(px(1400.), px(900.)));
                     }

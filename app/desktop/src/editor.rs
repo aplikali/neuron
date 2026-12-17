@@ -11,6 +11,7 @@ pub enum Op {
     Automatic(switching::Draft),
     Stick(stick::Draft),
     StickMonitor(Entity<stick_monitor::Monitor>),
+    Via(standard_keyboard::via::Panel),
     TartarusKeymaps,
     CenterKey,
     Directions(Box<keymaps::Directions>),
@@ -76,6 +77,7 @@ impl Op {
             EditStick(_) => "Modifier le stick sur le pavé",
             Directions(_) => "Directions du stick · Neuron",
             CenterKey => "Clic du stick · Standard",
+            Via(_) => "NuPhy Air75 V2 · Mémoire du clavier",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             Sensitivity(_) => "Sensibilité de la souris",
@@ -317,7 +319,7 @@ impl Studio {
                 self.refresh(cx);
             }
             Quit(_) => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | Directions(_) | CenterKey
+            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | Directions(_) | CenterKey | Via(_)
             | TartarusKeymaps | ReadingKeymaps(_) | TartarusSticks(_) | StickMonitor(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
@@ -500,6 +502,9 @@ impl Studio {
                     .child(line(t))
                     .child(self.back_to_keymaps(cx)),
             );
+        }
+        if let Via(data) = op {
+            return frame.child(panel.w(px(846.)).child(self.via_panel(data, cx)));
         }
         if let TartarusSticks(data) = op {
             return frame.child(panel.w(px(570.)).child(self.sticks_panel(data, cx)));

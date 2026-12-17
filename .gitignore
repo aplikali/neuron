@@ -16,3 +16,6 @@ DerivedData/
 # Private USB traces
 *.pcap
 *.pcapng
+
+# Private manual VIA test backups
+/tools/backups/nuphy-air75-v2-via-*.txt

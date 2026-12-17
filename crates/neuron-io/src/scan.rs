@@ -31,7 +31,7 @@ pub enum DeviceKind {
     Mouse,
     Keypad,
     Keyboard,
-    /// A source of keyboard events with no onboard controls in Neuron.
+    /// Standard keyboard input. Some models also support a separate VIA interface.
     StandardKeyboard,
     Other,
 }

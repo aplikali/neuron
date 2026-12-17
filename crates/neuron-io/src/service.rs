@@ -43,6 +43,7 @@ struct ButtonSave {
 type PadSelection = (u8, Vec<u8>, tartarus::Keymaps);
 
 enum Request {
+    Via(Option<crate::via::Save>, mpsc::Sender<Result<crate::ViaSnapshot, String>>),
     RemoteHold {
         unit: String,
         command: DeviceCommand,
@@ -258,6 +259,9 @@ impl DeviceService {
                             let result = ensure_api(&mut api)
                                 .and_then(|api| crate::tartarus_stick::current(api, &device, &unit));
                             let _ = reply.send(result);
+                        }
+                        Request::Via(save, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| crate::via::keymap(api, save)));
                         }
                         Request::TartarusSticks { device, unit, active, keymap, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
@@ -650,6 +654,23 @@ impl DeviceService {
         if matches!(command, DeviceCommand::Profile { .. }) && !release {
             self.changed(device);
         }
+    }
+
+    /// Read the single wired Air75 V2, independently of local bindings.
+    pub fn via_keymap(&self) -> Result<crate::ViaSnapshot, String> {
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::Via(None, reply), answer)
+    }
+
+    /// Save a single reviewed assignment to the same USB keyboard.
+    pub fn save_via(
+        &self,
+        before: crate::ViaSnapshot,
+        edit: neuron_devices::via::Change,
+        config: Config,
+    ) -> Result<crate::ViaSnapshot, String> {
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::Via(Some(crate::via::Save { before, edit, config }), reply), answer)
     }
 
     /// Compare the keypad's stored settings only on demand. No profile activation.

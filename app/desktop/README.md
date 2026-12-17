@@ -216,9 +216,31 @@ Discovery uses the existing HID inventory. It requires a keyboard collection, no
 IDs and USB or Bluetooth transport. Razer and Dygma keep their existing handlers.
 A keyboard can also expose mouse keys. Neuron checks that the pointer collections
 belong to a HID device whose primary usage is Keyboard. A separate or unidentified
-pointer still requires an explicit keyboard label. Mouse and receiver exclusions apply
-in either case. Passive discovery was verified with a NuPhy Air75 V2 over Bluetooth
+pointer requires an explicit keyboard label, except on the wired NuPhy Air75 V2
+(`19f5:3246`), which has a separate mouse interface. Mouse and receiver exclusions
+still apply. Passive discovery was verified on the Air75 V2 over USB and Bluetooth
 Low Energy. Live key routing still needs confirmation on that model.
+
+### NuPhy Air75 V2 onboard layers
+
+Connect one Air75 V2 by USB, select wired mode, close VIA and refresh with ⌘R.
+Open **Clavier · VIA** in the keyboard footer. The numbers 0–7 preview the layers
+stored on the keyboard. Selecting one leaves the active layer alone. The 84 positions
+follow the physical ANSI keys even if the local diagram uses French labels.
+
+Select a key, choose **Modifier**, then pick a key, a media action, **Aucune** to
+disable the key, or **Hériter** to fall through to a lower active layer (above layer 0).
+Check the layer, physical position and replacement before choosing **Écrire sur le clavier**.
+Leave the cable connected until Neuron confirms the result. The change persists on the
+keyboard and can affect which signals reach your Neuron bindings. In Bluetooth mode
+you can still edit the Neuron profile.
+
+Fn, layer controls, vendor actions and unknown codes are read-only. Neuron does not edit
+macros, lighting or firmware. Before each write it compares all layers with the preview,
+backs up their raw keycodes in `backups/nuphy-air75-v2-via-*.txt` in the configuration
+folder and checks the target again. The backup is a JSON matrix for manual recovery.
+If verification fails, reopen the panel and check the actual value before editing again.
+See [VIA protocol notes](../../docs/layers.md#nuphy-air75-v2).
 
 ## Application profiles
 
@@ -817,5 +839,5 @@ The feature enables GPUI test support and the interaction tests. The menu check 
 real window with a temporary catalogue and no input or device access. Add `--diagnostics` to the menu
 check for a 15-second hidden-window interval for CPU and memory sampling. The last command opens a native
 window, captures GPUI scenes at two widths without macOS window decorations, then exits.
-Use `--keyboard-views` with the last command to capture only the Air75 V2 and French ISO diagrams.
+Use `--keyboard-views` with the last command to capture the Air75 V2 diagram, VIA editor and French ISO diagram.
 The snapshots and tests use simulated readings only. The normal build omits the capture routine.
