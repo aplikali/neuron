@@ -699,7 +699,9 @@ impl Studio {
         };
         let shown = if let Some(k) = self.offboard_key() {
             resolved.map_or_else(|| model::key_label(k), |(_, a)| s.action_label(a))
-        } else if !s.native && s.signal(s.selected).is_none() {
+        } else if s.native {
+            s.native_detail(s.selected)
+        } else if s.signal(s.selected).is_none() {
             "Géré par l’appareil".into()
         } else {
             s.visible_label(s.selected)

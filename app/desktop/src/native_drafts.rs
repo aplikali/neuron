@@ -201,13 +201,14 @@ impl Studio {
                 let name = button.map_or_else(|| format!("Bouton {pos}"), |c| c.name.clone());
                 format!("{mode} · {name}")
             };
-            let (before, after) = (was.label(), now.label());
+            let (before, after) = (was.detail(), now.detail());
             let hint = format!("{control} · {before} → {after}");
             let at = (layer, pos);
             let conflict = if review { s.native_conflict(at, was, now) } else { None };
             let mut item = row()
                 .id(("native-change", i))
                 .test_support()
+                .aria_label(hint.clone())
                 .flex_shrink_0()
                 .h(px(34.))
                 .gap(px(8.))
@@ -250,12 +251,15 @@ impl Studio {
             }
             changes = changes.child(item);
             if let Some(value) = conflict {
+                let latest = format!("Dernière lecture · {value}");
                 changes = changes.child(
-                    text(format!("Dernière lecture · {value}"), 12., t.accent)
+                    text(latest.clone(), 12., t.accent)
                         .truncate()
                         .flex_shrink_0()
                         .id(("native-conflict", i))
-                        .test_support(),
+                        .test_support()
+                        .aria_label(latest.clone())
+                        .tooltip(move |w, cx| Tooltip::new(latest.clone()).build(w, cx)),
                 );
             }
         }

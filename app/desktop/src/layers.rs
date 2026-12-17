@@ -30,7 +30,11 @@ impl Session {
     }
     pub fn native_label(&self, i: usize) -> String {
         if self.native && self.unit().kind == Device::Keyboard && self.has_native() {
-            return self.defy_assignment(self.active_layer(), self.controls()[i].position).0;
+            return self
+                .native_change(i)
+                .cloned()
+                .or_else(|| self.original(i))
+                .map_or_else(|| "Non lu".into(), |value| value.label());
         }
         if let Some(now) = self.native_change(i) {
             return now.label();

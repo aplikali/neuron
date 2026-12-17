@@ -402,7 +402,12 @@ impl Studio {
                         |d| d.w(px(132.)),
                     ))
                     .when(!standard, |d| {
-                        d.child(text(s.native_label(i), 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
+                        let label = s.native_detail(i);
+                        d.when(s.native, |d| {
+                            let hint = label.clone();
+                            d.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                        })
+                        .child(text(label, 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
                     })
                     .when(!s.native, |d| {
                         d.child(

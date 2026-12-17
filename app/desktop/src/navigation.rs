@@ -103,7 +103,7 @@ impl Library {
                     continue;
                 }
                 let name = searchable(&s.list_name(i));
-                let action = searchable(&s.native_label(i));
+                let action = searchable(&s.native_detail(i));
                 if name == phrase || action == phrase {
                     exact.push(i);
                 } else if match letter {
@@ -644,7 +644,7 @@ impl Studio {
                     let (label, modified) = s.defy_assignment(i, pos);
                     (name.to_owned(), label, modified, s.defy_layer_active(i))
                 } else {
-                    (s.list_name(i), s.native_label(i), s.native_change(i).is_some(), false)
+                    (s.list_name(i), s.native_detail(i), s.native_change(i).is_some(), false)
                 };
                 let status = if modified { " · Brouillon" } else { "" };
                 let state = if live { " · Active" } else { "" };

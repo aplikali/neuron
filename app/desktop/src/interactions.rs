@@ -2259,6 +2259,83 @@ fn native_review_blocks_a_defy_conflict_and_drops_only_that_edit_with_undo(cx: &
 }
 
 #[gpui_kit::test]
+fn native_review_distinguishes_navigation_and_tracks_through_a_conflict(cx: &mut TestAppContext) {
+    use super::{Library, native::Value};
+    use neuron_core::MediaKey;
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, reading(&["razer:A1111"]));
+            s.native = true;
+            s.select(s.controls().iter().position(|c| c.position == 4).unwrap());
+            s.stage(Value::Button(Action::Media { media: MediaKey::PreviousTrack }));
+            assert_eq!(s.native_label(s.selected), "Précédent");
+            assert_eq!(Library::Keys.results(s, "piste precedente"), [s.selected]);
+            assert!(s.native_save().is_some());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native-drafts", cx);
+        w.click(("native-draft", 0usize), cx);
+        let change = ("native-change", 0usize);
+        let expected = "Précédent → Piste précédente";
+        assert!(w.find(change).label().unwrap().ends_with(expected));
+        w.press("escape", cx);
+        w.press("escape", cx);
+        w.click("save-native", cx);
+        assert!(w.find(change).label().unwrap().ends_with(expected));
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:A1111"]);
+            let buttons = &mut inv.devices[0].onboard.as_mut().unwrap().buttons;
+            buttons.iter_mut().find(|b| b.button == 4).unwrap().normal = Action::Media { media: MediaKey::NextTrack };
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            assert!(studio.session.native_save().is_none());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(("native-conflict", 0usize)).label().unwrap(), "Dernière lecture · Piste suivante");
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn native_review_distinguishes_defy_modifier_side_and_chord(cx: &mut TestAppContext) {
+    use super::{Library, native::Value};
+    use neuron_core::Key;
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.devices[0].layer_codes[0][0] = Key::from_name("right_shift").unwrap().usage();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.preview_layer(0);
+            s.select(s.controls().iter().position(|c| c.position == 0).unwrap());
+            assert!(Library::Keys.results(s, "maj droite").contains(&s.selected));
+            assert!(!Library::Keys.results(s, "d").contains(&s.selected));
+            let original = s.native_label(s.selected);
+            s.stage(Value::Key(KeymapKey::Keys { keys: vec![Key::LEFT_SHIFT, Key::D] }));
+            assert_eq!(s.native_label(s.selected), original);
+            assert_eq!(s.defy_assignment(0, 0), ("⇧ + D".into(), true));
+            assert!(Library::Keys.results(s, "d").contains(&s.selected));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("save-native", cx);
+        assert!(w.find(("native-change", 0usize)).label().unwrap().ends_with("Maj droite → ⇧ + D"));
+        w.click(("remove-native-change", 0usize), cx);
+        assert_eq!(view.read(cx).session.defy_assignment(0, 0), ("Maj droite".into(), false));
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.defy_assignment(0, 0), ("⇧ + D".into(), true));
+    });
+}
+
+#[gpui_kit::test]
 fn native_review_rechecks_mouse_assignments_and_accepts_retries(cx: &mut TestAppContext) {
     use super::native::Value;
     use neuron_devices::razer::mapping::Action;
