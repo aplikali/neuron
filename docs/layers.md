@@ -738,7 +738,7 @@ The observed `0x5221` on the Mac base layer is [QMK MO(1)](https://docs.qmk.fm/f
 For a new position, layer 1 must pass that same momentary action through or repeat it.
 The editor protects the corresponding overlay while the base assignment is present.
 Moving Fn requires two explicit, independent saves. A simulated round trip covers
-placing Fn 1 on A and replacing the original Fn with F13. A separate live USB read
+placing MO(1) on A and replacing the original Fn with F13. A separate live USB read
 confirmed P at both Insert and P and MO(1) at Fn.
 
 NuPhy's [keycodes](https://github.com/nuphy-src/qmk_firmware/blob/f1856912d603800eaca227ae2e1c5c8548fdf261/quantum/keycodes.h#L41-L50)

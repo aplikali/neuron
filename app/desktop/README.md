@@ -258,9 +258,11 @@ Neuron closed. The menu in the header only chooses the layer to edit.
   change. Active overlays still take precedence. For TO and DF, first put a
   return key of the same kind on a custom destination, targeting 0 or 2.
 
-To move **Fn 1**, choose its new position on layer 0 and pick **Maintenir** → **1**.
+**Fn** identifies the physical key. Assignments use QMK notation, so **MO(1)**
+means holding the key activates layer 1. To move **MO(1)**, choose its new
+position on layer 0 and pick **Maintenir** → **1**.
 After the first save succeeds, change the original Fn key. For Windows, use
-layer 2 and **Maintenir** → **3**. Removing the last Fn key on either base
+layer 2 and **Maintenir** → **3**. Removing the last MO(1) on layer 0 or MO(3) on layer 2
 requires explicit confirmation. Protected return keys, vendor commands and
 codes absent from the picker stay read-only. Neuron does not edit
 macros, lighting or firmware. Before each write it compares all layers with the preview,

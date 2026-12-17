@@ -6808,6 +6808,7 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
             assert!(!view.read(cx).list);
             w.press("escape", cx);
         }
+        assert_eq!(w.find(("via-position", 79usize)).label(), Some("Fn · VIA 0 → MO(1)"));
         w.click(("via-position", 14usize), cx);
         w.press("escape", cx);
         w.click(("keyboard-guide", 0usize), cx);
@@ -6834,8 +6835,10 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         assert_eq!(w.find(("option", 7usize)).selected(), Some(true));
         w.input("0", cx);
         w.press("enter", cx);
+        assert_eq!(w.find(("via-slot", 79usize)).label(), Some("Fn · VIA 0 → MO(1)"));
         w.click(("via-slot", 47usize), cx);
         w.click(("via-tab", 1usize), cx);
+        assert_eq!(w.find(("via-target", 7usize)).label(), Some("Maintenir · MO(7)"));
         w.click(("via-target", 7usize), cx);
         assert_eq!(w.find(("via-target", 7usize)).selected(), Some(true));
         let pending = |cx: &App| {
@@ -6853,12 +6856,13 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         w.click("via-save", cx);
         assert!(!view.read(cx).is_saving() && view.read(cx).modal.is_some());
         w.click(("via-tab", 0usize), cx);
+        assert!(w.find(("via-key", 79usize)).label().unwrap().starts_with("MO(1) ·"));
         w.click(("via-key", 79usize), cx);
         assert_eq!(w.find(("via-key", 79usize)).selected(), Some(true));
         w.click("via-cancel", cx);
         w.click(("via-slot", 79usize), cx);
         w.click(("via-extra", 0x68usize), cx);
-        assert_eq!(w.find("via-save").label(), Some("Écrire sans Fn 1"));
+        assert_eq!(w.find("via-save").label(), Some("Écrire sans MO(1)"));
         assert!(w.find("via-save").bounds().bottom() <= px(620.));
         w.press("escape", cx);
         w.click("native-layers", cx);
