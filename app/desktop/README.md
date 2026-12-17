@@ -404,6 +404,11 @@ On supported USB and HyperSpeed mice, **−** and **+** move between DPI presets
 To use 2400 DPI between the 1600 and 3200 presets, click the value beside **Sensibilité**,
 type `2400` and choose **Appliquer**. This sets the mouse's current sensitivity immediately,
 even when you are previewing a different profile. The range is 100 to 30,000 in steps of 50.
+When a complete live table is available, the editor marks the active stage with a green dot.
+Separate X and Y rows appear if any stage has different axes. The table shows the mouse's
+reported stages, even when a temporary value in the input fields differs from the active stage.
+It stays hidden for incomplete readings and fallback data from a stored profile.
+
 Choose **Séparer X et Y** to start both axes at the value you typed, then edit Y.
 Different values open in separate fields. **Lier à X** replaces Y with X in the form.
 Only **Appliquer** sends the change.

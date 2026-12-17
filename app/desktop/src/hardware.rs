@@ -2,6 +2,7 @@
 //! independent of switching the slot in use. Only explicit actions call run.
 use super::*;
 use editor::Op;
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::Input;
 use neuron_core::{DeviceId, DpiStep};
 use neuron_io::DpiChange;
@@ -140,6 +141,55 @@ impl live::Reading {
             _ => format!("{dpi} DPI"),
         }
     }
+    // A temporary sensitivity can differ from the selected stage. Keep the
+    // table read-only and show each axis only when the device supplied both.
+    pub(super) fn dpi_table(&self, t: Palette) -> Option<Div> {
+        let (_, active, _) = self.editable_dpi()?;
+        if self.live_stage_y.len() != self.stages.len() || self.stages.len() > 5 {
+            return None;
+        }
+        let split = self.stages != self.live_stage_y;
+        let headings = col()
+            .gap(px(4.))
+            .w(px(52.))
+            .child(text("Palier", 12., t.sub))
+            .child(text(if split { "DPI X" } else { "DPI" }, 13., t.sub))
+            .when(split, |d| d.child(text("DPI Y", 13., t.sub)));
+        let mut table = row().gap(px(3.)).child(headings);
+        for (i, (&x, &y)) in self.stages.iter().zip(&self.live_stage_y).enumerate() {
+            let number = i + 1;
+            let selected = number == usize::from(active);
+            let state = if selected { " actif" } else { "" };
+            let value = if split { format!("X {x}, Y {y}") } else { x.to_string() };
+            let ink = if selected { t.green } else { t.text };
+            table = table.child(
+                col()
+                    .id(("dpi-stage", number))
+                    .test_support()
+                    .aria_label(format!("Palier {number}{state} · {value} DPI"))
+                    .flex_1()
+                    .items_center()
+                    .gap(px(4.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .when(selected, |d| d.bg(rgb(t.raised)))
+                    .child(row().gap(px(5.)).when(selected, |d| d.child(dot(t.green))).child(bold(
+                        number.to_string(),
+                        12.,
+                        if selected { ink } else { t.sub },
+                    )))
+                    .child(bold(x.to_string(), 13., ink))
+                    .when(split, |d| d.child(bold(y.to_string(), 13., ink))),
+            );
+        }
+        Some(table)
+    }
+
+    fn demo_stage(&mut self, index: usize) {
+        self.dpi = self.stages.get(index).copied();
+        self.live_dpi_y = self.live_stage_y.get(index).copied().or(self.dpi);
+    }
+
     fn editable_dpi(&self) -> Option<(u8, u8, (u16, u16))> {
         let stage = self.stage?;
         if self.bluetooth
@@ -222,8 +272,7 @@ impl Studio {
                     if r.mouse
                         && let Some(i) = r.stage.and_then(|n| n.checked_sub(1))
                     {
-                        r.dpi = r.stages.get(usize::from(i)).copied();
-                        r.live_dpi_y = r.dpi;
+                        r.demo_stage(usize::from(i));
                     }
                     if let Some(p) = &mut r.razer {
                         p.active = to;
@@ -233,8 +282,7 @@ impl Studio {
                     let stage = r.stage.unwrap();
                     let n = if step == DpiStep::Up { stage + 1 } else { stage - 1 };
                     r.stage = Some(n);
-                    r.dpi = Some(r.stages[n as usize - 1]);
-                    r.live_dpi_y = r.dpi;
+                    r.demo_stage(n as usize - 1);
                 }
                 Cmd::SetDpi(change) => {
                     // The demo keeps the original presets when setting current sensitivity.

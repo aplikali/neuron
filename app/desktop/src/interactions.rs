@@ -2892,6 +2892,8 @@ fn direct_dpi_changes_current_sensitivity_without_editing_demo_presets(cx: &mut 
         w.click(("option", 1usize), cx);
         w.click("device-settings", cx);
         w.click("dpi-edit", cx);
+        assert_eq!(w.find(("dpi-stage", 3usize)).label(), Some("Palier 3 actif · 1600 DPI"));
+        assert_eq!(w.find(("dpi-stage", 5usize)).label(), Some("Palier 5 · 6400 DPI"));
         w.press("enter", cx);
         assert!(view.read(cx).modal.is_some());
         w.input("2400", cx);
@@ -2899,6 +2901,8 @@ fn direct_dpi_changes_current_sensitivity_without_editing_demo_presets(cx: &mut 
         assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(1600));
         w.click("device-settings", cx);
         w.click("dpi-edit", cx);
+        w.input("2400", cx);
+        assert_eq!(w.find(("dpi-stage", 3usize)).label(), Some("Palier 3 actif · 1600 DPI"));
         for invalid in ["50", "2451", "30050", "2400x"] {
             w.press("cmd-a", cx);
             w.input(invalid, cx);
@@ -2997,6 +3001,34 @@ fn direct_dpi_splits_the_draft_and_links_to_x_only_on_confirmation(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn direct_dpi_table_tracks_the_stage_independently_of_current_axes(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            let r = s.units[s.slot].reading.as_mut().unwrap();
+            r.live_stage_y[3] = 1250;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("dpi-up", cx);
+        w.click("dpi-edit", cx);
+        assert_eq!(w.find(("dpi-stage", 4usize)).label(), Some("Palier 4 actif · X 3200, Y 1250 DPI"));
+        assert_eq!(w.find(("dpi-stage", 3usize)).label(), Some("Palier 3 · X 1600, Y 1600 DPI"));
+        let Some(super::editor::Op::Sensitivity(draft)) = &view.read(cx).modal else { panic!() };
+        assert_eq!(draft.axes.values(cx), Some((3200, 1250)));
+        w.input("2400", cx);
+        w.click("confirm-op", cx);
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        let Some(super::editor::Op::Sensitivity(draft)) = &view.read(cx).modal else { panic!() };
+        assert_eq!(draft.axes.values(cx), Some((2400, 1250)));
+        assert_eq!(w.find(("dpi-stage", 4usize)).label(), Some("Palier 4 actif · X 3200, Y 1250 DPI"));
+        assert!(w.find("confirm-op").visible());
+    });
+}
+
+#[gpui_kit::test]
 fn direct_dpi_preserves_distinct_axes_and_requires_live_stages(cx: &mut TestAppContext) {
     use neuron_runtime::HardwareCommand as Cmd;
     with_studio(cx, 1060., 680., |view, w, cx| {
@@ -3012,6 +3044,8 @@ fn direct_dpi_preserves_distinct_axes_and_requires_live_stages(cx: &mut TestAppC
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("dpi-edit", cx);
+        // A shorter or longer Y list must never be paired with the current X readings.
+        assert!(w.try_find(("dpi-stage", 1usize)).is_none());
         assert!(w.find("confirm-op").visible());
         w.input("2400", cx);
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());

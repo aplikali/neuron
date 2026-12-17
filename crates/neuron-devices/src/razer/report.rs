@@ -281,16 +281,34 @@ pub mod decode {
             _ => None,
         }
     }
-    /// (active stage 1-based, DPI of each stage).
+    /// One seven-byte stage holds its index, big-endian X and Y, then two reserved bytes.
+    /// See OpenRazer's razer_chroma_misc_set_dpi_stages in driver/razerchromacommon.c.
+    fn stage_axes(r: &Reply) -> impl Iterator<Item = (u16, u16)> + '_ {
+        r.args[3..]
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .take(usize::from(r.args[2].min(5)))
+            .map(|stage| (u16::from_be_bytes([stage[1], stage[2]]), u16::from_be_bytes([stage[3], stage[4]])))
+    }
+
+    /// (active stage 1-based, DPI of each stage along X).
     pub fn dpi_stages(r: &Reply) -> (u8, Vec<u16>) {
-        let count = usize::from(r.args[2]).min(5);
-        let stages = (0..count)
-            .map(|i| {
-                let o = 3 + i * 7;
-                u16::from_be_bytes([r.args[o + 1], r.args[o + 2]])
-            })
-            .collect();
-        (r.args[1], stages)
+        (r.args[1], stage_axes(r).map(|(x, _)| x).collect())
+    }
+
+    /// Only pair Y with the existing X list for a complete live table.
+    /// Exclude stored profile replies and zero-filled or missing axes.
+    pub fn live_stage_y(r: &Reply) -> Option<Vec<u16>> {
+        let [profile, active, count, ..] = r.args;
+        if profile != super::commands::LIVE
+            || !(1..=5).contains(&count)
+            || !(1..=count).contains(&active)
+            || r.payload()?.len() < 3 + usize::from(count) * 7
+        {
+            return None;
+        }
+        stage_axes(r).map(|(x, y)| (x != 0 && y != 0).then_some(y)).collect()
     }
 }
 
@@ -373,6 +391,38 @@ mod tests {
         assert!(!reply.answers(&commands::dpi()));
         raw[88] ^= 0xff;
         assert_eq!(Reply::parse(&raw), None, "bad checksum is rejected");
+    }
+
+    #[test]
+    fn live_stage_axes_require_a_complete_current_table() {
+        // Synthetic table. The first axes use the Naga DPI bytes below.
+        let mut r = Reply::parse(&padded("02 1f 00 00 00 11 04 86 00 02 02 00 0c 80 0c 80 00 00 01 06 40 03 20 00 00"))
+            .unwrap();
+        assert_eq!(decode::dpi_stages(&r), (2, vec![3200, 1600]));
+        assert_eq!(decode::live_stage_y(&r), Some(vec![3200, 800]));
+        for (index, bad) in [(0, 1), (1, 0), (1, 3), (2, 0), (2, 6)] {
+            let original = r.args[index];
+            r.args[index] = bad;
+            assert_eq!(decode::live_stage_y(&r), None);
+            r.args[index] = original;
+        }
+        r.size -= 1;
+        assert_eq!(decode::live_stage_y(&r), None);
+        r.size += 1;
+        r.args[13..15].fill(0);
+        assert_eq!(decode::live_stage_y(&r), None);
+    }
+
+    #[test]
+    fn live_stage_axes_include_the_fifth_stage_and_skip_reserved_bytes() {
+        let r = Reply::parse(&padded(
+            "02 1f 00 00 00 26 04 86 00 05 05
+             00 01 90 01 90 00 00  01 03 20 03 20 00 00  02 06 40 06 40 01 00
+             03 0c 80 0c 80 00 00  04 19 00 0c 80 00 00",
+        ))
+        .unwrap();
+        assert_eq!(decode::dpi_stages(&r), (5, vec![400, 800, 1600, 3200, 6400]));
+        assert_eq!(decode::live_stage_y(&r), Some(vec![400, 800, 1600, 3200, 3200]));
     }
 
     #[test]
