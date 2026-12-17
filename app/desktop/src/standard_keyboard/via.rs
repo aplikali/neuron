@@ -487,7 +487,11 @@ impl Studio {
                 .child(bold(action, 13., if enabled { t.bg } else { t.dim })),
             );
         let note = if v.choice == Some(via::FN1) && !map.fn_target(i) {
-            "Pour y placer Fn 1, cette touche doit hériter sur la couche 1. Choisis une autre touche ou modifie la couche 1."
+            if map.editable(1, i) {
+                "Pour y placer Fn 1, choisis d’abord Hériter sur la couche 1 de cette touche."
+            } else {
+                "La couche 1 de cette touche est protégée. Choisis une autre touche qui hérite sur la couche 1."
+            }
         } else if last_fn && v.choice.is_some_and(|c| c != via::FN1) {
             "Tu perdras le dernier accès Fn 1 de la couche 0. Pour le déplacer, affecte d’abord Fn 1 à une autre touche."
         } else if last_fn {

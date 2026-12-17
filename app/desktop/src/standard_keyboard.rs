@@ -444,6 +444,10 @@ impl Studio {
                         } else if studio.page == Page::Configure {
                             if !native {
                                 studio.set_via_mode(true, w, cx);
+                                // The Neuron diagram always shows the base layer.
+                                if let Some(view) = studio.via_preview_mut() {
+                                    view.layer = 0;
+                                }
                             }
                             studio.open_via_at(p, w, cx);
                         }

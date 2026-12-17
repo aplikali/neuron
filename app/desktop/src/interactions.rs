@@ -6833,6 +6833,20 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
         w.click("neuron", cx);
         assert!(w.find(("via-position", 14usize)).label().unwrap().contains("→ P"));
+        // An explicit workspace switch preserves layer 7, a base-key shortcut targets 0.
+        for position in [79usize, 46] {
+            w.click("native", cx);
+            w.click(("via-layer", 7usize), cx);
+            w.click("neuron", cx);
+            w.click("native", cx);
+            assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
+            w.click("neuron", cx);
+            w.click(("via-position", position), cx);
+            assert!(w.try_find(("via-key", 79usize)).is_some());
+            w.press("escape", cx);
+            assert_eq!(w.find(("via-layer", 0usize)).selected(), Some(true));
+            w.click("neuron", cx);
+        }
         view.update(cx, |studio, cx| {
             studio.live.as_mut().unwrap().update(&mut studio.session, wired());
             assert!(studio.via_base().is_some());

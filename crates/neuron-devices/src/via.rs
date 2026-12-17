@@ -97,7 +97,8 @@ impl Keymap {
             && self.layers.len() == 8
             && (position != FN || layer == 0)
             && !(layer == 1 && self.code(0, position) == Some(FN1) && self.fn_target(position))
-            && self.code(layer, position).is_some_and(|c| assignable(layer, c))
+            // Preserve a custom MO(1) if the picker could not put it back.
+            && self.code(layer, position).is_some_and(|c| assignable(layer, c) && (c != FN1 || self.fn_target(position)))
     }
 
     // MO(1) must still resolve to the same action after the layer switch.
@@ -226,6 +227,18 @@ mod tests {
         assert_eq!(result.code(0, 13), Some(0x7e0b));
         assert_eq!(POSITIONS.iter().collect::<std::collections::HashSet<_>>().len(), 84);
         assert!(POSITIONS.iter().all(|&(r, c)| r < 6 && c < 17));
+    }
+
+    #[test]
+    fn via_preserves_fn_when_a_custom_overlay_prevents_restoration() {
+        let mut map = fixture();
+        let change = Change { layer: 0, position: FN, to: 0x68 };
+        for overlay in [0, 4] {
+            map.layers[1][5 * COLS + 10] = overlay;
+            assert!(!map.editable(0, FN));
+            assert!(!map.accepts(change));
+            assert!(save(&map, change, |_| panic!("unexpected USB access"), |_| panic!("unexpected backup")).is_err());
+        }
     }
 
     #[test]

@@ -227,7 +227,8 @@ Connect one Air75 V2 by USB, select wired mode, close VIA and refresh with ⌘R.
 Select the keyboard. The **Neuron / VIA** switch sits next to the device name.
 In **Neuron**, the **VIA · 0** diagram shows the last USB read of layer 0. If Insert
 was changed to P, that position shows P with a small Ins. Both P keys open the
-same Neuron binding because the OS receives the same signal. The US and French
+same Neuron binding because the OS receives the same signal. Keys without a
+Neuron signal open their VIA position on layer 0. The US and French
 guides and the complete list remain available. On Bluetooth, use those guides
 to edit Neuron bindings. Use ⌘R after changes in another configurator.
 
@@ -241,7 +242,8 @@ To move **Fn 1**, choose its new position on layer 0 and pick **Fn 1** next to
 right Command. That position must inherit on layer 1 or already hold Fn 1 there.
 After the first save succeeds, change the original Fn key on layer 0. Removing the
 last Fn 1 directly shows a warning and changes the confirmation to **Écrire sans Fn 1**.
-You can still put it back in VIA over USB. Other layer actions, vendor commands and
+You can still put it back in VIA over USB. A custom Fn 1 that could not be restored
+because of its layer 1 assignment stays read-only. Other layer actions, vendor commands and
 codes absent from the picker are read-only. Neuron does not edit
 macros, lighting or firmware. Before each write it compares all layers with the preview,
 backs up their raw keycodes in `backups/nuphy-air75-v2-via-*.txt` in the configuration
