@@ -19,7 +19,7 @@ impl Studio {
                 Device::Mouse => "Basilisk",
                 Device::Naga => "Naga",
                 Device::Tartarus | Device::TartarusV2 => "Tartarus",
-                Device::MacKeyboard | Device::Other => "Appareil",
+                Device::MacKeyboard | Device::ExternalKeyboard | Device::Other => "Appareil",
             };
             let mut target = row()
                 .flex_shrink_0()
@@ -108,10 +108,10 @@ impl Studio {
                     .child(icon("ellipsis", 17., t.sub)),
                 );
             }
-        } else if unit.kind == Device::MacKeyboard {
+        } else if unit.kind.standard_keyboard() {
             right = right.child(
                 button("find-key", "Rechercher une touche", cx, |studio, w, cx| {
-                    studio.open_library(Library::MacKeys, w, cx)
+                    studio.open_library(Library::Keys, w, cx)
                 })
                 .h(px(32.))
                 .gap(px(7.))
@@ -225,8 +225,13 @@ impl Studio {
                 .child(bold(label, 12., color)),
             );
         }
-        if s.unit().kind == Device::MacKeyboard {
-            footer = footer.child(text("Positions du clavier américain · Réglages dans Neuron", 12., t.sub));
+        if s.unit().kind.standard_keyboard() {
+            let hint = if s.unit().kind == Device::ExternalKeyboard {
+                format!("Réglages Neuron partagés par les claviers de même identifiant ({})", s.unit().id.0)
+            } else {
+                "Positions du clavier américain · Réglages dans Neuron".to_owned()
+            };
+            footer = footer.child(text(hint, 12., t.sub).truncate());
         }
         if !list && let Some(&first) = offboard.first() {
             footer = footer.child(
@@ -295,7 +300,7 @@ impl Studio {
     fn list_view(&self, offboard: &[Key], cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let s = &self.session;
-        let mac = s.unit().kind == Device::MacKeyboard;
+        let standard = s.unit().kind.standard_keyboard();
         let focused = matches!(self.key_focus, ControlFocus::Offboard(key) if offboard.contains(&key));
         let mut list = col()
             .id(("inputs", s.slot))
@@ -353,7 +358,7 @@ impl Studio {
                 .px(px(14.))
                 .gap(px(8.))
                 .when_else(
-                    mac,
+                    standard,
                     |d| d.child(section("Touche · Position US", t).flex_1()),
                     |d| d.child(section("Commande", t).w(px(132.))).child(section("Sur l’appareil", t).flex_1()),
                 )
@@ -372,17 +377,17 @@ impl Studio {
                     .when(on, |d| d.bg(rgb(t.tint)))
                     .hover(move |d| d.bg(rgb(t.raised)))
                     .child(bold(c.name.clone(), 13., if on { t.accent } else { t.text }).when_else(
-                        mac,
+                        standard,
                         |d| d.flex_1(),
                         |d| d.w(px(132.)),
                     ))
-                    .when(!mac, |d| {
+                    .when(!standard, |d| {
                         d.child(text(s.native_label(i), 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
                     })
                     .when(!s.native, |d| {
                         d.child(
                             bold(
-                                if mac && s.visible_binding(i).is_none() {
+                                if standard && s.visible_binding(i).is_none() {
                                     "Par défaut".to_owned()
                                 } else {
                                     s.visible_label(i)

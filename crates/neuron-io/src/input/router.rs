@@ -693,6 +693,32 @@ mod tests {
     }
 
     #[test]
+    fn external_keyboard_respects_a_mouse_layer_and_its_own_model() {
+        let id = crate::units::address_of(0x1234, 0xabcd, Some(72));
+        let other = DeviceId::from("1234:abce");
+        let keyboard = DeviceId::new(id);
+        let profile = Profile {
+            name: "Test".into(),
+            layers: vec![
+                Layer::new("base", "Base").bind(NAGA, "ring_click", Action::layer(LayerMode::Hold, "nav")),
+                Layer::new("nav", "Navigation").bind("1234:abcd", "key:num_7", Action::keys(&[Key::UP])),
+            ],
+        };
+        let mut r = Router::new(profile, [(NAGA.into(), naga_model())]);
+        let num = key("num_7");
+        let mouse = naga();
+        r.key(mouse.as_ref(), key("f19"), true, false, 0);
+        assert_eq!(r.key(Some(&other), num, true, false, 0).0, Verdict::Pass { flags: 0 });
+        assert_eq!(
+            r.key(Some(&keyboard), num, true, false, 0).0,
+            Verdict::Replace(vec![(Output::KeyDown(Key::UP), 0)])
+        );
+        r.key(mouse.as_ref(), key("f19"), false, false, 0);
+        assert_eq!(r.key(Some(&keyboard), num, false, false, 0).0, Verdict::Replace(vec![(Output::KeyUp(Key::UP), 0)]));
+        assert_eq!(r.key(Some(&other), num, false, false, 0).0, Verdict::Pass { flags: 0 });
+    }
+
+    #[test]
     fn explicit_signal_wins_over_a_legacy_id() {
         let (_, set) = below_wheel_model();
         let (x, z) = (key("x"), key("z"));

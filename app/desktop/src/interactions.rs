@@ -922,7 +922,7 @@ fn mac_keyboard_search_prefers_the_physical_key_to_another_keys_action(cx: &mut 
         });
         w.render_frame(cx);
         let s = &view.read(cx).session;
-        let found = super::Library::MacKeys.results(s, "d");
+        let found = super::Library::Keys.results(s, "d");
         assert!(found.iter().any(|&i| s.controls()[i].id.0 == "key:a"));
         w.click("find-key", cx);
         w.input("d", cx);
@@ -952,6 +952,74 @@ fn mac_keyboard_stays_in_neuron_when_leaving_a_simulation_started_on_the_defy(cx
         assert!(s.trace.is_some());
         w.click("done", cx);
         assert!(!view.read(cx).session.native);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn external_keyboard_edits_follow_the_model_across_refreshes(cx: &mut TestAppContext) {
+    use neuron_io::scan::KeyboardTransport;
+    let inventory = |transport| {
+        let mut inv = with_mac_keyboard();
+        inv.devices.push(neuron_runtime::DeviceStatus {
+            id: "1234:abcd".into(),
+            connection: "1234:abcd".into(),
+            vendor_id: 0x1234,
+            product_id: 0xabcd,
+            name: "Example 75".into(),
+            kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+            keyboard_transport: Some(transport),
+            ..Default::default()
+        });
+        inv
+    };
+    with_studio(cx, 1024., 660., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory(KeyboardTransport::Bluetooth));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("devices", cx);
+        w.input("externe bluetooth", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().id.0, "1234:abcd");
+        assert!(!s.native && !s.has_native() && !s.can_switch_automatically());
+        assert!(w.try_find("native").is_none() && w.try_find("device-settings").is_none());
+        let keys = super::Library::Keys;
+        for (q, id) in [("debut", "key:home"), ("f20", "key:f20"), ("pave entree", "key:num_enter"), ("7", "key:7")] {
+            assert_eq!(s.controls()[keys.results(s, q)[0]].id.0, id);
+        }
+        for hidden in ["key:caps_lock", "key:f21", "key:print_screen"] {
+            assert!(!s.controls().iter().any(|c| c.id.0 == hidden));
+        }
+        w.click("find-key", cx);
+        w.input("pave 7", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:num_7");
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).dirty(0));
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, with_mac_keyboard());
+            assert!(!studio.session.device_ready());
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory(KeyboardTransport::Usb));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().reading.as_ref().unwrap().connection, "USB");
+        assert_eq!(s.control().id.0, "key:num_7");
+        assert_eq!(s.visible_label(s.selected), "Désactivé");
+        assert!(!s.native_dirty());
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+        w.click("devices", cx);
+        w.input("macbook", cx);
+        w.press("enter", cx);
+        assert!(keys.results(&view.read(cx).session, "pave").is_empty());
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
