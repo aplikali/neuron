@@ -2,7 +2,10 @@
 //! original firmware assignment even when an inventory scan replaces the view.
 use super::*;
 use neuron_core::{DeviceId, InputId, LayerMode, Signal};
-use neuron_devices::{defy::KeymapKey as K, razer::mapping::Action as R};
+use neuron_devices::{
+    defy::{KeymapKey as K, SpecialKind},
+    razer::mapping::Action as R,
+};
 use neuron_runtime::{ButtonChange, HardwareCommand, KeyChange};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,7 +48,15 @@ impl Value {
                 K::Disabled => "Désactivé".into(),
                 K::Macro { number } => format!("Macro {number}"),
                 K::Superkey { number } => format!("Superkey {number}"),
-                K::Special { code, .. } => format!("Spécial · {code}"),
+                K::Special { code, kind } => {
+                    let name = match kind {
+                        SpecialKind::DualUse => "Double fonction",
+                        SpecialKind::OneShot => "À usage unique",
+                        SpecialKind::Led => "Effet lumineux",
+                        SpecialKind::Other => "Spécial",
+                    };
+                    format!("{name} · {code}")
+                }
             },
         }
     }
@@ -238,6 +249,16 @@ impl Session {
     }
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
+    }
+    /// Use the same physical position on every layer, even when two keys send
+    /// the same signal. Transparent and disabled are distinct stored values.
+    pub(super) fn defy_assignment(&self, layer: usize, position: usize) -> (String, bool) {
+        if let Some(patch) = self.draft().and_then(|d| d.current.get(&(layer, position))) {
+            return (patch.now.label(), true);
+        }
+        let code = self.unit().reading.as_ref().and_then(|r| r.codes.get(layer)?.get(position));
+        let label = code.map_or_else(|| "Non lu".to_owned(), |&code| Value::Key(K::from_code(code)).label());
+        (label, false)
     }
     /// Profile inputs that no position on any known Defy layer can currently edit.
     pub(super) fn offboard_keys(&self) -> Vec<Key> {

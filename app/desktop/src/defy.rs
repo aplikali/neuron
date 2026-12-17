@@ -369,7 +369,7 @@ impl Studio {
                 c.name.clone()
             };
             let key = if show_native {
-                use neuron_devices::defy::KeymapKey as K;
+                use neuron_devices::defy::{KeymapKey as K, SpecialKind};
                 match session.native_change(i).cloned().or_else(|| session.original(i)) {
                     Some(native::Value::Key(k)) => match k {
                         K::Transparent => "▽".into(),
@@ -378,7 +378,13 @@ impl Studio {
                         K::Macro { number } => format!("M{number}"),
                         K::Superkey { number } => format!("S{number}"),
                         K::Media { media } => action_legend(Some(&Binding::Media { media }), &key),
-                        K::Special { .. } => "⋯".into(),
+                        K::Special { kind, .. } => match kind {
+                            SpecialKind::DualUse => "2×",
+                            SpecialKind::OneShot => "1×",
+                            SpecialKind::Led => "LED",
+                            SpecialKind::Other => "⋯",
+                        }
+                        .into(),
                         K::Keys { .. } => key_legend(&key).to_owned(),
                     },
                     _ => key_legend(&key).to_owned(),

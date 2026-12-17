@@ -86,6 +86,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "native-activate",
             "automatic-profiles",
             "defy-studio",
+            "defy-key-layers",
             "defy-activation",
             "automatic-layers",
             "workspace-neuron",
@@ -594,7 +595,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.select_slot(2);
                         studio.session.preview_layer(0);
                     }
-                    "defy-studio" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "defy-studio" => {
+                        let position = studio.session.control().position;
+                        studio.open_library(Library::KeyLayers(position), w, cx);
+                    }
+                    "defy-key-layers" => studio.open_library(Library::DeviceSettings, w, cx),
                     "defy-activation" => {
                         studio.open_switching(w, cx);
                         studio.switching_key("down", cx);

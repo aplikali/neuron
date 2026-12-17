@@ -453,8 +453,14 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   rename a slot locally or delete an inactive profile after confirmation.
   Neuron backs up the buttons before deleting the profile. Keypads have fixed slots.
   The first Bluetooth mouse slot is protected.
-- On the Defy, select a layer (⇧⌘L) and a physical key. Assign keys, media, layer actions,
-  transparency or disable the key. **Superkeys et macros** reads the keyboard on demand.
+- On the Defy, select a layer (⇧⌘L) and a physical key. In the native key inspector,
+  **Toutes les couches** (⇧⌘L) compares that position across the keyboard's layers.
+  Search by layer name, assignment or `brouillon` for pending edits to this key. The check
+  marks the preview. **Active** marks the layer reported by the keyboard. Choosing a row
+  reopens the same key on that layer without activating it. Escape cancels the comparison.
+  **Transparent** shows inheritance without guessing the resulting key. The diagram marks
+  dual-function keys with **2×**, one-shot keys with **1×** and lighting effects with **LED**.
+  Assign keys, media, layer actions, transparency or disable the key. **Superkeys et macros** reads the keyboard on demand.
   Select a superkey to see what each configured gesture does, or a macro to see its keys in order.
   Layer gestures include the local layer name when available. The preview runs no actions.
   Assignments use the stored number and the definition stays on the Defy.
