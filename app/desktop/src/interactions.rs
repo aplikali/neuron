@@ -6804,6 +6804,7 @@ fn via_search_selects_positions_on_the_displayed_layer_without_editing(cx: &mut 
             assert_eq!(ViaKeys.results(s, "P"), [14, 41]);
             assert_eq!(ViaKeys.results(s, "insert"), [14]);
             assert_eq!(ViaKeys.results(s, "ins p"), [14]);
+            assert!(ViaKeys.results(s, "ins e").is_empty());
             assert_eq!(ViaKeys.results(s, "MO(1)"), [79]);
             assert_eq!(ViaKeys.results(s, "mo"), [79]);
             assert!(ViaKeys.results(s, "to").is_empty());

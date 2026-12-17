@@ -250,7 +250,13 @@ impl Session {
             }
             let terms =
                 searchable(&format!("{source} {cap} {} {symbol} {} {}", aliases(name), aliases(key), assignment(code)));
-            if query.split_whitespace().all(|word| terms.contains(word)) {
+            if query.split_whitespace().all(|word| {
+                if matches!(word.as_bytes(), [b'a'..=b'z']) {
+                    terms.split_whitespace().any(|term| term == word)
+                } else {
+                    terms.contains(word)
+                }
+            }) {
                 other.push(i);
             }
         }
