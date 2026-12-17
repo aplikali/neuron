@@ -1,11 +1,13 @@
 //! Keep daily switches one click away, regardless of library size.
 use super::*;
 use gpui_kit::component::input::Input;
+use standard_keyboard::via;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Library {
     Devices,
     Keys,
+    ViaKeys,
     NativeProfiles,
     NativeLayers,
     KeyLayers(usize),
@@ -38,6 +40,13 @@ impl Library {
     }
     fn count(self, s: &Session) -> usize {
         match self {
+            ViaKeys => {
+                if s.via_code(0).is_some() {
+                    via::POSITIONS.len()
+                } else {
+                    0
+                }
+            }
             Keys => s.controls().len(),
             Devices => s.units.len(),
             DeviceSettings => {
@@ -52,6 +61,7 @@ impl Library {
     }
     fn active(self, s: &Session) -> usize {
         match self {
+            ViaKeys => s.via_preview().and_then(|p| p.selected).unwrap_or_default(),
             Keys => s.selected,
             Devices => s.slot,
             DeviceSettings => {
@@ -67,6 +77,7 @@ impl Library {
     }
     fn item(self, s: &Session, i: usize) -> (&str, &'static str) {
         match self {
+            ViaKeys => (via::POSITIONS[i], "keyboard"),
             Keys => (&s.controls()[i].name, "keyboard"),
             Devices => (
                 &s.units[i].name,
@@ -88,6 +99,9 @@ impl Library {
         let items = 0..self.count(s);
         if query.trim().is_empty() {
             return items.collect();
+        }
+        if self == ViaKeys {
+            return s.via_results(&query);
         }
         let drafts_only = query.split_whitespace().any(|word| word == "brouillon");
         let words: Vec<_> = query.split_whitespace().filter(|&word| word != "brouillon").collect();
@@ -306,6 +320,14 @@ impl Studio {
                 self.session.select_profile(i);
             }
             Layers => self.change_layer(i),
+            ViaKeys => {
+                if self.can_find_via()
+                    && self.session.via_code(i).is_some()
+                    && let Some(p) = self.via_preview_mut()
+                {
+                    p.select(i);
+                }
+            }
             Keys => {
                 self.close_library(w, cx);
                 if self.can_find_native() && i < self.session.controls().len() {
@@ -340,16 +362,23 @@ impl Studio {
         }
         self.close_library(w, cx);
     }
+    fn search_interrupted(&self, library: Library) -> bool {
+        match library {
+            ViaKeys => !self.can_find_via(),
+            Keys => self.session.native && !self.can_find_native(),
+            _ => false,
+        }
+    }
+
     pub fn navigate(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let interrupted = self.session.native && !self.can_find_native();
-        let Some(p) = &mut self.switcher else { return };
-        let library = p.library;
-        if library == Keys && interrupted {
+        if self.switcher.as_ref().is_some_and(|p| self.search_interrupted(p.library)) {
             if key == "escape" {
                 self.close_library(w, cx);
             }
             return;
         }
+        let Some(p) = &mut self.switcher else { return };
+        let library = p.library;
         let query = self.filter.read(cx).value();
         let results = library.results(&self.session, &query);
         let cursor = p.position(&self.session, &query);
@@ -605,12 +634,13 @@ impl Studio {
         let s = &self.session;
         let library = p.library;
         let query = self.filter.read(cx).value();
-        let native_search = library == Keys && s.native;
-        let interrupted = native_search && !self.can_find_native();
+        let native_search = library == ViaKeys || library == Keys && s.native;
+        let interrupted = self.search_interrupted(library);
         let results = if interrupted { vec![] } else { library.results(s, &query) };
         let cursor = p.position(s, &query);
         let (title, shortcut, left, top) = match library {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
+            ViaKeys => ("Affectations VIA", "⌘F", 24., BAR + 60.),
             Keys if native_search => ("Affectations de la couche", "⌘F", 24., BAR + 60.),
             Keys => ("Touches · Positions US", if self.page == Page::Configure { "⌘F" } else { "" }, 24., BAR + 60.),
             NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
@@ -651,13 +681,20 @@ impl Studio {
         }
         for (rank, &i) in results.iter().enumerate() {
             let (name, glyph) = library.item(s, i);
-            let active = library.active(s) == i;
+            let active = if library == ViaKeys {
+                s.via_preview().is_some_and(|p| p.selected == Some(i))
+            } else {
+                library.active(s) == i
+            };
             let ready =
                 s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);
             if native_search || matches!(library, KeyLayers(_)) {
                 let (title, label, modified, live) = if let KeyLayers(pos) = library {
                     let (label, modified) = s.defy_assignment(i, pos);
                     (name.to_owned(), label, modified, s.defy_layer_active(i))
+                } else if library == ViaKeys {
+                    let Some(code) = s.via_code(i) else { continue };
+                    (via::physical(name), via::assignment(code), false, false)
                 } else {
                     (s.list_name(i), s.native_detail(i), s.native_change(i).is_some(), false)
                 };
@@ -680,6 +717,7 @@ impl Studio {
                         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                         .when(!native_search, |d| d.child(text((i + 1).to_string(), 12., t.dim).w(px(20.))))
                         .child(bold(title, 13., t.text).w(px(if native_search { 156. } else { 128. })).truncate())
+                        .when(library == ViaKeys, |d| d.child(text("→", 13., t.dim)))
                         .child(text(label, 13., t.sub).flex_1().min_w_0().truncate())
                         .when(modified, |d| d.child(dot(t.accent).flex_shrink_0()))
                         .when(live, |d| d.child(text("Active", 12., t.green).flex_shrink_0()))
@@ -719,7 +757,7 @@ impl Studio {
                 DeviceSettings if Some(s.unit().reading.as_ref().unwrap().choices()[i].0) == s.native_number() => {
                     "Aperçu".into()
                 }
-                NativeLayers | KeyLayers(_) | DeviceSettings | Layers => String::new(),
+                NativeLayers | KeyLayers(_) | DeviceSettings | Layers | ViaKeys => String::new(),
             };
             let modified = match library {
                 Devices => s.drafts.iter().any(|((id, ..), draft)| *id == s.units[i].id && draft.count() > 0),
@@ -780,7 +818,7 @@ impl Studio {
         let panel = col()
             .absolute()
             .when_else(
-                matches!(library, NativeProfiles | NativeLayers | KeyLayers(_) | Keys),
+                matches!(library, NativeProfiles | NativeLayers | KeyLayers(_) | Keys | ViaKeys),
                 |d| d.right(px(left)),
                 |d| d.left(px(left)),
             )
@@ -788,7 +826,7 @@ impl Studio {
             .w(px(match library {
                 Devices => 350.,
                 Keys if native_search => 488.,
-                KeyLayers(_) => 488.,
+                ViaKeys | KeyLayers(_) => 488.,
                 _ => 312.,
             }))
             .bg(rgb(t.panel))
@@ -825,6 +863,7 @@ impl Studio {
                         .child(gap())
                         .child(text(
                             match library {
+                                ViaKeys => format!("Couche {} · ⌘F", s.via_preview().unwrap().layer),
                                 KeyLayers(pos) => format!("Touche {}", pos + 1),
                                 _ => shortcut.to_owned(),
                             },

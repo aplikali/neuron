@@ -95,8 +95,11 @@ const EXTRA: [&[u16]; 2] = [
     &[0xa8, 0xaa, 0xa9, 0xac, 0xae, 0xab, 0xad, 0xbe, 0xbd, 0, 1],
 ];
 
+pub(crate) static POSITIONS: LazyLock<Vec<&str>> =
+    LazyLock::new(|| ROWS.iter().flat_map(|row| row.split_whitespace()).collect());
+
 pub(super) fn caps() -> impl Iterator<Item = (&'static str, Cap)> {
-    ROWS.iter().flat_map(|row| row.split_whitespace()).map(|name| {
+    POSITIONS.iter().copied().map(|name| {
         let cap = match name {
             "fn" => Cap { x: 11., y: 5., width: 1., height: 1. },
             "print_screen" => Cap { x: 13., y: 0., width: 1., height: 1. },
@@ -106,7 +109,7 @@ pub(super) fn caps() -> impl Iterator<Item = (&'static str, Cap)> {
     })
 }
 
-pub(super) fn physical(name: &str) -> String {
+pub(crate) fn physical(name: &str) -> String {
     match name {
         "fn" => "Fn".into(),
         "print_screen" => "Capture".into(),
@@ -191,10 +194,68 @@ pub(super) fn label(code: u16) -> String {
     .into()
 }
 
+pub(crate) fn assignment(code: u16) -> String {
+    if let Some((action, _)) = LayerAction::decode(code) {
+        return format!("{} · {}", label(code), action_name(action));
+    }
+    match code {
+        0 => "Aucune".into(),
+        1 => "▽ Hériter".into(),
+        _ => label(code),
+    }
+}
+
 impl Session {
     pub(crate) fn via_preview(&self) -> Option<&Preview> {
         let reading = self.units.get(self.slot)?.reading.as_ref()?;
         (reading.via_usb && self.device_ready()).then_some(&reading.via)
+    }
+
+    pub(crate) fn via_code(&self, position: usize) -> Option<u16> {
+        let p = self.via_preview()?;
+        p.snapshot.as_ref()?.map.code(p.layer, position)
+    }
+
+    // Search physical positions, never the deduplicated list of Neuron signals.
+    pub(crate) fn via_results(&self, query: &str) -> Vec<usize> {
+        use navigation::searchable;
+        let mut exact = Vec::new();
+        let mut other = Vec::new();
+        let query = query.trim();
+        let layer_action = LayerAction::ALL.into_iter().find(|&a| abbr(a).eq_ignore_ascii_case(query));
+        let aliases = |name: &str| {
+            let local = Key::from_name(name)
+                .and_then(|key| self.controls().iter().find(|c| c.position == usize::from(key.usage())));
+            format!("{} {}", name.replace('_', " "), local.map_or("", |c| c.name.as_str()))
+        };
+        for (i, &name) in POSITIONS.iter().enumerate() {
+            let Some(code) = self.via_code(i) else { continue };
+            if let Some(action) = layer_action {
+                if LayerAction::decode(code).is_some_and(|(a, _)| a == action) {
+                    exact.push(i);
+                }
+                continue;
+            }
+            let source = searchable(&physical(name));
+            let key = Key(code).name().unwrap_or_default();
+            let symbol = searchable(&label(code));
+            let cap = air75_legend(name).unwrap_or_default();
+            if [name, &source, key, &symbol].contains(&query) || cap.eq_ignore_ascii_case(query) {
+                exact.push(i);
+                continue;
+            }
+            // A single letter should not find every label containing it.
+            if matches!(query.as_bytes(), [b'a'..=b'z']) {
+                continue;
+            }
+            let terms =
+                searchable(&format!("{source} {cap} {} {symbol} {} {}", aliases(name), aliases(key), assignment(code)));
+            if query.split_whitespace().all(|word| terms.contains(word)) {
+                other.push(i);
+            }
+        }
+        exact.extend(other);
+        exact
     }
 }
 
@@ -237,6 +298,10 @@ impl Studio {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn can_find_via(&self) -> bool {
+        self.via_mode() && !self.inventory_pending() && self.session.via_code(0).is_some()
     }
 
     pub(crate) fn via_mode(&self) -> bool {
