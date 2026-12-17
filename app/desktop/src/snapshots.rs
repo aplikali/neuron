@@ -178,7 +178,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "air75-fn" {
                         w.click(("via-slot", 79usize), cx);
-                        w.click(("via-extra", 0x68usize), cx);
+                        w.click(("via-tab", 1usize), cx);
+                        w.click(("via-target", 7usize), cx);
                     }
                     if name == "air75-edit" {
                         w.click(("via-slot", 47usize), cx);

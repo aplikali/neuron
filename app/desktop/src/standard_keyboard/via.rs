@@ -137,7 +137,7 @@ fn abbr(action: LayerAction) -> &'static str {
 
 pub(super) fn label(code: u16) -> String {
     if let Some((action, n)) = LayerAction::decode(code) {
-        return if action == LayerAction::Hold { format!("Fn {n}") } else { format!("{} {n}", abbr(action)) };
+        return format!("{}({n})", abbr(action));
     }
     match code {
         0x46 => return "Impr.".into(),
@@ -412,7 +412,7 @@ impl Studio {
                 14.
             };
             let title = if code == via::FN1 {
-                "Fn 1 · Maintenir pour activer la couche 1".into()
+                format!("{caption} · Maintenir pour activer la couche 1")
             } else {
                 model::key_label(Key(code))
             };
@@ -483,7 +483,7 @@ impl Studio {
             let Some(code) = mode.encode(n) else { continue };
             let on = v.choice == Some(code);
             let valid = v.edit(code).is_some();
-            let title = format!("{} · Couche {n}", action_name(mode));
+            let title = format!("{} · {}", action_name(mode), label(code));
             targets = targets.child(
                 button(("via-target", n), title, cx, move |s, _, _| {
                     if let Some(panel) = s.via_view() {
@@ -514,9 +514,9 @@ impl Studio {
                 )),
             );
         }
-        let summary = v.choice.and_then(LayerAction::decode).map_or_else(
+        let summary = v.choice.map_or_else(
             || "Choisis une couche de destination.".to_owned(),
-            |(_, n)| format!("{} → {} · Couche {n}", physical(caps().nth(v.selected).unwrap().0), action_name(mode)),
+            |code| format!("{} → {} · {}", physical(caps().nth(v.selected).unwrap().0), label(code), action_name(mode)),
         );
         row().gap(px(22.)).child(actions).child(div().w(px(1.)).h(px(230.)).bg(rgb(t.stroke))).child(
             col()
@@ -595,16 +595,17 @@ impl Studio {
         }
         let i = v.selected;
         let last_fn = map.last_fn(v.layer, i);
-        let target = v.layer + 1;
+
         let mut footer = row().gap(px(10.));
         let code = map.code(v.layer, i).unwrap();
         let source = physical(caps().nth(i).unwrap().0);
-        let detail = format!("{} · {} (0x{code:04X})", source, label(code));
+        let current = label(code);
+        let detail = format!("{source} · {current} (0x{code:04X})");
         footer = footer.child(bold(detail, 13., t.text));
         let action = if last_fn && v.choice.is_some_and(|c| c != code) {
-            if v.layer == 0 { "Écrire sans Fn 1" } else { "Écrire sans Fn 3" }
+            format!("Écrire sans {current}")
         } else {
-            "Écrire sur le clavier"
+            "Écrire sur le clavier".to_owned()
         };
         let enabled = v.pending_change().is_some() && self.via_mode();
         if let Some(to) = v.choice {
@@ -619,7 +620,7 @@ impl Studio {
                     .child(bold("Annuler", 13., t.sub)),
             )
             .child(
-                button("via-save", action, cx, move |s, _, cx| {
+                button("via-save", action.clone(), cx, move |s, _, cx| {
                     if enabled {
                         s.save_via(cx)
                     }
@@ -632,11 +633,11 @@ impl Studio {
         let conflict = v.choice.and_then(|to| map.layer_conflict(Change { layer: v.layer, position: i, to }));
         let note = match conflict {
             Some(LayerConflict::ToggleReturn(n)) if n == v.layer => {
-                format!("Cette touche hérite du retour. Choisis « Basculer · Couche {n} » pour le conserver.")
+                format!("Cette touche hérite du retour. Choisis TG({n}) pour le conserver.")
             }
-            Some(LayerConflict::ToggleReturn(n)) if map.editable(n, i) => format!(
-                "Sur la couche {n}, affecte d’abord « Basculer · Couche {n} » à cette même touche pour pouvoir revenir."
-            ),
+            Some(LayerConflict::ToggleReturn(n)) if map.editable(n, i) => {
+                format!("Sur la couche {n}, affecte d’abord TG({n}) à cette même touche pour pouvoir revenir.")
+            }
             Some(LayerConflict::ToggleReturn(n)) => {
                 format!("Cette position ne permet pas de revenir depuis la couche {n}. Choisis une autre touche.")
             }
@@ -648,24 +649,24 @@ impl Studio {
                 format!("Cette position est protégée sur la couche {n}. Choisis une autre touche.")
             }
             Some(LayerConflict::MissingReturn(a, n)) => format!(
-                "Sur la couche {n}, ajoute d’abord une touche « {} » vers la base Mac (0) ou Windows (2).",
-                action_name(a)
+                "Sur la couche {n}, ajoute d’abord une touche de retour {0}(0) pour Mac ou {0}(2) pour Windows.",
+                abbr(a)
             ),
             Some(LayerConflict::LastReturn) => "Ajoute une autre touche de retour avant de remplacer celle-ci.".into(),
             None if v.choice == Some(code) => "Cette affectation est déjà enregistrée.".into(),
             None if last_fn && v.choice.is_some() => format!(
-                "Tu perdras le dernier accès Fn {target} de la couche {}. Pour le déplacer, affecte d’abord Maintenir {target} à une autre touche.",
+                "Tu vas supprimer la dernière touche {current} de la couche {}. Pour garder cet accès, affecte {current} à une autre touche.",
                 v.layer
             ),
             None if last_fn => format!(
-                "Pour déplacer Fn {target}, affecte d’abord Maintenir {target} à une autre touche de la couche {}.",
+                "Pour déplacer {current}, affecte d’abord {current} à une autre touche de la couche {}.",
                 v.layer
             ),
             None if v.mode == Some(LayerAction::Toggle) && v.choice == LayerAction::Toggle.encode(v.layer) => {
                 "Cette touche désactivera la couche. Ajoute la même bascule sur la couche de départ.".into()
             }
             None if v.choice == LayerAction::Move.encode(2) => {
-                "La couche Windows (2) restera superposée à la base. Pour revenir à la base, utilise Aller à 0.".into()
+                "La couche Windows (2) restera superposée à la base. Pour revenir à la base, utilise TO(0).".into()
             }
             None if v.mode.is_some() => {
                 "Seul un appui sur la touche activera la couche. Neuron sauvegarde le clavier avant l’écriture.".into()
@@ -709,6 +710,16 @@ pub(crate) fn sample() -> ViaSnapshot {
 #[cfg(test)]
 mod tests {
     use super::{EXTRA, Key, caps, via};
+
+    #[test]
+    fn via_layer_labels_distinguish_the_action_from_the_physical_fn_key() {
+        assert_eq!(super::physical("fn"), "Fn");
+        for (prefix, name) in [(0x5220, "MO"), (0x5260, "TG"), (0x5200, "TO"), (0x5280, "OSL"), (0x5240, "DF")] {
+            for n in 0..8 {
+                assert_eq!(super::label(prefix + n), format!("{name}({n})"));
+            }
+        }
+    }
 
     #[test]
     fn via_edge_positions_match_the_air75_definition() {
