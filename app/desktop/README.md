@@ -477,6 +477,13 @@ shows the Neuron editor. The Tartarus V2 Pro exposes its fixed onboard profile s
 Stick directions use the same Neuron layers as the keys. See [Tartarus V2 Pro stick](#tartarus-v2-pro-stick)
 if directions work but the click does not.
 
+Use **Rechercher** (⌘F) to find a control in the displayed native layer.
+Search by control name, physical Defy position (for example `touche 71`) or
+assignment. The results include pending edits. Type `brouillon` to see just
+those edits, or `brouillon 2400 dpi` to narrow them down. Choose a result to
+highlight it in **Liste**, then press Enter to inspect it. Escape cancels the
+search. The device keeps its active profile, keymap and layer.
+
 When there are pending edits, **Brouillons natifs** appears below the device list.
 Choose a draft to compare the original assignments with your edits. Each Razer draft
 belongs to one device and profile, and to one keymap on the Tartarus V2 Pro. A Defy

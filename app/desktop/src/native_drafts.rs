@@ -32,7 +32,7 @@ impl Studio {
     fn draft_destination(&self, (id, slot, map): &Target) -> Result<Destination<'_>, &'static str> {
         // An open dialog defers inventory changes. Do not focus the old keymap
         // just before a queued read can replace it.
-        if self.live.as_ref().is_some_and(|live| live.busy || live.next_read.is_some()) {
+        if self.inventory_pending() {
             return Err(
                 "Lecture en attente. Ferme les brouillons avec Échap deux fois, puis rouvre-les après la lecture.",
             );
@@ -161,10 +161,7 @@ impl Studio {
         }
         self.session.native = true;
         self.session.preview_layer(at.0);
-        self.session.selected = control;
-        self.list = true;
-        self.key_focus = ControlFocus::Physical;
-        self.input_scroll.scroll_to_item(control + 1);
+        self.focus_native_control(control);
         cx.notify();
     }
 

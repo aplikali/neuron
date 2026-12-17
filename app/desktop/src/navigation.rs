@@ -86,6 +86,30 @@ impl Library {
         if query.trim().is_empty() {
             return items.collect();
         }
+        if self == Keys && s.native {
+            // Keep exact assignments ahead of partial matches (F1 before F17),
+            // and keep duplicate assignments in physical order.
+            let mut exact = Vec::new();
+            let mut other = Vec::new();
+            for i in items {
+                let name = searchable(&s.list_name(i));
+                let action = searchable(&s.native_label(i));
+                let modified = s.native_change(i).is_some();
+                if name == query.trim() || action == query.trim() {
+                    exact.push(i);
+                } else if query.split_whitespace().all(|word| {
+                    // A single letter should find key presses, not every “Touche” row.
+                    if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
+                        return action.split_whitespace().any(|key| key == word);
+                    }
+                    name.contains(word) || action.contains(word) || (modified && word == "brouillon")
+                }) {
+                    other.push(i);
+                }
+            }
+            exact.extend(other);
+            return exact;
+        }
         if self == Keys {
             // Enter should select D even when A sends D. Keep the remaining
             // matches, including action names, in physical list order.
@@ -188,6 +212,15 @@ pub(super) fn searchable(text: &str) -> String {
 }
 
 impl Session {
+    pub(super) fn list_name(&self, index: usize) -> String {
+        let c = &self.controls()[index];
+        if self.native && self.unit().kind == Device::Keyboard {
+            format!("Touche {}", c.position + 1)
+        } else {
+            c.name.clone()
+        }
+    }
+
     fn defy_layer_active(&self, index: usize) -> bool {
         self.unit()
             .reading
@@ -197,6 +230,18 @@ impl Session {
 }
 
 impl Studio {
+    pub(super) fn can_find_native(&self) -> bool {
+        let s = &self.session;
+        self.page == Page::Configure
+            && s.native
+            && s.device_ready()
+            && !s.controls().is_empty()
+            && s.has_native()
+            && s.keypad_blocked().is_none()
+            && s.native_profiles().is_none_or(|p| p.shown().state == razer::Load::Ready)
+            && !self.inventory_pending()
+    }
+
     pub(super) fn inspected_key_layers(&self) -> Option<Library> {
         let s = &self.session;
         if self.popup.is_some()
@@ -250,7 +295,9 @@ impl Studio {
             Layers => self.change_layer(i),
             Keys => {
                 self.close_library(w, cx);
-                if self.session.unit().kind.standard_keyboard() {
+                if self.can_find_native() && i < self.session.controls().len() {
+                    self.focus_native_control(i);
+                } else if self.session.unit().kind.standard_keyboard() {
                     self.input_scroll.scroll_to_item(i + 1);
                     self.pick_control(i, w, cx);
                 }
@@ -280,8 +327,14 @@ impl Studio {
         self.close_library(w, cx);
     }
     pub fn navigate(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.switcher else { return };
+        let Some(p) = &self.switcher else { return };
         let library = p.library;
+        if library == Keys && self.session.native && !self.can_find_native() {
+            if key == "escape" {
+                self.close_library(w, cx);
+            }
+            return;
+        }
         let query = self.filter.read(cx).value();
         let results = library.results(&self.session, &query);
         let cursor = p.position(&self.session, &query);
@@ -295,6 +348,7 @@ impl Studio {
             _ if !results.is_empty() => {
                 let n = results.len();
                 let next = (cursor + if key == "up" { n - 1 } else { 1 }) % n;
+                let p = self.switcher.as_mut().unwrap();
                 p.cursor = Some(next);
                 p.scroll.scroll_to_item(next);
                 cx.notify();
@@ -537,11 +591,14 @@ impl Studio {
         let s = &self.session;
         let library = p.library;
         let query = self.filter.read(cx).value();
-        let results = library.results(s, &query);
+        let native_search = library == Keys && s.native;
+        let interrupted = native_search && !self.can_find_native();
+        let results = if interrupted { vec![] } else { library.results(s, &query) };
         let cursor = p.position(s, &query);
         let (title, shortcut, left, top) = match library {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
-            Keys => ("Touches · Positions US", "", 24., BAR + 60.),
+            Keys if native_search => ("Affectations de la couche", "⌘F", 24., BAR + 60.),
+            Keys => ("Touches · Positions US", if self.page == Page::Configure { "⌘F" } else { "" }, 24., BAR + 60.),
             NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
             KeyLayers(_) => ("Aperçu par couche", "", 24., BAR + 60.),
             DeviceSettings => (
@@ -567,19 +624,29 @@ impl Studio {
         let height = (library.count(s).min(if automatic { 6 } else { 7 }) * 42) as f32;
         let mut list = col().id("options").max_h(px(height)).track_scroll(&p.scroll).overflow_y_scroll().gap(px(2.));
         if results.is_empty() {
-            list = list.child(text("Aucun résultat", 14., t.dim).p(px(16.)));
+            let message =
+                if interrupted { "Ferme la recherche pour actualiser les appareils." } else { "Aucun résultat" };
+            list = list.child(text(message, 14., t.dim).p(px(16.)));
         }
         for (rank, &i) in results.iter().enumerate() {
             let (name, glyph) = library.item(s, i);
             let active = library.active(s) == i;
             let ready =
                 s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);
-            if let KeyLayers(pos) = library {
-                let (label, modified) = s.defy_assignment(i, pos);
-                let live = s.defy_layer_active(i);
+            if native_search || matches!(library, KeyLayers(_)) {
+                let (title, label, modified, live) = if let KeyLayers(pos) = library {
+                    let (label, modified) = s.defy_assignment(i, pos);
+                    (name.to_owned(), label, modified, s.defy_layer_active(i))
+                } else {
+                    (s.list_name(i), s.native_label(i), s.native_change(i).is_some(), false)
+                };
                 let status = if modified { " · Brouillon" } else { "" };
                 let state = if live { " · Active" } else { "" };
-                let hint = format!("{} · {name} · {label}{status}{state}", i + 1);
+                let hint = if native_search {
+                    format!("{title} · {label}{status}")
+                } else {
+                    format!("{} · {title} · {label}{status}{state}", i + 1)
+                };
                 list = list.child(
                     button(("option", i), hint.clone(), cx, move |studio, w, cx| studio.choose(library, i, w, cx))
                         .aria_selected(active)
@@ -590,8 +657,8 @@ impl Studio {
                         .when(rank == cursor, |d| d.bg(rgb(t.raised)))
                         .hover(move |d| d.bg(rgb(t.hover)))
                         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                        .child(text((i + 1).to_string(), 12., t.dim).w(px(20.)))
-                        .child(bold(name.to_owned(), 13., t.text).w(px(128.)).truncate())
+                        .when(!native_search, |d| d.child(text((i + 1).to_string(), 12., t.dim).w(px(20.))))
+                        .child(bold(title, 13., t.text).w(px(if native_search { 156. } else { 128. })).truncate())
                         .child(text(label, 13., t.sub).flex_1().min_w_0().truncate())
                         .when(modified, |d| d.child(dot(t.accent).flex_shrink_0()))
                         .when(live, |d| d.child(text("Active", 12., t.green).flex_shrink_0()))
@@ -699,6 +766,7 @@ impl Studio {
             .top(px(top))
             .w(px(match library {
                 Devices => 350.,
+                Keys if native_search => 488.,
                 KeyLayers(_) => 488.,
                 _ => 312.,
             }))

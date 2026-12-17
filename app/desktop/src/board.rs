@@ -227,6 +227,19 @@ impl Studio {
                 .child(bold(label, 12., color)),
             );
         }
+        if self.can_find_native() {
+            footer = footer.child(
+                button("find-native", "Rechercher une affectation", cx, |studio, w, cx| {
+                    studio.open_library(Library::Keys, w, cx)
+                })
+                .h(px(32.))
+                .px(px(8.))
+                .hover(move |d| d.bg(rgb(t.raised)))
+                .tooltip(|w, cx| Tooltip::new("Rechercher dans cette couche   ⌘F").build(w, cx))
+                .child(icon("search", 15., t.sub))
+                .when(list || width >= 940., |d| d.child(bold("Rechercher", 12., t.sub))),
+            );
+        }
         if s.unit().kind.standard_keyboard() {
             let hint = if s.unit().kind == Device::ExternalKeyboard {
                 format!("Réglages Neuron partagés par les claviers de même identifiant ({})", s.unit().id.0)
@@ -371,10 +384,11 @@ impl Studio {
                 .when(!s.native, |d| d.child(section("Avec Neuron", t).flex_1()))
                 .child(div().w(px(14.))),
         );
-        for (i, c) in s.controls().iter().enumerate() {
+        for i in 0..s.controls().len() {
             let on = self.control_selected(i);
+            let name = s.list_name(i);
             list = list.child(
-                button(("input", i), c.name.clone(), cx, move |s, w, cx| s.pick_control(i, w, cx))
+                button(("input", i), name.clone(), cx, move |s, w, cx| s.pick_control(i, w, cx))
                     .children((!focused && i == s.selected).then(|| self.anchor()))
                     .aria_selected(on)
                     .justify_start()
@@ -382,7 +396,7 @@ impl Studio {
                     .h(px(42.))
                     .when(on, |d| d.bg(rgb(t.tint)))
                     .hover(move |d| d.bg(rgb(t.raised)))
-                    .child(bold(c.name.clone(), 13., if on { t.accent } else { t.text }).when_else(
+                    .child(bold(name, 13., if on { t.accent } else { t.text }).when_else(
                         standard,
                         |d| d.flex_1(),
                         |d| d.w(px(132.)),
@@ -419,6 +433,14 @@ impl Studio {
     fn anchor(&self) -> impl IntoElement + use<> {
         let center = self.control_center.clone();
         canvas(move |bounds, _, _| center.set(Some(bounds.center())), |_, _, _, _| {}).absolute().inset_0()
+    }
+
+    pub(super) fn focus_native_control(&mut self, control: usize) {
+        self.session.selected = control;
+        self.list = true;
+        self.hovered = None;
+        self.key_focus = ControlFocus::Physical;
+        self.input_scroll.scroll_to_item(control + 1);
     }
 
     pub(super) fn reconcile_list_focus(&mut self) {
