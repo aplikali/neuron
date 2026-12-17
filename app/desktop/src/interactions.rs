@@ -6769,3 +6769,59 @@ fn configuration_backup_retries_without_saving_a_draft_or_starting_routing(cx: &
     assert!(app.routing.paused() && !app.routing.running());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui_kit::test]
+fn via_editor_requires_usb_ignores_stale_reads_and_keeps_fn_read_only(cx: &mut TestAppContext) {
+    use super::{
+        editor::Op,
+        snapshots::keyboard_inventory,
+        standard_keyboard::via::{Panel, sample},
+    };
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, keyboard_inventory());
+            studio.session.select_slot(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("via", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::Via(Panel::Message(_)))));
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            let mut inv = keyboard_inventory();
+            inv.devices[2].name = "NuPhy Air75 V2".into();
+            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("via", cx);
+        let stale = view.read(cx).live.as_ref().unwrap().preview_token;
+        w.press("escape", cx);
+        w.click("via", cx);
+        let token = view.read(cx).live.as_ref().unwrap().preview_token;
+        assert_ne!(token, stale);
+        view.update(cx, |studio, cx| {
+            studio.finish_via(stale, Err("stale".into()), cx);
+            assert!(studio.modal == Some(Op::Via(Panel::Loading(token))));
+            studio.finish_via(token, Ok(sample()), cx);
+        });
+        w.render_frame(cx);
+        w.click(("via-key", 79usize), cx);
+        assert!(w.try_find("via-edit").is_none());
+        w.click(("via-layer", 7usize), cx);
+        assert!(w.try_find("via-edit").is_none());
+        w.click(("via-key", 47usize), cx);
+        w.click("via-edit", cx);
+        w.click(("via-extra", 0x68usize), cx);
+        assert!(w.find("via-save").bounds().bottom() <= px(620.));
+        assert_eq!(w.find(("via-extra", 0x68usize)).selected(), Some(true));
+        w.click("via-cancel", cx);
+        assert!(w.try_find("via-save").is_none());
+        assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
+        w.press("escape", cx);
+        assert!(view.read(cx).modal.is_none());
+        assert!(!view.read(cx).is_saving());
+    });
+}

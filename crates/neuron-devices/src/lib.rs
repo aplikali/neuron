@@ -4,3 +4,4 @@
 pub mod defy;
 pub mod models;
 pub mod razer;
+pub mod via;

@@ -690,3 +690,33 @@ the device page shows.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.
 - On-screen indication of the layer in effect (HUD and menu bar icon).
+
+## NuPhy Air75 V2
+
+The [Air75 V2 definition from NuPhy](https://pay.nuphy.com/pages/json-files-for-nuphy-keyboards)
+maps 84 physical positions onto a 6 × 17 electrical matrix. For example, Home is
+row 1, column 15 and right Control is row 3, column 14. The native editor uses this
+fixed order independently of the local keyboard diagram. The regular inventory only
+enumerates devices. Opening the panel requests the dynamic keymap over the single
+wired `19f5:3246` Raw HID collection (usage `ff60:0061`, 32-byte reports).
+
+On the wired Air75 V2, `01` returned `01 00 0c` (VIA 12) and `11` returned `11 08`
+(eight layers). Command `12` reads up to 28 bytes at a big-endian byte offset.
+Neuron reads all 1,632 bytes, including unused cells. For each layer it compares
+Fn at row 5, column 10 against an independent `04` read. The observed layer 0
+reply began with `04 00 05 0a 52 21`. Reproduce the read with
+`cargo run --locked -p neuron-io --example air75` with VIA closed. The probe reads
+stored assignments only, without subscribing to key events or reading macro contents.
+
+The editor limits writes to the tested matrix size, layer count and protocol version.
+It checks the USB registry path, keeps one handle through the backup and verification,
+and sends at most one [QMK VIA](https://github.com/qmk/qmk_firmware/blob/master/quantum/via.c)
+`05 layer row column high low` command per confirmation. It checks the echoed request
+and rereads the full map, including after an acknowledgement timeout. The protocol
+offers no atomic comparison and write. Keep other configurators closed until verification
+finishes. Special or unknown keycodes are preserved.
+
+On a wired Air75 V2, a manual round trip changed A on layer 7 (row 3, column 1)
+from transparent to F13 and back. The two acknowledged writes were
+`05 07 03 01 00 68` and `05 07 03 01 00 01`. Both reads matched the expected map.
+A fresh final read matched all 816 initial cells. The test did not activate layer 7.

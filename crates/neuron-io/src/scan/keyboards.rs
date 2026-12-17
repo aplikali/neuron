@@ -82,7 +82,9 @@ impl<'a> Model<'a> {
     fn status(self, vendor_id: u16, product_id: u16) -> Option<DeviceStatus> {
         let name = self.keyboard?;
         // With a separate or unidentified pointer, still require an explicit keyboard label.
-        if self.excluded || (self.pointer && !self.keyboard_label) {
+        // The wired Air75 V2 has a separate mouse interface on the same connection.
+        let air75 = self.usb && (vendor_id, product_id) == (0x19f5, 0x3246) && name == "NuPhy Air75 V2";
+        if self.excluded || (self.pointer && !self.keyboard_label && !air75) {
             return None;
         }
         let transport = match (self.usb, self.bluetooth) {
@@ -234,5 +236,17 @@ mod tests {
         assert_eq!(keyboards([mouse_keys, keyboard].into_iter(), None).len(), 1);
         let other = Collection { product: 2, ..mouse_keys };
         assert_eq!(keyboards([other, KEY].into_iter(), None).len(), 1);
+    }
+
+    #[test]
+    fn via_air75_wired_allows_its_own_separate_pointer_interface() {
+        let air = Collection { vendor: 0x19f5, product: 0x3246, name: "NuPhy Air75 V2", ..KEY };
+        let discover = |kbd: Collection<'_>| keyboards([kbd, Collection { usage: 2, ..kbd }].into_iter(), None);
+        let rows = discover(air);
+        assert_eq!(rows[0].keyboard_transport, Some(KeyboardTransport::Usb));
+        assert_eq!(rows[0].id, neuron_devices::via::AIR75);
+        assert!(discover(Collection { bus: BusType::Bluetooth, ..air }).is_empty());
+        assert!(discover(Collection { product: 1, ..air }).is_empty());
+        assert!(discover(Collection { name: "Unknown", ..air }).is_empty());
     }
 }
