@@ -1,5 +1,4 @@
-//! A reference for the positions macOS can report. Product names and USB IDs
-//! do not describe a keyboard's geometry or the legends printed on its keys.
+//! Physical guides share the same binding IDs and the same complete list of observable keys.
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -12,24 +11,60 @@ struct Cap {
     height: f32,
 }
 
-const HEIGHT: f32 = 6.25;
-const COMPACT: f32 = 15.;
-const FULL: f32 = 22.75;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Board {
+    BuiltIn,
+    Full,
+    Air75,
+}
 
-fn layout(external: bool, french: bool) -> &'static BTreeMap<Key, Cap> {
-    static BUILT_IN: LazyLock<BTreeMap<Key, Cap>> = LazyLock::new(|| positions(false, false));
-    static BUILT_IN_FR: LazyLock<BTreeMap<Key, Cap>> = LazyLock::new(|| positions(false, true));
-    static EXTERNAL: LazyLock<BTreeMap<Key, Cap>> = LazyLock::new(|| positions(true, false));
-    static EXTERNAL_FR: LazyLock<BTreeMap<Key, Cap>> = LazyLock::new(|| positions(true, true));
-    match (external, french) {
-        (false, false) => &BUILT_IN,
-        (false, true) => &BUILT_IN_FR,
-        (true, false) => &EXTERNAL,
-        (true, true) => &EXTERNAL_FR,
+impl Board {
+    fn for_unit(unit: &model::Unit) -> Self {
+        if unit.kind != Device::ExternalKeyboard {
+            return Self::BuiltIn;
+        }
+        // Match the HID product, independent of the user's display name and Bluetooth channel.
+        if unit.id.0.starts_with("19f5:")
+            && unit.reading.as_ref().is_some_and(|r| {
+                let model = r.model.to_ascii_lowercase();
+                matches!(model.split('-').next(), Some("nuphy air75 v2" | "air75 v2"))
+            })
+        {
+            Self::Air75
+        } else {
+            Self::Full
+        }
+    }
+
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::BuiltIn => (15., 6.25),
+            Self::Full => (22.75, 6.25),
+            Self::Air75 => (16., 6.),
+        }
+    }
+
+    fn layout(self, french: bool) -> &'static BTreeMap<Key, Cap> {
+        type Layout = LazyLock<BTreeMap<Key, Cap>>;
+        static BUILT_IN: Layout = LazyLock::new(|| positions(Board::BuiltIn, false));
+        static BUILT_IN_FR: Layout = LazyLock::new(|| positions(Board::BuiltIn, true));
+        static EXTERNAL: Layout = LazyLock::new(|| positions(Board::Full, false));
+        static EXTERNAL_FR: Layout = LazyLock::new(|| positions(Board::Full, true));
+        static AIR75: Layout = LazyLock::new(|| positions(Board::Air75, false));
+        static AIR75_FR: Layout = LazyLock::new(|| positions(Board::Air75, true));
+        match (self, french) {
+            (Self::BuiltIn, false) => &BUILT_IN,
+            (Self::BuiltIn, true) => &BUILT_IN_FR,
+            (Self::Full, false) => &EXTERNAL,
+            (Self::Full, true) => &EXTERNAL_FR,
+            (Self::Air75, false) => &AIR75,
+            (Self::Air75, true) => &AIR75_FR,
+        }
     }
 }
 
-fn positions(external: bool, french: bool) -> BTreeMap<Key, Cap> {
+fn positions(board: Board, french: bool) -> BTreeMap<Key, Cap> {
+    let air = board == Board::Air75;
     let mut keys = BTreeMap::new();
     let mut place = |mut x: f32, y, width, height, names: &str| {
         for name in names.split_whitespace() {
@@ -38,30 +73,49 @@ fn positions(external: bool, french: bool) -> BTreeMap<Key, Cap> {
             x += width;
         }
     };
-    place(0., 0., 1.25, 1., "escape");
-    place(1.75, 0., 1., 1., "f1 f2 f3 f4");
-    place(6.125, 0., 1., 1., "f5 f6 f7 f8");
-    place(10.5, 0., 1., 1., "f9 f10 f11 f12");
+    if air {
+        place(0., 0., 1., 1., "escape f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12");
+        place(14., 0., 1., 1., "insert delete");
+    } else {
+        place(0., 0., 1.25, 1., "escape");
+        place(1.75, 0., 1., 1., "f1 f2 f3 f4");
+        place(6.125, 0., 1., 1., "f5 f6 f7 f8");
+        place(10.5, 0., 1., 1., "f9 f10 f11 f12");
+    }
+    let top = if air { 1. } else { 1.25 };
     // ISO macOS virtual key 0x0A (Section) is beside 1, and 0x32 (Grave)
     // is beside left Shift. Keep the key codes used by the event tap.
-    place(0., 1.25, 1., 1., if french { "intl_backslash" } else { "grave" });
-    place(1., 1.25, 1., 1., "1 2 3 4 5 6 7 8 9 0 minus equal");
-    place(13., 1.25, 2., 1., "backspace");
-    place(0., 2.25, 1.5, 1., "tab");
-    place(1.5, 2.25, 1., 1., "q w e r t y u i o p left_bracket right_bracket");
-    // Leave the Caps Lock position empty. Neuron handles it separately.
-    place(1.75, 3.25, 1., 1., "a s d f g h j k l semicolon quote");
+    place(0., top, 1., 1., if french { "intl_backslash" } else { "grave" });
+    place(1., top, 1., 1., "1 2 3 4 5 6 7 8 9 0 minus equal");
+    place(13., top, 2., 1., "backspace");
+    place(0., top + 1., 1.5, 1., "tab");
+    place(1.5, top + 1., 1., 1., "q w e r t y u i o p left_bracket right_bracket");
+    // Caps Lock has no assignable control.
+    place(1.75, top + 2., 1., 1., "a s d f g h j k l semicolon quote");
     if french {
-        place(12.75, 3.25, 1., 1., "backslash");
-        place(13.75, 2.25, 1.25, 2., "enter");
-        place(0., 4.25, 1.25, 1., "left_shift");
-        place(1.25, 4.25, 1., 1., "grave");
+        place(12.75, top + 2., 1., 1., "backslash");
+        place(13.75, top + 1., 1.25, 2., "enter");
+        place(0., top + 3., 1.25, 1., "left_shift");
+        place(1.25, top + 3., 1., 1., "grave");
     } else {
-        place(13.5, 2.25, 1.5, 1., "backslash");
-        place(12.75, 3.25, 2.25, 1., "enter");
-        place(0., 4.25, 2.25, 1., "left_shift");
+        place(13.5, top + 1., 1.5, 1., "backslash");
+        place(12.75, top + 2., 2.25, 1., "enter");
+        place(0., top + 3., 2.25, 1., "left_shift");
     }
-    place(2.25, 4.25, 1., 1., "z x c v b n m comma period slash");
+    place(2.25, top + 3., 1., 1., "z x c v b n m comma period slash");
+    if air {
+        place(15., 1., 1., 1., "page_up");
+        place(15., 2., 1., 1., "page_down");
+        place(15., 3., 1., 1., "home");
+        place(12.25, 4., 1.75, 1., "right_shift");
+        place(14., 4., 1., 1., "up end");
+        place(0., 5., 1.25, 1., "left_control left_alt left_gui");
+        place(3.75, 5., 6.25, 1., "space");
+        place(10., 5., 1., 1., "right_gui");
+        place(12., 5., 1., 1., "right_control left down right");
+        return keys;
+    }
+    let external = board == Board::Full;
     place(12.25, 4.25, 2.75, 1., "right_shift");
     let extra = if external { 0.5 } else { 0. };
     place(0., 5.25, 1. + extra, 1., "left_control left_alt left_gui");
@@ -125,6 +179,17 @@ fn french_legend(name: &str) -> Option<&'static str> {
     })
 }
 
+fn air75_legend(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "page_up" => "PgUp",
+        "page_down" => "PgDn",
+        "home" => "Home",
+        "end" => "End",
+        "delete" => "Del",
+        _ => return None,
+    })
+}
+
 fn legend<'a>(name: &'a str, fallback: &'a str) -> &'a str {
     match name {
         "intl_backslash" => "ISO",
@@ -153,22 +218,26 @@ impl Studio {
     }
 
     pub(super) fn keyboard_position_hidden(&self, index: usize) -> bool {
-        !self.list
-            && self.session.unit().kind.standard_keyboard()
-            && self.session.controls().get(index).is_some_and(|c| c.position == 0x64)
-            && !self.french_diagram()
+        let unit = self.session.unit();
+        if self.list || !unit.kind.standard_keyboard() {
+            return false;
+        }
+        let Some(neuron_core::Signal::Key(key)) = self.session.controls().get(index).and_then(|c| c.signal) else {
+            return false;
+        };
+        !Board::for_unit(unit).layout(self.french_diagram()).contains_key(&key)
     }
 
     // HID usages are alphabetical. On the diagram, follow the adjoining
     // row or column instead, including keys spanning multiple cells.
     pub(super) fn move_on_keyboard(&mut self, direction: &str) {
-        let board = layout(self.session.unit().kind == Device::ExternalKeyboard, self.french_diagram());
+        let board = Board::for_unit(self.session.unit()).layout(self.french_diagram());
         let s = &mut self.session;
         let at = |control: &model::Control| {
             let neuron_core::Signal::Key(key) = control.signal? else { return None };
             board.get(&key)
         };
-        // The ISO-only key can still be selected in the complete list.
+        // The complete list can select positions absent from this diagram.
         let Some(from) = at(s.control()).or_else(|| board.get(&Key::LEFT_SHIFT)) else { return };
         let next = s
             .controls()
@@ -234,32 +303,61 @@ impl Studio {
     pub(super) fn standard_keyboard(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
-        let external = s.unit().kind == Device::ExternalKeyboard;
+        let board = Board::for_unit(s.unit());
         let french = self.french_diagram();
-        let columns = if external { FULL } else { COMPACT };
-        let pitch = ((width - 56.) / columns).min((height - 44.) / HEIGHT).clamp(20., 66.);
+        let (columns, rows) = board.size();
+        let layout = board.layout(french);
+        let pitch = ((width - 56.) / columns).min((height - 44.) / rows).clamp(20., 66.);
         let gap = (pitch * 0.09).clamp(3., 6.);
         let mut face = div()
             .relative()
             .w(px(columns * pitch + 20.))
-            .h(px(HEIGHT * pitch + 20.))
+            .h(px(rows * pitch + 20.))
             .rounded(px(15.))
             .bg(rgb(t.panel))
             .border_1()
             .border_color(rgb(t.stroke))
             .shadow_lg();
+        let radius = px((pitch * 0.15).min(9.));
+        if board == Board::Air75 {
+            // Physical landmarks only. None has a standalone input in the editor.
+            for (id, label, x, y, width) in
+                [("air-capture", "⛶", 13., 0., 1.), ("air-caps", "⇪", 0., 3., 1.75), ("air-fn", "Fn", 11., 5., 1.)]
+            {
+                face = face.child(
+                    row()
+                        .id(id)
+                        .test_support()
+                        .absolute()
+                        .left(px(10. + x * pitch + gap / 2.))
+                        .top(px(10. + y * pitch + gap / 2.))
+                        .w(px(width * pitch - gap))
+                        .h(px(pitch - gap))
+                        .justify_center()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(rgb(t.stroke))
+                        .child(bold(label, (pitch * 0.3).clamp(10., 16.), t.dim)),
+                );
+            }
+        }
         for (i, control) in s.controls().iter().enumerate() {
             let Some(neuron_core::Signal::Key(key)) = control.signal else { continue };
-            let Some(cap) = layout(external, french).get(&key) else { continue };
+            let Some(cap) = layout.get(&key) else { continue };
             let name = key.name().unwrap_or_default();
             let guide = french.then(|| french_legend(name)).flatten();
-            let label = guide.unwrap_or_else(|| legend(name, &control.native));
+            let printed = if board == Board::Air75 { air75_legend(name) } else { None };
+            let label = guide.or(printed).unwrap_or_else(|| legend(name, &control.native));
             let source = guide.map_or_else(|| control.name.clone(), |g| format!("{g} · Position US {}", control.name));
             let bound = s.visible_binding(i).is_some();
             let hint = if bound { format!("{source} → {}", s.visible_label(i)) } else { source };
             let selected = self.control_selected(i) && (self.page != Page::Test || s.trace.is_some());
             let ink = if bound { t.green } else { t.text };
-            let font = (pitch * if label.chars().count() > 2 { 0.26 } else { 0.33 }).clamp(10., 16.);
+            let font = if printed.is_some() {
+                (pitch * 0.24).clamp(8., 14.)
+            } else {
+                (pitch * if label.chars().count() > 2 { 0.26 } else { 0.33 }).clamp(10., 16.)
+            };
             let fill = if selected { t.tint } else { t.raised };
             let stroke = if selected {
                 t.accent
@@ -268,7 +366,7 @@ impl Studio {
             } else {
                 t.stroke
             };
-            let radius = px((pitch * 0.15).min(9.));
+            let iso = french && name == "enter";
             face = face.child(
                 button(("keyboard-key", control.position), hint.clone(), cx, move |studio, w, cx| {
                     studio.pick_control(i, w, cx)
@@ -280,33 +378,44 @@ impl Studio {
                 .h(px(cap.height * pitch - gap))
                 .rounded(radius)
                 .bg(rgb(fill))
-                .border_1()
-                .border_color(rgb(stroke))
-                .when(french && name == "enter", |cap| {
-                    // The upper row overhangs the lower stem of ISO Return.
-                    cap.group("iso-enter").rounded_tl_none().child(
-                        div()
-                            .id("iso-enter-wing")
-                            .test_support()
-                            .absolute()
-                            .left(px(-pitch * 0.25 - 1.))
-                            .top(px(-1.))
-                            .w(px(pitch * 0.25 + 2.))
-                            .h(px(pitch - gap))
-                            .rounded_l(radius)
-                            .bg(rgb(fill))
-                            .border_l_1()
-                            .border_t_1()
-                            .border_b_1()
-                            .border_color(rgb(stroke))
-                            .group_hover("iso-enter", move |d| d.bg(rgb(t.hover)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |studio, _, w, cx| {
-                                cx.stop_propagation();
-                                studio.pick_control(i, w, cx);
-                                cx.notify();
-                            })),
-                    )
+                .when(!iso, |cap| cap.border_1().border_color(rgb(stroke)))
+                .when(iso, |cap| {
+                    // GPUI paints a parent's border last. Paint the stem outline first
+                    // so the overhang covers the inside edge, including on Retina.
+                    cap.group("iso-enter")
+                        .rounded_tl_none()
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(radius)
+                                .rounded_tl_none()
+                                .border_1()
+                                .border_color(rgb(stroke)),
+                        )
+                        .child(
+                            div()
+                                .id("iso-enter-wing")
+                                .test_support()
+                                .absolute()
+                                .left(px(-pitch * 0.25))
+                                .top(px(0.))
+                                .w(px(pitch * 0.25 + 1.))
+                                .h(px(pitch - gap))
+                                .rounded_l(radius)
+                                .bg(rgb(fill))
+                                .border_l_1()
+                                .border_t_1()
+                                .border_b_1()
+                                .border_color(rgb(stroke))
+                                .group_hover("iso-enter", move |d| d.bg(rgb(t.hover)))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |studio, _, w, cx| {
+                                    cx.stop_propagation();
+                                    studio.pick_control(i, w, cx);
+                                    cx.notify();
+                                })),
+                        )
                 })
                 .aria_selected(selected)
                 .children(self.control_anchor(i))
