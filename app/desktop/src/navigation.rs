@@ -86,16 +86,16 @@ impl Library {
         if query.trim().is_empty() {
             return items.collect();
         }
+        let drafts_only = query.split_whitespace().any(|word| word == "brouillon");
+        let words: Vec<_> = query.split_whitespace().filter(|&word| word != "brouillon").collect();
+        let letter = match words.as_slice() {
+            [word] if matches!(word.as_bytes(), [b'a'..=b'z']) => Key::from_name(word),
+            _ => None,
+        };
         if self == Keys && s.native {
             // Keep exact assignments ahead of partial matches (F1 before F17),
             // and keep duplicate assignments in physical order.
-            let drafts_only = query.split_whitespace().any(|word| word == "brouillon");
-            let words: Vec<_> = query.split_whitespace().filter(|&word| word != "brouillon").collect();
             let phrase = words.join(" ");
-            let letter = match phrase.as_bytes() {
-                [b'a'..=b'z'] => Key::from_name(&phrase),
-                _ => None,
-            };
             let mut exact = Vec::new();
             let mut other = Vec::new();
             for i in items {
@@ -150,6 +150,10 @@ impl Library {
                 }
                 if let KeyLayers(pos) = self {
                     let (label, modified) = s.defy_assignment(i, pos);
+                    if let Some(key) = letter {
+                        return (!drafts_only || modified)
+                            && (key.name() == Some(terms.as_str()) || s.assignment_has_letter((i, pos), key));
+                    }
                     terms.push_str(&format!(" couche {} {}", i + 1, searchable(&label)));
                     if modified {
                         terms.push_str(" brouillon");

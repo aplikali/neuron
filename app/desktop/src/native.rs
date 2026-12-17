@@ -339,9 +339,12 @@ impl Session {
 
     // Match actual keys in chords. The D in "⇧ D" denotes the right Shift key.
     pub(super) fn native_has_letter(&self, index: usize, letter: Key) -> bool {
-        match self.native_change(index).cloned().or_else(|| self.original(index)) {
-            Some(Value::Button(R::Key { key, .. })) => key == letter,
-            Some(Value::Key(K::Keys { keys })) => keys.contains(&letter),
+        self.location(index).is_some_and(|at| self.assignment_has_letter(at, letter))
+    }
+    pub(super) fn assignment_has_letter(&self, at: Location, letter: Key) -> bool {
+        match self.assignment(at) {
+            Some((Value::Button(R::Key { key, .. }), _)) => key == letter,
+            Some((Value::Key(K::Keys { keys }), _)) => keys.contains(&letter),
             _ => false,
         }
     }
