@@ -387,8 +387,13 @@ impl Studio {
         for i in 0..s.controls().len() {
             let on = self.control_selected(i);
             let name = s.list_name(i);
+            let label = (!standard).then(|| s.native_detail(i));
+            let hint = match &label {
+                Some(label) if s.native => format!("{name} · {label}"),
+                _ => name.clone(),
+            };
             list = list.child(
-                button(("input", i), name.clone(), cx, move |s, w, cx| s.pick_control(i, w, cx))
+                button(("input", i), hint, cx, move |s, w, cx| s.pick_control(i, w, cx))
                     .children((!focused && i == s.selected).then(|| self.anchor()))
                     .aria_selected(on)
                     .justify_start()
@@ -401,8 +406,12 @@ impl Studio {
                         |d| d.flex_1(),
                         |d| d.w(px(132.)),
                     ))
-                    .when(!standard, |d| {
-                        d.child(text(s.native_label(i), 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
+                    .when_some(label, |d, label| {
+                        d.when(s.native, |d| {
+                            let hint = label.clone();
+                            d.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                        })
+                        .child(text(label, 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
                     })
                     .when(!s.native, |d| {
                         d.child(

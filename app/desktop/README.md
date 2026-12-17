@@ -541,7 +541,10 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   across scans and device switches.
   **Écrire sur l’appareil** (⌘S) asks for confirmation before writing the edited profile's
   two layers together or all edited Defy layers. Review the original and proposed values
-  for each control. A missing reading or a conflicting value blocks confirmation. Cancel and
+  for each control. Drafts, search and write reviews spell out track commands and right-hand
+  modifiers so you can distinguish them from navigation buttons and key combinations.
+  Hover over a truncated change or conflict to read the full text.
+  A missing reading or a conflicting value blocks confirmation. Cancel and
   refresh with ⌘R, or use **×** to drop just that edit. Back in the editor, ⌘Z restores it.
   A value already applied during an earlier attempt is safe to retry.
   The service checks the original assignments again,

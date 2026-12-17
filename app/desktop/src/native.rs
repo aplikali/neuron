@@ -60,24 +60,31 @@ impl Value {
             },
         }
     }
-    // Two short diagram labels can be identical even when the buttons send
-    // different commands. Keep these distinctions in the layer comparison.
-    fn layer_label(&self) -> String {
+
+    // Diagrams abbreviate commands that must stay distinct when reviewing a write.
+    pub(super) fn detail(&self) -> String {
         use neuron_core::MediaKey;
+        fn key_name(key: Key) -> String {
+            match key.name() {
+                Some("right_shift") => "Maj droite".into(),
+                Some("right_alt") => "Option droite".into(),
+                Some("right_control") => "Contrôle droit".into(),
+                Some("right_gui") => "Commande droite".into(),
+                _ => model::key_label(key),
+            }
+        }
         match self {
-            Self::Button(R::Media { media: MediaKey::PreviousTrack }) => "Piste précédente".into(),
-            Self::Button(R::Media { media: MediaKey::NextTrack }) => "Piste suivante".into(),
+            Self::Button(R::Media { media }) | Self::Key(K::Media { media }) => match media {
+                MediaKey::PreviousTrack => "Piste précédente".into(),
+                MediaKey::NextTrack => "Piste suivante".into(),
+                _ => self.label(),
+            },
+            Self::Key(K::Keys { keys }) => keys.iter().copied().map(key_name).collect::<Vec<_>>().join(" + "),
             Self::Button(action @ R::Key { .. }) => action
                 .signals()
                 .into_iter()
                 .map(|signal| match signal {
-                    Signal::Key(key) => match key.name() {
-                        Some("right_shift") => "Maj droite".into(),
-                        Some("right_alt") => "Option droite".into(),
-                        Some("right_control") => "Contrôle droit".into(),
-                        Some("right_gui") => "Commande droite".into(),
-                        _ => model::key_label(key),
-                    },
+                    Signal::Key(key) => key_name(key),
                     _ => live::signal_name(signal),
                 })
                 .collect::<Vec<_>>()
@@ -299,34 +306,45 @@ impl Session {
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
     }
+    fn assignment(&self, at: Location) -> Option<(Value, bool)> {
+        if let Some(patch) = self.draft().and_then(|d| d.current.get(&at)) {
+            return Some((patch.now.clone(), true));
+        }
+        Some((self.read_assignment(at)?, false))
+    }
+    pub(super) fn native_detail(&self, i: usize) -> String {
+        if self.native
+            && let Some((value, _)) = self.location(i).and_then(|at| self.assignment(at))
+        {
+            return value.detail();
+        }
+        self.native_label(i)
+    }
     pub(super) fn razer_layer_assignments(&self) -> Option<[(String, bool); 2]> {
         let slot = self.native_profiles()?.shown();
         if !self.native_editable() {
             return None;
         }
         let (_, button) = self.location(self.selected)?;
-        let draft = self.draft();
         let assignment = |layer: usize| {
             // The inspector keeps its physical selection across the two previews.
             if slot.layers[layer].1.get(self.selected)?.id != self.control().id {
                 return None;
             }
-            let at = (layer, button);
-            let change = draft.and_then(|d| d.current.get(&at));
-            let label = match change {
-                Some(patch) => patch.now.layer_label(),
-                None => self.read_assignment(at)?.layer_label(),
-            };
-            Some((label, change.is_some()))
+            let (value, modified) = self.assignment((layer, button))?;
+            Some((value.detail(), modified))
         };
         Some([assignment(0)?, assignment(1)?])
     }
 
     // Match actual keys in chords. The D in "⇧ D" denotes the right Shift key.
     pub(super) fn native_has_letter(&self, index: usize, letter: Key) -> bool {
-        match self.native_change(index).cloned().or_else(|| self.original(index)) {
-            Some(Value::Button(R::Key { key, .. })) => key == letter,
-            Some(Value::Key(K::Keys { keys })) => keys.contains(&letter),
+        self.location(index).is_some_and(|at| self.assignment_has_letter(at, letter))
+    }
+    pub(super) fn assignment_has_letter(&self, at: Location, letter: Key) -> bool {
+        match self.assignment(at) {
+            Some((Value::Button(R::Key { key, .. }), _)) => key == letter,
+            Some((Value::Key(K::Keys { keys }), _)) => keys.contains(&letter),
             _ => false,
         }
     }
@@ -334,12 +352,8 @@ impl Session {
     /// Use the same physical position on every layer, even when two keys send
     /// the same signal. Transparent and disabled are distinct stored values.
     pub(super) fn defy_assignment(&self, layer: usize, position: usize) -> (String, bool) {
-        if let Some(patch) = self.draft().and_then(|d| d.current.get(&(layer, position))) {
-            return (patch.now.label(), true);
-        }
-        let code = self.unit().reading.as_ref().and_then(|r| r.codes.get(layer)?.get(position));
-        let label = code.map_or_else(|| "Non lu".to_owned(), |&code| Value::Key(K::from_code(code)).label());
-        (label, false)
+        self.assignment((layer, position))
+            .map_or_else(|| ("Non lu".into(), false), |(value, modified)| (value.detail(), modified))
     }
     /// Profile inputs that no position on any known Defy layer can currently edit.
     pub(super) fn offboard_keys(&self) -> Vec<Key> {
@@ -487,7 +501,7 @@ impl Session {
             }
             _ => false,
         };
-        (!matches).then(|| read.label())
+        (!matches).then(|| read.detail())
     }
     pub(super) fn native_conflicts(&self) -> bool {
         self.draft().is_some_and(|d| d.changes().any(|(at, was, now)| self.native_conflict(at, was, now).is_some()))
