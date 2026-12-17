@@ -693,7 +693,7 @@ impl Studio {
                         t.accent,
                     ));
                 }
-                panel = panel.w(px(562.)).child(self.native_draft_details(&review.target, Some(cx)));
+                panel = panel.w(px(562.)).child(self.native_draft_details(&review.target, cx));
                 let count = s.native_count();
                 let noun = if count == 1 { "modification" } else { "modifications" };
                 (
@@ -708,7 +708,7 @@ impl Studio {
                 )
             }
             DiscardNative { target, .. } => {
-                panel = panel.w(px(562.)).child(self.native_draft_details(target, None));
+                panel = panel.w(px(562.)).child(self.native_draft_details(target, cx));
                 (
                     "Abandonner le brouillon",
                     "L’abandon efface ces modifications sans toucher à la mémoire de l’appareil.".into(),

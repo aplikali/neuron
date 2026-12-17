@@ -3,6 +3,64 @@ use super::*;
 use gpui_kit::base::TestSupportExt;
 use native::Target;
 
+impl live::Reading {
+    fn button_index(&self, pos: usize) -> Option<usize> {
+        let buttons = &self.razer.as_ref()?.buttons;
+        self.base.iter().position(|c| buttons.get(&c.id).copied().map(usize::from) == Some(pos))
+    }
+}
+
+struct Destination<'a> {
+    unit: usize,
+    preview: Option<usize>,
+    read: &'a live::Reading,
+}
+
+impl Destination<'_> {
+    fn control(&self, (layer, pos): native::Location) -> Option<usize> {
+        if let Some(profiles) = &self.read.razer {
+            // Even before an inactive slot loads, its controls follow the model's order.
+            profiles.slots.get(self.preview?)?.layers.get(layer)?;
+            self.read.button_index(pos)
+        } else {
+            self.read.layers.get(layer)?.1.iter().position(|c| c.position == pos)
+        }
+    }
+}
+
+impl Studio {
+    fn draft_destination(&self, (id, slot, map): &Target) -> Result<Destination<'_>, &'static str> {
+        // An open dialog defers inventory changes. Do not focus the old keymap
+        // just before a queued read can replace it.
+        if self.live.as_ref().is_some_and(|live| live.busy || live.next_read.is_some()) {
+            return Err(
+                "Lecture en attente. Ferme les brouillons avec Échap deux fois, puis rouvre-les après la lecture.",
+            );
+        }
+        let unavailable = "Ferme les brouillons avec Échap deux fois, reconnecte l’appareil et actualise avec ⌘R.";
+        let unit = self.session.units.iter().position(|u| u.id == *id).ok_or(unavailable)?;
+        let u = &self.session.units[unit];
+        let read = u.reading.as_ref().filter(|r| r.status == live::State::Ready).ok_or(unavailable)?;
+        if read.keymaps.as_ref().map(|m| m.active) != *map
+            || (u.kind == Device::TartarusV2 && (map.is_none() || read.active != Some(*slot)))
+        {
+            return Err(
+                "Ferme les brouillons avec Échap deux fois. Reviens à ce profil et à cette disposition sur le pavé, puis actualise avec ⌘R.",
+            );
+        }
+        let preview = if u.kind == Device::Keyboard && *slot == 0 && map.is_none() {
+            None
+        } else {
+            let index = read.razer.as_ref().and_then(|p| p.slots.iter().position(|s| s.number == *slot));
+            Some(
+                index
+                    .ok_or("Profil introuvable. Ferme les brouillons avec Échap deux fois, puis actualise avec ⌘R.")?,
+            )
+        };
+        Ok(Destination { unit, preview, read })
+    }
+}
+
 impl Session {
     fn draft_title(&self, (id, slot, map): &Target) -> (String, String) {
         let unit = self.units.iter().find(|u| u.id == *id);
@@ -80,11 +138,43 @@ impl Studio {
         }
     }
 
-    pub(super) fn native_draft_details(&self, target: &Target, review: Option<&Context<Self>>) -> Div {
+    fn show_edit(&mut self, target: &Target, at: native::Location, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor::Op::DiscardNative { target: current, from_list: true }) = &self.modal else { return };
+        let s = &self.session;
+        if current != target
+            || self.is_saving()
+            || !s.drafts.get(target).is_some_and(|d| d.changes().any(|(loc, ..)| loc == at))
+        {
+            return;
+        }
+        let Ok(dest) = self.draft_destination(target) else { return };
+        let Some(control) = dest.control(at) else { return };
+        let (unit, preview) = (dest.unit, dest.preview);
+
+        self.modal = None;
+        w.focus(&self.focus, cx);
+        self.reset_device_view();
+        self.session.select_slot(unit);
+        self.device_scroll.scroll_to_item(unit);
+        if let Some(index) = preview {
+            self.select_native_profile(index, cx);
+        }
+        self.session.native = true;
+        self.session.preview_layer(at.0);
+        self.session.selected = control;
+        self.list = true;
+        self.key_focus = ControlFocus::Physical;
+        self.input_scroll.scroll_to_item(control + 1);
+        cx.notify();
+    }
+
+    pub(super) fn native_draft_details(&self, target: &Target, cx: &Context<Self>) -> Div {
+        let review = matches!(self.modal, Some(editor::Op::SaveNative(_)));
+        let from_list = matches!(self.modal, Some(editor::Op::DiscardNative { from_list: true, .. }));
         let t = self.theme;
         let s = &self.session;
         let (name, mut detail) = s.draft_title(target);
-        if review.is_some() && target.1 != 0 && s.native_name() != format!("Profil {}", target.1) {
+        if review && target.1 != 0 && s.native_name() != format!("Profil {}", target.1) {
             detail.push_str(&format!(" · {}", s.native_name()));
         }
         let panel = col()
@@ -98,27 +188,26 @@ impl Studio {
             .child(text(detail, 13., t.sub).truncate());
         let Some(draft) = s.drafts.get(target) else { return panel };
         let reading = s.units.iter().find(|u| u.id == target.0).and_then(|u| u.reading.as_ref());
-        let mut changes = col()
-            .id("native-changes")
-            .overflow_y_scroll()
-            .max_h(px(if review.is_some() { 220. } else { 308. }))
-            .gap(px(2.));
+        let destination = from_list.then(|| self.draft_destination(target));
+        let panel = match &destination {
+            Some(Err(message)) => panel.child(text(*message, 12., t.sub)),
+            _ => panel,
+        };
+        let mut changes =
+            col().id("native-changes").overflow_y_scroll().max_h(px(if review { 220. } else { 308. })).gap(px(2.));
         for (i, ((layer, pos), was, now)) in draft.changes().enumerate() {
             let control = if target.1 == 0 {
                 format!("Couche {} · Touche {}", layer + 1, pos + 1)
             } else {
                 let mode = if layer == 0 { "Standard" } else { "Hypershift" };
-                let button = reading.and_then(|r| {
-                    let profiles = r.razer.as_ref()?;
-                    r.base.iter().find(|c| profiles.buttons.get(&c.id).copied().map(usize::from) == Some(pos))
-                });
+                let button = reading.and_then(|r| r.base.get(r.button_index(pos)?));
                 let name = button.map_or_else(|| format!("Bouton {pos}"), |c| c.name.clone());
                 format!("{mode} · {name}")
             };
             let (before, after) = (was.label(), now.label());
             let hint = format!("{control} · {before} → {after}");
             let at = (layer, pos);
-            let conflict = review.and_then(|_| s.native_conflict(at, was, now));
+            let conflict = if review { s.native_conflict(at, was, now) } else { None };
             let mut item = row()
                 .id(("native-change", i))
                 .test_support()
@@ -130,7 +219,7 @@ impl Studio {
                 .child(text(before, 13., t.sub).flex_1().min_w_0().truncate())
                 .child(icon("arrow-right", 14., t.dim))
                 .child(bold(after, 13., t.text).flex_1().min_w_0().truncate());
-            if let Some(cx) = review {
+            if review {
                 item = item.child(
                     button(
                         ("remove-native-change", i),
@@ -143,6 +232,23 @@ impl Studio {
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .tooltip(|w, cx| Tooltip::new("Retirer du brouillon · ⌘Z pour annuler dans l’éditeur").build(w, cx))
                     .child(icon("x", 14., t.sub)),
+                );
+            } else if let Some(Ok(dest)) = &destination
+                && dest.control(at).is_some()
+                && !self.is_saving()
+            {
+                let target = target.clone();
+                item = item.child(
+                    button(
+                        ("show-native-change", i),
+                        format!("Afficher dans l’éditeur · {control}"),
+                        cx,
+                        move |studio, w, cx| studio.show_edit(&target, at, w, cx),
+                    )
+                    .h(px(28.))
+                    .px(px(8.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(bold("Afficher", 12., t.accent)),
                 );
             }
             changes = changes.child(item);
