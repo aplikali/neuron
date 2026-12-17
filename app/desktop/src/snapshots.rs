@@ -129,9 +129,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "recovery-list",
             "recovery-review",
             "recovery-done",
+            "air75",
+            "mac-iso",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
-        for name in scenes.into_iter().skip_while(|name| focused && *name != "workspace-devices") {
+        let keyboards = std::env::args_os().any(|a| a == "--keyboard-views");
+        let start = if keyboards {
+            "recovery-done"
+        } else if focused {
+            "workspace-devices"
+        } else {
+            "mouse"
+        };
+        for name in scenes.into_iter().skip_while(|name| *name != start) {
             if focused {
                 // Capture the contoured highlight at both normal and minimum window sizes.
                 view.update_in(cx, |studio, _, cx| {
@@ -152,7 +162,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 })
                 .unwrap();
             }
-            if !focused || name != "workspace-devices" {
+            if name != start || start == "mouse" {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
@@ -750,7 +760,18 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.toggle_preference(preferences::Setting::Appearance, w, cx);
                         studio.startup = Some(recovery::example("done"));
                     }
-                    "recovery-done" => cx.quit(),
+                    "recovery-done" => {
+                        studio.startup = None;
+                        studio.prepare_live();
+                        studio.live.as_mut().unwrap().update(&mut studio.session, keyboard_inventory());
+                        studio.session.select_slot(2);
+                        w.resize(size(px(1060.), px(680.)));
+                    }
+                    "air75" => {
+                        studio.session.select_slot(1);
+                        w.resize(size(px(1400.), px(900.)));
+                    }
+                    "mac-iso" => cx.quit(),
                     _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();
@@ -759,6 +780,29 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
         }
     })
     .detach();
+}
+
+pub(super) fn keyboard_inventory() -> neuron_runtime::Inventory {
+    let mut inv = reading(&["35ef:0012"]);
+    let id = neuron_io::units::BUILT_IN_KEYBOARD;
+    inv.devices.push(neuron_runtime::DeviceStatus {
+        id: id.into(),
+        connection: id.into(),
+        name: "Clavier intégré".into(),
+        kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+        french_keyboard: true,
+        ..Default::default()
+    });
+
+    inv.devices.push(neuron_runtime::DeviceStatus {
+        id: "19f5:3246".into(),
+        connection: "19f5:3246".into(),
+        name: "NuPhy Air75 V2-2".into(),
+        kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+        keyboard_transport: Some(neuron_io::scan::KeyboardTransport::Bluetooth),
+        ..Default::default()
+    });
+    inv
 }
 
 // Simulated inventory shared by screenshots and interaction tests.

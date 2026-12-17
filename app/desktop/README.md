@@ -169,7 +169,7 @@ layout with a tall Return, shorter left Shift and French symbols. Both parts of 
 open the same assignment. The built-in keyboard starts in FR when its keyboard driver
 reports `KeyboardLanguage = French`. Otherwise the diagram starts in US. Neuron remembers
 a manual choice on this Mac for the built-in keyboard and separately for each external
-vendor/product pair. These are reference diagrams, not model-specific key counts.
+vendor/product pair.
 
 Hover over A on the French diagram, for example, to see its US position Q. The assignment
 menu also gives both names. Changing the diagram leaves the macOS input source, output
@@ -200,7 +200,13 @@ Search for `clavier externe` with ⌘D or choose the keyboard by its product nam
 **Rechercher une touche** includes the navigation cluster, numeric keypad and F13–F20.
 Try `pave 7` for the keypad or `7` for the number row. The list shows standard US
 positions macOS can report. Compact keyboards may lack some of them. Fn, Caps Lock
-and media controls are omitted. These are Neuron profile bindings only.
+and media controls have no entries in this list. These are Neuron profile bindings only.
+
+For the NuPhy Air75 V2, **Schéma** follows the six-row Mac layout, including the
+right-hand navigation column and arrow cluster. Capture, Caps Lock and Fn are dim
+landmarks without standalone assignments. **Liste** and search still expose the full
+set of supported positions, including keypad keys and F13–F20. Other external models
+use the full-size reference diagram.
 
 The footer shows the vendor and product ID that macOS uses for routing. Devices with
 the same pair share one entry and the same bindings, even across USB and Bluetooth.
@@ -811,4 +817,5 @@ The feature enables GPUI test support and the interaction tests. The menu check 
 real window with a temporary catalogue and no input or device access. Add `--diagnostics` to the menu
 check for a 15-second hidden-window interval for CPU and memory sampling. The last command opens a native
 window, captures GPUI scenes at two widths without macOS window decorations, then exits.
+Use `--keyboard-views` with the last command to capture only the Air75 V2 and French ISO diagrams.
 The snapshots and tests use simulated readings only. The normal build omits the capture routine.

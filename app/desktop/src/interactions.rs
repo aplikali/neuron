@@ -964,20 +964,8 @@ fn keyboard_diagram_changes_letter_guides_without_retargeting_a_binding(cx: &mut
 
 #[gpui_kit::test]
 fn keyboard_french_iso_uses_the_hardware_hint_and_keeps_each_model_independent(cx: &mut TestAppContext) {
+    use super::snapshots::keyboard_inventory as inventory;
     use neuron_core::Key;
-    let inventory = || {
-        let mut inv = with_mac_keyboard();
-        inv.devices[1].french_keyboard = true;
-        inv.devices.push(neuron_runtime::DeviceStatus {
-            id: "19f5:3246".into(),
-            connection: "19f5:3246".into(),
-            name: "NuPhy Air75 V2-2".into(),
-            kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
-            keyboard_transport: Some(neuron_io::scan::KeyboardTransport::Bluetooth),
-            ..Default::default()
-        });
-        inv
-    };
     with_studio(cx, 980., 620., |view, w, cx| {
         view.update(cx, |studio, cx| {
             studio.prepare_live();
@@ -1033,6 +1021,61 @@ fn keyboard_french_iso_uses_the_hardware_hint_and_keeps_each_model_independent(c
         assert_eq!(view.read(cx).session.control().id.0, "key:intl_backslash");
         assert!(!view.read(cx).dirty(0));
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn keyboard_air75_keeps_the_navigation_column_and_searches_off_diagram_keys(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, super::snapshots::keyboard_inventory());
+            studio.session.select_slot(2);
+            studio.session.device_names.insert("19f5:3246".into(), "Bureau".into());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let cap = |usage: usize| ("keyboard-key", usage);
+        for french in [false, true] {
+            w.click(("keyboard-guide", french as usize), cx);
+            let mut rects =
+                vec![w.find("air-capture").bounds(), w.find("air-caps").bounds(), w.find("air-fn").bounds()];
+            for c in view.read(cx).session.controls() {
+                let Some(key) = w.try_find(cap(c.position)) else { continue };
+                let b = key.bounds();
+                assert!(b.left() >= px(super::NAV) && b.right() <= w.viewport_size().width);
+                assert!(rects.iter().all(|other| !b.intersects(other)), "{}", c.name);
+                rects.push(b);
+            }
+            assert_eq!(rects.len(), if french { 85 } else { 84 });
+            for hidden in [0x68, 0x5f, 0xe6] {
+                // F13, keypad 7 and right Option
+                assert!(w.try_find(cap(hidden)).is_none());
+            }
+            let right = w.find(cap(0x4f)).bounds();
+            let mut row = right.top();
+            for usage in [0x4d, 0x4a, 0x4e, 0x4b, 0x4c] {
+                // End through Delete
+                let b = w.find(cap(usage)).bounds();
+                assert_eq!(b.left(), right.left());
+                assert!(b.bottom() < row);
+                row = b.top();
+            }
+            assert_eq!(w.find(cap(0x52)).bounds().left(), w.find(cap(0x51)).bounds().left());
+            assert!(w.find(cap(0xe5)).bounds().right() < w.find(cap(0x52)).bounds().left());
+        }
+        w.click(cap(0x52), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:up");
+        w.press("escape", cx);
+        w.press("right", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:end");
+        w.click("find-key", cx);
+        w.input("pave 7", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).list);
+        assert_eq!(view.read(cx).session.control().id.0, "key:num_7");
+        assert!(view.read(cx).popup.is_some());
+        assert!(!view.read(cx).dirty(0));
     });
 }
 
