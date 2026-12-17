@@ -109,20 +109,18 @@ pub struct Trace {
     pub appeared: Option<DeviceId>,
 }
 
-/// What Caps Lock sends on a device whose Caps Lock the profile gives an action
-/// (`Router::caps_lock_devices`). macOS handles Caps Lock itself before any app, so the input
-/// service remaps the device's own key to this one, which devices rarely send, and the router reads
-/// it back as Caps Lock.
-pub(crate) const CAPS_LOCK_STAND_IN: Key = Key::F20;
+/// HID Keypad Comma, outside the standard keyboard editor. Unlike F20, this
+/// cannot also be assigned through the Air75 picker or a Neuron key binding.
+pub(crate) const KEYPAD_COMMA: Key = Key(0x85);
 
 pub(crate) struct Router {
     engine: LayerEngine,
     models: BTreeMap<DeviceId, DeviceModel>,
-    /// The devices whose Caps Lock reaches Neuron as `CAPS_LOCK_STAND_IN`.
-    stand_ins: BTreeSet<DeviceId>,
+    /// The devices whose Caps Lock reaches Neuron as another key, indexed by device.
+    stand_ins: BTreeMap<DeviceId, Key>,
     /// The devices whose stand-in is held down as Caps Lock: its release is Caps Lock's, even once
     /// the device's Caps Lock is its own again.
-    held_stand_ins: BTreeSet<DeviceId>,
+    held_stand_ins: BTreeMap<DeviceId, Key>,
     /// Modifier keys held down whose press reached the system, with how many devices hold each.
     passed: BTreeMap<Key, u32>,
     /// Modifier keys held down whose press Neuron kept from the system.
@@ -149,8 +147,8 @@ impl Router {
         let mut router = Router {
             engine: LayerEngine::new(profile),
             models: BTreeMap::new(),
-            stand_ins: BTreeSet::new(),
-            held_stand_ins: BTreeSet::new(),
+            stand_ins: BTreeMap::new(),
+            held_stand_ins: BTreeMap::new(),
             passed: BTreeMap::new(),
             consumed: BTreeMap::new(),
             posted: BTreeSet::new(),
@@ -167,7 +165,7 @@ impl Router {
     }
 
     /// The devices whose Caps Lock the profile gives an action, on any layer: Neuron must get it
-    /// before macOS does (`CAPS_LOCK_STAND_IN`).
+    /// before macOS does.
     pub(crate) fn caps_lock_devices(&self) -> BTreeSet<DeviceId> {
         let caps_lock = Signal::Key(Key::CAPS_LOCK);
         (self.engine.profile().layers.iter())
@@ -180,12 +178,12 @@ impl Router {
             .collect()
     }
 
-    /// The devices whose Caps Lock now reaches Neuron as `CAPS_LOCK_STAND_IN`.
-    pub(crate) fn set_stand_ins(&mut self, devices: BTreeSet<DeviceId>) {
+    /// The devices whose Caps Lock now reaches Neuron as another key, indexed by device.
+    pub(crate) fn set_stand_ins(&mut self, devices: BTreeMap<DeviceId, Key>) {
         self.stand_ins = devices;
     }
 
-    pub(crate) fn stand_ins(&self) -> &BTreeSet<DeviceId> {
+    pub(crate) fn stand_ins(&self) -> &BTreeMap<DeviceId, Key> {
         &self.stand_ins
     }
 
@@ -229,7 +227,7 @@ impl Router {
         self.engine.holds(device)
             || self.held.keys().any(|(held_on, _)| held_on == device)
             || self.physical.iter().any(|(held_on, _)| held_on.as_ref() == Some(device))
-            || self.held_stand_ins.contains(device)
+            || self.held_stand_ins.contains_key(device)
     }
 
     /// Releases everything Neuron holds down and goes back to the base layer.
@@ -252,17 +250,21 @@ impl Router {
             (true, false) => Stroke::Press,
             (true, true) => Stroke::Repeat,
         };
-        let stand_in = |router: &Router, device: &DeviceId| match stroke {
-            Stroke::Release => router.held_stand_ins.contains(device),
-            _ => router.stand_ins.contains(device),
+        let sources = match stroke {
+            Stroke::Press => &self.stand_ins,
+            _ => &self.held_stand_ins,
         };
-        let Some(device) = device.filter(|device| key == CAPS_LOCK_STAND_IN && stand_in(self, device)) else {
+        let Some(device) = device.filter(|device| sources.get(*device) == Some(&key)) else {
+            if key == KEYPAD_COMMA {
+                // A real JIS keypad comma on an unmanaged keyboard stays outside routing.
+                return (Verdict::Pass { flags }, None);
+            }
             return self.route(device, Signal::Key(key), stroke, flags);
         };
         if stroke == Stroke::Release {
             self.held_stand_ins.remove(device);
-        } else {
-            self.held_stand_ins.insert(device.clone());
+        } else if stroke == Stroke::Press {
+            self.held_stand_ins.insert(device.clone(), key);
         }
         let device = Some(device);
         // The device's Caps Lock. Where the layer leaves it its own role, it locks capitals as
@@ -611,7 +613,7 @@ mod tests {
         let mut r = Router::new(profile, [(NAGA.into(), naga_model()), (TARTARUS.into(), model)]);
         let devices = r.caps_lock_devices();
         assert_eq!(devices, [DEFY.into(), TARTARUS.into()].into());
-        r.set_stand_ins(devices);
+        r.set_stand_ins(devices.into_iter().map(|d| (d, Key::F20)).collect());
         let tartarus = Some(DeviceId::from(TARTARUS));
         // On the base layer, Caps Lock keeps its own role: Neuron locks capitals itself.
         let press = r.key(tartarus.as_ref(), Key::F20, true, false, 0).0;
@@ -629,7 +631,7 @@ mod tests {
         // Held while the profile changes, it is released as Caps Lock, and the next press is one.
         let devices = r.stand_ins().clone();
         r.key(tartarus.as_ref(), Key::F20, true, false, 0);
-        r.set_stand_ins(BTreeSet::new());
+        r.set_stand_ins(BTreeMap::new());
         let release = r.key(tartarus.as_ref(), Key::F20, false, false, 0).0;
         assert_eq!(release, Verdict::Replace(vec![(Output::KeyUp(Key::CAPS_LOCK), 0)]));
         assert_eq!(r.key(tartarus.as_ref(), Key::F20, true, false, 0).0, Verdict::Pass { flags: 0 });

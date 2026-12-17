@@ -91,7 +91,7 @@ fn positions(board: Board, french: bool) -> BTreeMap<Key, Cap> {
     place(13., top, 2., 1., "backspace");
     place(0., top + 1., 1.5, 1., "tab");
     place(1.5, top + 1., 1., 1., "q w e r t y u i o p left_bracket right_bracket");
-    // Caps Lock has no assignable control.
+    place(0., top + 2., 1.75, 1., "caps_lock");
     place(1.75, top + 2., 1., 1., "a s d f g h j k l semicolon quote");
     if french {
         place(12.75, top + 2., 1., 1., "backslash");
@@ -509,9 +509,7 @@ impl Studio {
         }
         if board == Board::Air75 {
             // Physical landmarks only. None has a standalone input in the editor.
-            for (id, label, x, y, width) in
-                [("air-capture", "⛶", 13., 0., 1.), ("air-caps", "⇪", 0., 3., 1.75), ("air-fn", "Fn", 11., 5., 1.)]
-            {
+            for (id, label, x, y, width) in [("air-capture", "⛶", 13., 0., 1.), ("air-fn", "Fn", 11., 5., 1.)] {
                 face = face.child(
                     row()
                         .id(id)

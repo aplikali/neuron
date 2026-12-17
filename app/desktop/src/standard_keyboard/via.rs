@@ -100,7 +100,6 @@ pub(super) fn caps() -> impl Iterator<Item = (&'static str, Cap)> {
         let cap = match name {
             "fn" => Cap { x: 11., y: 5., width: 1., height: 1. },
             "print_screen" => Cap { x: 13., y: 0., width: 1., height: 1. },
-            "caps_lock" => Cap { x: 0., y: 3., width: 1.75, height: 1. },
             _ => Board::Air75.layout(false)[&Key::from_name(name).unwrap()],
         };
         (name, cap)

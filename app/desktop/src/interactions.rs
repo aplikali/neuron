@@ -878,10 +878,15 @@ fn mac_keyboard_edits_a_neuron_profile_only(cx: &mut TestAppContext) {
         assert!(!s.native && !s.has_native() && !s.can_switch_automatically());
         assert!(w.try_find("native").is_none() && w.find("crosshair").visible());
         for (i, c) in s.controls().iter().enumerate() {
-            assert_ne!(c.signal, Some(Signal::Key(Key::CAPS_LOCK)));
             assert_eq!(s.signal(i), c.signal);
             assert_eq!(s.input(i, 0).as_ref(), Some(&c.id));
         }
+        assert!(w.find(("keyboard-key", 0x39usize)).visible());
+        w.click("find-key", cx);
+        w.input("caps lock", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().signal, Some(Signal::Key(Key::CAPS_LOCK)));
+        w.press("escape", cx);
         w.click("find-key", cx);
         w.input("fleche haut", cx);
         w.press("enter", cx);
@@ -1038,8 +1043,7 @@ fn keyboard_air75_keeps_the_navigation_column_and_searches_off_diagram_keys(cx: 
         let cap = |usage: usize| ("keyboard-key", usage);
         for french in [false, true] {
             w.click(("keyboard-guide", french as usize), cx);
-            let mut rects =
-                vec![w.find("air-capture").bounds(), w.find("air-caps").bounds(), w.find("air-fn").bounds()];
+            let mut rects = vec![w.find("air-capture").bounds(), w.find("air-fn").bounds()];
             for c in view.read(cx).session.controls() {
                 let Some(key) = w.try_find(cap(c.position)) else { continue };
                 let b = key.bounds();
@@ -1221,7 +1225,10 @@ fn external_keyboard_edits_follow_the_model_across_refreshes(cx: &mut TestAppCon
         for (q, id) in [("debut", "key:home"), ("f20", "key:f20"), ("pave entree", "key:num_enter"), ("7", "key:7")] {
             assert_eq!(s.controls()[keys.results(s, q)[0]].id.0, id);
         }
-        for hidden in ["key:caps_lock", "key:f21", "key:print_screen"] {
+        for query in ["caps lock", "verr maj", "⇪"] {
+            assert_eq!(s.controls()[keys.results(s, query)[0]].id.0, "key:caps_lock");
+        }
+        for hidden in ["key:f21", "key:print_screen"] {
             assert!(!s.controls().iter().any(|c| c.id.0 == hidden));
         }
         w.click("find-key", cx);
@@ -6808,6 +6815,10 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
             assert!(!view.read(cx).list);
             w.press("escape", cx);
         }
+        w.click(("via-position", 46usize), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:caps_lock");
+        assert!(!view.read(cx).via_mode());
+        w.press("escape", cx);
         assert_eq!(w.find(("via-position", 79usize)).label(), Some("Fn · VIA 0 → MO(1)"));
         w.click(("via-position", 14usize), cx);
         w.press("escape", cx);
@@ -6835,6 +6846,9 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         assert_eq!(w.find(("option", 7usize)).selected(), Some(true));
         w.input("0", cx);
         w.press("enter", cx);
+        w.click(("via-slot", 46usize), cx);
+        assert!(w.try_find(("via-key", 46usize)).is_some());
+        w.press("escape", cx);
         assert_eq!(w.find(("via-slot", 79usize)).label(), Some("Fn · VIA 0 → MO(1)"));
         w.click(("via-slot", 47usize), cx);
         w.click(("via-tab", 1usize), cx);

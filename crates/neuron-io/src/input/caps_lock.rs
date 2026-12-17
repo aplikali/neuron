@@ -1,6 +1,6 @@
 //! Caps Lock on macOS, which handles the key itself before any app, so an event tap can neither
 //! take nor change it. For a device whose Caps Lock the profile gives an action, the input service
-//! has the system remap that device's key to `CAPS_LOCK_STAND_IN` (`hidutil`'s `UserKeyMapping`, on
+//! has the system remap that device's key to a stand-in (`hidutil`'s `UserKeyMapping`, on
 //! that device's services, until it is unplugged), and the router reads it back as Caps Lock. Where
 //! Caps Lock keeps its own role, Neuron locks capitals itself (`IOHIDSetModifierLockState`).
 //! Checked on macOS 27 with the Tartarus Pro, with no administrator rights (2026-12-10).
@@ -11,9 +11,9 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
-use neuron_core::DeviceId;
+use neuron_core::{DeviceId, Key};
 
-use super::router::CAPS_LOCK_STAND_IN;
+use super::router::KEYPAD_COMMA;
 use crate::units;
 
 /// The HID usage of Caps Lock, page 7 (keyboard) in the high bits, as `UserKeyMapping` names keys.
@@ -22,8 +22,15 @@ const CAPS_LOCK_USAGE: u64 = 0x7_0000_0039;
 /// One entry of a `UserKeyMapping`: the key a device sends, and the key the system makes of it.
 type Pair = (u64, u64);
 
-fn stand_in() -> Pair {
-    (CAPS_LOCK_USAGE, 0x7_0000_0000 | u64::from(CAPS_LOCK_STAND_IN.usage()))
+/// Keep the tested F20 route for Razer and Dygma. Ordinary keyboards
+/// expose F20 as a separate input, including through the VIA editor.
+pub(crate) fn replacement(device: &DeviceId) -> Key {
+    let connection = units::connection(&device.0);
+    if units::gives_serial(connection) || crate::is_dygma(connection) { Key::F20 } else { KEYPAD_COMMA }
+}
+
+fn stand_in(device: &DeviceId) -> Pair {
+    (CAPS_LOCK_USAGE, 0x7_0000_0000 | u64::from(replacement(device).usage()))
 }
 
 enum Message {
@@ -89,11 +96,10 @@ fn run(inbox: mpsc::Receiver<Message>) {
         match message {
             Message::Want(devices) => wanted = devices,
             Message::Plugged(device) => {
-                // Remapped again only when it lost it: a write releases the keys held on it.
-                if let Some(before) = applied.get(&device)
-                    && read(&device).is_ok_and(|now| !now.contains(&stand_in()))
-                {
-                    report(&device, write(&device, &with_stand_in(before)));
+                // Reconnecting may bring a different mapping for the same model.
+                // Reconcile from its current mapping only if it lost our entry.
+                if applied.contains_key(&device) && read(&device).is_ok_and(|now| !now.contains(&stand_in(&device))) {
+                    applied.remove(&device);
                 }
             }
             Message::Stop => break,
@@ -108,7 +114,12 @@ fn run(inbox: mpsc::Receiver<Message>) {
 fn reconcile(wanted: &BTreeSet<DeviceId>, applied: &mut BTreeMap<DeviceId, Vec<Pair>>) {
     let gone: Vec<DeviceId> = applied.keys().filter(|device| !wanted.contains(*device)).cloned().collect();
     for device in gone {
-        let result = write(&device, &applied[&device]);
+        let result = read(&device).and_then(|now| {
+            if let Some(restored) = restore(&device, &applied[&device], &now) {
+                write(&device, &restored)?;
+            }
+            Ok(())
+        });
         if result.is_ok() {
             applied.remove(&device);
         }
@@ -123,7 +134,7 @@ fn reconcile(wanted: &BTreeSet<DeviceId>, applied: &mut BTreeMap<DeviceId, Vec<P
                 continue;
             }
         };
-        let result = write(device, &with_stand_in(&before));
+        let result = write(device, &with_stand_in(device, &before));
         if result.is_ok() {
             applied.insert(device.clone(), before);
         }
@@ -138,10 +149,25 @@ fn report(device: &DeviceId, result: Result<(), String>) {
 }
 
 /// `mapping` with Caps Lock sent as its stand-in, in place of what it was mapped to.
-fn with_stand_in(mapping: &[Pair]) -> Vec<Pair> {
+fn with_stand_in(device: &DeviceId, mapping: &[Pair]) -> Vec<Pair> {
     let mut pairs: Vec<Pair> = mapping.iter().copied().filter(|(from, _)| *from != CAPS_LOCK_USAGE).collect();
-    pairs.push(stand_in());
+    pairs.push(stand_in(device));
     pairs
+}
+
+/// Leave later edits alone, including a replacement keyboard's own Caps Lock.
+fn restore(device: &DeviceId, before: &[Pair], now: &[Pair]) -> Option<Vec<Pair>> {
+    if !now.contains(&stand_in(device)) {
+        return None;
+    }
+    if now == with_stand_in(device, before) {
+        return Some(before.to_vec());
+    }
+    let mut result: Vec<_> = now.iter().copied().filter(|pair| *pair != stand_in(device)).collect();
+    if !result.iter().any(|pair| pair.0 == CAPS_LOCK_USAGE) {
+        result.extend(before.iter().filter(|pair| pair.0 == CAPS_LOCK_USAGE));
+    }
+    Some(result)
 }
 
 /// The USB vendor and product ids of `device` (`1532:0244`), and where it is plugged in when it is
@@ -161,17 +187,38 @@ fn usb_ids(device: &DeviceId) -> Option<(u16, u16, Option<u32>)> {
 /// for a device told apart by it: one with another name would be remapped without its events ever
 /// being read back.
 pub(crate) fn remappable(device: &DeviceId) -> bool {
-    usb_ids(device).is_some()
+    matching(device).is_some()
+}
+
+// Keep this predicate aligned with registry::entry. The internal keyboard
+// may have zero IDs. Do not match all zero-ID devices or internal pointers.
+fn matching(device: &DeviceId) -> Option<String> {
+    if device.0 == units::BUILT_IN_KEYBOARD {
+        return Some(
+            concat!(
+                r#"[{"Built-In":true,"PrimaryUsagePage":1,"PrimaryUsage":6,"Transport":"FIFO"},"#,
+                r#"{"Built-In":true,"PrimaryUsagePage":1,"PrimaryUsage":6,"Transport":"SPI"}]"#
+            )
+            .to_owned(),
+        );
+    }
+    let (vendor, product, location) = usb_ids(device)?;
+    if vendor == 0 || product == 0 {
+        return None;
+    }
+    let mut filter = serde_json::json!({"VendorID":vendor,"ProductID":product});
+    if let Some(location) = location {
+        filter["LocationID"] = location.into();
+    }
+    if replacement(device) == KEYPAD_COMMA {
+        filter["PrimaryUsagePage"] = 1.into();
+        filter["PrimaryUsage"] = 6.into();
+    }
+    Some(filter.to_string())
 }
 
 fn hidutil(device: &DeviceId, args: &[&str]) -> Result<String, String> {
-    let (vendor, product, location) = usb_ids(device).ok_or("not a USB device id")?;
-    // Checked on macOS 27 with two identical receivers (2026-12-13): `LocationID` matches only the
-    // services of the one plugged in there.
-    let matching = match location {
-        Some(location) => format!(r#"{{"VendorID":{vendor},"ProductID":{product},"LocationID":{location}}}"#),
-        None => format!(r#"{{"VendorID":{vendor},"ProductID":{product}}}"#),
-    };
+    let matching = matching(device).ok_or("invalid Caps Lock target")?;
     let output = Command::new("/usr/bin/hidutil")
         .args(["property", "--matching", &matching])
         .args(args)
@@ -183,10 +230,43 @@ fn hidutil(device: &DeviceId, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The `UserKeyMapping` of `device`: that of its first service that has one, as the services of one
-/// device get the same.
 fn read(device: &DeviceId) -> Result<Vec<Pair>, String> {
-    hidutil(device, &["--get", "UserKeyMapping"]).map(|text| parse(&text))
+    let text = hidutil(device, &["--get", "UserKeyMapping"])?;
+    if !text.contains("UserKeyMapping") {
+        return Err("no matching HID service".into());
+    }
+    if replacement(device) == KEYPAD_COMMA {
+        return keyboard_mapping(&text).ok_or("unreadable or conflicting keyboard mappings".into());
+    }
+    Ok(parse(&text))
+}
+
+/// A shared keyboard ID can cover multiple services. Only apply a common
+/// mapping when all of them agree and every entry can be restored.
+fn keyboard_mapping(text: &str) -> Option<Vec<Pair>> {
+    let mut common = None;
+    for block in text.split("UserKeyMapping").skip(1) {
+        let block = block.trim_start();
+        let pairs = if block.starts_with("(null)") {
+            vec![]
+        } else {
+            let (body, _) = block.strip_prefix('(')?.split_once(')')?;
+            let pairs = parse(body);
+            if body.matches('{').count() != pairs.len()
+                || body.matches('}').count() != pairs.len()
+                || body.matches('=').count() != 2 * pairs.len()
+                || (pairs.is_empty() && !body.trim().is_empty())
+            {
+                return None;
+            }
+            pairs
+        };
+        if common.as_ref().is_some_and(|previous| *previous != pairs) {
+            return None;
+        }
+        common = Some(pairs);
+    }
+    common
 }
 
 fn write(device: &DeviceId, mapping: &[Pair]) -> Result<(), String> {
@@ -201,7 +281,7 @@ fn write(device: &DeviceId, mapping: &[Pair]) -> Result<(), String> {
 fn parse(text: &str) -> Vec<Pair> {
     let mut pairs = Vec::new();
     let (mut from, mut to) = (None, None);
-    for line in text.lines().skip(1) {
+    for line in text.lines() {
         let line = line.trim();
         // The next service's: the first one with a mapping is enough.
         if line.contains("UserKeyMapping") {
@@ -295,14 +375,63 @@ mod tests {
     }
 )
 ";
+        assert!(keyboard_mapping(mapped).is_none());
+        assert_eq!(keyboard_mapping(mapped.split("10000172f").next().unwrap()), Some(parse(mapped)));
         assert_eq!(parse(mapped), [(0x7_0000_0039, 0x7_0000_006F), (0x7_0000_00E4, 0x7_0000_0029)]);
         let none = "RegistryID  Key                   Value\n10000179e   UserKeyMapping   (null)\n10000172f   UserKeyMapping   (null)\n";
         assert_eq!(parse(none), []);
+        assert_eq!(keyboard_mapping(none), Some(vec![]));
+        assert_eq!(keyboard_mapping("RegistryID Key Value\n"), None);
+        assert_eq!(keyboard_mapping("123 UserKeyMapping (\n{\nHIDKeyboardModifierMappingSrc = 42;\n}\n)"), None);
         let empty = "RegistryID  Key                   Value\n10000179e   UserKeyMapping   (\n)\n";
         assert_eq!(parse(empty), []);
         // The user's own mapping stays; Caps Lock's is replaced.
         let theirs = [(0x7_0000_00E4, 0x7_0000_0029), (CAPS_LOCK_USAGE, 0x7_0000_0029)];
-        assert_eq!(with_stand_in(&theirs), [(0x7_0000_00E4, 0x7_0000_0029), stand_in()]);
+        let tartarus = "1532:0244".into();
+        assert_eq!(with_stand_in(&tartarus, &theirs), [(0x7_0000_00E4, 0x7_0000_0029), stand_in(&tartarus)]);
+    }
+
+    #[test]
+    fn caps_lock_restores_only_the_mapping_it_owns() {
+        let device = DeviceId::from(units::BUILT_IN_KEYBOARD);
+        let before = [(CAPS_LOCK_USAGE, 1), (2, 3)];
+        let active = with_stand_in(&device, &before);
+        assert_eq!(restore(&device, &before, &active), Some(before.to_vec()));
+        let later = [(4, 5), stand_in(&device)];
+        assert_eq!(restore(&device, &before, &later), Some(vec![(4, 5), (CAPS_LOCK_USAGE, 1)]));
+        let other = [(CAPS_LOCK_USAGE, 6), (7, 8)];
+        assert_eq!(restore(&device, &before, &other), None);
+        assert_eq!(restore(&device, &other, &with_stand_in(&device, &other)), Some(other.to_vec()));
+    }
+
+    #[test]
+    fn keyboards_use_scoped_filters_and_keep_f20() {
+        let mac = DeviceId::from(units::BUILT_IN_KEYBOARD);
+        assert!(remappable(&mac));
+        let filter = |d: &DeviceId| serde_json::from_str::<serde_json::Value>(&matching(d).unwrap()).unwrap();
+        assert_eq!(
+            filter(&mac),
+            serde_json::json!([
+                {"PrimaryUsagePage":1,"PrimaryUsage":6,"Built-In":true,"Transport":"FIFO"},
+                {"PrimaryUsagePage":1,"PrimaryUsage":6,"Built-In":true,"Transport":"SPI"}
+            ])
+        );
+        let air = "19f5:3246".into();
+        assert_eq!(
+            filter(&air),
+            serde_json::json!({"VendorID":0x19f5,"ProductID":0x3246,"PrimaryUsagePage":1,"PrimaryUsage":6})
+        );
+        for d in [mac, air] {
+            assert_eq!(stand_in(&d), (CAPS_LOCK_USAGE, 0x7_0000_0085));
+        }
+        let pad = "1532:0244@00000123".into();
+        assert_eq!(filter(&pad), serde_json::json!({"VendorID":0x1532,"ProductID":0x0244,"LocationID":0x123}));
+        assert_eq!(replacement(&pad), Key::F20);
+        assert_eq!(replacement(&"35ef:0012".into()), Key::F20);
+        for id in ["0000:0000", "apple:other", "0000:0001", "1234:0000"] {
+            assert!(!remappable(&id.into()));
+            assert!(matching(&id.into()).is_none());
+        }
     }
 
     #[test]
