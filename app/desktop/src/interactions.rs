@@ -2099,6 +2099,169 @@ fn tartarus_analog_edit_requires_a_click_and_the_original_target(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn native_review_blocks_a_defy_conflict_and_drops_only_that_edit_with_undo(cx: &mut TestAppContext) {
+    use super::{editor::Op, native::Value};
+    use neuron_core::Key;
+    use neuron_devices::defy::KeymapKey;
+    use neuron_runtime::HardwareCommand;
+
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            let s = &mut studio.session;
+            live.update(s, reading(&["35ef:0012"]));
+            s.native = true;
+            for layer in [0, 1] {
+                s.preview_layer(layer);
+                s.stage(Value::Key(KeymapKey::Keys { keys: vec![Key::F17] }));
+            }
+            let mut inv = reading(&["35ef:0012"]);
+            for ((layer, pos), _, _) in s.draft().unwrap().changes() {
+                inv.devices[0].layer_codes[layer][pos] = if layer == 0 { Key::F18 } else { Key::F17 }.usage();
+            }
+            live.update(s, inv);
+            assert!(s.native_save().is_none());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("save-native", cx);
+        assert!(w.find(("native-conflict", 0usize)).visible());
+        assert!(w.try_find(("native-conflict", 1usize)).is_none());
+        w.press("enter", cx);
+        w.click("confirm-op", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::SaveNative(_))));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click(("remove-native-change", 0usize), cx);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.native_count(), 2);
+        w.press("cmd-s", cx);
+        w.click(("remove-native-change", 0usize), cx);
+        w.click("confirm-op", cx);
+        let Some(HardwareCommand::Keys(keys)) = &view.read(cx).live.as_ref().unwrap().test_command else { panic!() };
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].layer, 2);
+    });
+}
+
+#[gpui_kit::test]
+fn native_review_rechecks_mouse_assignments_and_accepts_retries(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, reading(&["razer:A1111"]));
+            s.native = true;
+            s.stage(Value::Button(Action::Disabled));
+            assert!(s.native_save().is_some());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("save-native", cx);
+        for action in [Some(Action::Hypershift), None, Some(Action::Disabled)] {
+            view.update(cx, |studio, cx| {
+                let s = &mut studio.session;
+                let ((_, pos), _, _) = s.draft().unwrap().changes().next().unwrap();
+                let mut inv = reading(&["razer:A1111"]);
+                let buttons = &mut inv.devices[0].onboard.as_mut().unwrap().buttons;
+                if let Some(value) = action.clone() {
+                    buttons.iter_mut().find(|b| b.button as usize == pos).unwrap().normal = value;
+                } else {
+                    buttons.retain(|b| b.button as usize != pos);
+                }
+                studio.live.as_mut().unwrap().update(s, inv);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            let retry = action == Some(Action::Disabled);
+            assert_eq!(w.try_find(("native-conflict", 0usize)).is_none(), retry);
+            assert_eq!(view.read(cx).session.native_save().is_some(), retry);
+        }
+        w.click(("remove-native-change", 0usize), cx);
+        assert!(view.read(cx).modal.is_none());
+        assert!(!view.read(cx).session.native_dirty());
+        w.press("cmd-z", cx);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn native_review_requires_the_original_connection_and_exact_edits(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, reading(&["razer:A1111"]));
+            s.native = true;
+            s.stage(Value::Button(Action::Disabled));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        for reconnect in [true, false] {
+            w.click("save-native", cx);
+            view.update(cx, |studio, cx| {
+                let s = &mut studio.session;
+                if reconnect {
+                    s.units[s.slot].reading.as_mut().unwrap().address = "1532:00ab@42".into();
+                } else {
+                    s.stage(Value::Button(Action::Hypershift));
+                }
+                assert!(s.native_save().is_some());
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.press("enter", cx);
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            assert!(w.try_find(("remove-native-change", 0usize)).is_none());
+            w.press("escape", cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn native_review_never_follows_the_tartarus_to_another_ready_draft(cx: &mut TestAppContext) {
+    use super::{editor::Op, native::Value};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            for number in [8, 1] {
+                let mut inv = reading(&["1532:02eb"]);
+                inv.devices[0].keymaps.as_mut().unwrap().active = number;
+                studio.live.as_mut().unwrap().update(s, inv);
+                s.native = true;
+                s.select(s.controls().iter().position(|c| c.id.0 == "key_2").unwrap());
+                s.stage(Value::Button(Action::Disabled));
+            }
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("save-native", cx);
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["1532:02eb"]);
+            inv.devices[0].keymaps.as_mut().unwrap().active = 8;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            assert!(studio.session.native_save().is_some());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find(("remove-native-change", 0usize)).is_none());
+        w.press("enter", cx);
+        w.click("confirm-op", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::SaveNative(_))));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert_eq!(view.read(cx).session.native_drafts().count(), 2);
+    });
+}
+
+#[gpui_kit::test]
 fn native_drafts_discard_only_the_chosen_keymap_and_keep_the_active_history(cx: &mut TestAppContext) {
     use super::{editor::Op, native::Value};
     use neuron_devices::razer::mapping::Action;
@@ -3018,7 +3181,7 @@ fn prepare_signal_stages_only_the_previewed_button_and_layer(cx: &mut TestAppCon
         assert!(view.read(cx).session.can_edit());
         w.click("native", cx);
         w.click("save-native", cx);
-        assert!(matches!(view.read(cx).modal, Some(Op::SaveNative)));
+        assert!(matches!(view.read(cx).modal, Some(Op::SaveNative(_))));
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
         w.click("confirm-op", cx);
         let Some(HardwareCommand::Buttons { slot, changes, keymap: None }) =
@@ -3148,6 +3311,20 @@ fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) 
         w.press("escape", cx);
         w.press("cmd-s", cx);
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert!(w.find(("native-conflict", 0usize)).visible());
+        assert!(w.try_find(("native-conflict", 1usize)).is_none());
+        w.click("confirm-op", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.press("escape", cx);
+        // The original assignment is back. A later change can still race the device-side check.
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:A1111", id]));
+            assert_eq!(studio.session.native_count(), 2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-s", cx);
+        assert!(w.try_find(("native-conflict", 0usize)).is_none());
         w.click("confirm-op", cx);
         view.update(cx, |studio, cx| {
             let cmd = studio.live.as_mut().unwrap().test_command.take().unwrap();

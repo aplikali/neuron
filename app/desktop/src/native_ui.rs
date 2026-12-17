@@ -1,6 +1,5 @@
 //! Native firmware actions have different semantics and encodings from Neuron bindings.
 use super::*;
-use editor::Op;
 use hardware::DpiAxes;
 use inspector::{Kind, Picker};
 use native::Value;
@@ -32,7 +31,7 @@ impl Studio {
         bar.when(count > 0, |d| d.child(text(label, 12., t.sub).mr(px(6.)))).child(
             button("save-native", "Écrire sur l’appareil", cx, move |s, w, cx| {
                 if enabled {
-                    s.open_op(Op::SaveNative, w, cx)
+                    s.review_native(w, cx)
                 }
             })
             .h(px(33.))

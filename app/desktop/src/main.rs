@@ -479,7 +479,7 @@ impl Studio {
         } else if self.page == Page::Configure && self.live.is_some() && key.modifiers.platform && key.key == "s" {
             if self.session.native {
                 if self.session.can_save_native() {
-                    self.open_op(editor::Op::SaveNative, w, cx);
+                    self.review_native(w, cx);
                 }
             } else {
                 self.persist(false, cx);

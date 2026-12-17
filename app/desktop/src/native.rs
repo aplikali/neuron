@@ -82,13 +82,30 @@ impl Value {
 
 // Slot zero denotes the Defy keymap, saved as a single unit across all layers.
 pub type Target = (DeviceId, u8, Option<u8>);
-type Location = (usize, usize); // layer index, physical position or Razer button number
+pub(super) type Location = (usize, usize); // layer index, physical position or Razer button number
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Patch {
     was: Value,
     now: Value,
 }
 type Changes = BTreeMap<Location, Patch>;
+// A confirmation belongs to the exact edits and connection the user reviewed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Review {
+    pub(super) target: Target,
+    address: String,
+    changes: Changes,
+}
+
+impl Review {
+    pub(super) fn matches(&self, s: &Session) -> bool {
+        s.can_save_native()
+            && s.target().as_ref() == Some(&self.target)
+            && s.unit().reading.as_ref().is_some_and(|r| r.address == self.address)
+            && s.draft().is_some_and(|d| d.current == self.changes)
+    }
+}
+
 #[derive(Default)]
 pub struct Draft {
     current: Changes,
@@ -119,15 +136,18 @@ impl Draft {
             Some(p) if !restore && p.now == value => return,
             _ => {}
         }
+        self.checkpoint();
+        let was = self.current.remove(&location).map_or(read, |p| p.was);
+        if !restore && was != value {
+            self.current.insert(location, Patch { was, now: value });
+        }
+    }
+    fn checkpoint(&mut self) {
         if self.undo.len() >= 80 {
             self.undo.remove(0);
         }
         self.undo.push(self.current.clone());
         self.redo.clear();
-        let was = self.current.remove(&location).map_or(read, |p| p.was);
-        if !restore && was != value {
-            self.current.insert(location, Patch { was, now: value });
-        }
     }
     pub fn removes_click(&self) -> bool {
         self.current.get(&(0, 1)).is_some_and(|p| matches!(&p.now,Value::Button(a) if *a!=R::MouseButton{button:1}))
@@ -238,7 +258,9 @@ impl Session {
         Some((self.unit().native_layer, position))
     }
     pub fn original(&self, i: usize) -> Option<Value> {
-        let (layer, pos) = self.location(i)?;
+        self.read_assignment(self.location(i)?)
+    }
+    fn read_assignment(&self, (layer, pos): Location) -> Option<Value> {
         let read = self.unit().reading.as_ref()?;
         if let Some(p) = &read.razer {
             let b = p.shown().mappings.iter().find(|b| b.button as usize == pos)?;
@@ -369,8 +391,51 @@ impl Session {
             && self.native_count() > 0
             && self.native_profiles().is_none_or(|p| p.shown().state == razer::Load::Ready)
     }
-    pub fn native_save(&self) -> Option<HardwareCommand> {
+    pub(super) fn native_review(&self) -> Option<Review> {
         if !self.can_save_native() {
+            return None;
+        }
+        Some(Review {
+            target: self.target()?,
+            address: self.unit().reading.as_ref()?.address.clone(),
+            changes: self.draft()?.current.clone(),
+        })
+    }
+
+    pub(super) fn remove_native_change(&mut self, review: &Review, at: Location) -> bool {
+        if review.matches(self)
+            && let Some(draft) = self.drafts.get_mut(&review.target)
+            && draft.current.contains_key(&at)
+        {
+            draft.checkpoint();
+            draft.current.remove(&at);
+            return true;
+        }
+        false
+    }
+
+    // Mirror the write guards, including retries after a partial write. The
+    // service still reads the device again immediately before writing.
+    pub(super) fn native_conflict(&self, at: Location, was: &Value, now: &Value) -> Option<String> {
+        let Some(read) = self.read_assignment(at) else { return Some("Non lu".into()) };
+        let matches = match (&read, was, now) {
+            (Value::Button(actual), Value::Button(old), Value::Button(new)) => {
+                *actual == old.as_held() || *actual == new.as_held()
+            }
+            (Value::Key(actual), Value::Key(old), Value::Key(new)) => {
+                let raw = self.unit().reading.as_ref()?.codes[at.0][at.1];
+                actual == old || new.code() == Ok(raw)
+            }
+            _ => false,
+        };
+        (!matches).then(|| read.label())
+    }
+    pub(super) fn native_conflicts(&self) -> bool {
+        self.draft().is_some_and(|d| d.changes().any(|(at, was, now)| self.native_conflict(at, was, now).is_some()))
+    }
+
+    pub fn native_save(&self) -> Option<HardwareCommand> {
+        if !self.can_save_native() || self.native_conflicts() {
             return None;
         }
         let (_, slot, keymap) = self.target()?;
