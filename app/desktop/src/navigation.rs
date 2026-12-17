@@ -89,21 +89,27 @@ impl Library {
         if self == Keys && s.native {
             // Keep exact assignments ahead of partial matches (F1 before F17),
             // and keep duplicate assignments in physical order.
+            let drafts_only = query.split_whitespace().any(|word| word == "brouillon");
+            let words: Vec<_> = query.split_whitespace().filter(|&word| word != "brouillon").collect();
+            let phrase = words.join(" ");
+            let letter = match phrase.as_bytes() {
+                [b'a'..=b'z'] => Key::from_name(&phrase),
+                _ => None,
+            };
             let mut exact = Vec::new();
             let mut other = Vec::new();
             for i in items {
+                if drafts_only && s.native_change(i).is_none() {
+                    continue;
+                }
                 let name = searchable(&s.list_name(i));
                 let action = searchable(&s.native_label(i));
-                let modified = s.native_change(i).is_some();
-                if name == query.trim() || action == query.trim() {
+                if name == phrase || action == phrase {
                     exact.push(i);
-                } else if query.split_whitespace().all(|word| {
-                    // A single letter should find key presses, not every “Touche” row.
-                    if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
-                        return action.split_whitespace().any(|key| key == word);
-                    }
-                    name.contains(word) || action.contains(word) || (modified && word == "brouillon")
-                }) {
+                } else if match letter {
+                    Some(key) => s.native_has_letter(i, key),
+                    None => words.iter().all(|&word| name.contains(word) || action.contains(word)),
+                } {
                     other.push(i);
                 }
             }
@@ -327,9 +333,10 @@ impl Studio {
         self.close_library(w, cx);
     }
     pub fn navigate(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = &self.switcher else { return };
+        let interrupted = self.session.native && !self.can_find_native();
+        let Some(p) = &mut self.switcher else { return };
         let library = p.library;
-        if library == Keys && self.session.native && !self.can_find_native() {
+        if library == Keys && interrupted {
             if key == "escape" {
                 self.close_library(w, cx);
             }
@@ -348,7 +355,6 @@ impl Studio {
             _ if !results.is_empty() => {
                 let n = results.len();
                 let next = (cursor + if key == "up" { n - 1 } else { 1 }) % n;
-                let p = self.switcher.as_mut().unwrap();
                 p.cursor = Some(next);
                 p.scroll.scroll_to_item(next);
                 cx.notify();

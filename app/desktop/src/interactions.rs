@@ -3692,6 +3692,44 @@ fn native_search_uses_defy_positions_and_the_current_layer_draft(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn native_search_separates_letters_from_labels_and_ranks_filtered_assignments(cx: &mut TestAppContext) {
+    use super::{Library, native::Value};
+    use neuron_core::{Key, LayerMode};
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["35ef:0012"]));
+            let s = &mut studio.session;
+            s.native = true;
+            s.preview_layer(0);
+            let search = Library::Keys;
+            let d = s.controls().iter().position(|c| c.signal == Some(neuron_core::Signal::Key(Key::D))).unwrap();
+            assert_eq!(search.results(s, "d"), [d]);
+            s.select(d);
+            s.stage(Value::Key(KeymapKey::Layer { layer: 2, mode: LayerMode::MoveTo }));
+            assert!(search.results(s, "d").is_empty());
+            assert!(search.results(s, "brouillon a").is_empty());
+            assert_eq!(search.results(s, "aller à"), [d]);
+            s.stage(Value::Key(KeymapKey::Keys { keys: vec![Key::from_name("left_gui").unwrap(), Key::D] }));
+            assert_eq!(search.results(s, "d"), [d]);
+            for (index, key) in [(0, Key::F17), (1, Key::from_name("f1").unwrap())] {
+                s.select(index);
+                s.stage(Value::Key(KeymapKey::Keys { keys: vec![key] }));
+            }
+            s.select(0);
+            assert_eq!(search.results(s, "f1 brouillon"), [1, 0]);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-f", cx);
+        w.input("brouillon f1", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).control_selected(1));
+    });
+}
+
+#[gpui_kit::test]
 fn native_search_finds_split_dpi_and_preserves_a_mouse_preview(cx: &mut TestAppContext) {
     use super::{Library, native::Value, razer::Load, snapshots::razer_buttons};
     use neuron_devices::razer::mapping::Action;
