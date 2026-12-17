@@ -724,8 +724,12 @@ test profile first. **Bindings remain active** while you watch. Routing must be 
 with a stick binding in the active Neuron profile. The panel uses the existing reader
 and never opens a second USB interface.
 
-In D-pad modes, the grid shows the reported direction after any local rotation. Four-way
-mode shows only the cardinal directions and the center. The keypad handles the threshold.
+In D-pad modes, move the stick in a circle to check **Directions détectées**. The filled
+arrow shows the current direction after local rotation. Outlines mark directions already
+seen during this observation, including brief transitions between screen updates. A diagonal
+counts as one sector in eight-way mode. Four-way mode shows only the cardinal directions
+and the center. The keypad handles the threshold. Reopen the panel to start over. A direction
+held when the panel opens counts immediately. Neuron keeps no sequence or timestamps.
 
 In analog mode each row shows the last X and Y values for HID or XInput, rounded to whole
 percentages after Neuron's rotation. Positive X points right and positive Y points up.

@@ -101,6 +101,7 @@ impl Render for Monitor {
         let a = self.sample;
         let digital = matches!(self.mode, Some(StickMode::FourWay | StickMode::EightWay));
         let mut pad = col().gap(px(5.));
+        let mut detected = 0;
         for (i, y) in [Direction::UP, Direction::NONE, Direction::DOWN].into_iter().enumerate() {
             let mut cells = row().gap(px(5.));
             for (j, x) in [Direction::LEFT, Direction::NONE, Direction::RIGHT].into_iter().enumerate() {
@@ -111,18 +112,40 @@ impl Render for Monitor {
                 }
                 let center = d.is_empty();
                 let lit = if center { a.pressed } else { a.direction == d };
+                let seen = digital && a.dpad_seen.contains(d);
+                if seen {
+                    detected += 1;
+                }
                 let symbol = if center { "●".to_string() } else { d.to_string() };
+                let label = if center {
+                    "Clic".to_string()
+                } else if seen {
+                    format!("{symbol} · Détectée")
+                } else {
+                    symbol.clone()
+                };
                 cells = cells.child(
                     row()
                         .id(("stick-sector", 3 * i + j))
                         .test_support()
-                        .aria_label(if center { "Clic".to_string() } else { symbol.clone() })
+                        .aria_label(label)
                         .aria_selected(lit)
                         .size(px(44.))
                         .rounded(px(11.))
                         .justify_center()
                         .bg(rgb(if lit { t.green } else { t.raised }))
-                        .child(bold(symbol, 21., if lit { t.bg } else { t.sub })),
+                        .when(seen && !lit, |cell| cell.border_1().border_color(rgb(t.green)))
+                        .child(bold(
+                            symbol,
+                            21.,
+                            if lit {
+                                t.bg
+                            } else if seen {
+                                t.green
+                            } else {
+                                t.sub
+                            },
+                        )),
                 );
             }
             pad = pad.child(cells);
@@ -149,18 +172,34 @@ impl Render for Monitor {
             .when_else(
                 digital,
                 |details| {
-                    let name = if self.mode == Some(StickMode::FourWay) {
-                        "D-Pad · 4 directions"
-                    } else {
-                        "D-Pad · 8 directions"
-                    };
-                    details.child(
-                        row().id("live-dpad").test_support().child(bold(name, 14., t.text)).child(gap()).child(bold(
-                            if a.direction.is_empty() { "Au repos".to_string() } else { a.direction.to_string() },
-                            18.,
-                            t.green,
-                        )),
-                    )
+                    let total = if self.mode == Some(StickMode::FourWay) { 4 } else { 8 };
+                    let progress = format!("{detected} / {total}");
+                    details
+                        .child(
+                            row()
+                                .id("live-dpad")
+                                .test_support()
+                                .child(bold(format!("D-Pad · {total} directions"), 14., t.text))
+                                .child(gap())
+                                .child(bold(
+                                    if a.direction.is_empty() {
+                                        "Au repos".to_string()
+                                    } else {
+                                        a.direction.to_string()
+                                    },
+                                    18.,
+                                    t.green,
+                                )),
+                        )
+                        .child(
+                            row()
+                                .id("dpad-progress")
+                                .test_support()
+                                .aria_label(format!("Directions détectées · {progress}"))
+                                .child(text("Directions détectées", 13., t.sub))
+                                .child(gap())
+                                .child(bold(progress, 14., if detected == total { t.green } else { t.text })),
+                        )
                 },
                 |details| {
                     details.child(channel("HID", a.hid, a.hid_axes)).child(channel("XInput", a.xinput, a.xinput_axes))
@@ -182,7 +221,7 @@ impl Render for Monitor {
             .child(
                 text(
                     if digital {
-                        "Les flèches suivent la croix directionnelle après rotation dans Neuron. Un clic affecté à une touche du pavé ne figure pas dans le compteur XInput."
+                        "Fais le tour du stick. Les flèches détectées après rotation restent entourées jusqu’à la fermeture. Le compteur XInput exclut les clics affectés à une touche."
                     } else {
                         "X augmente vers la droite et Y vers le haut. Les valeurs indiquent le mouvement avant la zone morte. Le clic vient de XInput."
                     },
@@ -202,7 +241,7 @@ impl Studio {
             return;
         }
         let Some(reader) = self.live.as_ref().and_then(|l| l.reader.as_ref()) else { return };
-        // Coalesce repaints. Click totals travel with the latest state even for fast taps.
+        // Coalesce repaints. Click totals and D-pad sectors travel with the latest state.
         let (tx, rx) = async_channel::bounded(1);
         use neuron_io::config::StickRoute;
         let mode = self.session.stick_mode();
@@ -254,6 +293,7 @@ mod tests {
         cx.update_window(window, |_, w, cx| {
             w.render_frame(cx);
             assert!(w.find("stick-live").visible());
+            assert!(w.try_find("dpad-progress").is_none());
             assert_eq!(w.find("HID").label(), Some("HID · X 0 % · Y 0 %"));
             assert_eq!(w.find("XInput").label(), Some("XInput · X -10 % · Y 5 %"));
             for sector in 0..9usize {
@@ -276,11 +316,29 @@ mod tests {
             let m = m.clone();
             for mode in [super::StickMode::FourWay, super::StickMode::EightWay] {
                 m.update(cx, |monitor, cx| {
+                    use super::Direction as D;
                     monitor.mode = Some(mode);
+                    monitor.sample = StickActivity { direction: D::RIGHT, ..Default::default() };
+                    monitor.sample.dpad_seen.insert(D::UP);
+                    monitor.sample.dpad_seen.insert(D::RIGHT);
+                    if mode == super::StickMode::EightWay {
+                        monitor.sample.dpad_seen.insert(D::UP | D::RIGHT);
+                    }
                     cx.notify();
                 });
                 w.render_frame(cx);
                 assert!(w.find("live-dpad").visible());
+                let expected = if mode == super::StickMode::FourWay { "2 / 4" } else { "3 / 8" };
+                assert_eq!(w.find("dpad-progress").label().unwrap(), format!("Directions détectées · {expected}"));
+                let up = w.find(("stick-sector", 1usize));
+                assert_eq!(up.selected(), Some(false));
+                assert!(up.label().unwrap().ends_with("Détectée"));
+                assert_eq!(w.find(("stick-sector", 5usize)).selected(), Some(true));
+                assert_eq!(w.find(("stick-sector", 4usize)).label(), Some("Clic"));
+                assert!(!w.find(("stick-sector", 3usize)).label().unwrap().contains("Détectée"));
+                if mode == super::StickMode::EightWay {
+                    assert!(w.find(("stick-sector", 2usize)).label().unwrap().ends_with("Détectée"));
+                }
                 assert!(w.try_find("XInput").is_none());
                 assert!(w.try_find("HID").is_none());
                 assert_eq!(w.try_find(("stick-sector", 0usize)).is_some(), mode == super::StickMode::EightWay);

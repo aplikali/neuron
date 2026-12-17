@@ -36,7 +36,7 @@ use crate::{registry, units};
 
 #[path = "stick.rs"]
 mod stick;
-pub use stick::StickActivity;
+pub use stick::{DpadDirections, StickActivity};
 
 /// Called with every key and button event, from the tap thread: keep it quick.
 pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;

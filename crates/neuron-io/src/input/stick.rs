@@ -243,6 +243,36 @@ fn percentages(mapper: &StickMapper) -> (i8, i8) {
     (percent(x), percent(y))
 }
 
+/// Distinct D-pad sectors for one observation. A diagonal is its own sector,
+/// not evidence that the two neighboring cardinals were reached.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DpadDirections(u8);
+
+impl DpadDirections {
+    fn bit(d: Direction) -> u8 {
+        use Direction as D;
+        let sectors = [
+            D::UP,
+            D::UP | D::RIGHT,
+            D::RIGHT,
+            D::DOWN | D::RIGHT,
+            D::DOWN,
+            D::DOWN | D::LEFT,
+            D::LEFT,
+            D::UP | D::LEFT,
+        ];
+        sectors.iter().position(|&sector| sector == d).map_or(0, |i| 1 << i)
+    }
+
+    pub fn insert(&mut self, direction: Direction) {
+        self.0 |= Self::bit(direction);
+    }
+
+    pub fn contains(self, direction: Direction) -> bool {
+        self.0 & Self::bit(direction) != 0
+    }
+}
+
 /// Calibrated stick state. No raw HID reports, mapped actions or other inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickActivity {
@@ -252,6 +282,8 @@ pub struct StickActivity {
     pub hid_axes: (i8, i8),
     pub xinput_axes: (i8, i8),
     pub direction: Direction,
+    /// Includes a direction already held when the panel opened.
+    pub dpad_seen: DpadDirections,
     pub pressed: bool,
     pub presses: u32,
     pub releases: u32,
@@ -259,6 +291,7 @@ pub struct StickActivity {
 
 struct Watch {
     location: u32,
+    dpad_seen: DpadDirections,
     presses: u32,
     releases: u32,
     send: Box<dyn Fn(StickActivity) -> bool + Send>,
@@ -274,7 +307,13 @@ struct Monitor {
 impl Monitor {
     fn start(&mut self, location: u32, send: impl Fn(StickActivity) -> bool + Send + 'static) {
         let initial = self.held.get(&location).copied().unwrap_or_default();
-        self.watch = send(initial).then(|| Watch { location, presses: 0, releases: 0, send: Box::new(send) });
+        self.watch = send(initial).then(|| Watch {
+            location,
+            dpad_seen: initial.dpad_seen,
+            presses: 0,
+            releases: 0,
+            send: Box::new(send),
+        });
     }
 
     fn update(&mut self, location: u32, stick: &Stick, previous_click: bool, lost: bool) {
@@ -287,6 +326,11 @@ impl Monitor {
             pressed: stick.click,
             ..Default::default()
         };
+        // Cache only the current sector for reopening. Analog channels can
+        // combine into a direction but do not produce D-pad observations.
+        if !stick.pad.is_empty() {
+            sample.dpad_seen.insert(stick.pad);
+        }
         if stick.centered() && !stick.click && sample.hid_axes == (0, 0) && sample.xinput_axes == (0, 0) {
             self.held.remove(&location);
         } else {
@@ -305,6 +349,9 @@ impl Monitor {
                 watch.releases = watch.releases.saturating_add(1);
             }
         }
+        // Coalescing on the UI channel must not lose a brief diagonal.
+        watch.dpad_seen.0 |= sample.dpad_seen.0;
+        sample.dpad_seen = watch.dpad_seen;
         sample.presses = watch.presses;
         sample.releases = watch.releases;
         if !(watch.send)(sample) {
@@ -614,10 +661,69 @@ mod tests {
         assert_eq!(stick.monitored_read(42, 1, &report(16384, -16384, false), &monitor), None);
         let sample = rx.try_recv().unwrap();
         assert_eq!(sample.xinput_axes, (50, 50));
+        assert_eq!(sample.dpad_seen, DpadDirections::default());
         assert_eq!(sample.direction, Direction::UP | Direction::RIGHT);
         assert_eq!((sample.presses, sample.releases), (0, 0));
         stick.monitored_read(42, 2, &[], &monitor);
         assert!(monitor.lock().unwrap().held.is_empty());
+    }
+
+    #[test]
+    fn monitoring_counts_only_distinct_rotated_dpad_sectors_on_the_watched_port() {
+        let monitor = Mutex::new(Monitor::default());
+        let mut stick = Stick::default();
+        stick.settings.mode = Some(StickMode::EightWay);
+        stick.tuning.dpad_turn = StickTurn::Right;
+        let mut other = Stick::default();
+        other.settings.mode = Some(StickMode::EightWay);
+        let send = |stick: &mut Stick, port, bits| {
+            let mut usb = report(0, 0, false);
+            usb[2] = bits;
+            stick.monitored_read(port, 1, &usb, &monitor)
+        };
+        let open = || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            monitor.lock().unwrap().start(42, move |sample| tx.send(sample).is_ok());
+            rx
+        };
+        send(&mut stick, 42, 9);
+        let rx = open();
+        let initial = rx.try_recv().unwrap();
+        assert_eq!(initial.direction, Direction::DOWN | Direction::RIGHT);
+        assert!(initial.dpad_seen.contains(initial.direction));
+        assert!(!initial.dpad_seen.contains(Direction::RIGHT));
+        assert!(!initial.dpad_seen.contains(Direction::DOWN));
+        send(&mut other, 7, 1);
+        for bits in [0, 9, 0x80, 3, 0] {
+            send(&mut stick, 42, bits);
+        }
+        let last = rx.try_iter().last().unwrap();
+        assert_eq!(last.dpad_seen, initial.dpad_seen);
+        assert_eq!((last.presses, last.releases), (1, 1));
+        for bits in [1, 9, 8, 10, 2, 6, 4, 5, 0] {
+            send(&mut stick, 42, bits);
+        }
+        let last = rx.try_iter().last().unwrap();
+        assert_eq!(last.direction, Direction::NONE);
+        assert_eq!(last.dpad_seen.0.count_ones(), 8);
+        assert!(!last.dpad_seen.contains(Direction::NONE));
+        send(&mut stick, 42, 1);
+        let reopened = open();
+        let first = reopened.try_recv().unwrap();
+        assert_eq!(first.dpad_seen.0.count_ones(), 1);
+        assert!(first.dpad_seen.contains(Direction::RIGHT));
+        stick.monitored_read(42, 2, &[], &monitor);
+        assert_eq!(reopened.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+
+        stick.settings.mode = Some(StickMode::FourWay);
+        let rx = open();
+        assert_eq!(rx.try_recv().unwrap(), StickActivity::default());
+        for bits in [1, 9, 8, 10, 2, 6, 4, 5, 0] {
+            send(&mut stick, 42, bits);
+        }
+        let last = rx.try_iter().last().unwrap();
+        assert_eq!(last.dpad_seen.0.count_ones(), 4);
+        assert!(AXES.iter().all(|&(axis, _)| last.dpad_seen.contains(axis)));
     }
 
     #[test]
