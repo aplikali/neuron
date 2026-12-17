@@ -2440,7 +2440,9 @@ fn native_drafts_show_a_sparse_mouse_preview_on_the_original_unit(cx: &mut TestA
             s.select(0);
             studio.select_native_profile(0, cx);
             studio.session.select_slot(1);
-            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222", id]));
+            let live = studio.live.as_mut().unwrap();
+            live.update(&mut studio.session, reading(&["razer:B2222"]));
+            live.update(&mut studio.session, reading(&["razer:B2222", id]));
             cx.notify();
         });
         w.render_frame(cx);
@@ -2452,6 +2454,7 @@ fn native_drafts_show_a_sparse_mouse_preview_on_the_original_unit(cx: &mut TestA
             assert_eq!(s.unit().id.0, id);
             assert_eq!(s.native_profiles().unwrap().active, 1);
             assert_eq!(s.native_number(), Some(3));
+            assert!(s.controls().is_empty());
             let Load::Pending(token) = s.native_profiles().unwrap().shown().state else { panic!() };
             s.finish_preview(&id.into(), 3, token, Ok(razer_buttons(3)));
             cx.notify();
@@ -2467,6 +2470,43 @@ fn native_drafts_show_a_sparse_mouse_preview_on_the_original_unit(cx: &mut TestA
         w.click("save-native", cx);
         assert!(w.try_find(("show-native-change", 0usize)).is_none());
         assert!(w.find(("remove-native-change", 0usize)).visible());
+    });
+}
+
+#[gpui_kit::test]
+fn native_drafts_wait_for_inventory_changes_before_showing_a_key(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, reading(&["1532:02eb"]));
+            s.native = true;
+            s.select(s.controls().iter().position(|c| c.id.0 == "key_2").unwrap());
+            s.stage(Value::Button(Action::Disabled));
+            s.native = false;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native-drafts", cx);
+        w.click(("native-draft", 0usize), cx);
+        assert!(w.find(("show-native-change", 0usize)).visible());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().busy = true;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find(("show-native-change", 0usize)).is_none());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().busy = false;
+            studio.inventory_changed(cx);
+        });
+        w.render_frame(cx);
+        assert!(w.try_find(("show-native-change", 0usize)).is_none());
+        assert!(w.find(("native-change", 0usize)).visible());
+        assert!(!view.read(cx).session.native);
+        assert_eq!(view.read(cx).session.native_count(), 1);
     });
 }
 
@@ -2489,6 +2529,7 @@ fn native_drafts_discard_only_the_chosen_keymap_and_keep_the_active_history(cx: 
                 s.stage(Value::Button(Action::Disabled));
             }
             assert_eq!(s.native_drafts().count(), 2);
+            s.select(s.controls().iter().position(|c| c.id.0 == "key_3").unwrap());
             cx.notify();
         });
         w.render_frame(cx);

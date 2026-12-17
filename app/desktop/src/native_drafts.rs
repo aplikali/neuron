@@ -28,26 +28,40 @@ impl Destination<'_> {
     }
 }
 
-impl Session {
+impl Studio {
     fn draft_destination(&self, (id, slot, map): &Target) -> Result<Destination<'_>, &'static str> {
-        let unavailable = "Reconnecte l’appareil et actualise avec ⌘R pour retrouver ces touches.";
-        let unit = self.units.iter().position(|u| u.id == *id).ok_or(unavailable)?;
-        let u = &self.units[unit];
+        // An open dialog defers inventory changes. Do not focus the old keymap
+        // just before a queued read can replace it.
+        if self.live.as_ref().is_some_and(|live| live.busy || live.next_read.is_some()) {
+            return Err(
+                "Lecture en attente. Ferme les brouillons avec Échap deux fois, puis rouvre-les après la lecture.",
+            );
+        }
+        let unavailable = "Ferme les brouillons avec Échap deux fois, reconnecte l’appareil et actualise avec ⌘R.";
+        let unit = self.session.units.iter().position(|u| u.id == *id).ok_or(unavailable)?;
+        let u = &self.session.units[unit];
         let read = u.reading.as_ref().filter(|r| r.status == live::State::Ready).ok_or(unavailable)?;
         if read.keymaps.as_ref().map(|m| m.active) != *map
             || (u.kind == Device::TartarusV2 && (map.is_none() || read.active != Some(*slot)))
         {
-            return Err("Reviens au profil et à la disposition du brouillon sur le pavé, puis actualise avec ⌘R.");
+            return Err(
+                "Ferme les brouillons avec Échap deux fois. Reviens à ce profil et à cette disposition sur le pavé, puis actualise avec ⌘R.",
+            );
         }
         let preview = if u.kind == Device::Keyboard && *slot == 0 && map.is_none() {
             None
         } else {
             let index = read.razer.as_ref().and_then(|p| p.slots.iter().position(|s| s.number == *slot));
-            Some(index.ok_or("Profil introuvable. Actualise avec ⌘R pour vérifier les profils disponibles.")?)
+            Some(
+                index
+                    .ok_or("Profil introuvable. Ferme les brouillons avec Échap deux fois, puis actualise avec ⌘R.")?,
+            )
         };
         Ok(Destination { unit, preview, read })
     }
+}
 
+impl Session {
     fn draft_title(&self, (id, slot, map): &Target) -> (String, String) {
         let unit = self.units.iter().find(|u| u.id == *id);
         let name = unit.map_or_else(|| "Appareil absent".to_owned(), |u| u.name.clone());
@@ -133,7 +147,7 @@ impl Studio {
         {
             return;
         }
-        let Ok(dest) = s.draft_destination(target) else { return };
+        let Ok(dest) = self.draft_destination(target) else { return };
         let Some(control) = dest.control(at) else { return };
         let (unit, preview) = (dest.unit, dest.preview);
 
@@ -174,7 +188,7 @@ impl Studio {
             .child(text(detail, 13., t.sub).truncate());
         let Some(draft) = s.drafts.get(target) else { return panel };
         let reading = s.units.iter().find(|u| u.id == target.0).and_then(|u| u.reading.as_ref());
-        let destination = from_list.then(|| s.draft_destination(target));
+        let destination = from_list.then(|| self.draft_destination(target));
         let panel = match &destination {
             Some(Err(message)) => panel.child(text(*message, 12., t.sub)),
             _ => panel,
