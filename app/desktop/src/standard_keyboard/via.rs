@@ -1,7 +1,7 @@
 //! Native VIA actions use the physical ANSI matrix, independently of local labels and bindings.
 use super::*;
 use editor::Op;
-use neuron_devices::via::{self, Change};
+use neuron_devices::via::{self, Change, LayerAction, LayerConflict};
 use neuron_io::ViaSnapshot;
 
 /// The physical preview is tied to one Raw HID registry entry. Never persist it in a profile.
@@ -66,9 +66,14 @@ pub struct Panel {
     layer: usize,
     selected: usize,
     choice: Option<u16>,
+    mode: Option<LayerAction>,
 }
 
 impl Panel {
+    pub(crate) fn pending_change(&self) -> Option<Change> {
+        self.choice.and_then(|to| self.edit(to))
+    }
+
     fn edit(&self, to: u16) -> Option<Change> {
         let edit = Change { layer: self.layer, position: self.selected, to };
         self.snapshot.map.accepts(edit).then_some(edit)
@@ -110,7 +115,30 @@ pub(super) fn physical(name: &str) -> String {
     }
 }
 
+fn action_name(action: LayerAction) -> &'static str {
+    match action {
+        LayerAction::Hold => "Maintenir",
+        LayerAction::Toggle => "Basculer",
+        LayerAction::Move => "Aller à",
+        LayerAction::OneShot => "Prochaine touche",
+        LayerAction::Default => "Base temporaire",
+    }
+}
+
+fn abbr(action: LayerAction) -> &'static str {
+    match action {
+        LayerAction::Hold => "MO",
+        LayerAction::Toggle => "TG",
+        LayerAction::Move => "TO",
+        LayerAction::OneShot => "OSL",
+        LayerAction::Default => "DF",
+    }
+}
+
 pub(super) fn label(code: u16) -> String {
+    if let Some((action, n)) = LayerAction::decode(code) {
+        return if action == LayerAction::Hold { format!("Fn {n}") } else { format!("{} {n}", abbr(action)) };
+    }
     match code {
         0x46 => return "Impr.".into(),
         0x47 => return "Défil.".into(),
@@ -134,7 +162,6 @@ pub(super) fn label(code: u16) -> String {
         0xae => "▶ / Ⅱ",
         0xbd => "☀ +",
         0xbe => "☀ −",
-        0x5220..=0x523f => return format!("Fn {}", code - 0x5220),
         0x7821 => "RGB",
         0x7823 => "Teinte",
         0x7827 => "LED +",
@@ -329,7 +356,7 @@ impl Studio {
         let Some(snapshot) = p.snapshot.clone() else { return };
         p.select(i);
         if snapshot.map.editable(p.layer, i) {
-            let panel = Panel { snapshot, layer: p.layer, selected: i, choice: None };
+            let panel = Panel { snapshot, layer: p.layer, selected: i, choice: None, mode: None };
             self.open_op(Op::Via(panel), w, cx);
         }
         cx.notify();
@@ -340,7 +367,7 @@ impl Studio {
             return;
         }
         let Some(Op::Via(v)) = &self.modal else { return };
-        let Some(edit) = v.choice.and_then(|to| v.edit(to)) else { return };
+        let Some(edit) = v.pending_change() else { return };
         let Some(live) = &mut self.live else { return };
         let Some(reader) = live.reader.clone() else { return };
         let snapshot = (*v.snapshot).clone();
@@ -418,58 +445,168 @@ impl Studio {
         grid
     }
 
+    fn via_action_picker(&self, v: &Panel, mode: LayerAction, cx: &Context<Self>) -> Div {
+        use LayerAction::*;
+        let t = self.theme;
+        let mut actions = col().w(px(270.)).gap(px(5.));
+        for (i, action) in LayerAction::ALL.into_iter().enumerate() {
+            let on = action == mode;
+            let name = action_name(action);
+            actions = actions.child(
+                button(("via-action", i), name, cx, move |s, _, _| {
+                    if let Some(panel) = s.via_view() {
+                        panel.mode = Some(action);
+                        panel.choice = panel.choice.and_then(LayerAction::decode).and_then(|(_, n)| action.encode(n));
+                    }
+                })
+                .h(px(42.))
+                .px(px(12.))
+                .w_full()
+                .gap(px(8.))
+                .aria_selected(on)
+                .bg(rgb(if on { t.raised } else { t.panel }))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(bold(name, 13., if on { t.text } else { t.sub }))
+                .child(gap())
+                .child(text(abbr(action), 12., if on { t.green } else { t.dim })),
+            );
+        }
+        let info = match mode {
+            Hold => "La couche reste active tant que tu maintiens la touche.",
+            Toggle => "Un appui active la couche. Un second la désactive.",
+            Move => "Passe à cette couche et quitte les autres couches superposées.",
+            OneShot => "Appuie puis relâche pour utiliser la couche sur la prochaine touche.",
+            Default => "Change la base jusqu’à la mise hors tension. Les autres couches actives restent superposées.",
+        };
+        let mut targets = row().gap(px(6.));
+        for n in 0..v.snapshot.map.layers.len() {
+            let Some(code) = mode.encode(n) else { continue };
+            let on = v.choice == Some(code);
+            let valid = v.edit(code).is_some();
+            let title = format!("{} · Couche {n}", action_name(mode));
+            targets = targets.child(
+                button(("via-target", n), title, cx, move |s, _, _| {
+                    if let Some(panel) = s.via_view() {
+                        panel.choice = Some(code);
+                    }
+                })
+                .h(px(42.))
+                .flex_1()
+                .aria_selected(on)
+                .bg(rgb(if on && valid {
+                    t.green
+                } else if on {
+                    t.hover
+                } else {
+                    t.raised
+                }))
+                .when(!on, |d| d.hover(move |d| d.bg(rgb(t.hover))))
+                .child(bold(
+                    n.to_string(),
+                    15.,
+                    if on && valid {
+                        t.bg
+                    } else if valid || on {
+                        t.text
+                    } else {
+                        t.dim
+                    },
+                )),
+            );
+        }
+        let summary = v.choice.and_then(LayerAction::decode).map_or_else(
+            || "Choisis une couche de destination.".to_owned(),
+            |(_, n)| format!("{} → {} · Couche {n}", physical(caps().nth(v.selected).unwrap().0), action_name(mode)),
+        );
+        row().gap(px(22.)).child(actions).child(div().w(px(1.)).h(px(230.)).bg(rgb(t.stroke))).child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(16.))
+                .child(bold("Couche de destination", 14., t.text))
+                .child(targets)
+                .child(bold(summary, 14., t.text))
+                .child(text(info, 13., t.sub)),
+        )
+    }
+
     pub(crate) fn via_panel(&self, panel: &Panel, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let v = panel;
         let map = &v.snapshot.map;
         let mut body = col().gap(px(12.));
-        let bar = row().child(bold("Nouvelle affectation", 14., t.text)).child(gap()).child(text(
-            format!("Positions US · Couche {}", v.layer),
+        let mut tabs = row().rounded(px(9.)).p(px(3.)).bg(rgb(t.bg));
+        for (layers, name) in [(false, "Touches"), (true, "Couche du clavier")] {
+            let on = layers == v.mode.is_some();
+            tabs = tabs.child(
+                button(("via-tab", layers as usize), name, cx, move |s, _, _| {
+                    if let Some(panel) = s.via_view()
+                        && panel.mode.is_some() != layers
+                    {
+                        panel.mode = layers.then_some(LayerAction::Hold);
+                        panel.choice = None;
+                    }
+                })
+                .h(px(26.))
+                .px(px(12.))
+                .aria_selected(on)
+                .when(on, |d| d.bg(rgb(t.raised)))
+                .child(bold(name, 13., if on { t.text } else { t.sub })),
+            );
+        }
+        let bar = row().child(tabs).child(gap()).child(text(
+            format!("Position US · {} · Couche {}", physical(caps().nth(v.selected).unwrap().0), v.layer),
             13.,
             t.sub,
         ));
-        body = body.child(bar).child(self.via_grid(v, cx));
-        for codes in EXTRA {
-            let mut strip = row().gap(px(4.));
-            for &code in codes {
-                if code == 1 && v.layer == 0 {
-                    continue;
+        body = body.child(bar);
+        if let Some(mode) = v.mode {
+            body = body.child(self.via_action_picker(v, mode, cx));
+        } else {
+            body = body.child(self.via_grid(v, cx));
+            for codes in EXTRA {
+                let mut strip = row().gap(px(4.));
+                for &code in codes {
+                    if code == 1 && v.layer == 0 {
+                        continue;
+                    }
+                    let title = match code {
+                        0 => "Aucune".into(),
+                        1 => "Hériter".into(),
+                        0xe6 => "⌥ D".into(),
+                        _ => label(code),
+                    };
+                    let on = v.choice == Some(code);
+                    strip = strip.child(
+                        button(("via-extra", usize::from(code)), title.clone(), cx, move |s, _, _| {
+                            if let Some(v) = s.via_view() {
+                                v.choice = Some(code);
+                            }
+                        })
+                        .flex_1()
+                        .h(px(28.))
+                        .bg(rgb(if on { t.green } else { t.raised }))
+                        .aria_selected(on)
+                        .child(bold(title, 12., if on { t.bg } else { t.text })),
+                    );
                 }
-                let title = match code {
-                    0 => "Aucune".into(),
-                    1 => "Hériter".into(),
-                    0xe6 => "⌥ D".into(),
-                    _ => label(code),
-                };
-                let on = v.choice == Some(code);
-                strip = strip.child(
-                    button(("via-extra", usize::from(code)), title.clone(), cx, move |s, _, _| {
-                        if let Some(v) = s.via_view() {
-                            v.choice = Some(code);
-                        }
-                    })
-                    .flex_1()
-                    .h(px(28.))
-                    .bg(rgb(if on { t.green } else { t.raised }))
-                    .aria_selected(on)
-                    .child(bold(title, 12., if on { t.bg } else { t.text })),
-                );
+                body = body.child(strip);
             }
-            body = body.child(strip);
         }
         let i = v.selected;
-        let last_fn = v.layer == 0 && map.last_fn(i);
+        let last_fn = map.last_fn(v.layer, i);
+        let target = v.layer + 1;
         let mut footer = row().gap(px(10.));
         let code = map.code(v.layer, i).unwrap();
         let source = physical(caps().nth(i).unwrap().0);
         let detail = format!("{} · {} (0x{code:04X})", source, label(code));
         footer = footer.child(bold(detail, 13., t.text));
-        let action = if last_fn && v.choice.is_some_and(|c| c != via::FN1) {
-            "Écrire sans Fn 1"
+        let action = if last_fn && v.choice.is_some_and(|c| c != code) {
+            if v.layer == 0 { "Écrire sans Fn 1" } else { "Écrire sans Fn 3" }
         } else {
             "Écrire sur le clavier"
         };
-        let enabled = v.choice.is_some_and(|to| v.edit(to).is_some()) && self.via_mode();
+        let enabled = v.pending_change().is_some() && self.via_mode();
         if let Some(to) = v.choice {
             footer = footer.child(bold(format!("→ {} (0x{to:04X})", label(to)), 13., t.green));
         }
@@ -492,20 +629,52 @@ impl Studio {
                 .bg(rgb(if enabled { t.green } else { t.raised }))
                 .child(bold(action, 13., if enabled { t.bg } else { t.dim })),
             );
-        let note = if v.choice == Some(via::FN1) && !map.fn_target(i) {
-            if map.editable(1, i) {
-                "Pour y placer Fn 1, choisis d’abord Hériter sur la couche 1 de cette touche."
-            } else {
-                "La couche 1 de cette touche est protégée. Choisis une autre touche qui hérite sur la couche 1."
+        let conflict = v.choice.and_then(|to| map.layer_conflict(Change { layer: v.layer, position: i, to }));
+        let note = match conflict {
+            Some(LayerConflict::ToggleReturn(n)) if n == v.layer => {
+                format!("Cette touche hérite du retour. Choisis « Basculer · Couche {n} » pour le conserver.")
             }
-        } else if last_fn && v.choice.is_some_and(|c| c != via::FN1) {
-            "Tu perdras le dernier accès Fn 1 de la couche 0. Pour le déplacer, affecte d’abord Fn 1 à une autre touche."
-        } else if last_fn {
-            "Maintenir Fn 1 active la couche 1. Pour déplacer Fn 1, affecte-la d’abord à une autre touche de la couche 0."
-        } else if v.choice == Some(via::FN1) {
-            "Maintenir cette touche activera la couche 1. Tu pourras ensuite réaffecter la touche Fn d’origine."
-        } else {
-            "Une seule touche sera modifiée. Neuron sauvegarde toutes les couches avant l’écriture."
+            Some(LayerConflict::ToggleReturn(n)) if map.editable(n, i) => format!(
+                "Sur la couche {n}, affecte d’abord « Basculer · Couche {n} » à cette même touche pour pouvoir revenir."
+            ),
+            Some(LayerConflict::ToggleReturn(n)) => {
+                format!("Cette position ne permet pas de revenir depuis la couche {n}. Choisis une autre touche.")
+            }
+            Some(LayerConflict::Higher) => "Choisis une couche supérieure à la couche de départ.".into(),
+            Some(LayerConflict::Occupied(n)) if map.editable(n, i) => {
+                format!("Choisis d’abord Hériter à cette position sur la couche {n} pour garder la touche accessible.")
+            }
+            Some(LayerConflict::Occupied(n)) => {
+                format!("Cette position est protégée sur la couche {n}. Choisis une autre touche.")
+            }
+            Some(LayerConflict::MissingReturn(a, n)) => format!(
+                "Sur la couche {n}, ajoute d’abord une touche « {} » vers la base Mac (0) ou Windows (2).",
+                action_name(a)
+            ),
+            Some(LayerConflict::LastReturn) => "Ajoute une autre touche de retour avant de remplacer celle-ci.".into(),
+            None if v.choice == Some(code) => "Cette affectation est déjà enregistrée.".into(),
+            None if last_fn && v.choice.is_some() => format!(
+                "Tu perdras le dernier accès Fn {target} de la couche {}. Pour le déplacer, affecte d’abord Maintenir {target} à une autre touche.",
+                v.layer
+            ),
+            None if last_fn => format!(
+                "Pour déplacer Fn {target}, affecte d’abord Maintenir {target} à une autre touche de la couche {}.",
+                v.layer
+            ),
+            None if v.mode == Some(LayerAction::Toggle) && v.choice == LayerAction::Toggle.encode(v.layer) => {
+                "Cette touche désactivera la couche. Ajoute la même bascule sur la couche de départ.".into()
+            }
+            None if v.choice == LayerAction::Move.encode(2) => {
+                "La couche Windows (2) restera superposée à la base. Pour revenir à la base, utilise Aller à 0.".into()
+            }
+            None if v.mode.is_some() => {
+                "Seul un appui sur la touche activera la couche. Neuron sauvegarde le clavier avant l’écriture.".into()
+            }
+            None if v.choice == Some(via::FN1) => {
+                "Maintenir cette touche activera la couche 1. Tu pourras ensuite réaffecter la touche Fn d’origine."
+                    .into()
+            }
+            None => "Une seule touche sera modifiée. Neuron sauvegarde toutes les couches avant l’écriture.".into(),
         };
         body.child(line(t)).child(footer.h(px(34.))).child(text(note, 12., t.sub))
     }
@@ -573,10 +742,12 @@ mod tests {
         let mut choices: std::collections::BTreeSet<u16> =
             caps().filter_map(|(name, _)| Key::from_name(name).map(Key::usage)).collect();
         choices.extend(EXTRA.into_iter().flatten().copied());
+        for action in via::LayerAction::ALL {
+            choices.extend((0..8).map(|n| action.encode(n).unwrap()));
+        }
         for layer in [7, 0] {
             if layer == 0 {
                 choices.remove(&1);
-                choices.insert(via::FN1);
             }
             let editable = (0..=u16::MAX).filter(|&code| via::assignable(layer, code));
             assert_eq!(choices, editable.collect());

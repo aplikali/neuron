@@ -728,9 +728,27 @@ Neuron uses the selected layer's keycodes to choose local signals. VIA edits the
 same layer by matrix position. Transparent keys stay marked as inherited because
 VIA does not tell this view which lower layers are active.
 
+If usevia.app reports a missing V3 definition for this USB ID, unzip NuPhy's
+[Air75 V2 VIA 3 archive](https://cdn.shopify.com/s/files/1/0268/7297/1373/files/nuphy-air75-v2-via3.zip?v=1715828250).
+Enable **Settings → Show Design tab** and load the JSON in **Design** with V2
+definitions off. Return to **Configure**. Neuron already has the matrix and
+needs no import.
+
 The observed `0x5221` on the Mac base layer is [QMK MO(1)](https://docs.qmk.fm/feature_layers).
 For a new position, layer 1 must pass that same momentary action through or repeat it.
 The editor protects the corresponding overlay while the base assignment is present.
 Moving Fn requires two explicit, independent saves. A simulated round trip covers
-placing Fn 1 on A and replacing the original Fn with F13. The live USB check only
-read the stored assignments, confirming P at both Insert and P and MO(1) at Fn.
+placing Fn 1 on A and replacing the original Fn with F13. A separate live USB read
+confirmed P at both Insert and P and MO(1) at Fn.
+
+NuPhy's [keycodes](https://github.com/nuphy-src/qmk_firmware/blob/f1856912d603800eaca227ae2e1c5c8548fdf261/quantum/keycodes.h#L41-L50)
+encode TO, MO, DF, TG and OSL as `5200`, `5220`, `5240`, `5260` and `5280`
+plus the layer number. Neuron accepts only targets 0–7. The published
+[VIA commands](https://github.com/nuphy-src/qmk_firmware/blob/f1856912d603800eaca227ae2e1c5c8548fdf261/quantum/via.h#L62-L104)
+provide no direct layer activation command. A device action or API to select a
+live layer would need additional firmware support.
+
+On a wired Air75 V2, A on layer 6 changed from transparent to MO(7) and back
+using `05 06 03 01 52 27` and `05 06 03 01 00 01`. The intermediate map differed
+only at that position. A fresh read matched all 816 original cells. This checks
+storage only. The test did not activate a layer or capture keypresses.
