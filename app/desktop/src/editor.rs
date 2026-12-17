@@ -353,6 +353,9 @@ impl Studio {
         let i = self.session.profile;
         let live = self.live.as_ref().unwrap();
         let docs = &live.docs;
+        if self.via_mode() {
+            return row();
+        }
         if self.session.native {
             return self.native_bar(cx);
         }

@@ -29,6 +29,10 @@ impl ViaSnapshot {
         self.path.as_deref() == Some(path) && path.to_bytes().starts_with(b"DevSrvsID:")
     }
 
+    pub fn connection(&self) -> Option<u64> {
+        registry_id(self.path.as_deref()?)
+    }
+
     pub fn preview(map: via::Keymap) -> Self {
         Self { map, path: None }
     }
@@ -40,7 +44,15 @@ pub(crate) struct Save {
     pub config: crate::config::Config,
 }
 
-pub(crate) fn keymap(api: &HidApi, save: Option<Save>) -> Result<ViaSnapshot, String> {
+fn registry_id(path: &std::ffi::CStr) -> Option<u64> {
+    path.to_str().ok()?.strip_prefix("DevSrvsID:")?.parse().ok()
+}
+
+pub(crate) fn connection(api: &HidApi) -> Option<u64> {
+    registry_id(target(api).ok()?.path())
+}
+
+fn target(api: &HidApi) -> Result<&hidapi::DeviceInfo, String> {
     let mut matches = api.device_list().filter(|d| {
         matches!(d.bus_type(), BusType::Usb)
             && (d.vendor_id(), d.product_id()) == (0x19f5, 0x3246)
@@ -51,7 +63,11 @@ pub(crate) fn keymap(api: &HidApi, save: Option<Save>) -> Result<ViaSnapshot, St
     if matches.next().is_some() {
         return Err("Branche un seul Air75 V2 en USB.".into());
     }
-    let path = target.path();
+    Ok(target)
+}
+
+pub(crate) fn keymap(api: &HidApi, save: Option<Save>) -> Result<ViaSnapshot, String> {
+    let path = target(api)?.path();
     if let Some(save) = &save
         && !save.before.still_connected(path)
     {

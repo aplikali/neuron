@@ -468,6 +468,17 @@ impl Studio {
                 w,
                 cx,
             );
+        } else if self.via_mode() {
+            match key.key.as_str() {
+                "escape" => self.set_via_mode(false, w, cx),
+                "left" | "right" | "up" | "down" => self.move_on_keyboard(&key.key),
+                "enter" if !ev.is_held => {
+                    if let Some(i) = self.session.via_preview().and_then(|p| p.selected) {
+                        self.open_via_at(i, w, cx);
+                    }
+                }
+                _ => return,
+            }
         } else if key.modifiers.platform && key.key == "z" {
             if self.popup.is_some() {
                 if self.action_search.focus_handle(cx).is_focused(w) && !self.action_search.read(cx).value().is_empty()
@@ -501,6 +512,13 @@ impl Studio {
             && (self.can_find_native() || self.session.unit().kind.standard_keyboard())
         {
             self.open_library(Library::Keys, w, cx);
+        } else if (key.key == "enter" || key.modifiers.platform && key.key == "k")
+            && self.page == Page::Configure
+            && self.via_keys().is_some()
+            && (!self.control_selected(self.session.selected) || self.keyboard_position_hidden(self.session.selected))
+        {
+            // An empty layer or an inherited position has no local signal to edit.
+            return;
         } else if key.modifiers.platform && key.key == "k" && self.page == Page::Configure {
             self.open_keys(w, cx);
         } else if key.key == "escape" {

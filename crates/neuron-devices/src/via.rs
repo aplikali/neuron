@@ -72,6 +72,8 @@ pub fn read(mut exchange: impl FnMut(Report) -> Result<Report, String>) -> Resul
 }
 
 pub const FN: usize = 79;
+/// QMK MO(1), observed on the Air75 V2 Mac base layer and its Fn overlay.
+pub const FN1: u16 = 0x5221;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Change {
@@ -86,20 +88,35 @@ pub fn assignable(layer: usize, code: u16) -> bool {
     matches!(code, 0 | 0x04..=0x31 | 0x33..=0x46 | 0x49..=0x52 | 0x68..=0x73 | 0xe0..=0xe7
         | 0xa8..=0xae | 0xbd | 0xbe)
         || (code == 1 && layer != 0)
+        || (code == FN1 && layer == 0)
 }
 
 impl Keymap {
     pub fn editable(&self, layer: usize, position: usize) -> bool {
         self.version == 12
             && self.layers.len() == 8
-            && position != FN
-            && self.code(layer, position).is_some_and(|c| assignable(layer, c))
+            && (position != FN || layer == 0)
+            && !(layer == 1 && self.code(0, position) == Some(FN1) && self.fn_target(position))
+            // Preserve a custom MO(1) if the picker could not put it back.
+            && self.code(layer, position).is_some_and(|c| assignable(layer, c) && (c != FN1 || self.fn_target(position)))
+    }
+
+    // MO(1) must still resolve to the same action after the layer switch.
+    pub fn fn_target(&self, position: usize) -> bool {
+        matches!(self.code(1, position), Some(1 | FN1))
+    }
+
+    pub fn last_fn(&self, position: usize) -> bool {
+        self.code(0, position) == Some(FN1)
+            && !(0..POSITIONS.len()).any(|i| i != position && self.code(0, i) == Some(FN1) && self.fn_target(i))
     }
 
     pub fn accepts(&self, edit: Change) -> bool {
         self.editable(edit.layer, edit.position)
             && self.code(edit.layer, edit.position) != Some(edit.to)
             && assignable(edit.layer, edit.to)
+            && (edit.to != FN1 || self.fn_target(edit.position))
+            && !(edit.layer == 1 && self.code(0, edit.position) == Some(FN1) && edit.to != 1)
     }
 }
 
@@ -210,6 +227,55 @@ mod tests {
         assert_eq!(result.code(0, 13), Some(0x7e0b));
         assert_eq!(POSITIONS.iter().collect::<std::collections::HashSet<_>>().len(), 84);
         assert!(POSITIONS.iter().all(|&(r, c)| r < 6 && c < 17));
+    }
+
+    #[test]
+    fn via_preserves_fn_when_a_custom_overlay_prevents_restoration() {
+        let mut map = fixture();
+        let change = Change { layer: 0, position: FN, to: 0x68 };
+        for overlay in [0, 4] {
+            map.layers[1][5 * COLS + 10] = overlay;
+            assert!(!map.editable(0, FN));
+            assert!(!map.accepts(change));
+            assert!(save(&map, change, |_| panic!("unexpected USB access"), |_| panic!("unexpected backup")).is_err());
+        }
+    }
+
+    #[test]
+    fn via_moves_fn_on_base_in_two_verified_single_key_edits() {
+        let mut current = fixture();
+        let target = Change { layer: 0, position: 47, to: FN1 };
+        let replace = Change { layer: 0, position: FN, to: 0x68 };
+        current.layers[0][3 * COLS + 1] = 4;
+        assert!(current.last_fn(FN));
+        current.layers[1][3 * COLS + 1] = 5;
+        assert!(!current.accepts(target));
+        current.layers[1][3 * COLS + 1] = 1;
+        let mut writes = vec![];
+        for change in [target, replace] {
+            let before = current.clone();
+            let saved = save(
+                &before,
+                change,
+                |r| {
+                    if r[0] == 5 {
+                        writes.push(r[..6].to_vec());
+                    }
+                    answer(&mut current, r)
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(saved, current);
+            assert!(!current.last_fn(FN));
+            assert!(!current.editable(1, 47));
+        }
+        assert_eq!(writes, [vec![5, 0, 3, 1, 0x52, 0x21], vec![5, 0, 5, 10, 0, 0x68]]);
+        assert!(current.last_fn(47));
+        assert!(current.accepts(Change { position: FN, ..target }));
+        assert!(!current.accepts(Change { layer: 2, ..target }));
+        assert!(!current.accepts(Change { to: 0x5222, ..replace }));
+        assert!(!current.editable(2, FN));
     }
 
     #[test]

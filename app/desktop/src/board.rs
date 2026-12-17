@@ -1,7 +1,7 @@
 use super::*;
 
 impl Studio {
-    fn context_bar(&self, width: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn context_bar(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
         let unit = s.unit();
@@ -13,8 +13,10 @@ impl Studio {
             .border_b_1()
             .border_color(rgb(t.stroke))
             .child(self.device_title(width, cx));
-        if self.page == Page::Configure && !unit.kind.neuron_only() {
+        let via = self.via_available();
+        if self.page == Page::Configure && (!unit.kind.neuron_only() || via) {
             let short = match unit.kind {
+                Device::ExternalKeyboard if via => "VIA",
                 Device::Keyboard => "Defy",
                 Device::Mouse => "Basilisk",
                 Device::Naga => "Naga",
@@ -30,12 +32,12 @@ impl Studio {
                 .border_1()
                 .border_color(rgb(t.stroke));
             for (native, id, label) in [(false, "neuron", "Neuron"), (true, "native", short)] {
-                let on = s.native == native;
+                let on = (if via { self.via_mode() } else { s.native }) == native;
                 let color = if on { t.bg } else { t.sub };
                 let dirty = if native { s.native_count() > 0 } else { self.dirty(s.profile) };
                 target = target.child(
-                    button(id, format!("Modifier les assignations · {label}"), cx, move |s, _, cx| {
-                        s.set_workspace(native, cx)
+                    button(id, format!("Modifier les assignations · {label}"), cx, move |s, w, cx| {
+                        if via { s.set_via_mode(native, w, cx) } else { s.set_workspace(native, cx) }
                     })
                     .aria_selected(on)
                     .h(px(32.))
@@ -55,9 +57,10 @@ impl Studio {
             bar = bar.child(target);
         }
         let mut right = row().gap(px(8.)).justify_end().flex_shrink_0();
-        if s.has_native() {
+        let via_layer = s.via_preview().and_then(|p| p.names.get(p.layer));
+        if s.has_native() || via_layer.is_some() {
             let razer = s.native_profiles().is_some();
-            let current = s.native_name();
+            let current = via_layer.cloned().unwrap_or_else(|| s.native_name());
             let preview = unit.reading.as_ref().and_then(|r| r.active).is_some_and(|n| Some(n) != s.native_number());
             let hint = format!("{} · {current}", if razer { "Profil natif   ⇧⌘P" } else { "Couche du clavier   ⇧⌘L" });
             if preview && (width >= 1010. || !razer) {
@@ -70,7 +73,7 @@ impl Studio {
                 .h(px(33.))
                 .px(px(10.))
                 .gap(px(6.))
-                .max_w(px(if width < 920. { 112. } else { 164. }))
+                .max_w(px(if razer && width < 920. { 112. } else { 164. }))
                 .bg(rgb(t.raised))
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
@@ -98,7 +101,7 @@ impl Studio {
                 }
                 right = right.child(modes);
             }
-            if s.connected && s.device_ready() && self.page == Page::Configure {
+            if !via && s.connected && s.device_ready() && self.page == Page::Configure {
                 right = right.child(
                     button("manage-native", "Gérer la mémoire de l’appareil", cx, |s, w, cx| {
                         s.open_op(editor::Op::ManageNative, w, cx)
@@ -108,20 +111,25 @@ impl Studio {
                     .child(icon("ellipsis", 17., t.sub)),
                 );
             }
+        }
+        if self.via_mode() {
+            right = right.child(tool("refresh-cw", "Relire le clavier   ⌘R", t, cx, |s, _, cx| s.refresh(cx)));
         } else if unit.kind.standard_keyboard() {
+            let hint =
+                if self.page == Page::Configure { "Rechercher une touche   ⌘F" } else { "Rechercher une touche" };
             right = right.child(
                 button("find-key", "Rechercher une touche", cx, |studio, w, cx| {
                     studio.open_library(Library::Keys, w, cx)
                 })
                 .h(px(32.))
                 .gap(px(7.))
-                .px(px(12.))
-                .bg(rgb(t.panel))
+                .when_else(via_layer.is_some(), |d| d.w(px(32.)), |d| d.px(px(12.)).bg(rgb(t.panel)))
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .child(icon("search", 15., t.sub))
-                .child(bold("Rechercher une touche", 13., t.text)),
+                .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                .when(via_layer.is_none(), |d| d.child(bold("Rechercher une touche", 13., t.text))),
             );
-        } else if !unit.kind.neuron_only() {
+        } else if !s.has_native() && !unit.kind.neuron_only() {
             right = right.child(text("Mémoire indisponible", 12., t.dim));
         }
         bar.child(right)
@@ -160,6 +168,9 @@ impl Studio {
         let mouse = s.unit().kind.is_mouse();
         let width = f32::from(w.viewport_size().width) - NAV;
         let height = f32::from(w.viewport_size().height) - BAR - 142. - if self.page == Page::Test { 44. } else { 0. };
+        if self.via_mode() {
+            return self.via_board(width, height, cx);
+        }
         let list = self.list || s.unit().kind.list_only();
         let offboard = s.offboard_keys();
         let scene = if s.controls().is_empty()
@@ -274,9 +285,6 @@ impl Studio {
             && let Some(art) = &self.art
         {
             footer = footer.child(self.mouse_switch(art, cx)).child(gap());
-        }
-        if self.page == Page::Configure && self.via_available() {
-            footer = footer.child(self.via_button(cx));
         }
         if !list && s.unit().kind.standard_keyboard() {
             footer = footer.child(self.keyboard_guide(cx).flex_shrink_0());
@@ -471,6 +479,15 @@ impl Studio {
     }
 
     pub(super) fn step_control(&mut self, reverse: bool) {
+        if self.via_mode() {
+            let count = neuron_devices::via::POSITIONS.len();
+            if let Some(p) = self.via_preview_mut() {
+                let next =
+                    if reverse { p.selected.unwrap_or(0) + count - 1 } else { p.selected.unwrap_or(count - 1) + 1 };
+                p.select(next % count);
+            }
+            return;
+        }
         let n = self.session.controls().len();
         if n == 0 {
             return;
@@ -517,6 +534,7 @@ impl Studio {
                 break;
             }
         }
+        self.remember_via_control();
     }
 
     pub(super) fn control_selected(&self, i: usize) -> bool {

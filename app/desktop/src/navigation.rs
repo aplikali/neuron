@@ -46,6 +46,7 @@ impl Library {
             NativeProfiles => s.native_profiles().map_or(0, |p| p.slots.len()),
             Profiles => s.profiles.len(),
             Layers => s.neuron_layers().len(),
+            NativeLayers if let Some(p) = s.via_preview() => p.names.len(),
             NativeLayers | KeyLayers(_) => s.native_layers().len(),
         }
     }
@@ -60,6 +61,7 @@ impl Library {
             NativeProfiles => s.native_profiles().unwrap().selected,
             Profiles => s.profile,
             Layers => s.layer,
+            NativeLayers if let Some(p) = s.via_preview() => p.layer,
             NativeLayers | KeyLayers(_) => s.unit().native_layer,
         }
     }
@@ -77,6 +79,7 @@ impl Library {
             NativeProfiles => (&s.native_profiles().unwrap().slots[i].name, "cpu"),
             Profiles => (&s.profiles[i].name, profile_icon(&s.profiles[i].name)),
             Layers => (&s.neuron_layers()[i].name, "layers"),
+            NativeLayers if let Some(p) = s.via_preview() => (&p.names[i], "cpu"),
             NativeLayers | KeyLayers(_) => (&s.native_layers()[i].0, "cpu"),
         }
     }
@@ -313,6 +316,7 @@ impl Studio {
                 }
                 return;
             }
+            NativeLayers if self.session.via_preview().is_some() => self.preview_via_layer(i),
             NativeLayers => self.session.preview_layer(i),
             KeyLayers(pos) => {
                 self.close_library(w, cx);
@@ -631,7 +635,14 @@ impl Studio {
             format!("{} / {}", results.len(), library.count(s))
         };
         let automatic = settings && s.can_switch_automatically();
-        let height = (library.count(s).min(if automatic { 6 } else { 7 }) * 42) as f32;
+        let rows = if automatic {
+            6
+        } else if library == NativeLayers {
+            8
+        } else {
+            7
+        };
+        let height = (library.count(s).min(rows) * 42) as f32;
         let mut list = col().id("options").max_h(px(height)).track_scroll(&p.scroll).overflow_y_scroll().gap(px(2.));
         if results.is_empty() {
             let message =
@@ -704,7 +715,7 @@ impl Studio {
                 Profiles => format!("{} couches", s.profiles[i].layers.len()),
                 DeviceSettings if active => if s.native_profiles().is_some() { "Actif" } else { "Active" }.into(),
                 Keys => s.visible_binding(i).map_or_else(String::new, |a| s.action_label(a)),
-                NativeLayers if s.defy_layer_active(i) => "Active".into(),
+                NativeLayers if s.unit().kind == Device::Keyboard && s.defy_layer_active(i) => "Active".into(),
                 DeviceSettings if Some(s.unit().reading.as_ref().unwrap().choices()[i].0) == s.native_number() => {
                     "Aperçu".into()
                 }

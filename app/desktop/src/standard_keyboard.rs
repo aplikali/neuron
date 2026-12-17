@@ -218,34 +218,90 @@ impl Studio {
         self.preferences.french_diagram(&unit.id.0, detected)
     }
 
+    pub(super) fn via_keys(&self) -> Option<[u16; 84]> {
+        let p = self.session.via_preview()?;
+        if !self.via_mode() && (p.reference || self.list) {
+            return None;
+        }
+        p.keys(p.layer)
+    }
+
+    fn via_control(&self, code: u16) -> Option<usize> {
+        self.session.controls().iter().position(|c| c.signal == Some(neuron_core::Signal::Key(Key(code))))
+    }
+
+    fn via_anchor(&self, keys: &[u16]) -> Option<usize> {
+        let signal = self.session.controls().get(self.session.selected)?.signal.as_ref()?;
+        let neuron_core::Signal::Key(key) = signal else { return None };
+        let code = key.usage();
+        self.session
+            .via_preview()?
+            .focus
+            .filter(|&p| keys.get(p) == Some(&code))
+            .or_else(|| keys.iter().position(|&k| k == code))
+    }
+
+    pub(super) fn remember_via_control(&mut self) {
+        let Some(keys) = self.via_keys() else { return };
+        let position = self.via_anchor(&keys);
+        if let Some(p) = self.via_preview_mut() {
+            p.focus = position;
+        }
+        self.key_focus = if position.is_some() { ControlFocus::Physical } else { ControlFocus::None };
+    }
+
     pub(super) fn keyboard_position_hidden(&self, index: usize) -> bool {
-        let unit = self.session.unit();
-        if self.list || !unit.kind.standard_keyboard() {
+        if self.list || !self.session.unit().kind.standard_keyboard() {
             return false;
         }
         let Some(neuron_core::Signal::Key(key)) = self.session.controls().get(index).and_then(|c| c.signal) else {
             return false;
         };
-        !Board::for_unit(unit).layout(self.french_diagram()).contains_key(&key)
+        if let Some(keys) = self.via_keys() {
+            return !keys.contains(&key.usage());
+        }
+        !Board::for_unit(self.session.unit()).layout(self.french_diagram()).contains_key(&key)
     }
 
     // HID usages are alphabetical. On the diagram, follow the adjoining
     // row or column instead, including keys spanning multiple cells.
     pub(super) fn move_on_keyboard(&mut self, direction: &str) {
+        let native = self.via_mode();
+        let mut positions = Vec::new();
         let board = Board::for_unit(self.session.unit()).layout(self.french_diagram());
-        let s = &mut self.session;
-        let at = |control: &model::Control| {
-            let neuron_core::Signal::Key(key) = control.signal? else { return None };
-            board.get(&key)
+        if let Some(keys) = self.via_keys() {
+            for (p, (_, cap)) in via::caps().enumerate() {
+                if native {
+                    positions.push((p, cap, Some(p)));
+                } else if let Some(i) = self.via_control(keys[p]) {
+                    positions.push((i, cap, Some(p)));
+                }
+            }
+        } else {
+            for (i, c) in self.session.controls().iter().enumerate() {
+                if let Some(neuron_core::Signal::Key(key)) = c.signal
+                    && let Some(cap) = board.get(&key)
+                {
+                    positions.push((i, *cap, None));
+                }
+            }
+        }
+        let focus = self.session.via_preview().and_then(|p| p.focus);
+        let current = if native {
+            self.session.via_preview().and_then(|p| p.selected).unwrap_or(0)
+        } else {
+            self.session.selected
         };
-        // The complete list can select positions absent from this diagram.
-        let Some(from) = at(s.control()).or_else(|| board.get(&Key::LEFT_SHIFT)) else { return };
-        let next = s
-            .controls()
+        let from = positions
             .iter()
-            .enumerate()
-            .filter_map(|(i, control)| {
-                let to = at(control)?;
+            .filter(|(i, _, _)| *i == current)
+            .min_by_key(|(_, _, p)| *p != focus)
+            .map(|(_, cap, _)| *cap)
+            .or_else(|| board.get(&Key::LEFT_SHIFT).copied());
+        let Some(from) = from else { return };
+        let next = positions
+            .into_iter()
+            .filter_map(|(i, to, position)| {
                 let dx = to.x - from.x + (to.width - from.width) / 2.;
                 let dy = to.y - from.y + (to.height - from.height) / 2.;
                 let (distance, drift, span) = match direction {
@@ -255,17 +311,28 @@ impl Studio {
                     "right" => (dx, dy, to.height + from.height),
                     _ => return None,
                 };
-                (distance > 0. && drift.abs() < span / 2.).then_some((i, distance + drift.abs()))
+                (distance > 0. && drift.abs() < span / 2.).then_some((i, distance + drift.abs(), position))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = next {
-            s.selected = i;
+        if let Some((i, _, position)) = next {
+            if native {
+                self.via_preview_mut().unwrap().select(i);
+                return;
+            }
+            self.session.selected = i;
+            if let Some(p) = self.via_preview_mut() {
+                p.focus = position;
+            }
         }
         self.key_focus = ControlFocus::Physical;
     }
 
     pub(super) fn keyboard_guide_name(&self, control: &model::Control) -> Option<String> {
-        if self.list || !self.session.unit().kind.standard_keyboard() || !self.french_diagram() {
+        if self.list
+            || !self.session.unit().kind.standard_keyboard()
+            || self.via_keys().is_some()
+            || !self.french_diagram()
+        {
             return None;
         }
         let neuron_core::Signal::Key(key) = control.signal? else { return None };
@@ -277,8 +344,24 @@ impl Studio {
         let t = self.theme;
         let mut group = row().rounded(px(9.)).bg(rgb(t.panel)).p(px(3.));
         let current = self.french_diagram();
+        let via = self.via_keys().is_some();
+        if self.session.via_preview().is_some_and(|p| !p.names.is_empty()) {
+            group = group.child(
+                button("via-diagram", "Afficher la couche choisie sur le clavier", cx, |s, _, _| {
+                    if let Some(p) = s.via_preview_mut() {
+                        p.reference = false;
+                    }
+                })
+                .aria_selected(via)
+                .h(px(28.))
+                .px(px(10.))
+                .when(via, |d| d.bg(rgb(t.raised)))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(bold("Clavier", 11., if via { t.text } else { t.sub })),
+            );
+        }
         for (french, label) in [(false, "US · ANSI"), (true, "FR · ISO")] {
-            let on = current == french;
+            let on = !via && current == french;
             let guide = if french {
                 "AZERTY français Apple · Entrée haute"
             } else {
@@ -287,6 +370,9 @@ impl Studio {
             let tip = format!("{guide} · Les affectations gardent leur position US");
             group = group.child(
                 button(("keyboard-guide", french as usize), tip.clone(), cx, move |s, _, _| {
+                    if let Some(p) = s.via_preview_mut() {
+                        p.reference = true;
+                    }
                     s.preferences.set_french_diagram(&s.session.unit().id.0, french);
                 })
                 .aria_selected(on)
@@ -320,6 +406,107 @@ impl Studio {
             .border_color(rgb(t.stroke))
             .shadow_lg();
         let radius = px((pitch * 0.15).min(9.));
+        if let Some(keys) = self.via_keys() {
+            // Multiple physical positions can emit the same signal. They share the binding
+            // and highlight, but keyboard navigation needs one unambiguous anchor.
+            let native = self.via_mode();
+            let preview = self.session.via_preview().unwrap();
+            let layer = preview.layer;
+            let focus = self.via_anchor(&keys);
+            for (p, (name, cap)) in via::caps().enumerate() {
+                let code = keys[p];
+                let key = Key::from_name(name);
+                let original = key.map_or_else(|| "Fn".to_string(), |k| via::label(k.usage()));
+                let label = via::label(code);
+                let index = if native { None } else { self.via_control(code) };
+                let bound = index.filter(|&i| s.visible_binding(i).is_some());
+                let selected = if native {
+                    preview.selected == Some(p)
+                } else {
+                    index.is_some_and(|i| self.control_selected(i)) && (self.page != Page::Test || s.trace.is_some())
+                };
+                let mut hint = format!("{} · VIA {layer} → {label}", via::physical(name));
+                if code == 1 {
+                    hint.push_str(" · Hérite des couches actives inférieures");
+                }
+                if keys.iter().filter(|&&c| c == code).count() > 1 && index.is_some() {
+                    hint.push_str(" · Affectation Neuron partagée");
+                }
+                if let Some(i) = bound {
+                    hint.push_str(&format!(" → {}", s.visible_label(i)));
+                }
+                let changed = original != label && (Key(code).name().is_some() || code == 1);
+                let font = (pitch
+                    * if label.chars().count() > 4 {
+                        0.21
+                    } else if label.chars().count() > 2 {
+                        0.25
+                    } else {
+                        0.33
+                    })
+                .clamp(8., 16.);
+                let ink = if bound.is_some() {
+                    t.green
+                } else if index.is_some() || (native && code > 1) {
+                    t.text
+                } else {
+                    t.sub
+                };
+                let id = (if native { "via-slot" } else { "via-position" }, p);
+                face = face.child(
+                    button(id, hint.clone(), cx, move |studio, w, cx| {
+                        if let Some(i) = index {
+                            if let Some(view) = studio.via_preview_mut() {
+                                view.focus = Some(p);
+                            }
+                            studio.pick_control(i, w, cx);
+                        } else if studio.page == Page::Configure {
+                            if !native {
+                                studio.set_via_mode(true, w, cx);
+                            }
+                            studio.open_via_at(p, w, cx);
+                        }
+                    })
+                    .absolute()
+                    .left(px(10. + cap.x * pitch + gap / 2.))
+                    .top(px(10. + cap.y * pitch + gap / 2.))
+                    .w(px(cap.width * pitch - gap))
+                    .h(px(pitch - gap))
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(rgb(if selected {
+                        t.accent
+                    } else if bound.is_some() {
+                        t.green
+                    } else {
+                        t.stroke
+                    }))
+                    .bg(rgb(if selected {
+                        t.tint
+                    } else if index.is_some() || (native && code > 1) {
+                        t.raised
+                    } else {
+                        t.panel
+                    }))
+                    .aria_selected(selected)
+                    .when(!native && focus == Some(p), |b| b.children(self.control_anchor(s.selected)))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                    .when(changed, |b| {
+                        b.child(
+                            text(original, (pitch * 0.19).clamp(8., 10.), t.dim).absolute().top(px(1.)).left(px(4.)),
+                        )
+                    })
+                    .child(
+                        bold(label, font, ink)
+                            .line_height(px(font + 1.))
+                            .whitespace_nowrap()
+                            .when(changed, |d| d.mt(px(9.))),
+                    ),
+                );
+            }
+            return face;
+        }
         if board == Board::Air75 {
             // Physical landmarks only. None has a standalone input in the editor.
             for (id, label, x, y, width) in

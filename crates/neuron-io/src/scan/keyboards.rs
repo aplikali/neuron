@@ -10,7 +10,7 @@ use super::{DeviceKind, DeviceStatus, KeyboardTransport};
 use crate::units;
 
 pub(super) fn external(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
-    keyboards(
+    let mut devices = keyboards(
         api.device_list().map(|d| Collection {
             vendor: d.vendor_id(),
             product: d.product_id(),
@@ -25,7 +25,13 @@ pub(super) fn external(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
                 && crate::registry::at_path(d.path()).is_some_and(|e| e.primary_keyboard),
         }),
         only,
-    )
+    );
+    for d in &mut devices {
+        if d.id == neuron_devices::via::AIR75 && d.keyboard_transport == Some(KeyboardTransport::Usb) {
+            d.via_connection = crate::via::connection(api);
+        }
+    }
+    devices
 }
 
 #[derive(Clone, Copy)]

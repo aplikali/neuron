@@ -132,6 +132,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75",
             "air75-via",
             "air75-edit",
+            "air75-base",
+            "air75-layers",
+            "air75-fn",
             "mac-iso",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
@@ -168,9 +171,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "air75-fn" {
+                        w.click(("via-slot", 79usize), cx);
+                        w.click(("via-extra", 0x68usize), cx);
+                    }
                     if name == "air75-edit" {
-                        w.click(("via-key", 47usize), cx);
-                        w.click("via-edit", cx);
+                        w.click(("via-slot", 47usize), cx);
                         w.click(("via-extra", 0x68usize), cx);
                     }
                     if name == "device-macro" {
@@ -779,12 +785,25 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         inv.devices[2].name = "NuPhy Air75 V2".into();
                         inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
                         studio.live.as_mut().unwrap().update(&mut studio.session, inv);
-                        studio.open_via(w, cx);
-                        let token = studio.live.as_ref().unwrap().preview_token;
-                        studio.finish_via(token, Ok(super::standard_keyboard::via::sample()), cx);
+                        studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
+                        studio.set_via_mode(true, w, cx);
                     }
                     "air75-via" => {}
                     "air75-edit" => {
+                        studio.close_op(w, cx);
+                        let mut sample = super::standard_keyboard::via::sample();
+                        sample.map.layers[0][15] = 0x13;
+                        studio.via_preview_mut().unwrap().set(Ok(sample));
+                        studio.set_via_mode(false, w, cx);
+                        w.resize(size(px(980.), px(620.)));
+                    }
+                    "air75-base" => studio.open_library(Library::NativeLayers, w, cx),
+                    "air75-layers" => {
+                        studio.close_library(w, cx);
+                        studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
+                        studio.set_via_mode(true, w, cx);
+                    }
+                    "air75-fn" => {
                         studio.close_op(w, cx);
                         studio.session.select_slot(1);
                         w.resize(size(px(1400.), px(900.)));

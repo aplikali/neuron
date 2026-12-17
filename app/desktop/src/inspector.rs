@@ -575,6 +575,7 @@ impl Studio {
         self.session.select(i);
         if self.page == Page::Configure {
             self.open_inspector(None, w, cx);
+            self.remember_via_control();
         }
     }
     // The picker keeps its source even when the user changes a command's destination.

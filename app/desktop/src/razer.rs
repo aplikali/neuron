@@ -182,6 +182,9 @@ impl Studio {
     }
 
     pub fn load_preview(&mut self, cx: &mut Context<Self>) {
+        if self.session.device_ready() && self.via_available() {
+            return self.load_via_preview(cx);
+        }
         let s = &mut self.session;
         let Some(live) = &mut self.live else { return };
         let Some(unit) = s.units.get_mut(s.slot) else { return };
