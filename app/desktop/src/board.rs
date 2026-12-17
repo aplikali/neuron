@@ -13,13 +13,13 @@ impl Studio {
             .border_b_1()
             .border_color(rgb(t.stroke))
             .child(self.device_title(width, cx));
-        if self.page == Page::Configure && unit.kind != Device::Tartarus {
+        if self.page == Page::Configure && !unit.kind.neuron_only() {
             let short = match unit.kind {
                 Device::Keyboard => "Defy",
                 Device::Mouse => "Basilisk",
                 Device::Naga => "Naga",
                 Device::Tartarus | Device::TartarusV2 => "Tartarus",
-                Device::Other => "Appareil",
+                Device::MacKeyboard | Device::Other => "Appareil",
             };
             let mut target = row()
                 .flex_shrink_0()
@@ -108,7 +108,20 @@ impl Studio {
                     .child(icon("ellipsis", 17., t.sub)),
                 );
             }
-        } else if unit.kind != Device::Tartarus {
+        } else if unit.kind == Device::MacKeyboard {
+            right = right.child(
+                button("find-key", "Rechercher une touche", cx, |studio, w, cx| {
+                    studio.open_library(Library::MacKeys, w, cx)
+                })
+                .h(px(32.))
+                .gap(px(7.))
+                .px(px(12.))
+                .bg(rgb(t.panel))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(icon("search", 15., t.sub))
+                .child(bold("Rechercher une touche", 13., t.text)),
+            );
+        } else if !unit.kind.neuron_only() {
             right = right.child(text("Mémoire indisponible", 12., t.dim));
         }
         bar.child(right)
@@ -147,7 +160,7 @@ impl Studio {
         let mouse = s.unit().kind.is_mouse();
         let width = f32::from(w.viewport_size().width) - NAV;
         let height = f32::from(w.viewport_size().height) - BAR - 142. - if self.page == Page::Test { 44. } else { 0. };
-        let list = self.list || s.unit().kind == Device::Other;
+        let list = self.list || s.unit().kind.list_only();
         let offboard = s.offboard_keys();
         let scene = if s.controls().is_empty()
             && let Some(p) = s.native_profiles()
@@ -192,10 +205,10 @@ impl Studio {
         };
         let mut footer = row().w_full().h(px(64.)).px(px(23.)).gap(px(4.)).flex_shrink_0();
         for (id, label, list) in [("crosshair", "Schéma", false), ("list", "Liste", true)] {
-            if s.unit().kind == Device::Other && !list {
+            if s.unit().kind.list_only() && !list {
                 continue;
             }
-            let on = list == self.list || s.unit().kind == Device::Other;
+            let on = list == self.list || s.unit().kind.list_only();
             let color = if on { t.text } else { t.dim };
             footer = footer.child(
                 button(id, label, cx, move |s, _, _| {
@@ -211,6 +224,9 @@ impl Studio {
                 .child(icon(id, 15., color))
                 .child(bold(label, 12., color)),
             );
+        }
+        if s.unit().kind == Device::MacKeyboard {
+            footer = footer.child(text("Positions du clavier américain · Réglages dans Neuron", 12., t.sub));
         }
         if !list && let Some(&first) = offboard.first() {
             footer = footer.child(
@@ -279,6 +295,7 @@ impl Studio {
     fn list_view(&self, offboard: &[Key], cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let s = &self.session;
+        let mac = s.unit().kind == Device::MacKeyboard;
         let focused = matches!(self.key_focus, ControlFocus::Offboard(key) if offboard.contains(&key));
         let mut list = col()
             .id(("inputs", s.slot))
@@ -335,8 +352,11 @@ impl Studio {
                 .flex_shrink_0()
                 .px(px(14.))
                 .gap(px(8.))
-                .child(section("Commande", t).w(px(132.)))
-                .child(section("Sur l’appareil", t).flex_1())
+                .when_else(
+                    mac,
+                    |d| d.child(section("Touche · Position US", t).flex_1()),
+                    |d| d.child(section("Commande", t).w(px(132.))).child(section("Sur l’appareil", t).flex_1()),
+                )
                 .when(!s.native, |d| d.child(section("Avec Neuron", t).flex_1()))
                 .child(div().w(px(14.))),
         );
@@ -351,13 +371,27 @@ impl Studio {
                     .h(px(42.))
                     .when(on, |d| d.bg(rgb(t.tint)))
                     .hover(move |d| d.bg(rgb(t.raised)))
-                    .child(bold(c.name.clone(), 13., if on { t.accent } else { t.text }).w(px(132.)))
-                    .child(text(s.native_label(i), 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
+                    .child(bold(c.name.clone(), 13., if on { t.accent } else { t.text }).when_else(
+                        mac,
+                        |d| d.flex_1(),
+                        |d| d.w(px(132.)),
+                    ))
+                    .when(!mac, |d| {
+                        d.child(text(s.native_label(i), 13., if s.native { t.text } else { t.sub }).truncate().flex_1())
+                    })
                     .when(!s.native, |d| {
                         d.child(
-                            bold(s.visible_label(i), 13., if s.visible_binding(i).is_some() { t.text } else { t.dim })
-                                .truncate()
-                                .flex_1(),
+                            bold(
+                                if mac && s.visible_binding(i).is_none() {
+                                    "Par défaut".to_owned()
+                                } else {
+                                    s.visible_label(i)
+                                },
+                                13.,
+                                if s.visible_binding(i).is_some() { t.text } else { t.dim },
+                            )
+                            .truncate()
+                            .flex_1(),
                         )
                     })
                     .child(icon("chevron-right", 14., t.dim)),
@@ -396,7 +430,7 @@ impl Studio {
         }
         self.popup = None;
         let kind = self.session.unit().kind;
-        if self.list || kind == Device::Other {
+        if self.list || kind.list_only() {
             let extra = self.session.offboard_keys();
             let current = extra
                 .iter()

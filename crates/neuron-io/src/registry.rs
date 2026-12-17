@@ -6,6 +6,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::boolean::CFBoolean;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
@@ -17,11 +18,12 @@ pub(crate) struct Entry {
     /// Where the device is plugged in: the same for each of its interfaces and services, and again
     /// when it is plugged back into the same port.
     pub location: Option<u32>,
+    pub built_in_keyboard: bool,
 }
 
 /// The entry whose registry id is `id`, as the event tap names the HID service behind an event, or
-/// `None` when it is gone. A property the entry lacks is taken from the first of its parents that
-/// has it: the interface's device.
+/// `None` when it is gone. Vendor, product and location can come from the parent device.
+/// Built-in keyboard metadata must come from the entry itself.
 pub(crate) fn entry(id: u64) -> Option<Entry> {
     // SAFETY: plain IOKit calls; the matching dictionary is consumed by IOServiceGetMatchingService
     // and the service is released once read.
@@ -34,7 +36,17 @@ pub(crate) fn entry(id: u64) -> Option<Entry> {
         if service == 0 {
             return None;
         }
+        // The keyboard HID device and the service that emits key events have separate
+        // registry IDs. Require the keyboard metadata on the entry itself in both cases.
+        let direct = |name| property(service, name, 0);
+        let built_in_keyboard = direct("Built-In").and_then(|v| v.downcast::<CFBoolean>()).is_some_and(bool::from)
+            && keyboard_usage(
+                direct("PrimaryUsagePage").and_then(number),
+                direct("PrimaryUsage").and_then(number),
+                direct("Transport").and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string()).as_deref(),
+            );
         let entry = Entry {
+            built_in_keyboard,
             vendor: number_property(service, "VendorID").and_then(|n| u16::try_from(n).ok()),
             product: number_property(service, "ProductID").and_then(|n| u16::try_from(n).ok()),
             location: number_property(service, "LocationID").and_then(|n| u32::try_from(n).ok()),
@@ -47,8 +59,12 @@ pub(crate) fn entry(id: u64) -> Option<Entry> {
 /// Where the device hidapi lists at `path` is plugged in. hidapi names each device by its registry
 /// id on macOS (`DevSrvsID:4294976105`).
 pub(crate) fn location(path: &CStr) -> Option<u32> {
+    at_path(path)?.location
+}
+
+pub(crate) fn at_path(path: &CStr) -> Option<Entry> {
     let id = path.to_str().ok()?.strip_prefix("DevSrvsID:")?.parse().ok()?;
-    entry(id)?.location
+    entry(id)
 }
 
 type IoObject = u32;
@@ -74,21 +90,61 @@ unsafe extern "C" {
 unsafe fn number_property(service: IoObject, name: &str) -> Option<i64> {
     const ITERATE_RECURSIVELY: u32 = 1;
     const ITERATE_PARENTS: u32 = 2;
+    // SAFETY: the caller holds the service.
+    unsafe { property(service, name, ITERATE_RECURSIVELY | ITERATE_PARENTS) }.and_then(number)
+}
+
+fn number(value: CFType) -> Option<i64> {
+    value.downcast::<CFNumber>()?.to_i64()
+}
+
+/// # Safety
+/// `service` must be a valid IOKit object.
+unsafe fn property(service: IoObject, name: &str, options: u32) -> Option<CFType> {
     let key = CFString::new(name);
     // SAFETY: valid object, NUL-terminated plane name, live CFString key.
     let value = unsafe {
-        IORegistryEntrySearchCFProperty(
-            service,
-            c"IOService".as_ptr(),
-            key.as_concrete_TypeRef(),
-            ptr::null(),
-            ITERATE_RECURSIVELY | ITERATE_PARENTS,
-        )
+        IORegistryEntrySearchCFProperty(service, c"IOService".as_ptr(), key.as_concrete_TypeRef(), ptr::null(), options)
     };
     if value.is_null() {
         return None;
     }
     // SAFETY: the search returns a retained object that we now own.
-    let value = unsafe { CFType::wrap_under_create_rule(value) };
-    value.downcast::<CFNumber>()?.to_i64()
+    Some(unsafe { CFType::wrap_under_create_rule(value) })
+}
+
+fn keyboard_usage(page: Option<i64>, usage: Option<i64>, transport: Option<&str>) -> bool {
+    matches!((page, usage, transport), (Some(1), Some(6), Some("FIFO" | "SPI")))
+}
+
+impl Entry {
+    pub fn address(self) -> Option<String> {
+        if self.built_in_keyboard {
+            return Some(crate::units::BUILT_IN_KEYBOARD.to_owned());
+        }
+        Some(crate::units::address_of(self.vendor?, self.product?, self.location))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::BUILT_IN_KEYBOARD;
+
+    #[test]
+    fn built_in_keyboard_is_independent_of_usb_ids() {
+        let device = Entry { built_in_keyboard: true, ..Entry::default() };
+        let service = Entry { vendor: Some(0), product: Some(0), ..device };
+        for entry in [device, service] {
+            assert_eq!(entry.address().as_deref(), Some(BUILT_IN_KEYBOARD));
+            assert_ne!(Entry { built_in_keyboard: false, ..entry }.address().as_deref(), Some(BUILT_IN_KEYBOARD));
+        }
+        assert_eq!(Entry::default().address(), None);
+        assert!(keyboard_usage(Some(1), Some(6), Some("FIFO")));
+        assert!(keyboard_usage(Some(1), Some(6), Some("SPI")));
+        assert!(!keyboard_usage(Some(1), Some(2), Some("FIFO")));
+        assert!(!keyboard_usage(Some(12), Some(6), Some("FIFO")));
+        assert!(!keyboard_usage(Some(1), Some(6), None));
+        assert!(!keyboard_usage(Some(1), Some(6), Some("Virtual")));
+    }
 }

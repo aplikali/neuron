@@ -96,6 +96,47 @@ pub(super) fn action_name(action: &Action) -> String {
     }
 }
 
+/// Positional names, like the event tap. Exclude keypad, media, Fn, Caps Lock
+/// (requires a separate system remap) and extra keys absent on Mac notebooks.
+fn mac_controls() -> Vec<Control> {
+    (0x04..=0x38)
+        .chain(0x3a..=0x45)
+        .chain(0x4f..=0x52)
+        .chain([0x64])
+        .chain(0xe0..=0xe7)
+        .filter_map(|usage| {
+            let key = Key(usage);
+            let signal = Signal::Key(key);
+            if !neuron_runtime::observable(&signal) {
+                return None;
+            }
+            let native = key_label(key);
+            let name = match key.name()? {
+                "left_shift" => "Maj gauche",
+                "right_shift" => "Maj droite",
+                "left_alt" => "Option gauche",
+                "right_alt" => "Option droite",
+                "left_gui" => "Commande gauche",
+                "right_gui" => "Commande droite",
+                "left_control" => "Contrôle gauche",
+                "right_control" => "Contrôle droit",
+                "escape" => "Échap",
+                "tab" => "Tabulation",
+                "enter" => "Entrée",
+                "backspace" => "Effacer",
+                "up" => "Flèche haut",
+                "down" => "Flèche bas",
+                "left" => "Flèche gauche",
+                "right" => "Flèche droite",
+                "intl_backslash" => "Section ISO",
+                _ => &native,
+            }
+            .to_owned();
+            Some(Control { id: signal.into(), name, signal: Some(signal), native, position: usage.into() })
+        })
+        .collect()
+}
+
 fn defy_controls(keys: &[Option<Signal>]) -> Vec<Control> {
     use neuron_devices::defy::{KEYS_PER_LAYER, is_key};
     (0..KEYS_PER_LAYER)
@@ -152,6 +193,7 @@ pub(super) fn read_unit(
     let identified = !device.id.contains('@') && (!device.id.starts_with("razer:") || known.confirmed(&device));
     let kind = Device::from_connection(&device.connection);
     let connection = match device.connection.as_str() {
+        neuron_io::units::BUILT_IN_KEYBOARD => "Interne",
         _ if device.bluetooth => "Bluetooth",
         "1532:00ab" | "1532:00e8" => "HyperSpeed",
         _ => "USB",
@@ -190,7 +232,9 @@ pub(super) fn read_unit(
     };
     let mut razer = None;
     let mut layers = vec![];
-    let base = if kind == Device::Keyboard {
+    let base = if kind == Device::MacKeyboard {
+        mac_controls()
+    } else if kind == Device::Keyboard {
         for (i, keys) in device.layer_keys.iter().enumerate() {
             layers.push((layer_name(i as u8 + 1), defy_controls(keys)));
         }
@@ -208,7 +252,11 @@ pub(super) fn read_unit(
         }
     };
     let native_layer = device.active_layer.filter(|&n| n < layers.len()).unwrap_or(0);
-    let last_key = base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0);
+    let last_key = if kind == Device::MacKeyboard {
+        0
+    } else {
+        base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)
+    };
     let reading = Reading {
         supports_stick_edit: neuron_runtime::HardwareCommand::supports_stick_edit(&device),
         stats,
@@ -414,7 +462,7 @@ impl Live {
         s.selected = s.units.get(s.slot).map_or(0, |u| u.last_key);
         // The workspace is a navigation choice. A sleeping receiver must not
         // change it or route the next edit to a Neuron profile.
-        if s.units.get(s.slot).is_some_and(|u| u.kind == Device::Tartarus) {
+        if s.units.get(s.slot).is_some_and(|u| u.kind.neuron_only()) {
             s.native = false;
         } else if !self.loaded && s.profiles.is_empty() && !s.units.is_empty() {
             s.native = true;

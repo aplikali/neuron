@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::scan::DeviceStatus;
 
+/// The Mac's built-in keyboard can have no USB IDs at all. Never match it by zero IDs.
+pub const BUILT_IN_KEYBOARD: &str = "apple:internal-keyboard";
+
 /// Whether `id` names a connection, `vendor:product` in hex (`1532:00aa`), rather than a unit.
 pub fn is_connection(id: &str) -> bool {
     id.split_once(':').is_some_and(|(vendor, product)| {

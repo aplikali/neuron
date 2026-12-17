@@ -249,7 +249,8 @@ impl Studio {
             self.before_test = self.session.native;
         }
         if self.page == Page::Test && page != Page::Test {
-            self.session.native = self.before_test;
+            self.session.native =
+                self.before_test && !self.session.units.get(self.session.slot).is_some_and(|u| u.kind.neuron_only());
         }
         self.key_focus = ControlFocus::None;
         self.page = page;

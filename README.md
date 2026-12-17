@@ -72,6 +72,7 @@ Windows support, sharing the same configuration, is planned.
 | Razer Tartarus V2 Pro       | Onboard profiles, keyboard diagram, stick directions and XInput click                                                              |
 | Razer Tartarus Pro          | Model and drawing (keeps no key settings of its own)                                                                     |
 | Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, drawn from keymap                                                          |
+| Built-in Mac keyboard       | [Search and map keys in Neuron profiles](app/desktop#built-in-mac-keyboard) on supported internal transports              |
 
 ## Repository layout
 
