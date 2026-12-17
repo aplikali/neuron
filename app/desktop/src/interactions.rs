@@ -2128,6 +2128,10 @@ fn native_review_blocks_a_defy_conflict_and_drops_only_that_edit_with_undo(cx: &
         w.click("save-native", cx);
         assert!(w.find(("native-conflict", 0usize)).visible());
         assert!(w.try_find(("native-conflict", 1usize)).is_none());
+        for i in [0usize, 1] {
+            let name = w.find(("remove-native-change", i));
+            assert!(name.label().unwrap().contains(&format!("Couche {} · Touche", i + 1)));
+        }
         w.press("enter", cx);
         w.click("confirm-op", cx);
         assert!(matches!(view.read(cx).modal, Some(Op::SaveNative(_))));
@@ -2139,6 +2143,8 @@ fn native_review_blocks_a_defy_conflict_and_drops_only_that_edit_with_undo(cx: &
         assert_eq!(view.read(cx).session.native_count(), 2);
         w.press("cmd-s", cx);
         w.click(("remove-native-change", 0usize), cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
         w.click("confirm-op", cx);
         let Some(HardwareCommand::Keys(keys)) = &view.read(cx).live.as_ref().unwrap().test_command else { panic!() };
         assert_eq!(keys.len(), 1);

@@ -126,15 +126,18 @@ impl Studio {
                 .h(px(34.))
                 .gap(px(8.))
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                .child(text(control, 12., t.sub).w(px(182.)).truncate())
+                .child(text(control.clone(), 12., t.sub).w(px(182.)).truncate())
                 .child(text(before, 13., t.sub).flex_1().min_w_0().truncate())
                 .child(icon("arrow-right", 14., t.dim))
                 .child(bold(after, 13., t.text).flex_1().min_w_0().truncate());
             if let Some(cx) = review {
                 item = item.child(
-                    button(("remove-native-change", i), "Retirer la modification", cx, move |s, w, cx| {
-                        s.remove_edit(at, w, cx)
-                    })
+                    button(
+                        ("remove-native-change", i),
+                        format!("Retirer la modification · {control}"),
+                        cx,
+                        move |s, w, cx| s.remove_edit(at, w, cx),
+                    )
                     .size(px(28.))
                     .justify_center()
                     .hover(move |d| d.bg(rgb(t.hover)))
