@@ -156,6 +156,22 @@ Neuron never infers Hypershift from a device event. Internal actions and chords 
 bind. Transparent Defy keys use the keyboard reading. A newly staged transparent key needs a fresh
 reading after it is written before Neuron can resolve it. See [layers](../../docs/layers.md).
 
+### Built-in Mac keyboard
+
+Choose **Clavier intégré** in the sidebar or search for `MacBook` with ⌘D. Click a key
+in the list or use **Rechercher une touche**. Try `fleche haut`, `commande droite` or
+the name of an assigned action. Enter opens the assignment menu. Changes belong to the
+current Neuron profile and layer. The keyboard has no onboard editor or device commands.
+
+The labels follow US physical positions regardless of the current text input language.
+ISO Section and Grave may be swapped. Some keys can be absent, such as right Control.
+F1–F12 require macOS to send function keys. Fn, Caps Lock and media controls are omitted.
+
+The scan and the input service both require a built-in keyboard on an internal FIFO or
+SPI transport. They share the profile ID `apple:internal-keyboard` even when the vendor
+and product IDs are missing or zero. Discovery was checked on a FIFO Mac. Live remapping
+and SPI detection still need confirmation.
+
 ## Application profiles
 
 Open the apps you want to link. Choose a saved Neuron profile with ⌘P, then **Gérer le profil →

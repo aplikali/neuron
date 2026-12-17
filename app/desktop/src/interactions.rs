@@ -846,6 +846,90 @@ fn receiver_selection_survives_identification_and_permission_change(cx: &mut Tes
     });
 }
 
+fn with_mac_keyboard() -> neuron_runtime::Inventory {
+    let mut inv = reading(&["35ef:0012"]);
+    let id = neuron_io::units::BUILT_IN_KEYBOARD;
+    inv.devices.push(neuron_runtime::DeviceStatus {
+        id: id.into(),
+        connection: id.into(),
+        name: "Clavier intégré".into(),
+        kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+        ..Default::default()
+    });
+    inv
+}
+
+#[gpui_kit::test]
+fn mac_keyboard_edits_a_neuron_profile_only(cx: &mut TestAppContext) {
+    use neuron_core::{Key, Signal};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, with_mac_keyboard());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("devices", cx);
+        w.input("macbook", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().id.0, neuron_io::units::BUILT_IN_KEYBOARD);
+        assert!(!s.native && !s.has_native() && !s.can_switch_automatically());
+        assert!(w.try_find("native").is_none() && w.try_find("crosshair").is_none());
+        for (i, c) in s.controls().iter().enumerate() {
+            assert_ne!(c.signal, Some(Signal::Key(Key::CAPS_LOCK)));
+            assert_eq!(s.signal(i), c.signal);
+            assert_eq!(s.input(i, 0).as_ref(), Some(&c.id));
+        }
+        w.click("find-key", cx);
+        w.input("fleche haut", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().signal, Some(Signal::Key(Key::UP)));
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        assert!(view.read(cx).dirty(0));
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, with_mac_keyboard());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "Désactivé");
+        assert!(!s.native_dirty());
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+        w.press("cmd-shift-z", cx);
+        assert!(view.read(cx).dirty(0));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn mac_keyboard_stays_in_neuron_when_leaving_a_simulation_started_on_the_defy(cx: &mut TestAppContext) {
+    with_studio(cx, 1024., 660., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, with_mac_keyboard());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("activity", cx);
+        w.click("devices", cx);
+        w.click(("option", 1usize), cx);
+        w.click("find-key", cx);
+        w.input("commande droite", cx);
+        w.press("enter", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.control().id.0, "key:right_gui");
+        assert!(s.trace.is_some());
+        w.click("done", cx);
+        assert!(!view.read(cx).session.native);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn drafts_follow_profiles_through_scans_and_guard_closing(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {

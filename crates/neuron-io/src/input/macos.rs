@@ -611,7 +611,7 @@ fn run_scripts(
 
 impl State {
     /// The device behind a HID service, named by the unit at its address (`named`), and its address
-    /// when the service is new to Neuron. A service without USB ids gets an id of its own, so that
+    /// when the service is new to Neuron. An unidentified service gets an id of its own, so that
     /// shortcuts for every device still apply to its keys.
     fn device(&mut self, service: u64) -> (DeviceId, Option<DeviceId>) {
         let seen = self.devices.contains_key(&service);
@@ -656,8 +656,7 @@ fn source_service(event: &CGEvent) -> Option<u64> {
 
 /// The address of the device behind a HID service (`units::address`), as the device scan names it.
 fn device_of_service(service_id: u64) -> Option<DeviceId> {
-    let entry = registry::entry(service_id)?;
-    Some(DeviceId::new(units::address_of(entry.vendor?, entry.product?, entry.location)))
+    registry::entry(service_id)?.address().map(DeviceId::new)
 }
 
 // --- Permission ------------------------------------------------------------------------------

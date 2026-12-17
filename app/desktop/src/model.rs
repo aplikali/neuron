@@ -11,6 +11,7 @@ pub const KEYBOARD: &str = "35ef:0010";
 pub enum Device {
     Mouse,
     Keyboard,
+    MacKeyboard,
     Naga,
     Tartarus,
     TartarusV2,
@@ -21,8 +22,15 @@ impl Device {
     pub fn is_mouse(self) -> bool {
         matches!(self, Self::Mouse | Self::Naga)
     }
+    pub fn neuron_only(self) -> bool {
+        matches!(self, Self::Tartarus | Self::MacKeyboard)
+    }
+    pub fn list_only(self) -> bool {
+        matches!(self, Self::Other | Self::MacKeyboard)
+    }
     pub fn from_connection(id: &str) -> Self {
         match id {
+            neuron_io::units::BUILT_IN_KEYBOARD => Self::MacKeyboard,
             MOUSE | "1532:00aa" | "068e:00ac" => Self::Mouse,
             KEYBOARD | "35ef:0012" => Self::Keyboard,
             "1532:00e8" => Self::Naga,
@@ -35,6 +43,7 @@ impl Device {
         match self {
             Self::Mouse => MOUSE,
             Self::Keyboard => KEYBOARD,
+            Self::MacKeyboard => neuron_io::units::BUILT_IN_KEYBOARD,
             Self::Naga => "1532:00e8",
             Self::Tartarus => "1532:0244",
             Self::TartarusV2 => "1532:02eb",
@@ -45,6 +54,7 @@ impl Device {
         match self {
             Self::Mouse => "Basilisk V3 Pro",
             Self::Keyboard => "Defy",
+            Self::MacKeyboard => "Clavier intégré",
             Self::Naga => "Naga V3 Pro",
             Self::Tartarus => "Tartarus Pro",
             Self::TartarusV2 => "Tartarus V2 Pro",
@@ -438,7 +448,7 @@ impl Session {
         self.unit()
             .reading
             .as_ref()
-            .filter(|_| self.unit().kind != Device::Keyboard)
+            .filter(|_| !matches!(self.unit().kind, Device::Keyboard | Device::MacKeyboard))
             .and_then(|r| r.base.iter().find(|c| c.signal == Some(signal)).map(|c| &c.id))
     }
     pub fn resolve(&self, index: usize, layer: usize) -> Option<(usize, &Action)> {
@@ -522,7 +532,7 @@ impl Session {
     pub fn select_slot(&mut self, slot: usize) {
         self.units[self.slot].last_key = self.selected;
         self.slot = slot;
-        if self.unit().kind == Device::Tartarus {
+        if self.unit().kind.neuron_only() {
             self.native = false;
         }
         self.selected = self.unit().last_key;

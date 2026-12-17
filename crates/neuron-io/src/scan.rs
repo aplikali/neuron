@@ -20,6 +20,8 @@ pub enum DeviceKind {
     Mouse,
     Keypad,
     Keyboard,
+    /// A source of keyboard events with no onboard controls in Neuron.
+    StandardKeyboard,
     Other,
 }
 
@@ -30,7 +32,7 @@ pub struct DeviceStatus {
     /// The physical unit (`razer:PM2414H26300793`), which profiles and settings name, else the
     /// connection (`units`).
     pub id: String,
-    /// What the device is connected by, `vendor:product` in hex (`1532:00aa`): its model goes by it.
+    /// The connection, usually `vendor:product` in hex (`1532:00aa`), or `units::BUILT_IN_KEYBOARD`.
     pub connection: String,
     /// Where the device is plugged in, for a device told apart by it (`units::address`).
     pub location: Option<u32>,
@@ -84,11 +86,30 @@ impl DeviceStatus {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn built_in_keyboard(api: &HidApi, only: Option<&str>) -> Option<DeviceStatus> {
+    let id = units::BUILT_IN_KEYBOARD;
+    if only.is_some_and(|target| !units::names(target, id)) {
+        return None;
+    }
+    api.device_list().find(|d| {
+        d.usage_page() == 1 && d.usage() == 6 && crate::registry::at_path(d.path()).is_some_and(|e| e.built_in_keyboard)
+    })?;
+    Some(DeviceStatus {
+        id: id.into(),
+        connection: id.into(),
+        name: "Clavier intégré".into(),
+        kind: Some(DeviceKind::StandardKeyboard),
+        ..Default::default()
+    })
+}
+
 /// Queries every connected Razer and Dygma device, or only those `only` names, an address
 /// (`1532:00ab@02144140`) or a connection (`1532:00e8`), but the Razer ones over Bluetooth, which
 /// `DeviceService::scan` asks on the Bluetooth thread. Each is named by its connection:
 /// `DeviceService::scan` names the units. Only call it from the device thread (`DeviceService`): see
-/// the note there about hidapi and run loops.
+/// the note there about hidapi and run loops. Also lists the built-in Mac keyboard from its
+/// descriptors without sending it any commands.
 pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
     let models = neuron_devices::models::builtin();
     // One entry per physical device (hidapi lists one per HID interface), two identical ones told
@@ -102,7 +123,7 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
                 .or_insert_with(|| d.product_string().unwrap_or("?").to_string());
         }
     }
-    products
+    let devices = products
         .into_iter()
         .filter(|((vid, pid, location), _)| {
             only.is_none_or(|only| units::names(only, &units::address_of(*vid, *pid, *location)))
@@ -115,8 +136,10 @@ pub(crate) fn scan_with(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
                 razer::BLUETOOTH_VENDOR_ID => bluetooth_status(api, pid, name, model),
                 _ => defy_status(pid, name),
             }
-        })
-        .collect()
+        });
+    #[cfg(target_os = "macos")]
+    let devices = devices.chain(built_in_keyboard(api, only));
+    devices.collect()
 }
 
 /// A Razer device over Bluetooth, named as on its cable, its Bluetooth name `name` being short

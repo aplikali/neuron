@@ -679,6 +679,20 @@ mod tests {
     }
 
     #[test]
+    fn mac_keyboard_bindings_leave_identical_keys_on_other_sources_alone() {
+        let id = crate::units::BUILT_IN_KEYBOARD;
+        let base = Layer::new("base", "Base").bind(id, "key:w", Action::keys(&[Key::UP]));
+        let mut router = Router::new(Profile { name: "Test".into(), layers: vec![base] }, []);
+        let mac = DeviceId::from(id);
+        for (down, output) in [(true, Output::KeyDown(Key::UP)), (false, Output::KeyUp(Key::UP))] {
+            for source in [None, Some(&DeviceId::from(DEFY)), Some(&DeviceId::from("0000:0000"))] {
+                assert_eq!(router.key(source, Key::W, down, false, 0).0, Verdict::Pass { flags: 0 });
+            }
+            assert_eq!(router.key(Some(&mac), Key::W, down, false, 0).0, Verdict::Replace(vec![(output, 0)]));
+        }
+    }
+
+    #[test]
     fn explicit_signal_wins_over_a_legacy_id() {
         let (_, set) = below_wheel_model();
         let (x, z) = (key("x"), key("z"));
