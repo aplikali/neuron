@@ -272,6 +272,15 @@ impl Session {
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
     }
+    // Match actual keys in chords. The D in "⇧ D" denotes the right Shift key.
+    pub(super) fn native_has_letter(&self, index: usize, letter: Key) -> bool {
+        match self.native_change(index).cloned().or_else(|| self.original(index)) {
+            Some(Value::Button(R::Key { key, .. })) => key == letter,
+            Some(Value::Key(K::Keys { keys })) => keys.contains(&letter),
+            _ => false,
+        }
+    }
+
     /// Use the same physical position on every layer, even when two keys send
     /// the same signal. Transparent and disabled are distinct stored values.
     pub(super) fn defy_assignment(&self, layer: usize, position: usize) -> (String, bool) {

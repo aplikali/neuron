@@ -3636,6 +3636,172 @@ fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn native_search_uses_defy_positions_and_the_current_layer_draft(cx: &mut TestAppContext) {
+    use super::{Library, native::Value};
+    use neuron_core::Key;
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 940., 660., |view, w, cx| {
+        let (first, last) = view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, reading(&["35ef:0012"]));
+            s.native = true;
+            s.preview_layer(0);
+            let last = s.controls().iter().position(|c| c.position == 70).unwrap();
+            let first = s.controls().iter().position(|c| c.position == 1).unwrap();
+            for index in [last, first] {
+                s.select(index);
+                s.stage(Value::Key(KeymapKey::Keys { keys: vec![Key::F17] }));
+            }
+            s.select(0);
+            let keys = Library::Keys;
+            assert_eq!(keys.results(s, "brouillon f17"), [first, last]);
+            assert_eq!(keys.results(s, "touche 71"), [last]);
+            assert_eq!(keys.results(s, "e").len(), 1);
+            let exact = keys.results(s, "f1")[0];
+            assert_eq!(s.native_label(exact), "F1");
+            assert_eq!(s.list_name(last), "Touche 71");
+            s.preview_layer(1);
+            assert!(keys.results(s, "brouillon").is_empty());
+            s.preview_layer(0);
+            cx.notify();
+            (first, last)
+        });
+        w.render_frame(cx);
+        w.click("find-native", cx);
+        w.input("f17", cx);
+        assert!(w.find(("option", first)).visible());
+        w.press("down", cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        let studio = view.read(cx);
+        let s = &studio.session;
+        assert!(studio.list && studio.control_selected(last));
+        assert!(w.find(("input", last)).visible());
+        assert_eq!(s.active_layer(), 0);
+        assert_eq!(s.unit().reading.as_ref().unwrap().active, Some(2));
+        assert_eq!(s.native_count(), 2);
+        w.press("cmd-f", cx);
+        w.input("touche 2", cx);
+        w.press("escape", cx);
+        assert!(view.read(cx).control_selected(last));
+        w.press("cmd-z", cx);
+        assert_eq!(Library::Keys.results(&view.read(cx).session, "brouillon"), [last]);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn native_search_separates_letters_from_labels_and_ranks_filtered_assignments(cx: &mut TestAppContext) {
+    use super::{Library, native::Value};
+    use neuron_core::{Key, LayerMode};
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["35ef:0012"]));
+            let s = &mut studio.session;
+            s.native = true;
+            s.preview_layer(0);
+            let search = Library::Keys;
+            let d = s.controls().iter().position(|c| c.signal == Some(neuron_core::Signal::Key(Key::D))).unwrap();
+            assert_eq!(search.results(s, "d"), [d]);
+            s.select(d);
+            s.stage(Value::Key(KeymapKey::Layer { layer: 2, mode: LayerMode::MoveTo }));
+            assert!(search.results(s, "d").is_empty());
+            assert!(search.results(s, "brouillon a").is_empty());
+            assert_eq!(search.results(s, "aller à"), [d]);
+            s.stage(Value::Key(KeymapKey::Keys { keys: vec![Key::from_name("left_gui").unwrap(), Key::D] }));
+            assert_eq!(search.results(s, "d"), [d]);
+            for (index, key) in [(0, Key::F17), (1, Key::from_name("f1").unwrap())] {
+                s.select(index);
+                s.stage(Value::Key(KeymapKey::Keys { keys: vec![key] }));
+            }
+            s.select(0);
+            assert_eq!(search.results(s, "f1 brouillon"), [1, 0]);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-f", cx);
+        w.input("brouillon f1", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).control_selected(1));
+    });
+}
+
+#[gpui_kit::test]
+fn native_search_finds_split_dpi_and_preserves_a_mouse_preview(cx: &mut TestAppContext) {
+    use super::{Library, native::Value, razer::Load, snapshots::razer_buttons};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:A1111";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[id]));
+            studio.session.native = true;
+            studio.select_native_profile(1, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("find-native").is_none());
+        let index = view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            let Load::Pending(token) = s.native_profiles().unwrap().shown().state else { panic!() };
+            s.finish_preview(&id.into(), 3, token, Ok(razer_buttons(3)));
+            s.preview_layer(1);
+            let index = s.controls().iter().position(|c| c.id.0 == "trigger").unwrap();
+            s.select(index);
+            s.stage(Value::Button(Action::DpiClutch { x: 1200, y: 2400 }));
+            s.select(0);
+            assert_eq!(Library::Keys.results(s, "gachette 1200"), [index]);
+            cx.notify();
+            index
+        });
+        w.render_frame(cx);
+        w.press("cmd-f", cx);
+        w.input("2400 dpi brouillon", cx);
+        w.click(("option", index), cx);
+        let studio = view.read(cx);
+        let s = &studio.session;
+        assert!(studio.control_selected(index));
+        assert_eq!(s.native_number(), Some(3));
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+        assert_eq!(s.active_layer(), 1);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.press("enter", cx);
+        assert!(view.read(cx).popup.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn native_search_stops_on_a_pending_keypad_refresh(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["1532:02eb"]));
+            studio.session.native = true;
+            studio.session.select(0);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-f", cx);
+        w.input("touche 2", cx);
+        assert!(view.read(cx).switcher.is_some());
+        view.update(cx, |studio, cx| studio.inventory_changed(cx));
+        w.render_frame(cx);
+        w.press("enter", cx);
+        let studio = view.read(cx);
+        assert_eq!(studio.session.selected, 0);
+        assert!(studio.switcher.is_some());
+        assert!(!studio.session.native_dirty());
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.press("escape", cx);
+        assert!(view.read(cx).switcher.is_none());
+        assert!(w.try_find("find-native").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn defy_key_layers_filter_one_position_and_preview_without_activation(cx: &mut TestAppContext) {
     use super::native::Value;
     use neuron_core::Key;

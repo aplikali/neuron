@@ -593,6 +593,10 @@ impl Studio {
         }
     }
 
+    pub(super) fn inventory_pending(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.busy || live.next_read.is_some())
+    }
+
     fn inventory_blocked(&self) -> bool {
         self.page == Page::Test
             || self.popup.is_some()
