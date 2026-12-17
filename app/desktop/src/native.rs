@@ -60,6 +60,33 @@ impl Value {
             },
         }
     }
+    // Two short diagram labels can be identical even when the buttons send
+    // different commands. Keep these distinctions in the layer comparison.
+    fn layer_label(&self) -> String {
+        use neuron_core::MediaKey;
+        match self {
+            Self::Button(R::Media { media: MediaKey::PreviousTrack }) => "Piste précédente".into(),
+            Self::Button(R::Media { media: MediaKey::NextTrack }) => "Piste suivante".into(),
+            Self::Button(action @ R::Key { .. }) => action
+                .signals()
+                .into_iter()
+                .map(|signal| match signal {
+                    Signal::Key(key) => match key.name() {
+                        Some("right_shift") => "Maj droite".into(),
+                        Some("right_alt") => "Option droite".into(),
+                        Some("right_control") => "Contrôle droit".into(),
+                        Some("right_gui") => "Commande droite".into(),
+                        _ => model::key_label(key),
+                    },
+                    _ => live::signal_name(signal),
+                })
+                .collect::<Vec<_>>()
+                .join(" + "),
+            Self::Button(R::SideScroll { interval, .. }) => format!("{} · Intervalle {interval}", self.label()),
+            _ => self.label(),
+        }
+    }
+
     pub fn combo(keys: Vec<Key>, defy: bool) -> Result<Self, String> {
         if defy {
             let key = K::Keys { keys };
@@ -272,6 +299,29 @@ impl Session {
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
     }
+    pub(super) fn razer_layer_assignments(&self) -> Option<[(String, bool); 2]> {
+        let slot = self.native_profiles()?.shown();
+        if !self.native_editable() {
+            return None;
+        }
+        let (_, button) = self.location(self.selected)?;
+        let draft = self.draft();
+        let assignment = |layer: usize| {
+            // The inspector keeps its physical selection across the two previews.
+            if slot.layers[layer].1.get(self.selected)?.id != self.control().id {
+                return None;
+            }
+            let at = (layer, button);
+            let change = draft.and_then(|d| d.current.get(&at));
+            let label = match change {
+                Some(patch) => patch.now.layer_label(),
+                None => self.read_assignment(at)?.layer_label(),
+            };
+            Some((label, change.is_some()))
+        };
+        Some([assignment(0)?, assignment(1)?])
+    }
+
     // Match actual keys in chords. The D in "⇧ D" denotes the right Shift key.
     pub(super) fn native_has_letter(&self, index: usize, letter: Key) -> bool {
         match self.native_change(index).cloned().or_else(|| self.original(index)) {

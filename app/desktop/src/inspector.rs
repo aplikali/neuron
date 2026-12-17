@@ -615,6 +615,10 @@ impl Studio {
         self.popup = Some(w.mouse_position());
         self.key_focus = key.map_or(ControlFocus::None, ControlFocus::Offboard);
         self.hovered = None;
+        self.focus_actions(w, cx);
+    }
+
+    fn focus_actions(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.action_cursor = None;
         if self.can_inspect() {
             self.action_search.update(cx, |field, cx| {
@@ -625,6 +629,103 @@ impl Studio {
             w.focus(&self.focus, cx);
         }
     }
+
+    fn razer_layer_rows(&self, cx: &Context<Self>) -> Option<Div> {
+        let s = &self.session;
+        let t = self.theme;
+        let assignments = s.razer_layer_assignments()?;
+        let pending = self.inventory_pending();
+        let mut rows = col().gap(px(2.)).child(text(s.native_name(), 12., t.sub).mx(px(7.)).truncate());
+        for (layer, (label, modified)) in assignments.into_iter().enumerate() {
+            let name = s.layer_name(layer).to_owned();
+            let selected = layer == s.active_layer();
+            let status = if modified { " · Brouillon" } else { "" };
+            let description = format!("{name} · {label}{status}");
+            let hint = if pending {
+                "Ferme ce panneau pour actualiser les appareils.".to_owned()
+            } else {
+                description.clone()
+            };
+            let target = s.target()?;
+            let control = s.control().id.clone();
+            rows = rows.child(
+                button(("razer-layer", layer), description, cx, move |studio, w, cx| {
+                    let s = &studio.session;
+                    if studio.popup.is_some()
+                        && !studio.inventory_pending()
+                        && !studio.is_saving()
+                        && s.target().as_ref() == Some(&target)
+                        && s.razer_layer_assignments().is_some()
+                        && s.control().id == control
+                        && s.active_layer() != layer
+                    {
+                        studio.session.preview_layer(layer);
+                        studio.focus_actions(w, cx);
+                    }
+                })
+                .aria_selected(selected)
+                .px(px(7.))
+                .h(px(28.))
+                .gap(px(5.))
+                .when(selected, |d| d.bg(rgb(t.tint)))
+                .when_else(selected || pending, |d| d.cursor_default(), |d| d.hover(move |d| d.bg(rgb(t.hover))))
+                .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                .child(text(name, 12., if selected { t.accent } else { t.sub }).w(px(76.)).flex_shrink_0())
+                .child(bold(label, 13., t.text).flex_1().min_w_0().truncate())
+                .when(modified, |d| d.child(dot(t.accent).flex_shrink_0()))
+                .when(selected, |d| d.child(icon("check", 13., t.accent))),
+            );
+        }
+        Some(rows)
+    }
+
+    fn inspector_summary(&self, resolved: Option<(usize, &Binding)>, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        let summary = col().mb(px(5.)).rounded(px(9.)).bg(rgb(t.bg));
+        if let Some(rows) = self.razer_layer_rows(cx) {
+            return summary.p(px(5.)).child(rows);
+        }
+        let scope = if s.native {
+            if s.native_profiles().is_some() {
+                format!("{} · {}", s.native_name(), s.layer_name(s.active_layer()))
+            } else {
+                s.native_name()
+            }
+        } else if let Some(p) = s.profiles.get(s.profile) {
+            format!("{} · {}", p.name, p.layers[s.layer].name)
+        } else {
+            "Neuron".into()
+        };
+        let shown = if let Some(k) = self.offboard_key() {
+            resolved.map_or_else(|| model::key_label(k), |(_, a)| s.action_label(a))
+        } else if !s.native && s.signal(s.selected).is_none() {
+            "Géré par l’appareil".into()
+        } else {
+            s.visible_label(s.selected)
+        };
+        let mut heading = row().gap(px(6.)).child(text(scope, 12., t.dim).flex_1().min_w_0().truncate());
+        if let Some(library) = self.inspected_key_layers() {
+            heading = heading.child(
+                button("key-layers", "Voir cette touche sur toutes les couches", cx, move |studio, w, cx| {
+                    studio.open_library(library, w, cx)
+                })
+                .h(px(24.))
+                .px(px(5.))
+                .gap(px(3.))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .tooltip(|w, cx| Tooltip::new("Voir cette touche sur toutes les couches   ⇧⌘L").build(w, cx))
+                .child(bold("Toutes les couches", 12., t.sub))
+                .child(icon("chevron-right", 13., t.dim)),
+            );
+        }
+        summary.p(px(11.)).gap(px(4.)).child(heading).child(bold(shown, 16., t.text).truncate()).when(!s.native, |d| {
+            d.when_some(resolved.filter(|(l, _)| *l != s.layer), |d, (l, _)| {
+                d.child(text(format!("Hérité de {}", s.neuron_layers()[l].name), 12., t.dim).truncate())
+            })
+        })
+    }
+
     pub fn inspector(&self, pos: Point<Pixels>, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let s = &self.session;
@@ -676,54 +777,7 @@ impl Studio {
                 Self::close_inspector,
             )));
         let resolved = self.inspected_binding(s.layer);
-        let scope = if s.native {
-            if s.native_profiles().is_some() {
-                format!("{} · {}", s.native_name(), s.layer_name(s.active_layer()))
-            } else {
-                s.native_name()
-            }
-        } else if let Some(p) = s.profiles.get(s.profile) {
-            format!("{} · {}", p.name, p.layers[s.layer].name)
-        } else {
-            "Neuron".into()
-        };
-        let shown = if let Some(k) = self.offboard_key() {
-            resolved.map_or_else(|| model::key_label(k), |(_, a)| s.action_label(a))
-        } else if !s.native && s.signal(s.selected).is_none() {
-            "Géré par l’appareil".into()
-        } else {
-            s.visible_label(s.selected)
-        };
-        let mut heading = row().gap(px(6.)).child(text(scope, 12., t.dim).flex_1().min_w_0().truncate());
-        if let Some(library) = self.inspected_key_layers() {
-            heading = heading.child(
-                button("key-layers", "Voir cette touche sur toutes les couches", cx, move |studio, w, cx| {
-                    studio.open_library(library, w, cx)
-                })
-                .h(px(24.))
-                .px(px(5.))
-                .gap(px(3.))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .tooltip(|w, cx| Tooltip::new("Voir cette touche sur toutes les couches   ⇧⌘L").build(w, cx))
-                .child(bold("Toutes les couches", 12., t.sub))
-                .child(icon("chevron-right", 13., t.dim)),
-            );
-        }
-        pane = pane.child(
-            col()
-                .p(px(11.))
-                .gap(px(4.))
-                .mb(px(5.))
-                .rounded(px(9.))
-                .bg(rgb(t.bg))
-                .child(heading)
-                .child(bold(shown, 16., t.text).truncate())
-                .when(!s.native, |d| {
-                    d.when_some(resolved.filter(|(l, _)| *l != s.layer), |d, (l, _)| {
-                        d.child(text(format!("Hérité de {}", s.neuron_layers()[l].name), 12., t.dim).truncate())
-                    })
-                }),
-        );
+        pane = pane.child(self.inspector_summary(resolved, cx));
         if !s.native && matches!(s.signal(s.selected), Some(Signal::StickDiagonal(_))) {
             let hint = if s.stick_cardinal_only() {
                 s.inactive_diagonals()
