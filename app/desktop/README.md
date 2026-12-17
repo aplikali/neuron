@@ -242,13 +242,27 @@ a media action, **Aucune** to disable the key, or **Hériter** to fall through t
 a lower active layer (above layer 0). Check the position and layer, confirm with
 **Écrire sur le clavier**, and keep the cable connected until verification finishes.
 
-To move **Fn 1**, choose its new position on layer 0 and pick **Fn 1** next to
-right Command. That position must inherit on layer 1 or already hold Fn 1 there.
-After the first save succeeds, change the original Fn key on layer 0. Removing the
-last Fn 1 directly shows a warning and changes the confirmation to **Écrire sans Fn 1**.
-You can still put it back in VIA over USB. A custom Fn 1 that could not be restored
-because of its layer 1 assignment stays read-only. Other layer actions, vendor commands and
-codes absent from the picker are read-only. Neuron does not edit
+To assign a layer key, open **Couche du clavier**, choose an action and select
+the destination (0–7). The keyboard runs it when you press the key, even with
+Neuron closed. The menu in the header only chooses the layer to edit.
+
+- **Maintenir** (MO) uses a higher layer while held. **Prochaine touche** (OSL)
+  uses it for the next key after a tap. Leave the same position transparent
+  (**Hériter**) on the destination or repeat the action there.
+- **Basculer** (TG) toggles a layer on and off. First assign the toggle on
+  the destination itself, then assign it to the same position on a lower layer.
+  This keeps the second press available even after releasing Fn.
+- **Aller à** (TO) replaces the active overlays. TO 0 returns to the underlying
+  base. TO 2 keeps the Windows layer active over it.
+- **Base temporaire** (DF) changes the base until power off or another base
+  change. Active overlays still take precedence. For TO and DF, first put a
+  return key of the same kind on a custom destination, targeting 0 or 2.
+
+To move **Fn 1**, choose its new position on layer 0 and pick **Maintenir** → **1**.
+After the first save succeeds, change the original Fn key. For Windows, use
+layer 2 and **Maintenir** → **3**. Removing the last Fn key on either base
+requires explicit confirmation. Protected return keys, vendor commands and
+codes absent from the picker stay read-only. Neuron does not edit
 macros, lighting or firmware. Before each write it compares all layers with the preview,
 backs up their raw keycodes in `backups/nuphy-air75-v2-via-*.txt` in the configuration
 folder and checks the target again. The backup is a JSON matrix for manual recovery.

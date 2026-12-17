@@ -6835,6 +6835,24 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         w.input("0", cx);
         w.press("enter", cx);
         w.click(("via-slot", 47usize), cx);
+        w.click(("via-tab", 1usize), cx);
+        w.click(("via-target", 7usize), cx);
+        assert_eq!(w.find(("via-target", 7usize)).selected(), Some(true));
+        let pending = |cx: &App| {
+            let Some(Op::Via(panel)) = &view.read(cx).modal else { panic!("expected VIA picker") };
+            panel.pending_change().map(|edit| (edit.layer, edit.position, edit.to))
+        };
+        assert_eq!(pending(cx), Some((0, 47, 0x5227)));
+        for mode in 0..5usize {
+            w.click(("via-action", mode), cx);
+            assert_eq!(w.find(("via-action", mode)).selected(), Some(true));
+            assert_eq!(w.find(("via-target", 7usize)).selected(), Some(true));
+        }
+        assert_eq!(pending(cx), None);
+        // No temporary base without a return key, even if the user clicks Save.
+        w.click("via-save", cx);
+        assert!(!view.read(cx).is_saving() && view.read(cx).modal.is_some());
+        w.click(("via-tab", 0usize), cx);
         w.click(("via-key", 79usize), cx);
         assert_eq!(w.find(("via-key", 79usize)).selected(), Some(true));
         w.click("via-cancel", cx);
@@ -6847,7 +6865,8 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         w.press("up", cx);
         w.press("enter", cx);
         w.click(("via-slot", 79usize), cx);
-        assert!(view.read(cx).modal.is_none());
+        assert!(w.try_find(("via-key", 79usize)).is_none());
+        w.press("escape", cx);
         w.press("right", cx);
         w.press("enter", cx);
         assert!(w.try_find(("via-key", 79usize)).is_none());

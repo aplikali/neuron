@@ -132,6 +132,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75",
             "air75-via",
             "air75-edit",
+            "air75-action",
             "air75-base",
             "air75-layers",
             "air75-fn",
@@ -171,6 +172,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "air75-action" {
+                        w.click(("via-tab", 1usize), cx);
+                        w.click(("via-target", 7usize), cx);
+                    }
                     if name == "air75-fn" {
                         w.click(("via-slot", 79usize), cx);
                         w.click(("via-extra", 0x68usize), cx);
@@ -789,7 +794,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.set_via_mode(true, w, cx);
                     }
                     "air75-via" => {}
-                    "air75-edit" => {
+                    "air75-edit" => {}
+                    "air75-action" => {
                         studio.close_op(w, cx);
                         let mut sample = super::standard_keyboard::via::sample();
                         sample.map.layers[0][15] = 0x13;
