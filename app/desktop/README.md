@@ -480,7 +480,12 @@ if directions work but the click does not.
 When there are pending edits, **Brouillons natifs** appears below the device list.
 Choose a draft to compare the original assignments with your edits. Each Razer draft
 belongs to one device and profile, and to one keymap on the Tartarus V2 Pro. A Defy
-draft covers all its layers. **Abandonner le brouillon** drops only the displayed
+draft covers all its layers. Choose **Afficher** beside a change to select its
+control and layer in the native list. Press Enter to edit it. An inactive mouse
+profile opens as a preview. On a Tartarus V2 Pro, the profile and keymap must
+already be active. Refresh with ⌘R after switching them on the keypad.
+
+**Abandonner le brouillon** drops only the displayed
 draft and its undo history. This also works for disconnected devices and inactive
 keymaps. Reviewing and discarding drafts never switches profiles or writes to a device.
 
