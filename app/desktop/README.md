@@ -235,7 +235,8 @@ Leave the cable connected until Neuron confirms the result. The change persists 
 keyboard and can affect which signals reach your Neuron bindings. In Bluetooth mode
 you can still edit the Neuron profile.
 
-Fn, layer controls, vendor actions and unknown codes are read-only. Neuron does not edit
+Fn, layer controls, vendor actions and any codes missing from the picker (including
+numeric keypad keys) are read-only. Neuron does not edit
 macros, lighting or firmware. Before each write it compares all layers with the preview,
 backs up their raw keycodes in `backups/nuphy-air75-v2-via-*.txt` in the configuration
 folder and checks the target again. The backup is a JSON matrix for manual recovery.

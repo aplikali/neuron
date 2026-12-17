@@ -80,10 +80,12 @@ pub struct Change {
     pub to: u16,
 }
 
-/// A named keyboard usage, or one of the ordinary QMK media keys.
-/// Never accept an arbitrary QMK action (including firmware and transport controls).
-pub fn assignable(code: u16) -> bool {
-    neuron_core::Key(code).name().is_some() || matches!(code, 0xa8..=0xae | 0xbd | 0xbe)
+/// Only codes the Air75 picker can also restore. Keep other keyboards' usages,
+/// special QMK actions and vendor codes intact even when they have known names.
+pub fn assignable(layer: usize, code: u16) -> bool {
+    matches!(code, 0 | 0x04..=0x31 | 0x33..=0x46 | 0x49..=0x52 | 0x68..=0x73 | 0xe0..=0xe7
+        | 0xa8..=0xae | 0xbd | 0xbe)
+        || (code == 1 && layer != 0)
 }
 
 impl Keymap {
@@ -91,13 +93,13 @@ impl Keymap {
         self.version == 12
             && self.layers.len() == 8
             && position != FN
-            && self.code(layer, position).is_some_and(|c| c <= 1 || assignable(c))
+            && self.code(layer, position).is_some_and(|c| assignable(layer, c))
     }
 
     pub fn accepts(&self, edit: Change) -> bool {
         self.editable(edit.layer, edit.position)
             && self.code(edit.layer, edit.position) != Some(edit.to)
-            && (assignable(edit.to) || edit.to == 0 || (edit.to == 1 && edit.layer != 0))
+            && assignable(edit.layer, edit.to)
     }
 }
 
@@ -242,6 +244,10 @@ mod tests {
             assert!(save(&map, edit, |_| unreachable!(), |_| unreachable!()).is_err());
         }
         assert!(map.accepts(Change { to: 0, ..EDIT }));
+        for code in [1, 0x47, 0x48, 0x53, 0x64, 0x67] {
+            map.layers[0][0] = code;
+            assert!(!map.editable(0, 0));
+        }
         map.version = 11;
         assert!(!map.accepts(EDIT));
         map.version = 12;

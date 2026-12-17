@@ -38,6 +38,11 @@ const ROWS: [&str; 6] = [
     "left_control left_alt left_gui space right_gui fn right_control left down right",
 ];
 
+const EXTRA: [&[u16]; 2] = [
+    &[0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73, 0xe6],
+    &[0xa8, 0xaa, 0xa9, 0xac, 0xae, 0xab, 0xad, 0xbe, 0xbd, 0, 1],
+];
+
 fn caps() -> impl Iterator<Item = (&'static str, Cap)> {
     ROWS.iter().flat_map(|row| row.split_whitespace()).map(|name| {
         let cap = match name {
@@ -307,12 +312,9 @@ impl Studio {
         }
         body = body.child(bar).child(self.via_grid(v, cx));
         if v.picking {
-            for codes in [
-                (0x68..=0x73).chain([0xe6]).collect::<Vec<_>>(),
-                vec![0xa8, 0xaa, 0xa9, 0xac, 0xae, 0xab, 0xad, 0xbe, 0xbd, 0, 1],
-            ] {
+            for codes in EXTRA {
                 let mut strip = row().gap(px(4.));
-                for code in codes {
+                for &code in codes {
                     if code == 1 && v.layer == 0 {
                         continue;
                     }
@@ -436,4 +438,50 @@ pub(crate) fn sample() -> ViaSnapshot {
         };
     }
     ViaSnapshot::preview(via::Keymap { version: 12, layers })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EXTRA, Key, caps, via};
+
+    #[test]
+    fn via_edge_positions_match_the_air75_definition() {
+        let names: Vec<_> = caps().map(|(name, _)| name).collect();
+        assert_eq!(names.len(), via::POSITIONS.len());
+        assert_eq!(names[via::FN], "fn");
+        for (name, expected) in [
+            ("print_screen", (2, 14)),
+            ("insert", (0, 15)),
+            ("delete", (0, 14)),
+            ("page_up", (1, 16)),
+            ("page_down", (2, 16)),
+            ("home", (1, 15)),
+            ("end", (2, 15)),
+            ("a", (3, 1)),
+            ("enter", (3, 13)),
+            ("fn", (5, 10)),
+            ("right_control", (3, 14)),
+            ("up", (4, 14)),
+            ("left", (5, 13)),
+            ("down", (5, 14)),
+            ("right", (5, 15)),
+        ] {
+            let position = names.iter().position(|&s| s == name).unwrap();
+            assert_eq!(via::POSITIONS[position], expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn via_picker_can_restore_every_editable_keycode() {
+        let mut choices: std::collections::BTreeSet<u16> =
+            caps().filter_map(|(name, _)| Key::from_name(name).map(Key::usage)).collect();
+        choices.extend(EXTRA.into_iter().flatten().copied());
+        for layer in [7, 0] {
+            if layer == 0 {
+                choices.remove(&1);
+            }
+            let editable = (0..=u16::MAX).filter(|&code| via::assignable(layer, code));
+            assert_eq!(choices, editable.collect());
+        }
+    }
 }
