@@ -272,6 +272,29 @@ impl Session {
     pub fn native_change(&self, i: usize) -> Option<&Value> {
         self.draft()?.current.get(&self.location(i)?).map(|p| &p.now)
     }
+    pub(super) fn razer_layer_assignments(&self) -> Option<[(String, bool); 2]> {
+        let slot = self.native_profiles()?.shown();
+        if !self.native_editable() {
+            return None;
+        }
+        let (_, button) = self.location(self.selected)?;
+        let draft = self.draft();
+        let assignment = |layer: usize| {
+            // The inspector keeps its physical selection across the two previews.
+            if slot.layers[layer].1.get(self.selected)?.id != self.control().id {
+                return None;
+            }
+            let at = (layer, button);
+            let change = draft.and_then(|d| d.current.get(&at));
+            let label = match change {
+                Some(patch) => patch.now.label(),
+                None => self.read_assignment(at)?.label(),
+            };
+            Some((label, change.is_some()))
+        };
+        Some([assignment(0)?, assignment(1)?])
+    }
+
     // Match actual keys in chords. The D in "⇧ D" denotes the right Shift key.
     pub(super) fn native_has_letter(&self, index: usize, letter: Key) -> bool {
         match self.native_change(index).cloned().or_else(|| self.original(index)) {

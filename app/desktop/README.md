@@ -497,8 +497,12 @@ draft and its undo history. This also works for disconnected devices and inactiv
 keymaps. Reviewing and discarding drafts never switches profiles or writes to a device.
 
 - On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
-  number or custom name. **Standard** and **Hypershift** are read on demand. Selecting a profile in **Réglages** uses
-  the saved mappings on the device, even when the editor has a draft.
+  number or custom name. **Standard** and **Hypershift** are read on demand.
+  Open an editable button to see both assignments. A check marks the layer being
+  edited and a dot marks a pending change on that button. Choose the other row
+  to preview the same button on that layer. This keeps the current profile and
+  keymap and leaves the device untouched. Selecting a profile in **Réglages**
+  uses the saved mappings on the device, even when the editor has a draft.
 - On a mouse, choose **Fonction de l’appareil** and **Maintenir les DPI** to set the sensitivity
   while the button is down (100 to 30,000 DPI). A new assignment starts at 400.
   **Séparer X et Y** and **Lier à X** work as in **Sensibilité**. Existing assignments

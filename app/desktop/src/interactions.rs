@@ -3559,6 +3559,102 @@ fn prepare_signal_respects_other_controls_drafts_and_availability(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn razer_layer_rows_follow_one_button_in_a_sparse_preview_and_keep_undo(cx: &mut TestAppContext) {
+    use super::{native::Value, razer::Load, snapshots::razer_buttons};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:A1111";
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[id]));
+            studio.select_native_profile(1, cx);
+            let s = &mut studio.session;
+            s.native = true;
+            let Load::Pending(token) = s.native_profiles().unwrap().shown().state else { panic!() };
+            assert!(s.razer_layer_assignments().is_none());
+            s.finish_preview(&id.into(), 3, token, Ok(razer_buttons(3)));
+            s.select(s.controls().iter().position(|c| c.position == 4).unwrap());
+            assert_eq!(s.razer_layer_assignments().unwrap(), [("←".into(), false), ("Q".into(), false)]);
+            s.stage(Value::Button(Action::DpiClutch { x: 1200, y: 2400 }));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        let anchor = view.read(cx).popup.unwrap();
+        w.input("media", cx);
+        w.click(("razer-layer", 1usize), cx);
+        let studio = view.read(cx);
+        assert_eq!(studio.popup, Some(anchor));
+        assert!(studio.action_search.read(cx).value().is_empty());
+        assert_eq!(studio.session.active_layer(), 1);
+        assert_eq!(studio.session.control().position, 4);
+        w.click("native-circle-slash", cx);
+        w.click("apply", cx);
+        w.press("enter", cx);
+        w.click(("razer-layer", 0usize), cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+        assert_eq!(s.native_number(), Some(3));
+        assert_eq!(s.active_layer(), 0);
+        assert_eq!(s.control().position, 4);
+        assert_eq!(
+            s.razer_layer_assignments().unwrap(),
+            [("1200 × 2400 DPI".into(), true), ("Désactivé".into(), true)]
+        );
+        w.press("escape", cx);
+        w.press("cmd-z", cx);
+        let studio = view.read(cx);
+        assert_eq!(
+            studio.session.razer_layer_assignments().unwrap(),
+            [("1200 × 2400 DPI".into(), true), ("Q".into(), false)]
+        );
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.click("neuron", cx);
+        w.press("enter", cx);
+        assert!(w.try_find(("razer-layer", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn razer_layer_rows_respect_the_keypad_map_and_deferred_refresh(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let live = studio.live.as_mut().unwrap();
+            let s = &mut studio.session;
+            live.update(s, reading(&["1532:02eb"]));
+            s.native = true;
+            s.select(s.controls().iter().position(|c| c.id.0 == "stick_up").unwrap());
+            assert!(s.razer_layer_assignments().is_none());
+            s.select(s.controls().iter().position(|c| c.id.0 == "key_2").unwrap());
+            s.stage(Value::Button(Action::Disabled));
+            assert!(s.razer_layer_assignments().unwrap()[0].1);
+            let mut inv = reading(&["1532:02eb"]);
+            inv.devices[0].keymaps.as_mut().unwrap().active = 1;
+            live.update(s, inv);
+            assert!(!s.razer_layer_assignments().unwrap()[0].1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click(("razer-layer", 1usize), cx);
+        view.update(cx, |studio, cx| studio.inventory_changed(cx));
+        w.render_frame(cx);
+        w.click(("razer-layer", 0usize), cx);
+        let studio = view.read(cx);
+        let s = &studio.session;
+        assert_eq!(s.active_layer(), 1);
+        assert_eq!(s.control().id.0, "key_2");
+        assert_eq!(s.target().unwrap().2, Some(1));
+        assert_eq!(s.native_count(), 0);
+        assert_eq!(s.native_drafts().count(), 1);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn write_only_confirmed_razer_buttons_in_original_slot(cx: &mut TestAppContext) {
     use neuron_devices::razer::mapping::Action as R;
     use neuron_runtime::HardwareCommand as Cmd;
