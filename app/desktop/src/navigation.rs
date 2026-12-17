@@ -541,7 +541,7 @@ impl Studio {
         let cursor = p.position(s, &query);
         let (title, shortcut, left, top) = match library {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
-            Keys => ("Touches du clavier", "", 24., BAR + 60.),
+            Keys => ("Touches · Positions US", "", 24., BAR + 60.),
             NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
             KeyLayers(_) => ("Aperçu par couche", "", 24., BAR + 60.),
             DeviceSettings => (
