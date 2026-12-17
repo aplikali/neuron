@@ -18,6 +18,11 @@ pub(super) fn external(api: &HidApi, only: Option<&str>) -> Vec<DeviceStatus> {
             page: d.usage_page(),
             usage: d.usage(),
             name: d.product_string().unwrap_or_default(),
+            // Check the pointer collection's own HID device. A separate mouse
+            // interface sharing the same vendor/product is still ambiguous.
+            secondary_pointer: matches!((d.usage_page(), d.usage()), (1, 1 | 2))
+                && candidate(d.vendor_id(), d.product_id(), only)
+                && crate::registry::at_path(d.path()).is_some_and(|e| e.primary_keyboard),
         }),
         only,
     )
@@ -31,6 +36,7 @@ struct Collection<'a> {
     page: u16,
     usage: u16,
     name: &'a str,
+    secondary_pointer: bool,
 }
 
 #[derive(Default)]
@@ -55,7 +61,7 @@ impl<'a> Model<'a> {
             self.excluded = true;
         }
         match (d.page, d.usage) {
-            (1, 1 | 2) => self.pointer = true,
+            (1, 1 | 2) => self.pointer |= !d.secondary_pointer,
             (1, 4 | 5 | 8) | (0x0d, _) => self.excluded = true,
             (1, 6) => {
                 match d.bus {
@@ -75,8 +81,7 @@ impl<'a> Model<'a> {
 
     fn status(self, vendor_id: u16, product_id: u16) -> Option<DeviceStatus> {
         let name = self.keyboard?;
-        // Some programmable keyboards expose mouse keys too. Only accept that combination
-        // when the product identifies itself as a keyboard.
+        // With a separate or unidentified pointer, still require an explicit keyboard label.
         if self.excluded || (self.pointer && !self.keyboard_label) {
             return None;
         }
@@ -101,13 +106,16 @@ impl<'a> Model<'a> {
     }
 }
 
+fn candidate(vendor: u16, product: u16, only: Option<&str>) -> bool {
+    !matches!(vendor, 0 | razer::VENDOR_ID | razer::BLUETOOTH_VENDOR_ID | defy::VENDOR_ID)
+        && product != 0
+        && only.is_none_or(|target| units::names(target, &units::address_of(vendor, product, None)))
+}
+
 fn keyboards<'a>(collections: impl Iterator<Item = Collection<'a>>, only: Option<&str>) -> Vec<DeviceStatus> {
     let mut models = BTreeMap::<_, Model>::new();
     for d in collections {
-        if matches!(d.vendor, 0 | razer::VENDOR_ID | razer::BLUETOOTH_VENDOR_ID | defy::VENDOR_ID)
-            || d.product == 0
-            || only.is_some_and(|target| !units::names(target, &units::address_of(d.vendor, d.product, None)))
-        {
+        if !candidate(d.vendor, d.product, only) {
             continue;
         }
         models.entry((d.vendor, d.product)).or_default().include(d);
@@ -119,8 +127,15 @@ fn keyboards<'a>(collections: impl Iterator<Item = Collection<'a>>, only: Option
 mod tests {
     use super::*;
 
-    const KEY: Collection<'static> =
-        Collection { vendor: 0x1234, product: 0xabcd, bus: BusType::Usb, page: 1, usage: 6, name: "Example 75" };
+    const KEY: Collection<'static> = Collection {
+        vendor: 0x1234,
+        product: 0xabcd,
+        bus: BusType::Usb,
+        page: 1,
+        usage: 6,
+        name: "Example 75",
+        secondary_pointer: false,
+    };
 
     #[test]
     fn external_keyboards_use_the_event_address_and_no_vendor_protocol() {
@@ -143,6 +158,29 @@ mod tests {
         let rows = keyboards([KEY, Collection { bus: BusType::Bluetooth, ..KEY }].into_iter(), None);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].keyboard_transport, Some(KeyboardTransport::Both));
+    }
+
+    #[test]
+    fn external_keyboard_accepts_secondary_pointer_collections_on_the_keyboard_itself() {
+        // Air75 V2 over BLE. The same primary keyboard advertises both Mouse and Pointer.
+        let keys =
+            Collection { vendor: 0x19f5, product: 0x3246, name: "NuPhy Air75 V2-2", bus: BusType::Bluetooth, ..KEY };
+        let mouse = Collection { usage: 2, secondary_pointer: true, ..keys };
+        let pointer = Collection { usage: 1, ..mouse };
+        let consumer = Collection { page: 12, usage: 1, ..keys };
+        let system = Collection { usage: 128, ..keys };
+        let rows = keyboards([mouse, keys, consumer, pointer, system].into_iter(), Some("19f5:3246"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, keys.name);
+        assert_eq!(rows[0].address(), "19f5:3246");
+        assert_eq!(rows[0].keyboard_transport, Some(KeyboardTransport::Bluetooth));
+        assert!(keyboards([mouse, pointer].into_iter(), None).is_empty());
+        let separate = Collection { secondary_pointer: false, ..mouse };
+        for entries in [[keys, separate, pointer], [pointer, separate, keys]] {
+            assert!(keyboards(entries.into_iter(), None).is_empty());
+        }
+        let receiver = Collection { name: "USB Receiver", ..keys };
+        assert!(keyboards([mouse, receiver].into_iter(), None).is_empty());
     }
 
     #[test]

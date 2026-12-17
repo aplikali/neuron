@@ -164,12 +164,18 @@ A green dot marks an assignment. Hover to see the action or use **Liste** to com
 all the assignments. In **Tester**, click the diagram or press a key while the window has
 focus. The keyboard simulation uses the physical position when macOS supplies a key code.
 
-Choose **AZERTY** to locate the French letters on the diagram. Hover over A, for
-example, to see its US position Q. The assignment menu also gives both names.
-This guide only changes the diagram for the current session. It does not detect
-the physical keyboard, change the macOS input source or translate output text.
-**Liste**, **Rechercher une touche**, bindings and action labels use US positions.
-Number and symbol legends are approximate on regional keyboards.
+Choose **US · ANSI** for a horizontal Return or **FR · ISO** for the Apple French AZERTY
+layout with a tall Return, shorter left Shift and French symbols. Both parts of Return
+open the same assignment. The built-in keyboard starts in FR when its keyboard driver
+reports `KeyboardLanguage = French`. Otherwise the diagram starts in US. Neuron remembers
+a manual choice on this Mac for the built-in keyboard and separately for each external
+vendor/product pair. These are reference diagrams, not model-specific key counts.
+
+Hover over A on the French diagram, for example, to see its US position Q. The assignment
+menu also gives both names. Changing the diagram leaves the macOS input source, output
+text and bindings alone. **Liste**, **Rechercher une touche**, bindings and action labels
+use US positions. The ISO-only position remains available through the list and search
+even when the ANSI diagram is selected.
 
 ### Built-in Mac keyboard
 
@@ -179,7 +185,8 @@ the name of an assigned action. Enter opens the assignment menu. Changes belong 
 current Neuron profile and layer. The keyboard has no onboard editor or device commands.
 
 The mappings follow US physical positions regardless of the current text input language.
-ISO Section and Grave may be swapped. Some keys can be absent, such as right Control.
+The French diagram places macOS ISO Section (`@`) beside 1 and Grave (`<`) beside
+left Shift. Some keys can be absent, such as right Control.
 F1–F12 require macOS to send function keys. Fn, Caps Lock and media controls are omitted.
 
 The scan and the input service both require a built-in keyboard on an internal FIFO or
@@ -201,10 +208,11 @@ A different ID on another transport needs its own bindings. No serial number is 
 
 Discovery uses the existing HID inventory. It requires a keyboard collection, nonzero
 IDs and USB or Bluetooth transport. Razer and Dygma keep their existing handlers.
-To avoid listing mice and receivers as keyboards, Neuron skips ambiguous products
-and accepts a keyboard with pointer controls only if its name includes `keyboard`.
-Some wireless receivers and programmable keyboards may therefore be absent. Discovery
-and routing on external models still need confirmation with physical devices.
+A keyboard can also expose mouse keys. Neuron checks that the pointer collections
+belong to a HID device whose primary usage is Keyboard. A separate or unidentified
+pointer still requires an explicit keyboard label. Mouse and receiver exclusions apply
+in either case. Passive discovery was verified with a NuPhy Air75 V2 over Bluetooth
+Low Energy. Live key routing still needs confirmation on that model.
 
 ## Application profiles
 

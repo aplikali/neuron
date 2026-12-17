@@ -18,7 +18,9 @@ pub(crate) struct Entry {
     /// Where the device is plugged in: the same for each of its interfaces and services, and again
     /// when it is plugged back into the same port.
     pub location: Option<u32>,
+    pub primary_keyboard: bool,
     pub built_in_keyboard: bool,
+    pub french_keyboard: bool,
 }
 
 /// The entry whose registry id is `id`, as the event tap names the HID service behind an event, or
@@ -39,14 +41,26 @@ pub(crate) fn entry(id: u64) -> Option<Entry> {
         // The keyboard HID device and the service that emits key events have separate
         // registry IDs. Require the keyboard metadata on the entry itself in both cases.
         let direct = |name| property(service, name, 0);
-        let built_in_keyboard = direct("Built-In").and_then(|v| v.downcast::<CFBoolean>()).is_some_and(bool::from)
+        let page = direct("PrimaryUsagePage").and_then(number);
+        let usage = direct("PrimaryUsage").and_then(number);
+        let primary_keyboard = (page, usage) == (Some(1), Some(6));
+        let built_in_keyboard = primary_keyboard
+            && direct("Built-In").and_then(|v| v.downcast::<CFBoolean>()).is_some_and(bool::from)
             && keyboard_usage(
-                direct("PrimaryUsagePage").and_then(number),
-                direct("PrimaryUsage").and_then(number),
+                page,
+                usage,
                 direct("Transport").and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string()).as_deref(),
             );
+        // The language can be on the keyboard event driver below the FIFO HID device.
+        // Never consult a sibling or infer the physical layout from the current input source.
+        let french_keyboard = built_in_keyboard
+            && property(service, "KeyboardLanguage", ITERATE_RECURSIVELY)
+                .and_then(|v| v.downcast::<CFString>())
+                .is_some_and(|s| s == "French");
         let entry = Entry {
+            primary_keyboard,
             built_in_keyboard,
+            french_keyboard,
             vendor: number_property(service, "VendorID").and_then(|n| u16::try_from(n).ok()),
             product: number_property(service, "ProductID").and_then(|n| u16::try_from(n).ok()),
             location: number_property(service, "LocationID").and_then(|n| u32::try_from(n).ok()),
@@ -68,6 +82,7 @@ pub(crate) fn at_path(path: &CStr) -> Option<Entry> {
 }
 
 type IoObject = u32;
+const ITERATE_RECURSIVELY: u32 = 1;
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
@@ -88,7 +103,6 @@ unsafe extern "C" {
 /// # Safety
 /// `service` must be a valid IOKit object.
 unsafe fn number_property(service: IoObject, name: &str) -> Option<i64> {
-    const ITERATE_RECURSIVELY: u32 = 1;
     const ITERATE_PARENTS: u32 = 2;
     // SAFETY: the caller holds the service.
     unsafe { property(service, name, ITERATE_RECURSIVELY | ITERATE_PARENTS) }.and_then(number)

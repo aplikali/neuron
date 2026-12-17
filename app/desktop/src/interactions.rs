@@ -963,6 +963,80 @@ fn keyboard_diagram_changes_letter_guides_without_retargeting_a_binding(cx: &mut
 }
 
 #[gpui_kit::test]
+fn keyboard_french_iso_uses_the_hardware_hint_and_keeps_each_model_independent(cx: &mut TestAppContext) {
+    use neuron_core::Key;
+    let inventory = || {
+        let mut inv = with_mac_keyboard();
+        inv.devices[1].french_keyboard = true;
+        inv.devices.push(neuron_runtime::DeviceStatus {
+            id: "19f5:3246".into(),
+            connection: "19f5:3246".into(),
+            name: "NuPhy Air75 V2-2".into(),
+            kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+            keyboard_transport: Some(neuron_io::scan::KeyboardTransport::Bluetooth),
+            ..Default::default()
+        });
+        inv
+    };
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory());
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let cap = |usage: usize| ("keyboard-key", usage);
+        let enter = cap(0x28);
+        let iso = ("keyboard-guide", 1usize);
+        let us = ("keyboard-guide", 0usize);
+        assert_eq!(w.find(iso).selected(), Some(true));
+        let tall = w.find(enter).bounds();
+        assert!(tall.size.height > tall.size.width);
+        assert!(w.find(cap(0x64)).label().unwrap().starts_with("@ ·"));
+        assert!(w.find(cap(0x35)).label().unwrap().starts_with("< ·"));
+        assert!(w.find(cap(0x1f)).label().unwrap().starts_with("é 2 ·"));
+        assert!(w.find(cap(0x64)).bounds().top() < w.find(cap(0x35)).bounds().top());
+        w.click("iso-enter-wing", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:enter");
+        assert!(view.read(cx).popup.is_some());
+        w.press("escape", cx);
+        w.click(cap(0x31), cx);
+        w.press("escape", cx);
+        w.press("right", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:enter");
+        w.click(us, cx);
+        let wide = w.find(enter).bounds();
+        assert!(wide.size.width > wide.size.height);
+        assert!(w.try_find("iso-enter-wing").is_none());
+        assert_eq!(w.find(cap(Key::Q.usage() as usize)).label(), Some("Q"));
+        w.click("devices", cx);
+        w.input("nuphy", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.unit().id.0, "19f5:3246");
+        assert_eq!(w.find(us).selected(), Some(true));
+        w.click(iso, cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(iso).selected(), Some(true));
+        w.click("devices", cx);
+        w.input("macbook", cx);
+        w.press("enter", cx);
+        assert_eq!(w.find(us).selected(), Some(true));
+        w.click("find-key", cx);
+        w.input("section iso", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).list);
+        assert_eq!(view.read(cx).session.control().id.0, "key:intl_backslash");
+        assert!(!view.read(cx).dirty(0));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn keyboard_diagram_fits_every_observable_position_without_overlap(cx: &mut TestAppContext) {
     with_studio(cx, 980., 620., |view, w, cx| {
         view.update(cx, |studio, cx| {
@@ -978,14 +1052,19 @@ fn keyboard_diagram_fits_every_observable_position_without_overlap(cx: &mut Test
             studio.live.as_mut().unwrap().update(&mut studio.session, inv);
             cx.notify();
         });
-        for slot in [1, 2] {
+        for (slot, french) in [(1, false), (1, true), (2, false), (2, true)] {
             view.update(cx, |studio, cx| {
                 studio.session.select_slot(slot);
                 cx.notify();
             });
             w.render_frame(cx);
+            w.click(("keyboard-guide", french as usize), cx);
             let mut rects = Vec::new();
             for c in view.read(cx).session.controls() {
+                if !french && c.position == 0x64 {
+                    assert!(w.try_find(("keyboard-key", c.position)).is_none());
+                    continue;
+                }
                 let key = w.find(("keyboard-key", c.position));
                 assert!(key.visible(), "{}", c.name);
                 let b = key.bounds();
@@ -1048,7 +1127,8 @@ fn mac_keyboard_stays_in_neuron_when_leaving_a_simulation_started_on_the_defy(cx
                 .session
                 .controls()
                 .iter()
-                .all(|c| { w.find(("keyboard-key", c.position)).selected() == Some(false) })
+                .filter(|c| c.position != 0x64) // ISO Section belongs only to the French diagram.
+                .all(|c| w.find(("keyboard-key", c.position)).selected() == Some(false))
         );
         w.click("find-key", cx);
         w.input("commande droite", cx);
