@@ -468,6 +468,17 @@ impl Studio {
                 w,
                 cx,
             );
+        } else if self.via_mode() {
+            match key.key.as_str() {
+                "escape" => self.set_via_mode(false, w, cx),
+                "left" | "right" | "up" | "down" => self.move_on_keyboard(&key.key),
+                "enter" if !ev.is_held => {
+                    if let Some(i) = self.via_preview().and_then(|p| p.selected) {
+                        self.open_via_at(i, w, cx);
+                    }
+                }
+                _ => return,
+            }
         } else if key.modifiers.platform && key.key == "z" {
             if self.popup.is_some() {
                 if self.action_search.focus_handle(cx).is_focused(w) && !self.action_search.read(cx).value().is_empty()

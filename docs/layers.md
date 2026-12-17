@@ -697,7 +697,7 @@ The [Air75 V2 definition from NuPhy](https://pay.nuphy.com/pages/json-files-for-
 maps 84 physical positions onto a 6 × 17 electrical matrix. For example, Home is
 row 1, column 15 and right Control is row 3, column 14. The native editor uses this
 fixed order independently of the local keyboard diagram. The regular inventory only
-enumerates devices. Opening the panel requests the dynamic keymap over the single
+enumerates devices. Selecting the wired keyboard requests the dynamic keymap over the single
 wired `19f5:3246` Raw HID collection (usage `ff60:0061`, 32-byte reports).
 
 On the wired Air75 V2, `01` returned `01 00 0c` (VIA 12) and `11` returned `11 08`
@@ -714,9 +714,21 @@ and sends at most one [QMK VIA](https://github.com/qmk/qmk_firmware/blob/master/
 `05 layer row column high low` command per confirmation. It checks the echoed request
 and rereads the full map, including after an acknowledgement timeout. The protocol
 offers no atomic comparison and write. Keep other configurators closed until verification
-finishes. Special or unknown keycodes are preserved.
+finishes. Unknown keycodes are preserved.
 
 On a wired Air75 V2, a manual round trip changed A on layer 7 (row 3, column 1)
 from transparent to F13 and back. The two acknowledged writes were
 `05 07 03 01 00 68` and `05 07 03 01 00 01`. Both reads matched the expected map.
 A fresh final read matched all 816 initial cells. The test did not activate layer 7.
+
+The desktop keeps the preview in memory for the lifetime of the Raw HID registry
+entry. A verified write updates the diagram. A failed write, explicit refresh or
+different connection discards it. Layer 0 is a reference for local Neuron signals.
+VIA does not tell this view which layers the user currently holds.
+
+The observed `0x5221` on the Mac base layer is [QMK MO(1)](https://docs.qmk.fm/feature_layers).
+For a new position, layer 1 must pass that same momentary action through or repeat it.
+The editor protects the corresponding overlay while the base assignment is present.
+Moving Fn requires two explicit, independent saves. A simulated round trip covers
+placing Fn 1 on A and replacing the original Fn with F13. The live USB check only
+read the stored assignments, confirming P at both Insert and P and MO(1) at Fn.

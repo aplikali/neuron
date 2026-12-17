@@ -6771,12 +6771,8 @@ fn configuration_backup_retries_without_saving_a_draft_or_starting_routing(cx: &
 }
 
 #[gpui_kit::test]
-fn via_editor_requires_usb_ignores_stale_reads_and_keeps_fn_read_only(cx: &mut TestAppContext) {
-    use super::{
-        editor::Op,
-        snapshots::keyboard_inventory,
-        standard_keyboard::via::{Panel, sample},
-    };
+fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut TestAppContext) {
+    use super::{editor::Op, snapshots::keyboard_inventory, standard_keyboard::via::sample};
     with_studio(cx, 980., 620., |view, w, cx| {
         view.update(cx, |studio, cx| {
             studio.prepare_live();
@@ -6785,43 +6781,71 @@ fn via_editor_requires_usb_ignores_stale_reads_and_keeps_fn_read_only(cx: &mut T
             cx.notify();
         });
         w.render_frame(cx);
-        w.click("via", cx);
-        assert!(matches!(view.read(cx).modal, Some(Op::Via(Panel::Message(_)))));
+        w.click("native", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::Error(_))));
         w.press("escape", cx);
-        view.update(cx, |studio, cx| {
+        let wired = || {
             let mut inv = keyboard_inventory();
             inv.devices[2].name = "NuPhy Air75 V2".into();
             inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
-            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, wired());
+            let mut snapshot = sample();
+            snapshot.map.layers[0][15] = 0x13;
+            studio.via_preview_mut().unwrap().set(Ok(snapshot));
             cx.notify();
         });
         w.render_frame(cx);
-        w.click("via", cx);
-        let stale = view.read(cx).live.as_ref().unwrap().preview_token;
+        assert_eq!(w.find("via-base").selected(), Some(true));
+        for position in [14usize, 41] {
+            let key = ("via-position", position);
+            assert!(w.find(key).label().unwrap().contains("→ P · Affectation Neuron partagée"));
+            w.click(key, cx);
+            assert_eq!(view.read(cx).session.control().id.0, "key:p");
+            assert!(!view.read(cx).list);
+            w.press("escape", cx);
+        }
+        w.click(("keyboard-guide", 0usize), cx);
+        assert!(w.try_find(("keyboard-key", 0x49usize)).is_some());
+        w.click("via-base", cx);
+        w.click("native", cx);
+        assert!(view.read(cx).via_mode());
+        assert_eq!(w.find(("via-layer", 0usize)).selected(), Some(true));
+        w.click(("via-slot", 47usize), cx);
+        w.click(("via-key", 79usize), cx);
+        assert_eq!(w.find(("via-key", 79usize)).selected(), Some(true));
+        w.click("via-cancel", cx);
+        w.click(("via-slot", 79usize), cx);
+        w.click(("via-extra", 0x68usize), cx);
+        assert_eq!(w.find("via-save").label(), Some("Écrire sans Fn 1"));
+        assert!(w.find("via-save").bounds().bottom() <= px(620.));
         w.press("escape", cx);
-        w.click("via", cx);
-        let token = view.read(cx).live.as_ref().unwrap().preview_token;
-        assert_ne!(token, stale);
+        w.click(("via-layer", 7usize), cx);
+        w.click(("via-slot", 79usize), cx);
+        assert!(view.read(cx).modal.is_none());
+        w.press("right", cx);
+        w.press("enter", cx);
+        assert!(w.try_find(("via-key", 79usize)).is_none());
+        assert!(w.try_find("via-save").is_some());
+        w.press("escape", cx);
+        assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
+        w.click("neuron", cx);
+        assert!(w.find(("via-position", 14usize)).label().unwrap().contains("→ P"));
         view.update(cx, |studio, cx| {
-            studio.finish_via(stale, Err("stale".into()), cx);
-            assert!(studio.modal == Some(Op::Via(Panel::Loading(token))));
-            studio.finish_via(token, Ok(sample()), cx);
+            studio.live.as_mut().unwrap().update(&mut studio.session, wired());
+            assert!(studio.via_base().is_some());
+            let mut swapped = wired();
+            swapped.devices[2].via_connection = Some(4);
+            studio.live.as_mut().unwrap().update(&mut studio.session, swapped);
+            assert!(studio.via_base().is_none());
+            studio.via_preview_mut().unwrap().set(Ok(sample()));
+            assert!(studio.via_base().is_none());
+            cx.notify();
         });
         w.render_frame(cx);
-        w.click(("via-key", 79usize), cx);
-        assert!(w.try_find("via-edit").is_none());
-        w.click(("via-layer", 7usize), cx);
-        assert!(w.try_find("via-edit").is_none());
-        w.click(("via-key", 47usize), cx);
-        w.click("via-edit", cx);
-        w.click(("via-extra", 0x68usize), cx);
-        assert!(w.find("via-save").bounds().bottom() <= px(620.));
-        assert_eq!(w.find(("via-extra", 0x68usize)).selected(), Some(true));
-        w.click("via-cancel", cx);
-        assert!(w.try_find("via-save").is_none());
-        assert_eq!(w.find(("via-layer", 7usize)).selected(), Some(true));
-        w.press("escape", cx);
-        assert!(view.read(cx).modal.is_none());
+        assert!(w.try_find(("via-position", 14usize)).is_none());
         assert!(!view.read(cx).is_saving());
     });
 }

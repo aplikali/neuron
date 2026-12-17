@@ -37,6 +37,7 @@ pub struct Reading {
     pub model: String,
     pub french_keyboard: bool,
     pub via_usb: bool,
+    pub via: standard_keyboard::via::Preview,
     pub razer: Option<razer::Profiles>,
     pub supports_stick_edit: bool,
     pub keymaps: Option<neuron_devices::razer::tartarus::Keymaps>,
@@ -298,6 +299,7 @@ pub(super) fn read_unit(
         issue: device.error,
         model: device.name,
         french_keyboard: device.french_keyboard,
+        via: standard_keyboard::via::Preview::new(device.via_connection),
         via_usb: device.keyboard_transport == Some(KeyboardTransport::Usb) && device.id == neuron_devices::via::AIR75,
         razer,
         keymaps: device.keymaps,
@@ -454,6 +456,14 @@ impl Live {
                     old_id = Some(new.id.clone());
                 }
                 let read = new.reading.as_mut().unwrap();
+                if let Some(previous) = &old.reading
+                    && read.via_usb
+                    && previous.via_usb
+                    && previous.status == State::Ready
+                    && read.via.connection == previous.via.connection
+                {
+                    read.via = previous.via.clone();
+                }
                 if let Some(old_read) = old.reading
                     && let Some(previous) = old_read.razer
                     && old.id == new.id
@@ -475,6 +485,7 @@ impl Live {
                 }
             } else if let Some(mut reading) = old.reading {
                 // Keep the last reading clearly marked until this unit returns.
+                reading.via = standard_keyboard::via::Preview::default();
                 reading.status = State::Disconnected;
                 reading.issue = None;
                 reading.stats = vec!["Déconnecté".into(), "Dernière lecture".into()];
@@ -661,6 +672,9 @@ impl Studio {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = self.session.units.get_mut(self.session.slot).and_then(|u| u.reading.as_mut()) {
+            r.via.invalidate();
+        }
         // Explicit refreshes take precedence over a queued cache read. Automatic
         // scans above remain best-effort so a busy editor never builds a backlog.
         if let Some(live) = &mut self.live {

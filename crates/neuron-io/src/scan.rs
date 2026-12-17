@@ -53,6 +53,9 @@ pub struct DeviceStatus {
     pub kind: Option<DeviceKind>,
     #[serde(skip)]
     pub keyboard_transport: Option<KeyboardTransport>,
+    /// Registry entry of the single wired Air75 Raw HID interface, for local previews only.
+    #[serde(skip)]
+    pub via_connection: Option<u64>,
     #[serde(skip)]
     pub french_keyboard: bool,
     pub vendor_id: u16,

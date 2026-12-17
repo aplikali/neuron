@@ -203,8 +203,8 @@ positions macOS can report. Compact keyboards may lack some of them. Fn, Caps Lo
 and media controls have no entries in this list. These are Neuron profile bindings only.
 
 For the NuPhy Air75 V2, **Schéma** follows the six-row Mac layout, including the
-right-hand navigation column and arrow cluster. Capture, Caps Lock and Fn are dim
-landmarks without standalone assignments. **Liste** and search still expose the full
+right-hand navigation column and arrow cluster. In the US and French reference
+diagrams, Capture, Caps Lock and Fn are dim landmarks. **Liste** and search still expose the full
 set of supported positions, including keypad keys and F13–F20. Other external models
 use the full-size reference diagram.
 
@@ -224,23 +224,29 @@ Low Energy. Live key routing still needs confirmation on that model.
 ### NuPhy Air75 V2 onboard layers
 
 Connect one Air75 V2 by USB, select wired mode, close VIA and refresh with ⌘R.
-Open **Clavier · VIA** in the keyboard footer. The numbers 0–7 preview the layers
-stored on the keyboard. Selecting one leaves the active layer alone. The 84 positions
-follow the physical ANSI keys even if the local diagram uses French labels.
+Select the keyboard. The **Neuron / VIA** switch sits next to the device name.
+In **Neuron**, the **VIA · 0** diagram shows the last USB read of layer 0. If Insert
+was changed to P, that position shows P with a small Ins. Both P keys open the
+same Neuron binding because the OS receives the same signal. The US and French
+guides and the complete list remain available. On Bluetooth, use those guides
+to edit Neuron bindings. Use ⌘R after changes in another configurator.
 
-Select a key, choose **Modifier**, then pick a key, a media action, **Aucune** to
-disable the key, or **Hériter** to fall through to a lower active layer (above layer 0).
-Check the layer, physical position and replacement before choosing **Écrire sur le clavier**.
-Leave the cable connected until Neuron confirms the result. The change persists on the
-keyboard and can affect which signals reach your Neuron bindings. In Bluetooth mode
-you can still edit the Neuron profile.
+In **VIA**, choose a layer (0–7) next to the switch. Previewing a layer leaves
+the keyboard's active layers alone. Click a physical key and choose a replacement,
+a media action, **Aucune** to disable the key, or **Hériter** to fall through to
+a lower active layer (above layer 0). Check the position and layer, confirm with
+**Écrire sur le clavier**, and keep the cable connected until verification finishes.
 
-Fn, layer controls, vendor actions and any codes missing from the picker (including
-numeric keypad keys) are read-only. Neuron does not edit
+To move **Fn 1**, choose its new position on layer 0 and pick **Fn 1** next to
+right Command. That position must inherit on layer 1 or already hold Fn 1 there.
+After the first save succeeds, change the original Fn key on layer 0. Removing the
+last Fn 1 directly shows a warning and changes the confirmation to **Écrire sans Fn 1**.
+You can still put it back in VIA over USB. Other layer actions, vendor commands and
+codes absent from the picker are read-only. Neuron does not edit
 macros, lighting or firmware. Before each write it compares all layers with the preview,
 backs up their raw keycodes in `backups/nuphy-air75-v2-via-*.txt` in the configuration
 folder and checks the target again. The backup is a JSON matrix for manual recovery.
-If verification fails, reopen the panel and check the actual value before editing again.
+If verification fails, refresh with ⌘R and check the actual value before editing again.
 See [VIA protocol notes](../../docs/layers.md#nuphy-air75-v2).
 
 ## Application profiles
