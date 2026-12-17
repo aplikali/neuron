@@ -66,6 +66,9 @@ pub struct DeviceStatus {
     pub live_dpi_y: Option<u16>,
     pub dpi_stage: Option<u8>,
     pub dpi_stages: Vec<u16>,
+    /// Y values paired with dpi_stages only when the live USB table is complete.
+    #[serde(skip)]
+    pub live_stage_y: Vec<u16>,
     pub polling_hz: Option<u16>,
     pub active_layer: Option<usize>,
     /// For a keyboard whose keys are configured on the device (the Defy): what each key position
@@ -224,6 +227,7 @@ fn razer_status(
         if live.as_ref().is_some_and(|r| r.args[2] <= 5 && (1..=r.args[2]).contains(&r.args[1])) {
             s.live_dpi_y = Some(y);
         }
+        s.live_stage_y = live.as_ref().and_then(decode::live_stage_y).unwrap_or_default();
         let stages = live.or_else(|| {
             let profile = ok(commands::active_profile()).map_or(commands::VARSTORE, |r| decode::active_profile(&r));
             ok(commands::dpi_stages(profile))

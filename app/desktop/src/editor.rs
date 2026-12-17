@@ -622,6 +622,7 @@ impl Studio {
                 let target = format!("{} · {}", s.unit().name, r.active_name().unwrap_or_default());
                 panel = panel
                     .child(bold(target, 13., t.sub).truncate())
+                    .when_some(r.dpi_table(t), |panel, table| panel.child(table).child(line(t)))
                     .child(draft.axes.fields(t, cx, |studio| match &mut studio.modal {
                         Some(Op::Sensitivity(draft)) => Some(&mut draft.axes),
                         _ => None,

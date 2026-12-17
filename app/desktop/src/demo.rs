@@ -53,6 +53,7 @@ pub fn unit(kind: Device) -> model::Unit {
         device.dpi = Some(1600);
         device.live_dpi_y = Some(1600);
         device.dpi_stages = vec![400, 800, 1600, 3200, 6400];
+        device.live_stage_y = device.dpi_stages.clone();
         device.dpi_stage = Some(3);
         device.onboard =
             Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons: buttons(1) });

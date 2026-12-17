@@ -702,6 +702,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         mouse.dpi = None;
                         mouse.live_dpi_y = None;
                         mouse.dpi_stages.clear();
+                        mouse.live_stage_y.clear();
                         mouse.dpi_stage = None;
                         let live = studio.live.as_mut().unwrap();
                         live.host = neuron_runtime::changes::HostStatus::Active;
@@ -906,6 +907,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                 d.dpi = Some(1600);
                 d.live_dpi_y = Some(1600);
                 d.dpi_stages = vec![800, 1600, 3200];
+                d.live_stage_y = d.dpi_stages.clone();
                 d.dpi_stage = Some(2);
                 d.onboard = Some(OnboardStatus {
                     slots: 5,
