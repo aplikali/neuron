@@ -38,6 +38,7 @@ struct Model<'a> {
     usb: bool,
     bluetooth: bool,
     pointer: bool,
+    keyboard_label: bool,
     excluded: bool,
     keyboard: Option<&'a str>,
 }
@@ -62,6 +63,7 @@ impl<'a> Model<'a> {
                     BusType::Bluetooth => self.bluetooth = true,
                     _ => self.excluded = true,
                 }
+                self.keyboard_label |= name.contains("keyboard");
                 let candidate = d.name.trim();
                 if self.keyboard.is_none_or(|old| old.is_empty() || (!candidate.is_empty() && candidate < old)) {
                     self.keyboard = Some(candidate);
@@ -75,7 +77,7 @@ impl<'a> Model<'a> {
         let name = self.keyboard?;
         // Some programmable keyboards expose mouse keys too. Only accept that combination
         // when the product identifies itself as a keyboard.
-        if self.excluded || (self.pointer && !name.to_ascii_lowercase().contains("keyboard")) {
+        if self.excluded || (self.pointer && !self.keyboard_label) {
             return None;
         }
         let transport = match (self.usb, self.bluetooth) {
@@ -154,6 +156,19 @@ mod tests {
         assert_eq!(row(labelled, unnamed).name, "é".repeat(80));
         let broken = Collection { name: " \tA\nB ", ..KEY };
         assert_eq!(row(broken, unnamed).name, "AB");
+    }
+
+    #[test]
+    fn external_keyboard_evidence_is_independent_of_the_display_name() {
+        let keys = Collection { name: "Example Keyboard", ..KEY };
+        let pointer = Collection { usage: 2, ..KEY };
+        for collections in [[KEY, keys, pointer], [pointer, keys, KEY]] {
+            let rows = keyboards(collections.into_iter(), None);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].name, KEY.name);
+        }
+        let labelled_pointer = Collection { name: "Example Keyboard", ..pointer };
+        assert!(keyboards([KEY, labelled_pointer].into_iter(), None).is_empty());
     }
 
     #[test]
