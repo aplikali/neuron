@@ -455,8 +455,8 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   The first Bluetooth mouse slot is protected.
 - On the Defy, select a layer (⇧⌘L) and a physical key. In the native key inspector,
   **Toutes les couches** (⇧⌘L) compares that position across the keyboard's layers.
-  Search by layer name, assignment or `brouillon` for pending edits to this key. The check
-  marks the preview. **Active** marks the layer reported by the keyboard. Choosing a row
+  Search by layer name or assignment. Type `brouillon` for pending edits to this key or
+  `active` for the layer reported by the keyboard. The check marks the preview. Choosing a row
   reopens the same key on that layer without activating it. Escape cancels the comparison.
   **Transparent** shows inheritance without guessing the resulting key. The diagram marks
   dual-function keys with **2×**, one-shot keys with **1×** and lighting effects with **LED**.

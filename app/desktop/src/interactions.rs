@@ -3033,7 +3033,10 @@ fn defy_key_layers_filter_one_position_and_preview_without_activation(cx: &mut T
         assert_eq!(s.control().position, 70);
         assert_eq!(s.native_label(s.selected), "F17");
         assert_eq!(s.native_count(), 2);
-        assert!(w.find("key-layers").visible());
+        w.click("key-layers", cx);
+        w.input("active", cx);
+        assert!(w.try_find(("option", 0usize)).is_none());
+        assert!(w.find(("option", 1usize)).visible());
         w.press("escape", cx);
         w.press("cmd-z", cx);
         w.press("cmd-z", cx);

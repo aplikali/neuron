@@ -100,6 +100,9 @@ impl Library {
                     if modified {
                         terms.push_str(" brouillon");
                     }
+                    if s.defy_layer_active(i) {
+                        terms.push_str(" active");
+                    }
                 }
                 if self == Devices {
                     terms.push(' ');
@@ -156,6 +159,15 @@ pub(super) fn searchable(text: &str) -> String {
             other => other,
         })
         .collect()
+}
+
+impl Session {
+    fn defy_layer_active(&self, index: usize) -> bool {
+        self.unit()
+            .reading
+            .as_ref()
+            .is_some_and(|r| r.status == live::State::Ready && r.active == Some(index as u8 + 1))
+    }
 }
 
 impl Studio {
@@ -529,7 +541,7 @@ impl Studio {
                 s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);
             if let KeyLayers(pos) = library {
                 let (label, modified) = s.defy_assignment(i, pos);
-                let live = ready && s.unit().reading.as_ref().is_some_and(|r| r.active == Some(i as u8 + 1));
+                let live = s.defy_layer_active(i);
                 let status = if modified { " · Brouillon" } else { "" };
                 let state = if live { " · Active" } else { "" };
                 let hint = format!("{} · {name} · {label}{status}{state}", i + 1);
@@ -579,9 +591,7 @@ impl Studio {
                 }
                 Profiles => format!("{} couches", s.profiles[i].layers.len()),
                 DeviceSettings if active => if s.native_profiles().is_some() { "Actif" } else { "Active" }.into(),
-                NativeLayers if ready && s.unit().reading.as_ref().unwrap().active == Some(i as u8 + 1) => {
-                    "Active".into()
-                }
+                NativeLayers if s.defy_layer_active(i) => "Active".into(),
                 DeviceSettings if Some(s.unit().reading.as_ref().unwrap().choices()[i].0) == s.native_number() => {
                     "Aperçu".into()
                 }
