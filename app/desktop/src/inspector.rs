@@ -563,6 +563,10 @@ impl Studio {
         if i >= self.session.controls().len() {
             return;
         }
+        if self.keyboard_position_hidden(i) {
+            self.list = true;
+            self.input_scroll.scroll_to_item(i + 1);
+        }
         self.key_focus = if self.page == Page::Test && self.session.unit().kind.standard_keyboard() {
             ControlFocus::Physical
         } else {

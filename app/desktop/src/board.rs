@@ -243,8 +243,8 @@ impl Studio {
         if s.unit().kind.standard_keyboard() {
             let hint = if s.unit().kind == Device::ExternalKeyboard {
                 format!("Réglages Neuron partagés par les claviers de même identifiant ({})", s.unit().id.0)
-            } else if !list && self.azerty {
-                "Lettres AZERTY · Affectations en positions US".to_owned()
+            } else if !list && self.french_diagram() {
+                "Clavier français · Affectations en positions US".to_owned()
             } else {
                 "Positions du clavier américain · Réglages dans Neuron".to_owned()
             };
@@ -505,6 +505,9 @@ impl Studio {
         // The Naga's top view and each plate form separate navigation groups.
         for _ in 0..n {
             self.session.selected = (self.session.selected + step) % n;
+            if self.keyboard_position_hidden(self.session.selected) {
+                continue;
+            }
             if kind != Device::Naga || self.selected_side().map(|side| side.count) == plate {
                 break;
             }

@@ -32,6 +32,7 @@ impl Setting {
 pub(super) struct Preferences {
     // The demo and snapshot runner never open the user's defaults.
     defaults: Option<Retained<NSUserDefaults>>,
+    diagrams: std::collections::BTreeMap<String, bool>,
     pub light: bool,
     pub profiles: bool,
     pub layers: bool,
@@ -46,7 +47,28 @@ impl Preferences {
             profiles: get(Profile),
             layers: get(Layer),
             defaults: Some(defaults),
+            diagrams: Default::default(),
             backup: None,
+        }
+    }
+
+    pub(super) fn french_diagram(&self, id: &str, detected: bool) -> bool {
+        if let Some(&choice) = self.diagrams.get(id) {
+            return choice;
+        }
+        let Some(defaults) = &self.defaults else { return detected };
+        match defaults.integerForKey(&NSString::from_str(&format!("KeyboardDiagram.{id}"))) {
+            1 => false,
+            2 => true,
+            _ => detected,
+        }
+    }
+
+    pub(super) fn set_french_diagram(&mut self, id: &str, french: bool) {
+        self.diagrams.insert(id.to_owned(), french);
+        if let Some(defaults) = &self.defaults {
+            defaults
+                .setInteger_forKey(if french { 2 } else { 1 }, &NSString::from_str(&format!("KeyboardDiagram.{id}")));
         }
     }
 
@@ -295,7 +317,14 @@ mod tests {
         p.toggle(Profile);
         p.toggle(Layer);
         p.toggle(Profile);
+        assert!(p.french_diagram("builtin", true));
+        assert!(!p.french_diagram("1234:abcd", false));
+        p.set_french_diagram("builtin", false);
+        p.set_french_diagram("1234:abcd", true);
         let restored = Preferences::load(load());
+        assert!(!restored.french_diagram("builtin", true));
+        assert!(restored.french_diagram("1234:abcd", false));
+        assert!(!restored.french_diagram("1234:0001", false));
         defaults.removePersistentDomainForName(&suite);
         assert!(restored.light && !restored.profiles && restored.layers);
     }

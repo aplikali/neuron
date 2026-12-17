@@ -53,6 +53,8 @@ pub struct DeviceStatus {
     pub kind: Option<DeviceKind>,
     #[serde(skip)]
     pub keyboard_transport: Option<KeyboardTransport>,
+    #[serde(skip)]
+    pub french_keyboard: bool,
     pub vendor_id: u16,
     pub product_id: u16,
     pub firmware: Option<String>,
@@ -108,10 +110,13 @@ fn built_in_keyboard(api: &HidApi, only: Option<&str>) -> Option<DeviceStatus> {
     if only.is_some_and(|target| !units::names(target, id)) {
         return None;
     }
-    api.device_list().find(|d| {
-        d.usage_page() == 1 && d.usage() == 6 && crate::registry::at_path(d.path()).is_some_and(|e| e.built_in_keyboard)
-    })?;
+    let keyboard = api
+        .device_list()
+        .filter(|d| d.usage_page() == 1 && d.usage() == 6)
+        .filter_map(|d| crate::registry::at_path(d.path()))
+        .find(|e| e.built_in_keyboard)?;
     Some(DeviceStatus {
+        french_keyboard: keyboard.french_keyboard,
         id: id.into(),
         connection: id.into(),
         name: "Clavier intégré".into(),
