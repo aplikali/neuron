@@ -30,7 +30,7 @@ use objc2_foundation::NSPoint;
 
 use super::caps_lock::{self, Remapper, Remapping};
 use super::keycode::{NUMERIC_PAD, SECONDARY_FN, code_for_key, key_flags, key_for_code};
-use super::router::{Router, Trace, Verdict};
+use super::router::{KEYPAD_COMMA, Router, Trace, Verdict};
 use crate::service::StickInputs;
 use crate::{registry, units};
 
@@ -345,22 +345,64 @@ fn remapped_as(units: &BTreeMap<DeviceId, DeviceId>, address: &DeviceId) -> Devi
 fn caps_lock_devices(
     router: &Router,
     units: &BTreeMap<DeviceId, DeviceId>,
-) -> (BTreeSet<DeviceId>, BTreeSet<DeviceId>) {
+) -> (BTreeMap<DeviceId, Key>, BTreeSet<DeviceId>) {
     let apart = |connection: &DeviceId| {
         (units.keys()).any(|at| at != connection && units::connection(&at.0) == connection.0.as_str())
     };
-    let (mut stand_ins, mut places) = (BTreeSet::new(), BTreeSet::new());
+    let (mut stand_ins, mut places) = (BTreeMap::new(), BTreeSet::new());
     for device in router.caps_lock_devices() {
         let on = (units.iter()).filter(|(at, unit)| **unit == device && !apart(at)).map(|(at, _)| at.clone());
         // A device named by its connection, which no unit is on.
         let itself = (!units.contains_key(&device)).then(|| device.clone());
         let reached: Vec<DeviceId> = on.chain(itself).filter(caps_lock::remappable).collect();
-        if !reached.is_empty() {
-            stand_ins.insert(device);
+        if let Some(first) = reached.first() {
+            stand_ins.insert(device, caps_lock::replacement(first));
             places.extend(reached);
         }
     }
     (stand_ins, places)
+}
+
+#[test]
+fn keyboard_caps_lock_preserves_f20_and_keeps_each_source_separate() {
+    use neuron_core::{Action, Layer, Signal};
+    let mac = units::BUILT_IN_KEYBOARD;
+    let air = "19f5:3246";
+    let pad = "1532:0244";
+    let base = Layer::new("base", "Base")
+        .bind(mac, "key:caps_lock", Action::keys(&[Key::UP]))
+        .bind(air, "key:caps_lock", Action::keys(&[Key::DOWN]))
+        .bind(air, "key:f20", Action::keys(&[Key::LEFT]))
+        .bind(pad, "key:caps_lock", Action::Disabled);
+    let mut router = Router::new(Profile { name: "Test".into(), layers: vec![base] }, []);
+    let (keys, targets) = caps_lock_devices(&router, &BTreeMap::new());
+    assert_eq!(targets, [mac.into(), air.into(), pad.into()].into());
+    assert_eq!(keys[&DeviceId::from(pad)], Key::F20);
+    router.set_stand_ins(keys);
+    let comma = input_key(0x5f).unwrap();
+    let f20 = input_key(0x5a).unwrap();
+    assert_eq!(f20, Key::F20);
+    assert_eq!(comma, KEYPAD_COMMA);
+    for (id, source, signal, output) in [
+        (mac, comma, Key::CAPS_LOCK, Key::UP),
+        (air, comma, Key::CAPS_LOCK, Key::DOWN),
+        (air, f20, Key::F20, Key::LEFT),
+    ] {
+        let device = DeviceId::from(id);
+        for (down, event) in [(true, Output::KeyDown(output)), (false, Output::KeyUp(output))] {
+            let (verdict, trace) = router.key(Some(&device), source, down, false, 0);
+            assert_eq!(trace.unwrap().signal, Signal::Key(signal));
+            assert_eq!(verdict, Verdict::Replace(vec![(event, 0)]));
+        }
+    }
+    let air = DeviceId::from(air);
+    router.key(Some(&air), comma, true, false, 0);
+    let released = router.set_profile(None, Profile { name: "Empty".into(), layers: vec![Layer::new("base", "Base")] });
+    assert_eq!(released, vec![(Output::KeyUp(Key::DOWN), 0)]);
+    router.set_stand_ins(BTreeMap::new());
+    assert_eq!(router.key(Some(&air), comma, true, true, 0).0, Verdict::Replace(vec![]));
+    assert_eq!(router.key(Some(&air), comma, false, false, 0).0, Verdict::Replace(vec![]));
+    assert_eq!(router.key(Some(&air), comma, true, false, 0), (Verdict::Pass { flags: 0 }, None));
 }
 
 fn run_tap(shared: Arc<Shared>, ready: mpsc::Sender<Result<CFRunLoop, InputError>>) {
@@ -415,14 +457,20 @@ enum Read {
     Other,
 }
 
+// Apple's Cosmo_USB2ADB.c maps HID Keypad Comma (0x85) to kVK_JIS_KeypadComma.
+// Keep it out of the public table and pass it through on unrelated keyboards.
+fn input_key(code: u16) -> Option<Key> {
+    if code == 0x5f { Some(KEYPAD_COMMA) } else { key_for_code(code) }
+}
+
 fn read(event_type: CGEventType, event: &CGEvent) -> Option<Read> {
     let code = || u16::try_from(event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE)).ok();
     match event_type {
         CGEventType::KeyDown => {
             let repeat = event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
-            Some(Read::Key { key: key_for_code(code()?)?, pressed: true, repeat })
+            Some(Read::Key { key: input_key(code()?)?, pressed: true, repeat })
         }
-        CGEventType::KeyUp => Some(Read::Key { key: key_for_code(code()?)?, pressed: false, repeat: false }),
+        CGEventType::KeyUp => Some(Read::Key { key: input_key(code()?)?, pressed: false, repeat: false }),
         // Caps lock and fn also send modifier changes; they always go through untouched.
         CGEventType::FlagsChanged => {
             Some(key_for_code(code()?).filter(|key| key.is_modifier()).map_or(Read::Other, Read::Modifier))
@@ -623,7 +671,7 @@ impl State {
         }
         let device = pinned.unwrap_or_else(|| named(&self.units, &address));
         // A device plugged in again has new services, which may have forgotten its remapping.
-        if !seen && self.router.stand_ins().contains(&device) {
+        if !seen && self.router.stand_ins().contains_key(&device) {
             self.caps_lock.plugged(remapped_as(&self.units, &address));
         }
         (device, (!seen).then_some(address))

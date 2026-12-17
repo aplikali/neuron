@@ -101,23 +101,23 @@ pub(super) fn action_name(action: &Action) -> String {
     }
 }
 
-/// Positional names, like the event tap. Exclude Caps Lock (a separate system
-/// remap), Fn and media. External keyboards can also have a keypad and F13–20.
+/// Positional names, like the event tap. Caps Lock uses a separate system
+/// remap. Exclude Fn and media. External keyboards can also have a keypad and F13–20.
 fn standard_controls(kind: Device) -> Vec<Control> {
     (0x04..=0xe7)
         .filter(|&usage| {
-            kind == Device::ExternalKeyboard
-                || matches!(usage, 0x04..=0x38 | 0x3a..=0x45 | 0x4f..=0x52 | 0x64 | 0xe0..=0xe7)
+            kind == Device::ExternalKeyboard || matches!(usage, 0x04..=0x45 | 0x4f..=0x52 | 0x64 | 0xe0..=0xe7)
         })
         .filter_map(|usage| {
             let key = Key(usage);
             let signal = Signal::Key(key);
-            if key == Key::CAPS_LOCK || !neuron_runtime::observable(&signal) {
+            if !neuron_runtime::observable(&signal) {
                 return None;
             }
             let native = key_label(key);
             let digit;
             let name = match key.name()? {
+                "caps_lock" => "Verr. maj.",
                 "left_shift" => "Maj gauche",
                 "right_shift" => "Maj droite",
                 "left_alt" => "Option gauche",

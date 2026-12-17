@@ -177,6 +177,16 @@ text and bindings alone. **Liste**, **Rechercher une touche**, bindings and acti
 use US positions. The ISO-only position remains available through the list and search
 even when the ANSI diagram is selected.
 
+### Caps Lock on standard keyboards
+
+Click **⇪** or search for `caps lock` or `verr maj`. On the Air75 V2, choose **Neuron**
+to bind the signal the keyboard sends. **VIA** edits a physical position in keyboard memory.
+
+While routing a profile with a Caps Lock assignment on any layer, Neuron temporarily
+remaps Caps Lock in macOS for that keyboard. Pausing or quitting restores its mapping.
+F20 and the ordinary comma remain separate. A dedicated keypad comma on the same
+keyboard will also trigger Caps Lock while the remap is active.
+
 ### Built-in Mac keyboard
 
 Choose **Clavier intégré** in the sidebar or search for `MacBook` with ⌘D. Click a key
@@ -187,24 +197,24 @@ current Neuron profile and layer. The keyboard has no onboard editor or device c
 The mappings follow US physical positions regardless of the current text input language.
 The French diagram places macOS ISO Section (`@`) beside 1 and Grave (`<`) beside
 left Shift. Some keys can be absent, such as right Control.
-F1–F12 require macOS to send function keys. Fn, Caps Lock and media controls are omitted.
+F1–F12 require macOS to send function keys. Fn and media controls are omitted.
 
 The scan and the input service both require a built-in keyboard on an internal FIFO or
 SPI transport. They share the profile ID `apple:internal-keyboard` even when the vendor
-and product IDs are missing or zero. Discovery was checked on a FIFO Mac. Live remapping
-and SPI detection still need confirmation.
+and product IDs are missing or zero. Discovery and the Caps Lock remap were checked on a FIFO Mac.
+SPI detection still needs confirmation.
 
 ### External keyboards
 
 Search for `clavier externe` with ⌘D or choose the keyboard by its product name.
 **Rechercher une touche** includes the navigation cluster, numeric keypad and F13–F20.
 Try `pave 7` for the keypad or `7` for the number row. The list shows standard US
-positions macOS can report. Compact keyboards may lack some of them. Fn, Caps Lock
-and media controls have no entries in this list. These are Neuron profile bindings only.
+positions macOS can report. Compact keyboards may lack some of them. Fn and media
+controls have no entries in this list. These are Neuron profile bindings only.
 
 For the NuPhy Air75 V2, **Schéma** follows the six-row Mac layout, including the
 right-hand navigation column and arrow cluster. In the US and French reference
-diagrams, Capture, Caps Lock and Fn are dim landmarks. **Liste** and search still expose the full
+diagrams, Capture and Fn are dim landmarks. **Liste** and search still expose the full
 set of supported positions, including keypad keys and F13–F20. Other external models
 use the full-size reference diagram.
 
