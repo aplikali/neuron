@@ -3588,6 +3588,13 @@ fn razer_layer_rows_follow_one_button_in_a_sparse_preview_and_keep_undo(cx: &mut
         assert!(studio.action_search.read(cx).value().is_empty());
         assert_eq!(studio.session.active_layer(), 1);
         assert_eq!(studio.session.control().position, 4);
+        w.input("hypershift", cx);
+        assert_eq!(view.read(cx).action_search.read(cx).value().as_ref(), "hypershift");
+        assert!(w.try_find("native-cpu").is_none());
+        w.click(("razer-layer", 0usize), cx);
+        w.input("hypershift", cx);
+        assert!(w.find("native-cpu").visible());
+        w.click(("razer-layer", 1usize), cx);
         w.click("native-circle-slash", cx);
         w.click("apply", cx);
         w.press("enter", cx);
@@ -3612,6 +3619,34 @@ fn razer_layer_rows_follow_one_button_in_a_sparse_preview_and_keep_undo(cx: &mut
         w.click("neuron", cx);
         w.press("enter", cx);
         assert!(w.try_find(("razer-layer", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn razer_layer_rows_distinguish_similar_commands(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_core::{Key, MediaKey};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, _, cx| {
+        view.update(cx, |studio, _| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111"]);
+            let buttons = &mut inv.devices[0].onboard.as_mut().unwrap().buttons;
+            buttons.iter_mut().find(|b| b.button == 4).unwrap().hypershift =
+                Action::Media { media: MediaKey::PreviousTrack };
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.select(s.controls().iter().position(|c| c.position == 4).unwrap());
+            assert_eq!(
+                s.razer_layer_assignments().unwrap(),
+                [("Précédent".into(), false), ("Piste précédente".into(), false)]
+            );
+            s.stage(Value::Button(Action::Key { modifiers: 2, key: Key::D }));
+            s.preview_layer(1);
+            s.stage(Value::Button(Action::Key { modifiers: 32, key: Key(0) }));
+            assert_eq!(s.razer_layer_assignments().unwrap(), [("⇧ + D".into(), true), ("Maj droite".into(), true)]);
+        });
     });
 }
 
