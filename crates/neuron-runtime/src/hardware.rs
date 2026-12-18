@@ -1,13 +1,15 @@
 //! Edits come from the UI, explicit Tartarus bindings or their local URLs. Scans and previews never write.
 use super::{ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
 use neuron_core::{DeviceCommand, DpiStep};
-use neuron_io::DpiChange;
+use neuron_devices::razer::presets::{PresetEdit, Presets};
+use neuron_io::{DpiChange, PresetTarget};
 
 #[derive(Clone, Debug)]
 pub enum HardwareCommand {
     Activate { from: u8, to: u8 },
     Dpi(DpiStep),
     SetDpi(DpiChange),
+    SavePresets(PresetTarget, PresetEdit),
     SetStick(neuron_devices::razer::tartarus::StickChange),
     Create,
     Delete(u8),
@@ -51,6 +53,18 @@ impl HardwareCommand {
             Self::Activate { from, to } => o.active == *from && holds(to),
             Self::SetStick(change) => {
                 Self::supports_stick_edit(d) && d.keymaps.as_ref().is_some_and(|maps| change.matches(o.active, maps))
+            }
+            Self::SavePresets(target, edit) => {
+                mouse
+                    && !d.bluetooth
+                    && target.supported()
+                    && target.unit == d.id
+                    && target.address == d.address()
+                    && neuron_io::units::read_by_serial(d)
+                    && target.active == o.active
+                    && holds(&o.active)
+                    && holds(&target.profile)
+                    && edit.before().profile() == target.profile
             }
             Self::SetDpi(change) => {
                 mouse
@@ -100,6 +114,10 @@ pub struct StoredActions {
 }
 
 impl Reader {
+    pub fn dpi_presets(&self, target: PresetTarget) -> Result<Presets, String> {
+        self.devices.dpi_presets(target, None)
+    }
+
     pub fn via_keymap(&self) -> Result<neuron_io::ViaSnapshot, String> {
         self.devices.via_keymap()
     }
@@ -162,6 +180,9 @@ impl Reader {
                 self.devices.set_tartarus_stick(id, address, change, self.config.clone())?;
             }
             HardwareCommand::SetDpi(change) => self.devices.set_current_dpi(id, address, change)?,
+            HardwareCommand::SavePresets(target, edit) => {
+                self.devices.dpi_presets(target, Some((edit, self.config.clone())))?;
+            }
             HardwareCommand::Create => return self.devices.edit_profiles(id, None).map(Some),
             HardwareCommand::Delete(slot) => {
                 if self.devices.active_profile(id)? == slot {
@@ -278,6 +299,31 @@ mod tests {
         reject(|d| d.keymaps.as_mut().unwrap().active = 3);
         reject(|d| d.keymaps.as_mut().unwrap().stick.orientation = Some(Orientation::Rotated));
         reject(|d| d.keymaps.as_mut().unwrap().stick.mode = Some(StickMode::EightWay));
+    }
+
+    #[test]
+    fn stored_dpi_presets_need_the_original_unit_port_and_both_slots() {
+        let mut d = device(DeviceKind::Mouse);
+        d.id = "razer:TEST123".into();
+        d.serial = Some("TEST123".into());
+        d.connection = "1532:00ab".into();
+        d.location = Some(42);
+        d.onboard.as_mut().unwrap().slots = 5;
+        let target = PresetTarget { unit: d.id.clone(), address: d.address(), active: 3, profile: 1 };
+        let table = Presets::parse(1, &[1, 1, 1, 1, 1, 144, 1, 144, 0, 0]).unwrap();
+        let cmd = SavePresets(target, table.edit(&[(450, 400)]).unwrap());
+        assert!(cmd.validate(&d).is_ok());
+        assert!(!cmd.takes_profile_control());
+        let reject = |mutate: fn(&mut DeviceStatus)| {
+            let mut other = d.clone();
+            mutate(&mut other);
+            assert!(cmd.validate(&other).is_err());
+        };
+        reject(|d| d.serial = None);
+        reject(|d| d.location = Some(43));
+        reject(|d| d.bluetooth = true);
+        reject(|d| d.onboard.as_mut().unwrap().profiles = vec![3]);
+        reject(|d| d.onboard.as_mut().unwrap().active = 1);
     }
 
     #[test]

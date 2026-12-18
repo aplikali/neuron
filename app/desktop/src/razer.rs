@@ -18,6 +18,7 @@ pub struct Profiles {
 }
 
 pub struct Slot {
+    pub demo_presets: Option<neuron_devices::razer::presets::Presets>,
     pub number: u8,
     pub name: String,
     pub layers: [(String, Vec<Control>); 2],
@@ -57,6 +58,7 @@ impl Profiles {
                 continue;
             }
             let mut slot = Slot {
+                demo_presets: None,
                 number,
                 name: name(number),
                 layers: [("Standard".into(), vec![]), ("Hypershift".into(), vec![])],

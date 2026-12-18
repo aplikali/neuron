@@ -541,8 +541,29 @@ back afterwards. Direct entry needs a readable live stage table and active profi
 The stored presets stay intact. A preset step, a profile switch or the end of a DPI hold
 can restore a preset value. In the demo, stepping away and back returns to 1600 DPI.
 For a change only while a button is held, use **Maintenir les DPI** instead.
-Adding, removing or overwriting presets in an existing onboard profile still needs hardware
-verification. Creating a new profile can already copy the current live stages to its new slot.
+
+### Saved DPI stages
+
+On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use
+**Réglages → Paliers DPI** for the active profile. To edit an inactive slot,
+preview it in the native editor and choose **… → Paliers DPI**. The panel reads
+that numbered slot directly. The live sensitivity and stage can differ from
+the saved values. Opening this panel never switches profiles.
+
+Choose one to five stages. Edit linked axes together or use **Séparer X et Y**
+for a single stage. New stages start at 1600 DPI. Reducing the count removes
+stages from the end. If this removes the saved selection, the last remaining
+stage becomes the saved selection. **Vérifier** shows the changes before
+**Écrire sur la souris**. **Retour** keeps your edits. Closing the dialog drops
+them. The demo keeps simulated changes in memory only.
+
+The device thread checks the USB port, serial number, active slot, target slot
+and original table. Release any held DPI action before saving. Neuron saves a
+dated copy of the old table under `backups/`, checks again, then writes once
+and reads the profile back. It leaves the live table alone. The mouse may
+keep its current sensitivity until you switch away and back. If verification
+fails, reopen the saved stages to check the actual values before editing again.
+Creating a new profile still copies the live stages to its new slot.
 
 To tell two identical mice apart, choose **Renommer l’appareil** in the gear menu.
 If the device has no active controls, use the pencil beside its name. The name is local

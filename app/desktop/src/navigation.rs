@@ -1029,6 +1029,7 @@ impl Studio {
                         .child(text(r.stats.join(" · "), 12., t.sub)),
                 )
                 .when_some(r.adjustable_dpi(), |d, dpi| d.child(self.dpi_controls(dpi, cx)))
+                .when_some(self.preset_button(r.active, cx), |d, b| d.child(b))
                 .when(library.count(s) > 0, |d| d.child(line(t)))
             })
             .when(library.count(s) > 0, |d| {

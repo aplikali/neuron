@@ -1,0 +1,294 @@
+//! Saved DPI stages are always read on demand from the chosen slot. The live
+//! sensitivity controls and their table never supply values for a write.
+use super::*;
+use editor::Op;
+use gpui_kit::component::input::Input;
+use hardware::DpiAxes;
+use neuron_devices::razer::presets::{PresetEdit, Presets};
+use neuron_io::PresetTarget;
+use neuron_runtime::HardwareCommand as Cmd;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Draft {
+    target: PresetTarget,
+    before: Presets,
+    pub fields: Vec<DpiAxes>,
+    count: usize,
+    review: Option<PresetEdit>,
+}
+
+fn label((x, y): (u16, u16)) -> String {
+    if x == y { x.to_string() } else { format!("{x} × {y}") }
+}
+
+impl Draft {
+    fn edit(&self, cx: &App) -> Option<PresetEdit> {
+        let values = self.fields.iter().take(self.count).map(|f| f.values(cx)).collect::<Option<Vec<_>>>()?;
+        self.before.edit(&values)
+    }
+}
+
+impl Studio {
+    fn preset_target(&self, profile: u8) -> Option<PresetTarget> {
+        let s = &self.session;
+        let r = s.units.get(s.slot)?.reading.as_ref()?;
+        let active = r.active?;
+        let target = PresetTarget { unit: s.unit().id.0.clone(), address: r.address.clone(), active, profile };
+        let slots = &r.razer.as_ref()?.slots;
+        (s.device_ready()
+            && s.unit().identified
+            && r.mouse
+            && !r.bluetooth
+            && [profile, active].iter().all(|n| slots.iter().any(|p| p.number == *n))
+            && (self.live.is_none() || (r.serial_confirmed && target.supported())))
+        .then_some(target)
+    }
+
+    pub(super) fn preset_button(&self, profile: Option<u8>, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let profile = profile?;
+        let target = self.preset_target(profile)?;
+        let t = self.theme;
+        Some(
+            button("dpi-presets", "Paliers DPI enregistrés", cx, move |s, w, cx| {
+                s.read_presets(target.clone(), w, cx)
+            })
+            .w_full()
+            .h(px(34.))
+            .px(px(8.))
+            .gap(px(8.))
+            .hover(move |d| d.bg(rgb(t.raised)))
+            .child(icon("sliders-horizontal", 15., t.sub))
+            .child(bold("Paliers DPI", 13., t.text))
+            .child(gap())
+            .child(text(format!("Profil {profile}"), 12., t.sub))
+            .child(icon("chevron-right", 14., t.dim)),
+        )
+    }
+
+    fn read_presets(&mut self, target: PresetTarget, w: &mut Window, cx: &mut Context<Self>) {
+        if self.is_saving() || self.preset_target(target.profile).as_ref() != Some(&target) {
+            return;
+        }
+        let Some(live) = &mut self.live else {
+            let slot =
+                self.session.native_profiles().unwrap().slots.iter().find(|p| p.number == target.profile).unwrap();
+            let table = slot.demo_presets.clone().unwrap_or_else(|| demo::presets(target.profile));
+            return self.show_presets(target, Ok(table), w, cx);
+        };
+        live.preview_token += 1;
+        let token = live.preview_token;
+        let reader = live.reader.clone();
+        self.open_op(Op::ReadingPresets(token), w, cx);
+        if cfg!(test) {
+            return;
+        }
+        let Some(reader) = reader else { return self.open_op(Op::Error("Le moteur est indisponible.".into()), w, cx) };
+        let request = target.clone();
+        let task = cx.background_spawn(async move { reader.dpi_presets(request) });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = task.await;
+            let _ = view.update_in(cx, |studio, w, cx| {
+                if studio.modal == Some(Op::ReadingPresets(token)) {
+                    studio.show_presets(target, result, w, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn show_presets(
+        &mut self,
+        target: PresetTarget,
+        result: Result<Presets, String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = match result {
+            Err(e) => return self.open_op(Op::Error(e), w, cx),
+            Ok(table)
+                if table.profile() == target.profile
+                    && self.preset_target(target.profile).as_ref() == Some(&target) =>
+            {
+                table
+            }
+            _ => return self.open_op(Op::Error("La cible a changé. Actualise la souris avec ⌘R.".into()), w, cx),
+        };
+        let fields: Vec<_> = before.axes().map(|a| DpiAxes::new(a, w, cx)).collect();
+        self.open_op(Op::Presets(Box::new(Draft { target, count: fields.len(), before, fields, review: None })), w, cx);
+    }
+
+    pub(super) fn confirm_presets(&mut self, reviewing: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Op::Presets(d)) = &self.modal else { return };
+        if reviewing != d.review.is_some()
+            || self.is_saving()
+            || self.preset_target(d.target.profile).as_ref() != Some(&d.target)
+        {
+            return;
+        }
+        let Some(edit) = d.edit(cx) else {
+            return;
+        };
+        if let Some(review) = &d.review {
+            if *review != edit {
+                return;
+            }
+            let command = Cmd::SavePresets(d.target.clone(), edit);
+            self.close_op(w, cx);
+            self.run(command, cx);
+        } else if let Some(Op::Presets(d)) = &mut self.modal {
+            d.review = Some(edit);
+            w.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn preset_panel(&self, d: &Draft, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        if self.preset_target(d.target.profile).as_ref() != Some(&d.target) {
+            return text("La souris ou son profil actif a changé. Rouvre les paliers.", 13., t.sub);
+        }
+        let profile = d.target.profile;
+        let state = if profile == d.target.active { "actif" } else { "inactif" };
+        let target = format!("Profil {profile} ({state}) · {}", self.session.unit().name);
+        let mut panel = col().gap(px(12.)).child(bold(target, 14., t.text).truncate());
+        let review = d.review.is_some();
+        let mut list = col().gap(px(4.));
+        if let Some(edit) = &d.review {
+            panel = panel.child(bold("Vérifier les modifications", 15., t.text));
+            let (before, after) = (edit.before(), edit.after());
+            for i in 0..before.axes().len().max(after.axes().len()) {
+                let (old, new) = (before.axes().nth(i), after.axes().nth(i));
+                if old == new {
+                    continue;
+                }
+                let show = |v: Option<(u16, u16)>| v.map_or("—".into(), label);
+                list = list.child(
+                    row()
+                        .gap(px(12.))
+                        .h(px(30.))
+                        .child(text(format!("Palier {}", i + 1), 13., t.sub))
+                        .child(gap())
+                        .child(text(show(old), 14., t.sub))
+                        .child(icon("arrow-right", 15., t.dim))
+                        .child(bold(show(new), 14., t.green)),
+                );
+            }
+            if before.selected() != after.selected() {
+                list = list.child(text(
+                    format!("Palier sélectionné en mémoire · {} → {}", before.selected(), after.selected()),
+                    13.,
+                    t.text,
+                ));
+            }
+        } else {
+            let count = d.count;
+            let mut controls = row().gap(px(6.)).child(bold("Nombre de paliers", 13., t.sub)).child(gap());
+            for n in 1..=5usize {
+                controls = controls.child(
+                    button(("dpi-count", n), format!("{n} paliers"), cx, move |s, w, cx| {
+                        if let Some(Op::Presets(d)) = &mut s.modal
+                            && d.review.is_none()
+                        {
+                            while d.fields.len() < n {
+                                d.fields.push(DpiAxes::new((1600, 1600), w, cx));
+                            }
+                            d.count = n;
+                            w.focus(&s.focus, cx);
+                            cx.notify();
+                        }
+                    })
+                    .size(px(31.))
+                    .bg(rgb(if count == n { t.green } else { t.raised }))
+                    .child(bold(n.to_string(), 13., if count == n { t.bg } else { t.text })),
+                );
+            }
+            panel = panel.child(controls).child(line(t));
+            for (i, f) in d.fields.iter().take(count).enumerate() {
+                let old = d.before.axes().nth(i);
+                let changed = old != f.values(cx) || old.is_none();
+                let mut row = row()
+                    .h(px(40.))
+                    .gap(px(8.))
+                    .child(bold(format!("Palier {}", i + 1), 13., if changed { t.green } else { t.text }).w(px(58.)))
+                    .child(text(old.map_or("Ajout".into(), label), 12., t.sub).w(px(93.)))
+                    .child(text(if f.y.is_some() { "X" } else { "X et Y" }, 12., t.sub))
+                    .child(div().w(px(77.)).child(Input::new(&f.x).aria_label(format!("Palier {} DPI X", i + 1))));
+                if let Some(y) = &f.y {
+                    row = row
+                        .child(text("Y", 12., t.sub))
+                        .child(div().w(px(77.)).child(Input::new(y).aria_label(format!("Palier {} DPI Y", i + 1))));
+                }
+                let action = if f.y.is_some() { "Lier à X" } else { "Séparer X et Y" };
+                list = list.child(
+                    row.child(gap()).child(
+                        button(("preset-axes", i), action, cx, move |s, w, cx| {
+                            if let Some(Op::Presets(d)) = &mut s.modal
+                                && d.review.is_none()
+                                && let Some(field) = d.fields.get_mut(i)
+                            {
+                                field.toggle(w, cx);
+                                cx.notify();
+                            }
+                        })
+                        .h(px(30.))
+                        .px(px(9.))
+                        .bg(rgb(t.raised))
+                        .child(bold(action, 12., t.text)),
+                    ),
+                );
+            }
+        }
+        let valid = d.edit(cx).is_some();
+        let hint = if review && self.live.is_none() {
+            "Démo · Modifications simulées uniquement."
+        } else if review {
+            "Neuron sauvegardera les paliers avant l’écriture et les relira ensuite. Le profil actif ne changera pas."
+        } else {
+            "De 100 à 30 000 DPI par pas de 50. La sensibilité en cours peut différer des paliers enregistrés."
+        };
+        let cancel = if review { "Retour" } else { "Annuler" };
+        let apply = if !review {
+            "Vérifier"
+        } else if self.live.is_none() {
+            "Simuler"
+        } else {
+            "Écrire sur la souris"
+        };
+        panel.child(list).child(text(hint, 13., t.sub)).child(line(t)).child(
+            row()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    button("cancel-op", cancel, cx, move |s, w, cx| {
+                        if review && let Some(Op::Presets(d)) = &mut s.modal {
+                            d.review = None;
+                            cx.notify();
+                        } else {
+                            s.close_op(w, cx);
+                        }
+                    })
+                    .h(px(35.))
+                    .px(px(13.))
+                    .child(bold(cancel, 13., t.sub)),
+                )
+                .child(
+                    button_with_click(
+                        if review { "write-presets" } else { "confirm-op" },
+                        apply,
+                        cx,
+                        move |s, event, w, cx| {
+                            // A shorter review can put the write button under the first click.
+                            if event.click_count() == 1 {
+                                s.confirm_presets(review, w, cx);
+                            }
+                        },
+                    )
+                    .h(px(35.))
+                    .px(px(13.))
+                    .bg(rgb(t.text))
+                    .when(!valid, |b| b.opacity(0.4).cursor_default())
+                    .child(bold(apply, 13., t.bg)),
+                ),
+        )
+    }
+}

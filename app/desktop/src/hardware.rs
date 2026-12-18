@@ -13,7 +13,7 @@ use neuron_runtime::{HardwareCommand as Cmd, Inventory};
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct DpiAxes {
     pub x: Entity<InputState>,
-    y: Option<Entity<InputState>>,
+    pub(super) y: Option<Entity<InputState>>,
 }
 
 impl DpiAxes {
@@ -27,7 +27,7 @@ impl DpiAxes {
         Some((x, y))
     }
 
-    fn toggle(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
+    pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
         let field = if self.y.take().is_some() {
             &self.x
         } else {
@@ -284,6 +284,13 @@ impl Studio {
                     r.stage = Some(n);
                     r.demo_stage(n as usize - 1);
                 }
+                Cmd::SavePresets(target, edit) => {
+                    if let Some(p) =
+                        r.razer.as_mut().and_then(|p| p.slots.iter_mut().find(|p| p.number == target.profile))
+                    {
+                        p.demo_presets = Some(edit.after().clone());
+                    }
+                }
                 Cmd::SetDpi(change) => {
                     // The demo keeps the original presets when setting current sensitivity.
                     r.dpi = Some(change.after.0);
@@ -303,6 +310,7 @@ impl Studio {
             Cmd::Dpi(_) => "Changement de palier DPI…",
             Cmd::SetStick(_) => "Sauvegarde et modification du Tartarus… Ne débranche pas le pavé.",
             Cmd::SetDpi(_) => "Réglage de la sensibilité…",
+            Cmd::SavePresets(..) => "Sauvegarde et écriture des paliers DPI… Ne débranche pas la souris.",
             Cmd::Create => "Création du profil sur l’appareil…",
             Cmd::Delete(_) => "Sauvegarde et suppression du profil…",
             Cmd::Rename { .. } => "Enregistrement du nom…",
@@ -387,6 +395,9 @@ impl Studio {
                 } else {
                     self.modal = Some(Op::Error(format!("Le profil {number} a été créé. Actualise pour le relire.")));
                 }
+            }
+            Ok(None) if let Cmd::SavePresets(target, _) = command => {
+                self.modal = Some(Op::PresetsSaved(target.profile));
             }
             Ok(None) if matches!(command, Cmd::SetStick(_)) && s.device_ready() && s.unit().id == id => {
                 self.modal = Some(Op::TartarusKeymaps);

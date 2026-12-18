@@ -7705,3 +7705,91 @@ fn via_refresh_tracks_the_physical_switch_and_resolves_the_fresh_signal(cx: &mut
         assert_eq!(w.find(insert).selected(), Some(false));
     });
 }
+
+#[gpui_kit::test]
+fn saved_dpi_presets_review_is_separate_from_live_dpi(cx: &mut TestAppContext) {
+    use super::editor::Op;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("device-settings", cx);
+        w.click("dpi-presets", cx);
+        w.click(("preset-axes", 0usize), cx);
+        w.input("405", cx);
+        w.click("confirm-op", cx);
+        assert!(w.find(("preset-axes", 0usize)).visible());
+        w.press("cmd-a", cx);
+        w.input("450", cx);
+        w.click(("dpi-count", 2usize), cx);
+        w.click(("dpi-count", 5usize), cx);
+        let Some(Op::Presets(d)) = &view.read(cx).modal else { panic!() };
+        assert_eq!(d.fields[4].values(cx), Some((6400, 6400)));
+        w.click("confirm-op", cx);
+        assert!(w.try_find(("preset-axes", 0usize)).is_none());
+        w.click("cancel-op", cx);
+        assert!(w.find(("preset-axes", 0usize)).visible());
+        w.click("confirm-op", cx);
+        w.click("write-presets", cx);
+        assert!(view.read(cx).modal.is_none());
+        let s = &view.read(cx).session;
+        let r = s.unit().reading.as_ref().unwrap();
+        assert_eq!((r.active, r.dpi, r.stage), (Some(1), Some(1600), Some(3)));
+        assert_eq!(r.live_stage_y[0], 400);
+        let slots = &s.native_profiles().unwrap().slots;
+        assert_eq!(slots[0].demo_presets.as_ref().unwrap().axes().next(), Some((400, 450)));
+        assert!(slots[1].demo_presets.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn saved_dpi_presets_target_the_preview_and_reject_a_changed_connection(cx: &mut TestAppContext) {
+    use super::editor::Op;
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let setup = |studio: &mut Studio, w: &mut Window, cx: &mut gpui_kit::Context<Studio>| {
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].location = Some(42);
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.native = true;
+            studio.select_native_profile(2, cx);
+            studio.open_op(Op::ManageNative, w, cx);
+        };
+        for stale in [true, false] {
+            view.update(cx, |studio, cx| setup(studio, w, cx));
+            w.render_frame(cx);
+            w.click("dpi-presets", cx);
+            assert!(matches!(view.read(cx).modal, Some(Op::ReadingPresets(_))));
+            view.update(cx, |studio, cx| {
+                let target = neuron_io::PresetTarget {
+                    unit: "razer:B2222".into(),
+                    address: "1532:00ab@0000002a".into(),
+                    profile: 5,
+                    active: 1,
+                };
+                studio.show_presets(target, Ok(super::demo::presets(5)), w, cx);
+            });
+            w.render_frame(cx);
+            w.click(("dpi-count", 2usize), cx);
+            // The review button and final action can overlap at the same pointer position.
+            w.double_click("confirm-op", cx);
+            w.press("enter", cx);
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            if stale {
+                view.update(cx, |studio, cx| {
+                    studio.session.units[0].reading.as_mut().unwrap().address = "1532:00ab@0000002b".into();
+                    studio.confirm_presets(true, w, cx);
+                });
+                assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+                w.press("escape", cx);
+            } else {
+                w.click("write-presets", cx);
+                let Some(Cmd::SavePresets(target, edit)) = &view.read(cx).live.as_ref().unwrap().test_command else {
+                    panic!()
+                };
+                assert_eq!(
+                    (target.active, target.profile, edit.after().profile(), edit.after().axes().len()),
+                    (1, 5, 5, 2)
+                );
+            }
+        }
+    });
+}

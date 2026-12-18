@@ -24,6 +24,7 @@ mod native_drafts;
 mod native_ui;
 mod navigation;
 mod preferences;
+mod presets;
 mod razer;
 mod recovery;
 mod scripts;

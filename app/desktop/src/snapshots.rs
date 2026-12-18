@@ -125,6 +125,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "inventory-awake",
             "dpi-settings",
             "dpi-current",
+            "dpi-presets",
+            "dpi-review",
             "device-targets",
             "device-tartarus-profiles",
             "configuration-backup",
@@ -785,6 +787,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.close_library(w, cx);
                         let mut data = reading(&["razer:B2222", "1532:00e8", "1532:0244", "1532:02eb", "35ef:0012"]);
                         data.devices[0].battery = Some(86);
+                        data.devices[0].location = Some(42);
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
                     "inventory-awake" => studio.open_library(Library::DeviceSettings, w, cx),
@@ -794,6 +797,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         draft.axes.x.update(cx, |f, cx| f.set_value("2400", w, cx));
                     }
                     "dpi-current" => {
+                        let target = neuron_io::PresetTarget {
+                            unit: "razer:B2222".into(),
+                            address: "1532:00ab@0000002a".into(),
+                            profile: 1,
+                            active: 1,
+                        };
+                        studio.show_presets(target, Ok(demo::presets(1)), w, cx);
+                        if let Some(editor::Op::Presets(d)) = &mut studio.modal {
+                            d.fields[2] = hardware::DpiAxes::new((2400, 1850), w, cx);
+                        }
+                    }
+                    "dpi-presets" => studio.confirm_presets(false, w, cx),
+                    "dpi-review" => {
                         studio.close_op(w, cx);
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
