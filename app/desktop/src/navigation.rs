@@ -118,22 +118,39 @@ impl Library {
         let mut words = Vec::new();
         let mut drafts_only = false;
         let mut active_only = false;
-        let mut layer_number = None;
+        let mut last_read_only = false;
+        let mut target_number = None;
         // Match metadata against the row itself. "Désactivé" contains
         // "active" after accent folding and F12 contains the digit 2.
         let mut tokens = query.split_whitespace().peekable();
         while let Some(word) = tokens.next() {
             match (self, word) {
                 (_, "brouillon") => drafts_only = true,
-                (KeyLayers(_), "active") => active_only = true,
-                (KeyLayers(_), "couche") if let Some(n) = tokens.peek().and_then(|n| n.parse::<usize>().ok()) => {
+                (KeyLayers(_), "active") | (NativeProfiles, "actif") => active_only = true,
+                (NativeProfiles, "derniere") if tokens.peek() == Some(&"lecture") => {
                     tokens.next();
-                    if layer_number.replace(n).is_some_and(|previous| previous != n) {
+                    last_read_only = true;
+                }
+                (KeyLayers(_), "couche") | (NativeProfiles, "profil")
+                    if let Some(n) = tokens.peek().and_then(|n| n.parse::<usize>().ok()) =>
+                {
+                    tokens.next();
+                    if target_number.replace(n).is_some_and(|previous| previous != n) {
                         return Vec::new();
                     }
                 }
                 _ => words.push(word),
             }
+        }
+        // A bare number selects the actual slot, even in a sparse list. Keep
+        // digits in longer names such as "FPS 3" available for text search.
+        if self == NativeProfiles
+            && target_number.is_none()
+            && let [word] = words.as_slice()
+            && let Ok(n) = word.parse::<usize>()
+        {
+            target_number = Some(n);
+            words.clear();
         }
         let letter = match words.as_slice() {
             [word] if matches!(word.as_bytes(), [b'a'..=b'z']) => Key::from_name(word),
@@ -188,12 +205,21 @@ impl Library {
                 let (name, _) = self.item(s, i);
                 let mut terms = searchable(name);
                 if self == NativeProfiles {
-                    let p = s.native_profiles().unwrap();
-                    let n = p.slots[i].number;
-                    terms.push_str(&format!(" profil {n}"));
-                    if n == p.active {
-                        terms.push_str(" actif");
+                    let n = s.native_profiles().unwrap().slots[i].number;
+                    let status = s.razer_slot_status(n);
+                    let modified = s.razer_slot_modified(n);
+                    if target_number.is_some_and(|number| number != usize::from(n))
+                        || active_only && !matches!(status, Some(live::State::Ready))
+                        || last_read_only && matches!(status, None | Some(live::State::Ready))
+                        || drafts_only && !modified
+                    {
+                        return false;
                     }
+                    terms.push_str(&format!(" profil {}", searchable(razer_status_label(status))));
+                    if modified {
+                        terms.push_str(" brouillon");
+                    }
+                    return words.iter().all(|word| terms.contains(word));
                 }
                 if let ViaLayers(pos) = self {
                     let Some(code) = s.via_preview().and_then(|p| p.code(i, pos)) else { return false };
@@ -204,7 +230,7 @@ impl Library {
                     return s.via_matches(code, name, query.trim());
                 }
                 if let KeyLayers(pos) = self {
-                    if layer_number.is_some_and(|n| n != i + 1) || active_only && !s.defy_layer_active(i) {
+                    if target_number.is_some_and(|n| n != i + 1) || active_only && !s.defy_layer_active(i) {
                         return false;
                     }
                     let (label, modified) = s.defy_assignment(i, pos);
@@ -234,6 +260,14 @@ impl Library {
                 query.split_whitespace().all(|word| terms.contains(word))
             })
             .collect()
+    }
+}
+
+fn razer_status_label(status: Option<&live::State>) -> &'static str {
+    match status {
+        Some(live::State::Ready) => "Actif",
+        Some(_) => "Dernière lecture",
+        None => "",
     }
 }
 
@@ -291,6 +325,15 @@ impl Session {
         } else {
             c.name.clone()
         }
+    }
+
+    fn razer_slot_status(&self, number: u8) -> Option<&live::State> {
+        let reading = self.unit().reading.as_ref()?;
+        (reading.razer.as_ref()?.active == number).then_some(&reading.status)
+    }
+
+    fn razer_slot_modified(&self, number: u8) -> bool {
+        self.native_drafts().any(|((id, slot, _), _)| *id == self.unit().id && *slot == number)
     }
 
     fn defy_layer_active(&self, index: usize) -> bool {
@@ -809,15 +852,8 @@ impl Studio {
                     },
                 ),
                 NativeProfiles => {
-                    let p = s.native_profiles().unwrap();
-                    let n = p.slots[i].number;
-                    if n != p.active {
-                        String::new()
-                    } else if ready {
-                        "Actif".into()
-                    } else {
-                        "Dernière lecture".into()
-                    }
+                    let n = s.native_profiles().unwrap().slots[i].number;
+                    razer_status_label(s.razer_slot_status(n)).into()
                 }
                 Profiles if self.live.as_ref().map_or(self.demo_active == i, |l| l.docs.active(i)) => {
                     if self.live.as_ref().is_some_and(|l| l.host != neuron_runtime::changes::HostStatus::Active) {
@@ -839,10 +875,7 @@ impl Studio {
             };
             let modified = match library {
                 Devices => s.drafts.iter().any(|((id, ..), draft)| *id == s.units[i].id && draft.count() > 0),
-                NativeProfiles => {
-                    let slot = s.native_profiles().unwrap().slots[i].number;
-                    s.drafts.iter().any(|((id, n, _), d)| *id == s.unit().id && *n == slot && d.count() > 0)
-                }
+                NativeProfiles => s.razer_slot_modified(s.native_profiles().unwrap().slots[i].number),
                 Profiles => self.dirty(i),
                 NativeLayers => s.draft().is_some_and(|d| d.touches_layer(i)),
                 _ => false,

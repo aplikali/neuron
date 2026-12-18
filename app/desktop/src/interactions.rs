@@ -1565,6 +1565,77 @@ fn native_profiles_are_independent_from_neuron_and_other_receivers(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn native_profiles_search_uses_slot_numbers_and_live_status_over_similar_names(cx: &mut TestAppContext) {
+    use super::{Library::NativeProfiles as Profiles, native::Value, razer::Load, snapshots::razer_buttons};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:A1111";
+        let inventory = || {
+            let mut inv = reading(&[id, "razer:B2222"]);
+            inv.devices[0].onboard.as_mut().unwrap().profiles = vec![5, 1, 3];
+            inv.layer_names.insert(
+                id.into(),
+                [(5, "Inactif 2 · Dernière lecture".into()), (1, "FPS 3".into()), (3, "Création FPS 2".into())].into(),
+            );
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inventory());
+            s.native = true;
+            assert_eq!(Profiles.results(s, "3"), [2]);
+            assert_eq!(Profiles.results(s, "profil 3"), [2]);
+            assert_eq!(Profiles.results(s, "actif"), [1]);
+            assert_eq!(Profiles.results(s, "inactif"), [0]);
+            assert_eq!(Profiles.results(s, "FPS 3"), [1]);
+            assert_eq!(Profiles.results(s, "fps 2"), [2]);
+            assert!(Profiles.results(s, "dernière lecture").is_empty());
+            assert!(Profiles.results(s, "2").is_empty());
+            assert!(Profiles.results(s, "profil 2").is_empty());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-shift-p", cx);
+        w.input("3", cx);
+        assert!(w.try_find(("option", 1usize)).is_none());
+        assert_eq!(w.find(("option", 2usize)).label(), Some("Création FPS 2"));
+        w.press("enter", cx);
+        view.update(cx, |studio, cx| {
+            let s = &mut studio.session;
+            let p = s.native_profiles().unwrap();
+            assert_eq!((p.shown().number, p.active), (3, 1));
+            let Load::Pending(token) = p.shown().state else { panic!() };
+            s.finish_preview(&id.into(), 3, token, Ok(razer_buttons(3)));
+            s.preview_layer(1);
+            s.select(s.controls().iter().position(|c| c.id.0 == "dpi_cycle").unwrap());
+            s.stage(Value::Button(Action::Disabled));
+            assert_eq!(Profiles.results(s, "brouill"), [2]);
+            assert_eq!(Profiles.results(s, "brouillon creation"), [2]);
+            assert_eq!(Profiles.results(s, "brouillon 3"), [2]);
+            assert!(Profiles.results(s, "actif brouillon").is_empty());
+            s.select_slot(1);
+            assert!(Profiles.results(s, "brouillon").is_empty());
+            s.select_slot(0);
+            let mut asleep = inventory();
+            asleep.devices[0].asleep = true;
+            asleep.devices[0].onboard = None;
+            let live = studio.live.as_mut().unwrap();
+            live.update(s, asleep);
+            assert!(Profiles.results(s, "actif").is_empty());
+            assert_eq!(Profiles.results(s, "dernière lecture"), [1]);
+            assert_eq!(Profiles.results(s, "brouillon"), [2]);
+            live.update(s, inventory());
+            assert_eq!(Profiles.results(s, "actif profil 1"), [1]);
+            s.undo_native(false);
+            assert!(Profiles.results(s, "brouillon").is_empty());
+            assert!(live.test_command.is_none());
+            cx.notify();
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn stale_native_replies_and_deleted_slots_do_not_replace_the_current_preview(cx: &mut TestAppContext) {
     use super::{razer::Load, snapshots::razer_buttons};
     with_studio(cx, 1260., 800., |view, w, cx| {

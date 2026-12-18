@@ -74,6 +74,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "draft",
             "razer-native",
             "razer-profiles",
+            "razer-profile-number",
             "razer-preview",
             "native-delete-menu",
             "native-actions",
@@ -538,6 +539,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "profile-binding-remove" => {
                         studio.close_op(w, cx);
                         let mut data = reading(&["razer:A1111", "razer:B2222", "35ef:0012"]);
+                        data.layer_names.entry("razer:B2222".into()).or_default().insert(1, "FPS 3".into());
                         let defy = &mut data.devices[2];
                         let count = neuron_devices::defy::LAYERS;
                         defy.layer_keys.resize(count, defy.keys.clone());
@@ -597,9 +599,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     "draft" => studio.session.native = true,
                     "razer-native" => studio.open_library(Library::NativeProfiles, w, cx),
-                    "razer-profiles" => {
-                        studio.close_library(w, cx);
-                        studio.select_native_profile(1, cx);
+                    "razer-profiles" => studio.filter.update(cx, |f, cx| f.set_value("3", w, cx)),
+                    "razer-profile-number" => {
+                        studio.navigate("enter", w, cx);
                         let token = studio.live.as_ref().unwrap().preview_token;
                         let id = studio.session.unit().id.clone();
                         studio.session.finish_preview(&id, 3, token, Ok(razer_buttons(3)));

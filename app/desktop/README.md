@@ -596,8 +596,11 @@ already be active. Refresh with ⌘R after switching them on the keypad.
 draft and its undo history. This also works for disconnected devices and inactive
 keymaps. Reviewing and discarding drafts never switches profiles or writes to a device.
 
-- On Razer devices, open the onboard profile name or press ⇧⌘P. Search by slot
-  number or custom name. **Standard** and **Hypershift** are read on demand.
+- On Razer devices, open the onboard profile name or press ⇧⌘P. Type `3` or
+  `profil 3` for slot 3, or search by a custom name such as `FPS 3`. Use `actif`
+  for the active slot on a connected device, `dernière lecture` for the last known
+  slot on an unavailable device, or `brouillon` for profiles with pending edits
+  on this device. **Standard** and **Hypershift** are read on demand.
   Open an editable button to see both assignments. A check marks the layer being
   edited and a dot marks a pending change on that button. Choose the other row
   to preview the same button on that layer. This keeps the current profile and
