@@ -138,7 +138,7 @@ impl Reader {
     }
 
     /// Returns the newly allocated slot, if any. The service rechecks assignments and
-    /// backs up firmware data before writing, just as in the other frontend.
+    /// backs up firmware data before writing.
     pub fn run_hardware(&self, id: &str, address: &str, command: HardwareCommand) -> Result<Option<u8>, String> {
         let d = self
             .devices
