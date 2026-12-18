@@ -6872,6 +6872,9 @@ fn via_layers_compare_one_physical_position_without_activating_or_editing(cx: &m
             for (layer, code) in [0x13, 0x5227, 0, 1, 0x5266, 0x5287, 1, 0x14].into_iter().enumerate() {
                 snapshot.map.layers[layer][15] = code;
             }
+            // The former Q signal is still present at P. Delete, to the right of Insert, sends D.
+            snapshot.map.layers[3][2 * neuron_devices::via::COLS + 10] = 0x14;
+            snapshot.map.layers[3][14] = 0x07;
             studio.via_preview_mut().unwrap().set(Ok(snapshot));
             cx.notify();
         });
@@ -6914,9 +6917,16 @@ fn via_layers_compare_one_physical_position_without_activating_or_editing(cx: &m
         assert_eq!(w.find(("option", 7usize)).selected(), Some(true));
         w.click(("option", 3usize), cx);
         assert_eq!(w.find(("via-position", 14usize)).selected(), Some(true));
+        w.press("up", cx);
+        assert_eq!(w.find(("via-position", 41usize)).selected(), Some(false));
         w.press("enter", cx);
         w.press("cmd-k", cx);
         assert!(view.read(cx).popup.is_none() && view.read(cx).picker.is_none());
+        w.press("right", cx);
+        assert_eq!(w.find(("via-position", 15usize)).selected(), Some(true));
+        w.click(("via-position", 14usize), cx);
+        w.press("escape", cx);
+        w.press("escape", cx);
         w.press("cmd-shift-l", cx);
         w.input("p", cx);
         w.press("enter", cx);
