@@ -8023,3 +8023,25 @@ fn mouse_settings_five_profiles_fit_and_replacing_the_mouse_invalidates_the_edit
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn mouse_settings_wheel_notification_keeps_the_loaded_inactive_slot(cx: &mut TestAppContext) {
+    use super::razer::Load;
+    use neuron_devices::razer::mouse::Setting::Wheel;
+    with_studio(cx, 1060., 680., |view, _, cx| {
+        view.update(cx, |studio, _| {
+            let s = &mut studio.session;
+            let p = s.units[0].reading.as_mut().unwrap().razer.as_mut().unwrap();
+            p.selected = 1;
+            p.explicit = true;
+            assert!(p.shown().state == Load::Ready && p.shown().number != p.active);
+            for mode in [Some(1), None, Some(0)] {
+                s.sync_wheels(|_, _| mode);
+                let r = s.units[0].reading.as_ref().unwrap();
+                assert_eq!(r.mouse_settings.get(&Wheel).copied(), mode);
+                let p = r.razer.as_ref().unwrap();
+                assert!(p.selected == 1 && p.shown().state == Load::Ready);
+            }
+        })
+    });
+}

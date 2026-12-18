@@ -393,6 +393,11 @@ impl Studio {
                             }
                         }
                         Event::Inventory | Event::Changed(Change::Routing) => {}
+                        Event::Changed(Change::Wheel) => {
+                            studio.session.sync_wheels(|id, address| app.cached_wheel(id, address));
+                            cx.notify();
+                            return;
+                        }
                         Event::Changed(Change::Devices) => {
                             studio.inventory_changed(cx);
                             return;

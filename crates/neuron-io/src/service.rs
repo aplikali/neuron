@@ -605,6 +605,15 @@ impl DeviceService {
         *self.changes.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(changes));
     }
 
+    pub fn cached_wheel(&self, unit: &str, address: &str) -> Option<u16> {
+        let ids = self.identities();
+        let d = ids.read.get(address)?;
+        if d.id != unit || !d.can_edit_mouse() {
+            return None;
+        }
+        d.mouse_settings.get(&neuron_devices::razer::mouse::Setting::Wheel).copied()
+    }
+
     /// Notify the desktop after a small verified cache update. No device scan is needed.
     pub fn watch_cache(&self, changed: impl Fn() + Send + Sync + 'static) {
         self.identities().cache_changed = Some(Arc::new(changed));

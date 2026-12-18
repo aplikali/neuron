@@ -529,6 +529,10 @@ impl Live {
             .or_else(|| units.iter().position(|u| u.kind != Device::Other))
             .unwrap_or(0);
         s.units = units;
+        // A wheel change may have overtaken the background inventory.
+        if let Some(reader) = &self.reader {
+            s.sync_wheels(|id, address| reader.engine.cached_wheel(id, address));
+        }
         s.device_names = inventory.device_names;
         s.update_device_titles();
         s.selected = s.units.get(s.slot).map_or(0, |u| u.last_key);
@@ -540,6 +544,24 @@ impl Live {
             s.native = true;
         }
         self.loaded = true;
+    }
+}
+
+impl Session {
+    /// Preserve the preview and drafts. Rebuilding the inventory would reload
+    /// both button layers of an inactive slot on each wheel switch.
+    pub(super) fn sync_wheels(&mut self, cached: impl Fn(&str, &str) -> Option<u16>) {
+        use neuron_devices::razer::mouse::Setting::Wheel;
+        for unit in &mut self.units {
+            let Some(r) = unit.reading.as_mut().filter(|r| r.can_edit_mouse && r.status == State::Ready) else {
+                continue;
+            };
+            if let Some(value) = cached(&unit.id.0, &r.address) {
+                r.mouse_settings.insert(Wheel, value);
+            } else {
+                r.mouse_settings.remove(&Wheel);
+            }
+        }
     }
 }
 

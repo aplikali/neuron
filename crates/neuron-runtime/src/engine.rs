@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 pub enum Change {
     Routing,
     Devices,
+    Wheel,
 }
 
 pub struct Engine {
@@ -49,8 +50,10 @@ impl Engine {
         });
         let weak = Arc::downgrade(&app);
         app.devices.watch_cache(move || {
-            if let Some(app) = weak.upgrade() {
-                app.devices_changed();
+            if let Some(app) = weak.upgrade()
+                && !app.stopping.load(Ordering::SeqCst)
+            {
+                (app.changed)(Change::Wheel);
             }
         });
         let weak = Arc::downgrade(&app);
@@ -116,6 +119,11 @@ impl Engine {
     pub(crate) fn stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }
+    /// Update the wheel in place without invalidating a loaded button preview.
+    pub fn cached_wheel(&self, unit: &str, address: &str) -> Option<u16> {
+        self.devices.cached_wheel(unit, address)
+    }
+
     pub(crate) fn devices_changed(&self) {
         if !self.stopping.load(Ordering::SeqCst) {
             (self.changed)(Change::Devices);
