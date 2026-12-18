@@ -1143,6 +1143,8 @@ fn keyboard_search_follows_the_french_legend_and_keeps_us_positions_available(cx
             ("a", "key:q"),
             ("Q", "key:a"),
             ("us a", "key:a"),
+            ("US \\", "key:backslash"),
+            ("e\u{301}", "key:2"),
             ("é", "key:2"),
             ("è", "key:7"),
             ("e", "key:e"),
@@ -1176,6 +1178,12 @@ fn keyboard_search_follows_the_french_legend_and_keeps_us_positions_available(cx
         let us_a = view.read(cx).session.controls().iter().position(|c| c.id.0 == "key:a").unwrap();
         assert_eq!(w.find(("option", us_a)).label(), Some("Q · Position US A"));
         w.click(("option", us_a), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:a");
+        w.press("escape", cx);
+        w.press("cmd-f", cx);
+        w.input("a", cx);
+        w.press("down", cx);
+        w.press("enter", cx);
         assert_eq!(view.read(cx).session.control().id.0, "key:a");
         w.press("escape", cx);
         w.click("list", cx);

@@ -484,22 +484,39 @@ impl Studio {
         }
         // Match the printed key before folding accents. The legends é and è
         // refer to two different number keys, neither of which is E.
-        let typed = query.trim().to_lowercase().replace('’', "'").replace('-', "−");
-        if let Some(position) = typed.strip_prefix("us ").or_else(|| typed.strip_prefix("position us ")) {
-            return Keys.results(s, position);
+        let typed = query.trim().to_lowercase();
+        let us = typed.strip_prefix("us ").or_else(|| typed.strip_prefix("position us "));
+        // Match single key symbols, leaving punctuation in action names alone.
+        let symbol = match us.unwrap_or(&typed).trim() {
+            "’" => "'",
+            "-" => "−",
+            "\\" => "＼",
+            other => other,
+        };
+        if us.is_some() {
+            return Keys.results(s, symbol);
         }
+        // A pasted legend may contain a separate combining mark.
+        let typed = match symbol {
+            "e\u{301}" => "é",
+            "e\u{300}" => "è",
+            "a\u{300}" => "à",
+            "u\u{300}" => "ù",
+            "c\u{327}" => "ç",
+            other => other,
+        };
         let Some(i) = s.controls().iter().position(|c| {
             standard_keyboard::guide_legend(c).is_some_and(|legend| {
                 let label = legend.to_lowercase();
                 label == typed || label.split_whitespace().any(|part| part == typed)
             })
         }) else {
-            return Keys.results(s, query);
+            return Keys.results(s, typed);
         };
-        if searchable(&typed) != typed {
+        if searchable(typed) != typed {
             return vec![i];
         }
-        let mut results = Keys.results(s, &typed);
+        let mut results = Keys.results(s, typed);
         results.retain(|&other| other != i);
         results.insert(0, i);
         results
