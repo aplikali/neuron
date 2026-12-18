@@ -99,14 +99,16 @@ impl MouseEdit {
         if current(call)? != (self.active, self.before) {
             return Err(STALE.into());
         }
-        self.write_verified(call, pid)
+        self.write_verified(call, pid, |_| {})
     }
 
-    fn write_verified(&self, call: &mut Call<'_>, pid: u16) -> Result<(), String> {
+    fn write_verified(&self, call: &mut Call<'_>, pid: u16, observed: impl FnOnce(u16)) -> Result<(), String> {
         let command = self.setting.set(pid, self.after).ok_or(STALE)?;
         // A Naga can acknowledge a rapid switch without applying it. Never replay a write.
         let ack = call(command).is_ok();
         let actual = read(call, &self.unit, pid, self.setting).map_err(|_| UNCERTAIN)?;
+        // The reply to the fresh read is useful even when the acknowledgement was lost.
+        observed(actual.1);
         if !ack || actual != (self.active, self.after) {
             return Err(UNCERTAIN.into());
         }
@@ -114,15 +116,33 @@ impl MouseEdit {
     }
 }
 
-pub(crate) fn wheel(api: &HidApi, unit: &str, address: &str, mode: WheelMode) -> Result<(), String> {
+pub(crate) fn wheel(
+    api: &HidApi,
+    unit: &str,
+    address: &str,
+    mode: WheelMode,
+    observed: impl FnOnce(u16),
+) -> Result<(), String> {
     if product(address).is_none() || !unit.starts_with("razer:") {
         return Err(STALE.into());
     }
     let control = onboard::open(api, address)?;
-    live_mode(&mut |cmd| control.call(&cmd, u32::from(cmd.is_read())).map_err(onboard::text), unit, address, mode)
+    live_mode(
+        &mut |cmd| control.call(&cmd, u32::from(cmd.is_read())).map_err(onboard::text),
+        unit,
+        address,
+        mode,
+        observed,
+    )
 }
 
-fn live_mode(call: &mut Call<'_>, unit: &str, address: &str, mode: WheelMode) -> Result<(), String> {
+fn live_mode(
+    call: &mut Call<'_>,
+    unit: &str,
+    address: &str,
+    mode: WheelMode,
+    observed: impl FnOnce(u16),
+) -> Result<(), String> {
     let setting = Setting::Wheel;
     let pid = product(address).ok_or(STALE)?;
     let (active, before) = read(call, unit, pid, setting)?;
@@ -132,10 +152,12 @@ fn live_mode(call: &mut Call<'_>, unit: &str, address: &str, mode: WheelMode) ->
         WheelMode::Toggle => 1 - before,
     };
     if after == before {
+        observed(before);
         return Ok(());
     }
     // Like a DPI step, this only touches selector 0. No profile write or disk I/O per press.
-    MouseEdit { unit: unit.into(), address: address.into(), active, setting, before, after }.write_verified(call, pid)
+    MouseEdit { unit: unit.into(), address: address.into(), active, setting, before, after }
+        .write_verified(call, pid, observed)
 }
 
 #[cfg(test)]
@@ -210,6 +232,34 @@ mod tests {
     }
 
     #[test]
+    fn mouse_settings_wheel_preserves_the_observation_on_lost_ack() {
+        for readable in [true, false] {
+            let mut sent = false;
+            let mut observed = None;
+            let result = live_mode(
+                &mut |q| match (q.class, q.id) {
+                    (0, 0x82) => reply(q, b"MOUSE"),
+                    (5, 0x84) => reply(q, &[5]),
+                    (2, 0xb0) if sent && !readable => Err("timeout".into()),
+                    (2, 0xb0) => reply(q, &[0, u8::from(sent)]),
+                    (2, 0x30) => {
+                        assert!(!sent);
+                        sent = true;
+                        Err("timeout".into())
+                    }
+                    _ => panic!(),
+                },
+                "razer:MOUSE",
+                "1532:00e8@2",
+                WheelMode::Toggle,
+                |v| observed = Some(v),
+            );
+            assert_eq!(result, Err(UNCERTAIN.into()));
+            assert_eq!(observed, readable.then_some(1));
+        }
+    }
+
+    #[test]
     fn mouse_settings_wheel_uses_the_live_selector_and_only_writes_a_change() {
         for (port, id) in [("1532:00e8@2", 0xb0), ("1532:00ab@1", 0x94)] {
             let mut actual = 0;
@@ -234,6 +284,7 @@ mod tests {
                     "razer:MOUSE",
                     port,
                     mode,
+                    |n| assert_eq!(n, u16::from(mode != WheelMode::Tactile)),
                 )
                 .unwrap();
             }

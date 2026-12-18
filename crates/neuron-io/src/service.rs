@@ -186,6 +186,10 @@ struct Identities {
     present: BTreeMap<String, String>,
     /// What the scans last read at each address, named by unit.
     read: BTreeMap<String, DeviceStatus>,
+    // While the scan caller finishes Bluetooth and identification, a later USB
+    // wheel command can already have completed on the device thread.
+    wheels_during_scan: Option<BTreeMap<String, (String, Option<u16>)>>,
+    cache_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// If an external route is configured, wait for the first scan before
@@ -197,6 +201,37 @@ pub struct StickInputs {
 }
 
 impl Identities {
+    fn set_wheel(d: &mut DeviceStatus, unit: &str, mode: Option<u16>) -> bool {
+        use neuron_devices::razer::mouse::Setting::Wheel;
+        if d.id != unit || !d.can_edit_mouse() || d.mouse_settings.get(&Wheel).copied() == mode {
+            return false;
+        }
+        if let Some(value) = mode {
+            d.mouse_settings.insert(Wheel, value);
+        } else {
+            d.mouse_settings.remove(&Wheel);
+        }
+        true
+    }
+
+    fn wheel_read(&mut self, address: &str, unit: &str, mode: Option<u16>) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        if let Some(pending) = &mut self.wheels_during_scan {
+            pending.insert(address.to_owned(), (unit.to_owned(), mode));
+        }
+        let d = self.read.get_mut(address)?;
+        if Self::set_wheel(d, unit, mode) { self.cache_changed.clone() } else { None }
+    }
+
+    fn finish_wheels(&mut self, statuses: &mut [DeviceStatus]) {
+        if let Some(pending) = self.wheels_during_scan.take() {
+            for status in statuses {
+                if let Some((unit, value)) = pending.get(&status.address()) {
+                    Self::set_wheel(status, unit, *value);
+                }
+            }
+        }
+    }
+
     fn stick_inputs(&self, settings: &Settings) -> BTreeMap<u32, (StickSettings, StickTuning)> {
         let unambiguous = self.read.values().filter(|d| d.connection == "1532:02eb").count() == 1;
         self.read
@@ -267,6 +302,8 @@ impl DeviceService {
                                     vec![DeviceStatus { name: "HID".into(), error: Some(e), ..Default::default() }]
                                 }
                             };
+                            inventory.lock().unwrap_or_else(PoisonError::into_inner).wheels_during_scan =
+                                Some(BTreeMap::new());
                             let _ = reply.send(result);
                         }
                         Request::PadSelection { device, unit, reply } => {
@@ -346,8 +383,20 @@ impl DeviceService {
                                 }
                                 DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
                                 DeviceCommand::Wheel { .. } if release => Ok(()),
-                                DeviceCommand::Wheel { mode } => ensure_api(&mut api)
-                                    .and_then(|api| crate::mouse_settings::wheel(api, &unit, &device, mode)),
+                                DeviceCommand::Wheel { mode } => {
+                                    let mut observed = None;
+                                    let result = ensure_api(&mut api).and_then(|api| {
+                                        crate::mouse_settings::wheel(api, &unit, &device, mode, |n| observed = Some(n))
+                                    });
+                                    let notify = inventory
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .wheel_read(&device, &unit, observed);
+                                    if let Some(notify) = notify {
+                                        notify()
+                                    }
+                                    result
+                                }
                                 DeviceCommand::DpiStage { .. } if release => Ok(()),
                                 DeviceCommand::DpiStage { stage } => {
                                     dpi::select_stage(ensure_api(&mut api), &holds, &unit, &device, stage)
@@ -556,6 +605,11 @@ impl DeviceService {
         *self.changes.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(changes));
     }
 
+    /// Notify the desktop after a small verified cache update. No device scan is needed.
+    pub fn watch_cache(&self, changed: impl Fn() + Send + Sync + 'static) {
+        self.identities().cache_changed = Some(Arc::new(changed));
+    }
+
     fn changed(&self, device: &str) {
         let unit = self.unit(device);
         if let Some(changes) = &*self.changes.lock().unwrap_or_else(PoisonError::into_inner) {
@@ -606,7 +660,8 @@ impl DeviceService {
             })
             .collect();
         let mut identities = self.identities();
-        let statuses = units::identify(statuses, &mut identities.known);
+        let mut statuses = units::identify(statuses, &mut identities.known);
+        identities.finish_wheels(&mut statuses);
         let read = statuses.iter().map(|status| (status.address(), status.clone()));
         match &only {
             None => identities.read = read.collect(),
@@ -682,7 +737,7 @@ impl DeviceService {
         }
         let request = Request::Command { device: at, unit, command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
-        if matches!(command, DeviceCommand::Profile { .. } | DeviceCommand::Wheel { .. }) && !release {
+        if matches!(command, DeviceCommand::Profile { .. }) && !release {
             self.changed(device);
         }
     }
@@ -802,7 +857,7 @@ impl DeviceService {
         }
         let (at, unit) = self.reach(device)?;
         let result = self.run_command_now(&at, unit, command);
-        if result.is_ok() && matches!(command, DeviceCommand::Profile { .. } | DeviceCommand::Wheel { .. }) {
+        if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
             self.changed(device);
         }
         result
@@ -1098,6 +1153,35 @@ mod tests {
     use super::*;
     use crate::onboard::OnboardStatus;
     use tartarus::{Keymaps, Orientation, StickMode, StickSide};
+
+    #[test]
+    fn mouse_settings_wheel_updates_only_the_verified_receiver_even_during_scan() {
+        use neuron_devices::razer::mouse::Setting::{Acceleration, Wheel};
+        let mut ids = Identities::default();
+        let mut d = DeviceStatus {
+            id: "razer:MOUSE".into(),
+            serial: Some("MOUSE".into()),
+            connection: "1532:00e8".into(),
+            location: Some(1),
+            kind: Some(crate::DeviceKind::Mouse),
+            ..Default::default()
+        };
+        d.mouse_settings.insert(Wheel, 0);
+        d.mouse_settings.insert(Acceleration, 1);
+        let at = d.address();
+        ids.read.insert(at.clone(), d.clone());
+        ids.cache_changed = Some(Arc::new(|| {}));
+        assert!(ids.wheel_read(&at, "razer:OTHER", Some(1)).is_none());
+        assert!(ids.wheel_read(&at, &d.id, Some(0)).is_none());
+        ids.wheels_during_scan = Some(BTreeMap::new());
+        assert!(ids.wheel_read(&at, &d.id, Some(1)).is_some());
+        assert_eq!(ids.read[&at].mouse_settings[&Wheel], 1);
+        ids.finish_wheels(std::slice::from_mut(&mut d));
+        assert_eq!(d.mouse_settings[&Wheel], 1);
+        assert!(ids.wheel_read(&at, &d.id, None).is_some());
+        assert!(!ids.read[&at].mouse_settings.contains_key(&Wheel));
+        assert_eq!(ids.read[&at].mouse_settings[&Acceleration], 1);
+    }
 
     #[test]
     fn stick_inputs_follow_each_keypads_active_slot_and_usb_location() {

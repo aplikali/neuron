@@ -48,6 +48,12 @@ impl Engine {
             let _ = told.send(Refresh::Changed(device.to_string()));
         });
         let weak = Arc::downgrade(&app);
+        app.devices.watch_cache(move || {
+            if let Some(app) = weak.upgrade() {
+                app.devices_changed();
+            }
+        });
+        let weak = Arc::downgrade(&app);
         thread::spawn(move || follow_buttons(weak, refreshes));
         let weak = Arc::downgrade(&app);
         thread::spawn(move || {
