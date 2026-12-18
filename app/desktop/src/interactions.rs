@@ -7793,3 +7793,74 @@ fn saved_dpi_presets_target_the_preview_and_reject_a_changed_connection(cx: &mut
         }
     });
 }
+
+#[gpui_kit::test]
+fn polling_demo_changes_only_the_displayed_rate_on_confirmation(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let state = |cx: &App| {
+            let r = view.read(cx).session.unit().reading.as_ref().unwrap();
+            (r.polling_hz, r.dpi, r.stage, r.active)
+        };
+        w.click("device-settings", cx);
+        w.click("mouse-rate", cx);
+        w.click("apply-rate", cx);
+        w.click(("rate", 125usize), cx);
+        w.click("cancel-op", cx);
+        assert_eq!(state(cx), (Some(1000), Some(1600), Some(3), Some(1)));
+        w.click("device-settings", cx);
+        w.click("mouse-rate", cx);
+        w.click(("rate", 125usize), cx);
+        w.click("apply-rate", cx);
+        assert_eq!(state(cx), (Some(125), Some(1600), Some(3), Some(1)));
+        let r = view.read(cx).session.unit().reading.as_ref().unwrap();
+        assert!(r.stats.contains(&"125 Hz".into()));
+    });
+}
+
+#[gpui_kit::test]
+fn polling_requires_explicit_confirmation_and_a_fresh_reading(cx: &mut TestAppContext) {
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let inventory = |hz, bluetooth| {
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].polling_hz = hz;
+            inv.devices[0].location = Some(42);
+            inv.devices[0].bluetooth = bluetooth;
+            inv
+        };
+        view.update(cx, |studio, _| studio.prepare_live());
+        for (rate, bluetooth) in [(None, false), (Some(1000), true), (Some(1000), false)] {
+            view.update(cx, |studio, cx| {
+                studio.live.as_mut().unwrap().update(&mut studio.session, inventory(rate, bluetooth));
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.click("device-settings", cx);
+            if rate.is_none() || bluetooth {
+                assert!(w.try_find("mouse-rate").is_none());
+                w.press("escape", cx);
+                continue;
+            }
+            w.click("mouse-rate", cx);
+            w.click(("rate", 500usize), cx);
+            view.update(cx, |studio, cx| {
+                studio.live.as_mut().unwrap().update(&mut studio.session, inventory(Some(125), false));
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert!(w.try_find("apply-rate").is_none());
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            w.press("escape", cx);
+            w.click("device-settings", cx);
+            w.click("mouse-rate", cx);
+            w.click(("rate", 500usize), cx);
+            w.press("enter", cx);
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            w.click("apply-rate", cx);
+            let Some(Cmd::Polling(t, 500)) = &view.read(cx).live.as_ref().unwrap().test_command else { panic!() };
+            assert_eq!(t.unit, "razer:B2222");
+            assert_eq!(t.address, "1532:00ab@0000002a");
+            assert_eq!((t.active, t.hz), (1, 125));
+        }
+    });
+}

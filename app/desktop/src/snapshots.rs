@@ -124,6 +124,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "inventory-asleep",
             "inventory-awake",
             "dpi-settings",
+            "mouse-polling",
             "dpi-current",
             "dpi-presets",
             "dpi-review",
@@ -787,11 +788,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.close_library(w, cx);
                         let mut data = reading(&["razer:B2222", "1532:00e8", "1532:0244", "1532:02eb", "35ef:0012"]);
                         data.devices[0].battery = Some(86);
+                        data.devices[0].polling_hz = Some(1000);
                         data.devices[0].location = Some(42);
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
                     "inventory-awake" => studio.open_library(Library::DeviceSettings, w, cx),
-                    "dpi-settings" => {
+                    "dpi-settings" => studio.preview_polling(w, cx),
+                    "mouse-polling" => {
+                        studio.close_op(w, cx);
                         studio.edit_dpi(w, cx);
                         let Some(editor::Op::Sensitivity(draft)) = &studio.modal else { panic!() };
                         draft.axes.x.update(cx, |f, cx| f.set_value("2400", w, cx));

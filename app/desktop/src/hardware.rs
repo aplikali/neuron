@@ -284,6 +284,12 @@ impl Studio {
                     r.stage = Some(n);
                     r.demo_stage(n as usize - 1);
                 }
+                Cmd::Polling(_, hz) => {
+                    r.polling_hz = Some(hz);
+                    if let Some(item) = r.stats.iter_mut().find(|s| s.ends_with(" Hz")) {
+                        *item = format!("{hz} Hz");
+                    }
+                }
                 Cmd::SavePresets(target, edit) => {
                     if let Some(p) =
                         r.razer.as_mut().and_then(|p| p.slots.iter_mut().find(|p| p.number == target.profile))
@@ -310,6 +316,7 @@ impl Studio {
             Cmd::Dpi(_) => "Changement de palier DPI…",
             Cmd::SetStick(_) => "Sauvegarde et modification du Tartarus… Ne débranche pas le pavé.",
             Cmd::SetDpi(_) => "Réglage de la sensibilité…",
+            Cmd::Polling(..) => "Réglage et vérification de la fréquence…",
             Cmd::SavePresets(..) => "Sauvegarde et écriture des paliers DPI… Ne débranche pas la souris.",
             Cmd::Create => "Création du profil sur l’appareil…",
             Cmd::Delete(_) => "Sauvegarde et suppression du profil…",
