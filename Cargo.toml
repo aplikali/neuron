@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/neuron-core", "crates/neuron-devices", "crates/neuron-io", "crates/neuron-script", "crates/neuron-runtime", "app/desktop"]
-exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,5 +1,9 @@
 # Moving from Tauri to the GPUI desktop app
 
+The GPUI app is now the only desktop build. The last revision with both apps is
+[`d24650a`](https://github.com/aplikali/neuron/tree/d24650a7fa8b8deb3f6f3e6a430d7394951b1ffe/app).
+Git history preserves the source code. Keep a separate backup of your configuration.
+
 ## First launch
 
 **Run only one version of Neuron at a time.** Keep Tauri closed while GPUI runs,
@@ -17,7 +21,7 @@ so both apps could intercept the same input. Check your login items for an older
    Check pointer movement, clicks and typing. Confirm only if input works normally.
    Let the trial expire to pause routing if anything is wrong.
 
-### Returning to Tauri
+### Returning to a saved copy of Tauri
 
 Quit GPUI with **Quitter Neuron**. Move the current configuration folder to a separate
 private location to preserve recent edits and backups. Copy your trusted pre-migration
@@ -27,7 +31,16 @@ opening Tauri. The old app can start routing without the GPUI input trial.
 ## What changed
 
 - The menu bar icon now opens a menu where you can change profiles or layers and pause
-  routing. Closing the window keeps the engine running and preserves drafts.
+  routing. **Appareils** shows the last known device status and battery percentages.
+  Opening the menu does not start a scan. Open the editor and press ⌘R for fresh readings.
+  The old panel also highlighted the lowest battery at 15% or less and showed a charging
+  icon. The native menu omits both indicators and the per-layer activation hints.
+  Closing the window keeps the engine running and preserves drafts.
+- Profiles, [shortcuts and scripts](../app/desktop/README.md#global-shortcuts) use the
+  same configuration folder. The [local API](remote.md) still listens on port 47811.
+- To make a Razer button detectable, select it in **Neuron** and prepare its signal
+  (for example **Préparer F17**). Review the [native draft](../app/desktop/README.md#editing-onboard-memory)
+  and confirm **Écrire sur l’appareil** before assigning the signal in Neuron.
 - Wake or reconnect a device to edit its assignments or select it in **Commander un appareil**.
   The foreground editor scans every 20 seconds. Press ⌘R to refresh sooner.
   **Gérer le profil → Affectations du profil** lets you review and remove assignments
@@ -35,10 +48,10 @@ opening Tauri. The old app can start routing without the GPUI input trial.
 - To delete an active mouse profile, activate another slot first. Selecting a slot for
   preview leaves the active profile unchanged.
 
-## Checks before retiring the legacy app
+## Hardware verification checklist
 
-Record the build, connection and result for each check. Keep the legacy sources until
-the results have been reviewed. The demo and offline tests cannot verify these behaviors.
+Record the build, connection and result for each check. The demo and offline tests
+cannot verify these behaviors.
 Use a test Neuron profile and follow the [hardware precautions](../CONTRIBUTING.md#device-safety).
 Before changing a device, note its active profile or layer and sensitivity. Restore those
 settings after each check. Leave the primary click untouched.

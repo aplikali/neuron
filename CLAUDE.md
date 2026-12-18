@@ -22,5 +22,5 @@ swift build --package-path prototype/swift       # build the Swift prototype (ne
 ## macOS notes
 
 - hidapi is only used from the `DeviceService` thread (see `crates/neuron-io/src/service.rs`); calling it
-  from a Tauri or tokio worker crashed the app.
+  from a short-lived worker crashed the app when the worker exited and a later scan reused its run loop.
 - The local signing identity needs Apple's WWDR G3 intermediate certificate in the keychain.

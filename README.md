@@ -86,7 +86,6 @@ Windows support, sharing the same configuration, is planned.
 | `crates/neuron-runtime` | Shared application state, routing, device inventory and hardware commands. |
 | `crates/neuron-script`  | Scripts: the QuickJS engine, user modules and the `neuron` API.                   |
 | [`app/desktop`](app/desktop) | GPUI application, device editor, macOS menu and HUD. |
-| `app/src`, `app/src-tauri` | Legacy React and Tauri sources, outside the desktop build. |
 | `prototype/swift`       | Swift prototype that validated the stick and key output on macOS. Reference only. |
 | `tools/probes`          | Standalone scripts used to reverse-engineer the devices.                          |
 | `tools/backups`         | Onboard configuration backups taken before writing to a device.                   |

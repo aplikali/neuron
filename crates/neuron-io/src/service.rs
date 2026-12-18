@@ -1,8 +1,8 @@
 //! All device I/O goes through one long-lived thread.
 //!
 //! On macOS, hidapi initializes once per process and schedules its IOHIDManager on the run loop of
-//! the thread that initializes it, without ever unscheduling it. If that thread exits (a Tauri or
-//! tokio blocking-pool thread does after a while), the next enumeration touches a freed run loop
+//! the thread that initializes it, without ever unscheduling it. If that thread exits, as a
+//! blocking-pool worker can after sitting idle, the next enumeration touches a freed run loop
 //! and the process is killed (EXC_BREAKPOINT in CFRunLoopAddSource, seen 2026-11-29). So hidapi is
 //! only ever used from this thread, which lives as long as the app. It also serializes device
 //! access: two scans can never talk to the same device at once.

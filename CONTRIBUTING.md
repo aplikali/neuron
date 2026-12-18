@@ -38,7 +38,6 @@ Commits on a branch can be less formal; the squashed commit is the one that coun
 
 - **Rust:** `rustfmt` with the repository's `rustfmt.toml`, and `clippy` with no warnings. Use
   `#[rustfmt::skip]` only for hand-aligned tables.
-- **TypeScript, CSS, JSON:** Prettier (`npm run format` in `app`).
 - Comments explain why, not what. Document protocol facts where they are used, with the evidence (capture,
   probe, firmware behavior) when it is not obvious.
 - Unit tests live next to the code. Protocol code is tested against real captured bytes.
@@ -91,8 +90,6 @@ Before opening a pull request, from the repository root:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked --all-features
-# Also check the legacy frontend when changing it.
-(cd app && npm run format:check && npm run build)
 ```
 
 Changes that affect device behavior also need a test on the real device; say which ones in the pull request.
