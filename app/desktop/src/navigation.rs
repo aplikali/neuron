@@ -115,8 +115,26 @@ impl Library {
             let sources = s.via_sources(key);
             return items.filter(|&i| s.via_source_matches(sources[i].0, sources[i].1, &query)).collect();
         }
-        let drafts_only = query.split_whitespace().any(|word| word == "brouillon");
-        let words: Vec<_> = query.split_whitespace().filter(|&word| word != "brouillon").collect();
+        let mut words = Vec::new();
+        let mut drafts_only = false;
+        let mut active_only = false;
+        let mut layer_number = None;
+        // Match metadata against the row itself. "Désactivé" contains
+        // "active" after accent folding and F12 contains the digit 2.
+        let mut tokens = query.split_whitespace().peekable();
+        while let Some(word) = tokens.next() {
+            match (self, word) {
+                (_, "brouillon") => drafts_only = true,
+                (KeyLayers(_), "active") => active_only = true,
+                (KeyLayers(_), "couche") if let Some(n) = tokens.peek().and_then(|n| n.parse::<usize>().ok()) => {
+                    tokens.next();
+                    if layer_number.replace(n).is_some_and(|previous| previous != n) {
+                        return Vec::new();
+                    }
+                }
+                _ => words.push(word),
+            }
+        }
         let letter = match words.as_slice() {
             [word] if matches!(word.as_bytes(), [b'a'..=b'z']) => Key::from_name(word),
             _ => None,
@@ -186,18 +204,25 @@ impl Library {
                     return s.via_matches(code, name, query.trim());
                 }
                 if let KeyLayers(pos) = self {
+                    if layer_number.is_some_and(|n| n != i + 1) || active_only && !s.defy_layer_active(i) {
+                        return false;
+                    }
                     let (label, modified) = s.defy_assignment(i, pos);
+                    if drafts_only && !modified {
+                        return false;
+                    }
                     if let Some(key) = letter {
-                        return (!drafts_only || modified)
-                            && (key.name() == Some(terms.as_str()) || s.assignment_has_letter((i, pos), key));
+                        return key.name() == Some(terms.as_str()) || s.assignment_has_letter((i, pos), key);
                     }
                     terms.push_str(&format!(" couche {} {}", i + 1, searchable(&label)));
+                    // Keep partial status matches while the user is still typing.
                     if modified {
                         terms.push_str(" brouillon");
                     }
                     if s.defy_layer_active(i) {
                         terms.push_str(" active");
                     }
+                    return words.iter().all(|word| terms.contains(word));
                 }
                 if self == Devices {
                     terms.push(' ');
@@ -371,6 +396,9 @@ impl Studio {
             NativeLayers if self.session.via_preview().is_some() => self.preview_via_layer(i),
             NativeLayers => self.session.preview_layer(i),
             KeyLayers(pos) => {
+                if self.search_interrupted(library) {
+                    return;
+                }
                 self.close_library(w, cx);
                 let s = &mut self.session;
                 if self.page == Page::Configure
@@ -397,6 +425,10 @@ impl Studio {
             ViaKeys => !self.can_find_via(),
             ViaSources(key) => self.shared_via_key() != Some(key),
             ViaLayers(pos) => self.inventory_pending() || self.via_comparison_position() != Some(pos),
+            KeyLayers(pos) => {
+                self.inventory_pending()
+                    || self.session.controls().get(self.session.selected).is_none_or(|c| c.position != pos)
+            }
             Keys => self.session.native && !self.can_find_native(),
             _ => false,
         }
