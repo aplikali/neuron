@@ -710,8 +710,7 @@ impl Studio {
                 })
                 .h(px(42.))
                 .flex_1()
-                .when(!valid, |d| d.opacity(0.55))
-                .child(bold(n.to_string(), 15., t.segment_ink(on))),
+                .child(bold(n.to_string(), 15., if valid || on { t.segment_ink(on) } else { t.dim })),
             );
         }
         let summary = v.choice.map_or_else(
