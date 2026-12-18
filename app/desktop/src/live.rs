@@ -457,6 +457,7 @@ impl Live {
                 }
                 let read = new.reading.as_mut().unwrap();
                 if let Some(previous) = &old.reading
+                    && read.status == State::Ready
                     && read.via_usb
                     && previous.via_usb
                     && previous.status == State::Ready
@@ -612,7 +613,7 @@ impl Studio {
         self.live.as_ref().is_some_and(|live| live.busy || live.next_read.is_some())
     }
 
-    fn inventory_blocked(&self) -> bool {
+    pub(super) fn inventory_blocked(&self) -> bool {
         self.page == Page::Test
             || self.popup.is_some()
             || self.modal.is_some()
@@ -671,9 +672,16 @@ impl Studio {
         .detach();
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(r) = self.session.units.get_mut(self.session.slot).and_then(|u| u.reading.as_mut()) {
-            r.via.invalidate();
+    pub fn refresh(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let position = self.via_comparison_position();
+        if let Some(p) = self.via_preview_mut() {
+            p.refresh(position);
+            if position.is_some() {
+                self.key_focus = ControlFocus::None;
+                if self.popup.is_some() {
+                    self.close_inspector(w, cx);
+                }
+            }
         }
         // Explicit refreshes take precedence over a queued cache read. Automatic
         // scans above remain best-effort so a busy editor never builds a backlog.
@@ -769,7 +777,11 @@ impl Studio {
     pub(super) fn apply_inventory(&mut self, inventory: Inventory, cx: &mut Context<Self>) {
         let Some(live) = &mut self.live else { return };
         let previous = self.session.slot;
+        let connection = self.session.via_preview().map(|p| p.connection);
         live.update(&mut self.session, inventory);
+        if connection != self.session.via_preview().map(|p| p.connection) {
+            self.key_focus = ControlFocus::None;
+        }
         if let Some(tx) = &self.menu {
             let _ = tx.try_send(background::Event::Inventory);
         }
@@ -835,7 +847,7 @@ impl Studio {
                 12.,
                 if live.errors.is_empty() { t.sub } else { t.accent },
             )))
-            .child(tool("refresh-cw", "Actualiser   ⌘R", t, cx, |s, _, cx| s.refresh(cx)))
+            .child(tool("refresh-cw", "Actualiser   ⌘R", t, cx, Studio::refresh))
     }
 
     pub fn empty_inventory(&self, cx: &Context<Self>) -> Div {
@@ -852,7 +864,7 @@ impl Studio {
             .child(text("Connecte ou réveille un appareil Razer ou Dygma.", 14., t.sub))
             .when(!loading, |d| {
                 d.child(
-                    button("retry", "Actualiser", cx, |s, _, cx| s.refresh(cx))
+                    button("retry", "Actualiser", cx, Studio::refresh)
                         .px(px(18.))
                         .h(px(36.))
                         .bg(rgb(t.raised))

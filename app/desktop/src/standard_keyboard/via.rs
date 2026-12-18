@@ -9,6 +9,8 @@ use neuron_io::ViaSnapshot;
 pub(crate) struct Preview {
     pub(crate) connection: Option<u64>,
     request: Option<u64>,
+    // Only the physical position survives a refresh, never its previous signal.
+    resume: Option<usize>,
     snapshot: Option<std::sync::Arc<ViaSnapshot>>,
     // Explicit keyboard usages in layer and physical order. Transparent cells
     // have no determined signal without the active layer stack.
@@ -33,7 +35,18 @@ impl Preview {
         self.saved = false;
     }
 
+    pub(crate) fn refresh(&mut self, position: Option<usize>) {
+        let resume = position.or(self.resume);
+        self.invalidate();
+        self.resume = resume;
+    }
+
+    pub(crate) fn start_read(&mut self, token: u64) {
+        self.request = Some(token);
+    }
+
     pub(crate) fn invalidate(&mut self) {
+        self.resume = None;
         self.request = None;
         self.snapshot = None;
         self.sources = Arc::default();
@@ -345,25 +358,59 @@ impl Studio {
         let Some(reader) = live.reader.clone() else { return };
         live.preview_token += 1;
         let token = live.preview_token;
-        self.via_preview_mut().unwrap().request = Some(token);
+        self.via_preview_mut().unwrap().start_read(token);
         let task = cx.background_spawn(async move { reader.via_keymap() });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |studio, cx| {
-                // A refresh or reconnect invalidates outstanding requests.
-                if let Some(read) = studio
-                    .session
-                    .units
-                    .iter_mut()
-                    .filter_map(|u| u.reading.as_mut())
-                    .find(|r| r.via.request == Some(token))
-                {
-                    read.via.set(result);
-                }
+                studio.finish_via_preview(token, result);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub(crate) fn refreshing_via_position(&self) -> bool {
+        self.page == Page::Configure
+            && self
+                .session
+                .via_preview()
+                .is_some_and(|p| p.resume.is_some() && (p.request.is_some() || self.inventory_pending()))
+    }
+
+    pub(crate) fn finish_via_preview(&mut self, token: u64, result: Result<ViaSnapshot, String>) {
+        // A refresh or reconnect invalidates outstanding requests.
+        let current = self.page == Page::Configure
+            && !self.list
+            && !self.inventory_blocked()
+            && self.key_focus == ControlFocus::None;
+        let Some((slot, p)) = self
+            .session
+            .units
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(slot, u)| Some((slot, &mut u.reading.as_mut()?.via)))
+            .find(|(_, p)| p.request == Some(token))
+        else {
+            return;
+        };
+        let resume = p.resume;
+        let layer = p.layer;
+        p.set(result);
+        if current
+            && slot == self.session.slot
+            && !p.reference
+            && p.layer == layer
+            && let Some(pos) = resume
+            && p.code(layer, pos).is_some()
+        {
+            if p.workspace {
+                p.select(pos);
+            } else {
+                p.focus = Some(pos);
+                self.align_via_focus();
+            }
+        }
     }
 
     // A reference guide or a signal in the list does not identify a physical switch.
@@ -468,7 +515,7 @@ impl Studio {
         let p = self.session.via_preview().unwrap();
         let mut body = col().flex_1().min_w_0().h_full().child(self.context_bar(width, cx));
         let Some(snapshot) = &p.snapshot else {
-            let message = p.error.as_deref().unwrap_or(if p.request.is_some() {
+            let message = p.error.as_deref().unwrap_or(if p.request.is_some() || self.refreshing_via_position() {
                 "Lecture des couches VIA…"
             } else {
                 "Branche un seul Air75 V2 en mode filaire, puis actualise avec ⌘R."

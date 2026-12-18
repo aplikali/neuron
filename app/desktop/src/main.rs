@@ -437,7 +437,7 @@ impl Studio {
             }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
             if !ev.is_held {
-                self.refresh(cx);
+                self.refresh(w, cx);
             }
         } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {
             self.switch(
@@ -468,6 +468,9 @@ impl Studio {
                 w,
                 cx,
             );
+        } else if self.refreshing_via_position() {
+            // The refreshed position might no longer send the previous signal.
+            return;
         } else if self.via_mode() {
             match key.key.as_str() {
                 "f" if key.modifiers.platform && self.can_find_via() => self.open_library(Library::ViaKeys, w, cx),
@@ -663,6 +666,7 @@ impl Render for Studio {
                     && self.picker.is_none()
                     && self.popup.is_none()
                     && !self.is_saving()
+                    && !self.refreshing_via_position()
                     && !self.session.controls().is_empty(),
                 |root| {
                     root.key_context("DeviceBoard")

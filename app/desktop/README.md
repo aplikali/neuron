@@ -238,6 +238,10 @@ Select the keyboard. The **Neuron / VIA** switch sits next to the device name.
 The **Couche** menu (⇧⌘L) previews one of the layers read over USB (0–7 on the
 tested unit). Both workspaces keep that selection. Choosing a layer brings back
 the keyboard diagram and leaves the active layers on the device unchanged.
+On the same USB connection, ⌘R keeps the selected physical key and layer
+after a successful reread. Neuron uses the new assignment at that position.
+Disconnecting, switching to Bluetooth or replacing the keyboard clears the
+VIA selection.
 
 To compare a key, select its physical position on the keyboard diagram in
 **VIA** or **Neuron**, then open **Couche** (⇧⌘L). Each row shows the stored

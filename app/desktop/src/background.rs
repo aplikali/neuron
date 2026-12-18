@@ -430,7 +430,7 @@ impl Studio {
                             "reload" => {
                                 routing.reload();
                                 app.notify();
-                                studio.refresh(cx);
+                                studio.refresh(w, cx);
                             }
                             _ => {
                                 if let Some(id) = id.strip_prefix("device/") {

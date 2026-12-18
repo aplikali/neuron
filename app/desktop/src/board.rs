@@ -118,8 +118,15 @@ impl Studio {
                     s.open_library(Library::ViaKeys, w, cx)
                 }));
             }
-            right = right.child(tool("refresh-cw", "Relire le clavier   ⌘R", t, cx, |s, _, cx| s.refresh(cx)));
-        } else if unit.kind.standard_keyboard() {
+            let hint = "Relire le clavier   ⌘R";
+            right = right.child(
+                button("via-refresh", hint, cx, Studio::refresh)
+                    .size(px(32.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(icon("refresh-cw", 16., t.sub))
+                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx)),
+            );
+        } else if unit.kind.standard_keyboard() && !self.refreshing_via_position() {
             let hint =
                 if self.page == Page::Configure { "Rechercher une touche   ⌘F" } else { "Rechercher une touche" };
             right = right.child(
@@ -173,7 +180,7 @@ impl Studio {
         let mouse = s.unit().kind.is_mouse();
         let width = f32::from(w.viewport_size().width) - NAV;
         let height = f32::from(w.viewport_size().height) - BAR - 142. - if self.page == Page::Test { 44. } else { 0. };
-        if self.via_mode() {
+        if self.via_mode() || self.refreshing_via_position() {
             return self.via_board(width, height, cx);
         }
         let list = self.list || s.unit().kind.list_only();
