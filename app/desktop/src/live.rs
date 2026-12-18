@@ -676,7 +676,7 @@ impl Studio {
         let position = self.via_comparison_position();
         if let Some(p) = self.via_preview_mut() {
             p.refresh(position);
-            if position.is_some() {
+            if position.is_some() || self.key_focus == ControlFocus::SharedViaSignal {
                 self.key_focus = ControlFocus::None;
                 if self.popup.is_some() {
                     self.close_inspector(w, cx);

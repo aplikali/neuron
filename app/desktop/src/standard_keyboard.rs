@@ -235,28 +235,34 @@ impl Studio {
         self.session.controls().iter().position(|c| c.signal == Some(neuron_core::Signal::Key(Key(code))))
     }
 
-    fn via_anchor(&self, keys: &[u16]) -> Option<usize> {
-        let signal = self.session.controls().get(self.session.selected)?.signal.as_ref()?;
-        let neuron_core::Signal::Key(key) = signal else { return None };
-        let code = key.usage();
-        self.session
-            .via_preview()?
-            .focus
-            .filter(|&p| keys.get(p) == Some(&code))
-            .or_else(|| keys.iter().position(|&k| k == code))
-    }
-
     pub(super) fn remember_via_control(&mut self) {
-        // A new signal selection in a reference guide or the list cannot
-        // identify a switch, even when it sends the same key as the old one.
-        let keys = self.via_keys();
-        let position = keys.as_ref().and_then(|keys| self.via_anchor(keys));
-        if let Some(p) = self.via_preview_mut() {
-            p.focus = position;
+        let Some(keys) = self.via_keys() else {
+            // Reference guides and the list only identify a signal.
+            if let Some(p) = self.via_preview_mut() {
+                p.focus = None;
+            }
+            return;
+        };
+        let Some(neuron_core::Signal::Key(key)) = self.session.signal(self.session.selected) else { return };
+        let inspecting = self.popup.is_some();
+        let Some(p) = self.via_preview_mut() else { return };
+        let code = key.usage();
+        if p.focus.is_some_and(|pos| keys.get(pos) == Some(&code)) {
+            // A click or a matching prior selection identifies the switch.
+            self.key_focus = ControlFocus::Physical;
+            return;
         }
-        if keys.is_some() {
-            self.key_focus = if position.is_some() { ControlFocus::Physical } else { ControlFocus::None };
-        }
+        let mut positions = keys.iter().enumerate().filter_map(|(i, &k)| (k == code).then_some(i));
+        p.focus = positions.next();
+        self.key_focus = if p.focus.is_none() {
+            ControlFocus::None
+        } else if inspecting && positions.next().is_some() {
+            // A search opens the signal binding. Tab still moves to a physical key.
+            p.focus = None;
+            ControlFocus::SharedViaSignal
+        } else {
+            ControlFocus::Physical
+        };
     }
 
     pub(super) fn keyboard_position_hidden(&self, index: usize) -> bool {
@@ -434,7 +440,7 @@ impl Studio {
             let native = self.via_mode();
             let preview = self.session.via_preview().unwrap();
             let layer = preview.layer;
-            let focus = self.via_anchor(&keys);
+            let focus = preview.focus;
             for (p, (name, cap)) in via::caps().enumerate() {
                 let code = keys[p];
                 let key = Key::from_name(name);
@@ -516,7 +522,9 @@ impl Studio {
                         t.panel
                     }))
                     .aria_selected(selected)
-                    .when(!native && focus == Some(p), |b| b.children(self.control_anchor(s.selected)))
+                    .when(index == Some(s.selected) && focus == Some(p), |b| {
+                        b.children(self.control_anchor(s.selected))
+                    })
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                     .when(changed, |b| {

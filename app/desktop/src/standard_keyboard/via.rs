@@ -429,11 +429,13 @@ impl Studio {
 
     pub(crate) fn shared_via_key(&self) -> Option<Key> {
         let s = &self.session;
-        if self.via_mode() || self.inventory_pending() || self.via_comparison_position().is_none() {
+        let p = s.via_preview()?;
+        if self.page != Page::Configure || self.inventory_pending() || p.workspace || p.reference || self.list {
             return None;
         }
         let neuron_core::Signal::Key(key) = s.signal(s.selected)? else { return None };
-        (s.via_sources(key).len() > 1 && s.via_source_index(key).is_some()).then_some(key)
+        let physical = self.control_selected(s.selected) && s.via_source_index(key).is_some();
+        (s.via_sources(key).len() > 1 && (self.key_focus == ControlFocus::SharedViaSignal || physical)).then_some(key)
     }
 
     pub(crate) fn preview_via_source(&mut self, key: Key, index: usize) {

@@ -850,10 +850,10 @@ impl Studio {
         }
         for (rank, &i) in results.iter().enumerate() {
             let (name, glyph) = library.item(s, i);
-            let active = if library == ViaKeys {
-                s.via_preview().is_some_and(|p| p.selected == Some(i))
-            } else {
-                library.active(s) == i
+            let active = match library {
+                ViaKeys => s.via_preview().is_some_and(|p| p.selected == Some(i)),
+                ViaSources(key) => s.via_source_index(key) == Some(i),
+                _ => library.active(s) == i,
             };
             let ready =
                 s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);

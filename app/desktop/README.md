@@ -262,7 +262,9 @@ was changed to P, that position shows P with a small Ins. Both P keys open the
 same Neuron binding, even across VIA layers. **Affectation partagée** lists each
 position and layer that explicitly sends the same signal. Filter by physical key
 or layer, then select a row to preview that position without activating a layer.
-Only the chosen position is highlighted while editing. **Tester** highlights all
+When ⌘F finds a signal sent by several keys on the displayed layer, it keeps
+a matching selection or opens the binding without highlighting a key. Choose
+a position in **Affectation partagée** to locate the exact switch. **Tester** highlights all
 matching positions on the displayed layer because the signal alone cannot
 identify a physical key. Inherited and disabled cells have no explicit signal.
 

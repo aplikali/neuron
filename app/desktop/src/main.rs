@@ -65,6 +65,7 @@ enum Page {
 enum ControlFocus {
     None,
     Physical,
+    SharedViaSignal,
     Offboard(Key),
 }
 
