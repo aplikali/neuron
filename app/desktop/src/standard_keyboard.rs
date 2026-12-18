@@ -366,12 +366,12 @@ impl Studio {
 
     pub(super) fn keyboard_guide(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut group = row().rounded(px(9.)).bg(rgb(t.panel)).p(px(3.));
+        let mut group = segments(t);
         let current = self.french_diagram();
         let via = self.via_keys().is_some();
         if self.session.via_preview().is_some_and(|p| !p.names.is_empty()) {
             group = group.child(
-                button("via-diagram", "Afficher la couche choisie sur le clavier", cx, |s, _, _| {
+                segment(t, via, "via-diagram", "Afficher la couche choisie sur le clavier", cx, |s, _, _| {
                     if let Some(p) = s.via_preview_mut()
                         && p.reference
                     {
@@ -381,12 +381,9 @@ impl Studio {
                         }
                     }
                 })
-                .aria_selected(via)
                 .h(px(28.))
                 .px(px(10.))
-                .when(via, |d| d.bg(rgb(t.raised)))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .child(bold("Clavier", 11., if via { t.text } else { t.sub })),
+                .child(bold("Clavier", 11., t.segment_ink(via))),
             );
         }
         for (french, label) in [(false, "US · ANSI"), (true, "FR · ISO")] {
@@ -398,19 +395,16 @@ impl Studio {
             };
             let tip = format!("{guide} · Les affectations gardent leur position US");
             group = group.child(
-                button(("keyboard-guide", french as usize), tip.clone(), cx, move |s, _, _| {
+                segment(t, on, ("keyboard-guide", french as usize), tip.clone(), cx, move |s, _, _| {
                     if let Some(p) = s.via_preview_mut() {
                         p.reference = true;
                     }
                     s.preferences.set_french_diagram(&s.session.unit().id.0, french);
                 })
-                .aria_selected(on)
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .px(px(10.))
                 .h(px(28.))
-                .when(on, |d| d.bg(rgb(t.raised)))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .child(bold(label, 11., if on { t.text } else { t.sub })),
+                .child(bold(label, 11., t.segment_ink(on))),
             );
         }
         group

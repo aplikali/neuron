@@ -11,6 +11,32 @@ pub(super) fn demo() -> Settings {
     [(Wheel, 0), (SmartReel, 0), (Acceleration, 1), (IdleMinutes, 15), (LowPowerPercent, 30)].into()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Group {
+    Wheel,
+    Power,
+}
+
+impl Group {
+    pub(super) fn of(setting: Setting) -> Self {
+        match setting {
+            Wheel | SmartReel | Acceleration => Self::Wheel,
+            IdleMinutes | LowPowerPercent => Self::Power,
+        }
+    }
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Wheel => "Molette",
+            Self::Power => "Autonomie",
+        }
+    }
+
+    fn settings(self) -> impl Iterator<Item = Setting> {
+        Setting::ALL.into_iter().filter(move |&s| Self::of(s) == self)
+    }
+}
+
 fn label(setting: Setting) -> &'static str {
     match setting {
         Wheel => "Mode",
@@ -52,11 +78,15 @@ impl Studio {
         })
     }
 
-    pub(super) fn mouse_settings_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let first = Setting::ALL.into_iter().find_map(|k| self.mouse_edit(k))?;
+    pub(super) fn mouse_settings_button(&self, group: Group, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let first = group.settings().find_map(|k| self.mouse_edit(k))?;
+        let (id, symbol) = match group {
+            Group::Wheel => ("mouse-wheel", "mouse"),
+            Group::Power => ("mouse-power", "battery"),
+        };
         let t = self.theme;
         Some(
-            button("mouse-settings", "Molette et autonomie", cx, move |s, w, cx| {
+            button(id, group.title(), cx, move |s, w, cx| {
                 if !s.is_saving() && s.mouse_current(&first) {
                     s.open_op(Op::MouseSetting(first.clone()), w, cx)
                 }
@@ -66,8 +96,8 @@ impl Studio {
             .px(px(8.))
             .gap(px(8.))
             .hover(move |d| d.bg(rgb(t.raised)))
-            .child(icon("sliders-horizontal", 15., t.sub))
-            .child(bold("Molette et autonomie", 13., t.text))
+            .child(icon(symbol, 15., t.sub))
+            .child(bold(group.title(), 13., t.text))
             .child(gap())
             .child(icon("chevron-right", 14., t.dim)),
         )
@@ -86,35 +116,26 @@ impl Studio {
             return text("La souris ou ses réglages ont changé. Rouvre les réglages.", 13., t.sub);
         }
         let mut menu = col().w(px(224.)).gap(px(4.));
-        for (group, keys) in
-            [("Molette", &[Wheel, SmartReel, Acceleration][..]), ("Autonomie", &[IdleMinutes, LowPowerPercent][..])]
-        {
-            let items: Vec<_> = keys.iter().filter_map(|&k| self.mouse_edit(k)).collect();
-            if items.is_empty() {
-                continue;
-            }
-            menu = menu.child(section(group, t).p(px(6.)));
-            for item in items {
-                let key = item.setting;
-                let active = edit.setting == key;
-                let current = value(key, item.before);
-                menu = menu.child(
-                    button(("mouse-option", key as usize), label(key), cx, move |s, w, cx| {
-                        if !active && s.mouse_current(&item) {
-                            s.open_op(Op::MouseSetting(item.clone()), w, cx)
-                        }
-                    })
-                    .w_full()
-                    .px(px(9.))
-                    .h(px(35.))
-                    .aria_selected(active)
-                    .when(active, |d| d.bg(rgb(t.raised)))
-                    .hover(move |d| d.bg(rgb(t.hover)))
-                    .child(bold(label(key), 13., if active { t.text } else { t.sub }))
-                    .child(gap())
-                    .child(text(current, 12., if active { t.accent } else { t.sub })),
-                );
-            }
+        for item in Group::of(edit.setting).settings().filter_map(|k| self.mouse_edit(k)) {
+            let key = item.setting;
+            let active = edit.setting == key;
+            let current = value(key, item.before);
+            menu = menu.child(
+                button(("mouse-option", key as usize), label(key), cx, move |s, w, cx| {
+                    if !active && s.mouse_current(&item) {
+                        s.open_op(Op::MouseSetting(item.clone()), w, cx)
+                    }
+                })
+                .w_full()
+                .px(px(9.))
+                .h(px(35.))
+                .aria_selected(active)
+                .when(active, |d| d.bg(rgb(t.raised)))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(bold(label(key), 13., if active { t.text } else { t.sub }))
+                .child(gap())
+                .child(text(current, 12., if active { t.accent } else { t.sub })),
+            );
         }
         let key = edit.setting;
         let blocked = key == SmartReel && self.mouse_edit(Wheel).is_none_or(|m| m.before != 0);
@@ -134,28 +155,23 @@ impl Studio {
             .child(bold(label(key), 16., t.text))
             .child(text(hint, 13., t.sub));
         if !blocked {
-            for chunk in key.choices().chunks(3) {
-                let mut options = row().gap(px(6.));
-                for &n in chunk {
-                    let selected = edit.after == n;
-                    let name = value(key, n);
-                    options = options.child(
-                        button(("mouse-value", usize::from(n)), name.clone(), cx, move |s, _, _| {
-                            if let Some(Op::MouseSetting(e)) = &mut s.modal
-                                && e.setting == key
-                            {
-                                e.after = n
-                            }
-                        })
-                        .flex_1()
-                        .h(px(36.))
-                        .aria_selected(selected)
-                        .bg(rgb(if selected { t.green } else { t.raised }))
-                        .child(bold(name, 13., if selected { t.bg } else { t.text })),
-                    );
-                }
-                detail = detail.child(options);
+            let mut options = segments(t);
+            for &n in key.choices() {
+                let selected = edit.after == n;
+                let name = value(key, n);
+                options = options.child(
+                    segment(t, selected, ("mouse-value", usize::from(n)), name.clone(), cx, move |s, _, _| {
+                        if let Some(Op::MouseSetting(e)) = &mut s.modal
+                            && e.setting == key
+                        {
+                            e.after = n
+                        }
+                    })
+                    .flex_1()
+                    .child(bold(name, 13., t.segment_ink(selected))),
+                );
             }
+            detail = detail.child(options);
         }
         let demo = self.live.is_none();
         let enabled = !blocked && edit.before != edit.after && !self.is_saving();
@@ -171,9 +187,9 @@ impl Studio {
             .child(
                 row()
                     .gap(px(18.))
-                    .items_start()
+                    .items_stretch()
                     .child(menu)
-                    .child(div().w(px(1.)).h(px(258.)).bg(rgb(t.stroke)))
+                    .child(div().w(px(1.)).flex_shrink_0().bg(rgb(t.stroke)))
                     .child(detail),
             )
             .child(line(t))

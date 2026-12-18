@@ -205,34 +205,25 @@ impl Studio {
     pub(super) fn preferences_panel(&self, cursor: Option<Row>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
-        let mut themes = row().gap(px(10.));
+        let mut themes = segments(t);
         for (light, label, glyph) in [(false, "Sombre", "moon"), (true, "Clair", "sun")] {
             let on = light == p.light;
             themes = themes.child(
-                button(("appearance", light as usize), label, cx, move |s, w, cx| {
+                segment(t, on, ("appearance", light as usize), label, cx, move |s, w, cx| {
                     if s.preferences.light != light {
                         s.toggle_preference(Appearance, w, cx);
                     }
                 })
-                .aria_selected(on)
                 .flex_1()
-                .h(px(42.))
-                .px(px(12.))
-                .justify_start()
-                .border_1()
-                .border_color(rgb(if on { t.text } else { t.stroke }))
-                .when(on, |d| d.bg(rgb(t.tint)))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .child(icon(glyph, 16., t.sub))
-                .child(bold(label, 13., t.text))
-                .child(gap())
-                .when(on, |d| d.child(icon("check", 15., t.text))),
+                .h(px(34.))
+                .child(icon(glyph, 16., t.segment_ink(on)))
+                .child(bold(label, 13., t.segment_ink(on))),
             );
         }
         let mut panel = col()
             .gap(px(12.))
             .child(section("Apparence", t))
-            .child(themes.when(cursor == Some(Row::Toggle(Appearance)), |d| d.rounded(px(9.)).bg(rgb(t.hover))))
+            .child(themes.when(cursor == Some(Row::Toggle(Appearance)), |d| d.border_color(rgb(t.text))))
             .child(line(t).my(px(5.)))
             .child(section("Afficher à l’écran", t));
         for (setting, id, label, detail, on) in [

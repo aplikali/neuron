@@ -87,7 +87,7 @@ impl Op {
             TartarusSticks(_) => "Stick par profil embarqué",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
             Polling(..) => "Fréquence d’interrogation",
-            MouseSetting(_) => "Molette et autonomie",
+            MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
             PresetsSaved(_) => "Paliers DPI vérifiés",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
@@ -479,7 +479,7 @@ impl Studio {
             Self::close_op,
         )));
         if let MouseSetting(edit) = op {
-            return frame.child(panel.w(px(594.)).child(self.mouse_panel(edit, cx)));
+            return frame.child(panel.w(px(680.)).child(self.mouse_panel(edit, cx)));
         }
         if let Polling(target, hz) = op {
             return frame.child(panel.child(self.polling_panel(target, *hz, cx)));

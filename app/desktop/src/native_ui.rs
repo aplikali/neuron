@@ -173,7 +173,7 @@ impl Studio {
             panel = panel.child(self.keys_panel(p, cx));
         } else {
             if p.kind == Kind::Layer {
-                let mut modes = row().gap(px(6.));
+                let mut modes = segments(t);
                 for (i, (mode, name)) in
                     [(LayerMode::MoveTo, "Aller à"), (LayerMode::Hold, "Maintenir"), (LayerMode::Toggle, "Basculer")]
                         .into_iter()
@@ -181,7 +181,7 @@ impl Studio {
                 {
                     let on = mode == p.layer_mode;
                     modes = modes.child(
-                        button(("native-mode", i), name, cx, move |studio, _, _| {
+                        segment(t, on, ("native-mode", i), name, cx, move |studio, _, _| {
                             let picker = studio.picker.as_mut().unwrap();
                             picker.layer_mode = mode;
                             if let Some(Value::Key(K::Layer { mode: m, .. })) = &mut picker.native {
@@ -190,8 +190,7 @@ impl Studio {
                         })
                         .flex_1()
                         .h(px(34.))
-                        .bg(rgb(if on { t.tint } else { t.raised }))
-                        .child(bold(name, 13., if on { t.accent } else { t.sub })),
+                        .child(bold(name, 13., t.segment_ink(on))),
                     );
                 }
                 panel = panel.child(modes);

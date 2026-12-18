@@ -565,7 +565,7 @@ of USB traffic. No profile switch or DPI write is involved.
 ### Mouse wheel and power
 
 On an identified Basilisk V3 Pro or Naga V3 Pro connected over USB or HyperSpeed,
-open **Réglages → Molette et autonomie**. The left column shows the last readings.
+open **Réglages → Molette** or **Réglages → Autonomie**. The left column shows the last readings.
 Choose a row, preview one change and select **Appliquer**. Choosing another row discards
 the preview. Neuron checks the mouse, active profile and original value, saves a backup,
 sends one change and reads it back. Press **⌘R** after using a physical switch.

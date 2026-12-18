@@ -127,6 +127,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "mouse-polling",
             "mouse-wheel",
             "mouse-power",
+            "mouse-threshold-light",
             "dpi-current",
             "dpi-presets",
             "dpi-review",
@@ -804,6 +805,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.preview_mouse(neuron_devices::razer::mouse::Setting::IdleMinutes, 10, w, cx)
                     }
                     "mouse-power" => {
+                        studio.theme = LIGHT;
+                        studio.preview_mouse(neuron_devices::razer::mouse::Setting::LowPowerPercent, 25, w, cx);
+                    }
+                    "mouse-threshold-light" => {
+                        studio.theme = DARK;
                         studio.close_op(w, cx);
                         studio.edit_dpi(w, cx);
                         let Some(editor::Op::Sensitivity(draft)) = &studio.modal else { panic!() };

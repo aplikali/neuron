@@ -978,7 +978,7 @@ impl Studio {
                 }
             }
             if p.kind == Kind::Layer && (shortcut.is_some() || s.layer_count() > 1) {
-                let mut modes = row().gap(px(5.));
+                let mut modes = segments(t);
                 for (i, (mode, label)) in [
                     (LayerMode::MoveTo, "Aller à"),
                     (LayerMode::Hold, "Maintenir"),
@@ -993,7 +993,7 @@ impl Studio {
                     }
                     let on = mode == p.layer_mode;
                     modes = modes.child(
-                        button(("mode", i), label, cx, move |studio, _, _| {
+                        segment(t, on, ("mode", i), label, cx, move |studio, _, _| {
                             let picker = studio.picker.as_mut().unwrap();
                             picker.layer_mode = mode;
                             if let Some(Binding::Layer { mode: m, layer }) = &mut picker.choice {
@@ -1005,12 +1005,9 @@ impl Studio {
                                 }
                             }
                         })
-                        .aria_selected(on)
                         .flex_1()
                         .h(px(32.))
-                        .bg(rgb(if on { t.tint } else { t.raised }))
-                        .hover(move |d| d.bg(rgb(t.hover)))
-                        .child(bold(label, 12., if on { t.accent } else { t.sub })),
+                        .child(bold(label, 12., t.segment_ink(on))),
                     );
                 }
                 panel = panel.child(modes).child(text(

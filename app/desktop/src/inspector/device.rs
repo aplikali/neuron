@@ -225,7 +225,7 @@ impl Studio {
         let option = |key: &'static str, i: usize, title: String, command: Command| {
             let on = selected == Some(command) || (held && matches!(command, Command::DpiHold { .. }));
             let device = id.clone();
-            button((key, i), title.clone(), cx, move |s, w, cx| {
+            segment(t, on, (key, i), title.clone(), cx, move |s, w, cx| {
                 let p = s.picker.as_mut().unwrap();
                 p.choice = Some(Binding::Device { device: device.clone(), command });
                 if matches!(command, Command::DpiHold { .. })
@@ -239,19 +239,16 @@ impl Studio {
                     w.focus(&s.focus, cx);
                 }
             })
-            .aria_selected(on)
-            .h(px(34.))
+            .h(px(28.))
             .flex_1()
             .min_w_0()
             .px(px(6.))
-            .bg(rgb(if on { t.tint } else { t.raised }))
-            .hover(move |d| d.bg(rgb(t.hover)))
-            .child(bold(title, 13., if on { t.accent } else { t.text }).truncate())
+            .child(bold(title, 13., t.segment_ink(on)).truncate())
         };
         let mut body = col().id("device-commands").max_h(px(284.)).overflow_y_scroll().gap(px(9.));
         if unit.kind != Device::Keyboard {
             if unit.kind.is_mouse() && !r.bluetooth {
-                let mut steps = row().gap(px(6.)).flex_shrink_0();
+                let mut steps = segments(t);
                 for (i, (step, label)) in
                     [(DpiStep::Down, "Baisser"), (DpiStep::Up, "Monter"), (DpiStep::Cycle, "Cycle")]
                         .into_iter()
@@ -277,7 +274,7 @@ impl Studio {
                     );
                 }
                 if r.can_select_dpi_stage {
-                    let mut stages = row().gap(px(6.)).flex_shrink_0();
+                    let mut stages = segments(t);
                     let mut title = row().justify_between().child(section("Palier du profil actif", t));
                     for (i, (x, y)) in r.stages.iter().zip(&r.live_stage_y).enumerate() {
                         let stage = (i + 1) as u8;
@@ -296,7 +293,7 @@ impl Studio {
                 }
                 if r.can_edit_mouse && r.mouse_settings.contains_key(&neuron_devices::razer::mouse::Setting::Wheel) {
                     use neuron_core::WheelMode::*;
-                    let mut wheel = row().gap(px(6.)).flex_shrink_0();
+                    let mut wheel = segments(t);
                     for (i, (mode, name)) in
                         [(Tactile, "Crantée"), (FreeSpin, "Roue libre"), (Toggle, "Basculer")].into_iter().enumerate()
                     {
@@ -317,7 +314,7 @@ impl Studio {
                 body = body.child(section("Profil natif", t));
                 let columns = if unit.kind == Device::TartarusV2 { 2 } else { 3 };
                 for slots in profiles.slots.chunks(columns) {
-                    body = body.child(row().gap(px(6.)).flex_shrink_0().children(slots.iter().map(|slot| {
+                    body = body.child(segments(t).children(slots.iter().map(|slot| {
                         option(
                             "device-profile",
                             slot.number as usize,
@@ -331,7 +328,7 @@ impl Studio {
                 body = self.pad_options(p.pad_page, unit, body, option);
             }
         } else {
-            let mut modes = row().gap(px(6.)).flex_shrink_0();
+            let mut modes = segments(t);
             for (i, (mode, label)) in
                 [(LayerMode::Hold, "Maintenir"), (LayerMode::Toggle, "Basculer"), (LayerMode::MoveTo, "Aller à")]
                     .into_iter()
@@ -342,35 +339,25 @@ impl Studio {
                 }
                 let on = mode == p.layer_mode;
                 modes = modes.child(
-                    button(("device-mode", i), label, cx, move |s, _, _| {
+                    segment(t, on, ("device-mode", i), label, cx, move |s, _, _| {
                         let p = s.picker.as_mut().unwrap();
                         p.layer_mode = mode;
                         if let Some(Binding::Device { command: Command::Layer { mode: m, .. }, .. }) = &mut p.choice {
                             *m = mode;
                         }
                     })
-                    .aria_selected(on)
                     .flex_1()
                     .h(px(32.))
-                    .bg(rgb(if on { t.tint } else { t.raised }))
-                    .hover(move |d| d.bg(rgb(t.hover)))
-                    .child(bold(label, 12., if on { t.accent } else { t.sub })),
+                    .child(bold(label, 12., t.segment_ink(on))),
                 );
             }
             if !r.layers.is_empty() {
                 body = body.child(section("Couche native", t)).child(modes);
                 for (i, chunk) in r.layers.chunks(5).enumerate() {
-                    body = body.child(row().gap(px(6.)).flex_shrink_0().children(chunk.iter().enumerate().map(
-                        |(j, (name, _))| {
-                            let n = i * 5 + j + 1;
-                            option(
-                                "device-layer",
-                                n,
-                                name.clone(),
-                                Command::Layer { layer: n as u8, mode: p.layer_mode },
-                            )
-                        },
-                    )));
+                    body = body.child(segments(t).children(chunk.iter().enumerate().map(|(j, (name, _))| {
+                        let n = i * 5 + j + 1;
+                        option("device-layer", n, name.clone(), Command::Layer { layer: n as u8, mode: p.layer_mode })
+                    })));
                 }
             }
             body = body.child(section("Macros du clavier", t));
@@ -382,11 +369,9 @@ impl Studio {
                 }
                 Some(Ok(_)) => {
                     for first in (1..=p.macros()).step_by(5) {
-                        body = body.child(row().gap(px(6.)).flex_shrink_0().children(
-                            (first..=(first + 4).min(p.macros())).map(|n| {
-                                option("device-macro", n, format!("Macro {n}"), Command::Macro { number: n as u8 })
-                            }),
-                        ));
+                        body = body.child(segments(t).children((first..=(first + 4).min(p.macros())).map(|n| {
+                            option("device-macro", n, format!("Macro {n}"), Command::Macro { number: n as u8 })
+                        })));
                     }
                 }
             }

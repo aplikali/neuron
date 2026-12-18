@@ -108,6 +108,51 @@ pub fn button_with_click(
             cx.notify();
         }))
 }
+
+/// Exclusive choices use the same contrast as the Neuron/device switch.
+/// Keep live status colors independent of the selected value.
+pub fn segments(t: Palette) -> Div {
+    row().flex_shrink_0().gap(px(3.)).rounded(px(10.)).p(px(3.)).bg(rgb(t.panel)).border_1().border_color(rgb(t.stroke))
+}
+
+impl Palette {
+    pub fn segment_ink(self, selected: bool) -> u32 {
+        if selected { self.bg } else { self.sub }
+    }
+}
+
+pub fn segment(
+    t: Palette,
+    selected: bool,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &Context<Studio>,
+    callback: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> ObservedElement<Stateful<Div>> {
+    segment_with_enabled(t, selected, true, id, name, cx, callback)
+}
+
+pub fn segment_with_enabled(
+    t: Palette,
+    selected: bool,
+    enabled: bool,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &Context<Studio>,
+    callback: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> ObservedElement<Stateful<Div>> {
+    button(id, name, cx, move |s, w, cx| {
+        if enabled {
+            callback(s, w, cx);
+        }
+    })
+    .aria_selected(selected)
+    .h(px(32.))
+    .when(selected, |d| d.bg(rgb(t.text)))
+    .when(!enabled, |d| d.cursor_default())
+    .when(enabled && !selected, |d| d.hover(move |d| d.bg(rgb(t.hover))))
+}
+
 pub fn tool(
     id: &'static str,
     desc: &'static str,

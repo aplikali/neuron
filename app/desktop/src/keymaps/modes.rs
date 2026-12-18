@@ -70,27 +70,22 @@ impl Studio {
 
     pub(super) fn mode_options(&self, shown: StickMode, enabled: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut bar = row().rounded(px(10.)).p(px(3.)).gap(px(2.)).bg(rgb(t.bg));
+        let mut bar = segments(t);
         for (id, label, mode) in [
             ("mode-analog", "Analogique pur", StickMode::Analog),
             ("mode-four", "4 directions", StickMode::FourWay),
             ("mode-eight", "8 directions", StickMode::EightWay),
         ] {
             let selected = shown == mode;
-            let ink = if selected { t.bg } else { t.sub };
+            let ink = t.segment_ink(selected);
             let choice = StickEdit::new(&self.session, StickAction::Mode(mode));
             bar = bar.child(
-                button(id, label, cx, move |s, w, cx| {
-                    if enabled && !selected {
-                        s.preview_stick(choice.clone(), w, cx);
-                    }
+                segment_with_enabled(t, selected, enabled && !selected, id, label, cx, move |s, w, cx| {
+                    s.preview_stick(choice.clone(), w, cx);
                 })
-                .aria_selected(selected)
-                .h(px(26.))
+                .h(px(24.))
                 .gap(px(5.))
                 .px(px(6.))
-                .when(selected, |d| d.bg(rgb(t.green)))
-                .when_else(enabled && !selected, |d| d.hover(move |h| h.bg(rgb(t.hover))), |d| d.cursor_default())
                 .child(diagram(mode, 16., ink))
                 .child(bold(label, 12., ink)),
             );
@@ -142,7 +137,7 @@ impl Studio {
                 .bg(rgb(t.raised))
                 .child(bold("Clic du stick", 14., t.text))
                 .child(gap())
-                .child(bold(label, 14., if shown.is_some() { t.green } else { t.sub }))
+                .child(bold(label, 14., if shown.is_some() { t.text } else { t.sub }))
                 .when_else(
                     editable,
                     |d| d.hover(move |d| d.bg(rgb(t.hover))).child(icon("pen-line", 15., t.sub)),
@@ -159,7 +154,7 @@ impl Studio {
             .when_else(
                 action.is_none() && self.directions_available(),
                 |el| el.child(self.compass(None, cx)),
-                |el| el.child(diagram(mode, 116., t.green)),
+                |el| el.child(diagram(mode, 116., t.text)),
             )
             .child(info)
     }
@@ -205,7 +200,7 @@ impl Studio {
                     .aria_selected(selected)
                     .when_else(
                         selected,
-                        |d| d.bg(rgb(t.green)).cursor_default(),
+                        |d| d.bg(rgb(t.text)).cursor_default(),
                         |d| d.bg(rgb(t.raised)).hover(move |d| d.bg(rgb(t.hover))),
                     )
                     .child(bold(label, 13., if selected { t.bg } else { t.text })),

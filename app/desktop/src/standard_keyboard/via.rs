@@ -654,7 +654,7 @@ impl Studio {
                 .w(px(cap.width * 49. - 4.))
                 .h(px(45.))
                 .aria_selected(selected)
-                .bg(rgb(if selected { t.green } else { t.raised }))
+                .bg(rgb(if selected { t.text } else { t.raised }))
                 .when(!selected, |b| b.hover(move |d| d.bg(rgb(t.hover))))
                 .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                 .child(bold(caption, font, ink).whitespace_nowrap()),
@@ -686,7 +686,7 @@ impl Studio {
                 .hover(move |d| d.bg(rgb(t.hover)))
                 .child(bold(name, 13., if on { t.text } else { t.sub }))
                 .child(gap())
-                .child(text(abbr(action), 12., if on { t.green } else { t.dim })),
+                .child(text(abbr(action), 12., if on { t.text } else { t.dim })),
             );
         }
         let info = match mode {
@@ -696,40 +696,21 @@ impl Studio {
             OneShot => "Appuie puis relâche pour utiliser la couche sur la prochaine touche.",
             Default => "Change la base jusqu’à la mise hors tension. Les autres couches actives restent superposées.",
         };
-        let mut targets = row().gap(px(6.));
+        let mut targets = segments(t);
         for n in 0..v.snapshot.map.layers.len() {
             let Some(code) = mode.encode(n) else { continue };
             let on = v.choice == Some(code);
             let valid = v.edit(code).is_some();
             let title = format!("{} · {}", action_name(mode), label(code));
             targets = targets.child(
-                button(("via-target", n), title, cx, move |s, _, _| {
+                segment(t, on, ("via-target", n), title, cx, move |s, _, _| {
                     if let Some(panel) = s.via_view() {
                         panel.choice = Some(code);
                     }
                 })
                 .h(px(42.))
                 .flex_1()
-                .aria_selected(on)
-                .bg(rgb(if on && valid {
-                    t.green
-                } else if on {
-                    t.hover
-                } else {
-                    t.raised
-                }))
-                .when(!on, |d| d.hover(move |d| d.bg(rgb(t.hover))))
-                .child(bold(
-                    n.to_string(),
-                    15.,
-                    if on && valid {
-                        t.bg
-                    } else if valid || on {
-                        t.text
-                    } else {
-                        t.dim
-                    },
-                )),
+                .child(bold(n.to_string(), 15., if valid || on { t.segment_ink(on) } else { t.dim })),
             );
         }
         let summary = v.choice.map_or_else(
@@ -753,11 +734,11 @@ impl Studio {
         let v = panel;
         let map = &v.snapshot.map;
         let mut body = col().gap(px(12.));
-        let mut tabs = row().rounded(px(9.)).p(px(3.)).bg(rgb(t.bg));
+        let mut tabs = segments(t);
         for (layers, name) in [(false, "Touches"), (true, "Couche du clavier")] {
             let on = layers == v.mode.is_some();
             tabs = tabs.child(
-                button(("via-tab", layers as usize), name, cx, move |s, _, _| {
+                segment(t, on, ("via-tab", layers as usize), name, cx, move |s, _, _| {
                     if let Some(panel) = s.via_view()
                         && panel.mode.is_some() != layers
                     {
@@ -767,9 +748,7 @@ impl Studio {
                 })
                 .h(px(26.))
                 .px(px(12.))
-                .aria_selected(on)
-                .when(on, |d| d.bg(rgb(t.raised)))
-                .child(bold(name, 13., if on { t.text } else { t.sub })),
+                .child(bold(name, 13., t.segment_ink(on))),
             );
         }
         let bar = row().child(tabs).child(gap()).child(text(
@@ -803,7 +782,7 @@ impl Studio {
                         })
                         .flex_1()
                         .h(px(28.))
-                        .bg(rgb(if on { t.green } else { t.raised }))
+                        .bg(rgb(if on { t.text } else { t.raised }))
                         .aria_selected(on)
                         .child(bold(title, 12., if on { t.bg } else { t.text })),
                     );
@@ -827,7 +806,7 @@ impl Studio {
         };
         let enabled = v.pending_change().is_some() && self.via_mode();
         if let Some(to) = v.choice {
-            footer = footer.child(bold(format!("→ {} (0x{to:04X})", label(to)), 13., t.green));
+            footer = footer.child(bold(format!("→ {} (0x{to:04X})", label(to)), 13., t.text));
         }
         footer = footer
             .child(gap())
@@ -845,7 +824,7 @@ impl Studio {
                 })
                 .h(px(34.))
                 .px(px(14.))
-                .bg(rgb(if enabled { t.green } else { t.raised }))
+                .bg(rgb(if enabled { t.text } else { t.raised }))
                 .child(bold(action, 13., if enabled { t.bg } else { t.dim })),
             );
         let conflict = v.choice.and_then(|to| map.layer_conflict(Change { layer: v.layer, position: i, to }));

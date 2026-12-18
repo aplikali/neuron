@@ -53,20 +53,19 @@ impl Studio {
         if self.polling_target().as_ref() != Some(target) {
             return text("La souris ou ses réglages ont changé. Rouvre les réglages.", 13., t.sub);
         }
-        let mut choices = row().gap(px(7.));
+        let mut choices = segments(t);
         for n in [125u16, 500, 1000] {
             let label = format!("{n} Hz");
             let active = n == hz;
             choices = choices.child(
-                button(("rate", usize::from(n)), label.clone(), cx, move |s, _, _| {
+                segment(t, active, ("rate", usize::from(n)), label.clone(), cx, move |s, _, _| {
                     if let Some(Op::Polling(_, selected)) = &mut s.modal {
                         *selected = n;
                     }
                 })
                 .flex_1()
                 .h(px(38.))
-                .bg(rgb(if active { t.green } else { t.raised }))
-                .child(bold(label, 14., if active { t.bg } else { t.text })),
+                .child(bold(label, 14., t.segment_ink(active))),
             );
         }
         let enabled = hz != target.hz && !self.is_saving();

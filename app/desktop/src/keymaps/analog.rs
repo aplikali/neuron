@@ -43,7 +43,7 @@ impl Studio {
                 .w(px(72.))
                 .h(px(20.))
                 .justify_center()
-                .child(bold(value, 13., t.green))
+                .child(bold(value, 13., t.text))
         };
         let face = div()
             .absolute()
@@ -85,7 +85,7 @@ impl Studio {
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let mut list = row().w_full().p(px(3.)).gap(px(3.)).rounded(px(11.)).bg(rgb(t.bg));
+        let mut list = segments(t);
         for (id, label, choice) in options {
             let on = match choice {
                 StickAction::Keymap(_) | StickAction::Mode(_) | StickAction::Click { .. } => unreachable!(),
@@ -93,19 +93,18 @@ impl Studio {
                 StickAction::Orientation(turn) => shown.orientation == Some(turn),
             };
             let draft = StickEdit::new(&self.session, choice);
-            let ink = if on { t.bg } else { t.sub };
+            let ink = t.segment_ink(on);
             list = list.child(
-                button(id, label, cx, move |studio, w, cx| {
+                segment(t, on, id, label, cx, move |studio, w, cx| {
                     if on {
                         return;
                     }
                     studio.preview_stick(draft.clone(), w, cx);
                 })
-                .aria_selected(on)
                 .flex_1()
                 .gap(px(6.))
                 .h(px(33.))
-                .when_else(on, |b| b.cursor_default().bg(rgb(t.green)), |b| b.hover(move |h| h.bg(rgb(t.hover))))
+                .when(on, |b| b.cursor_default())
                 .child(match choice {
                     StickAction::Keymap(_) | StickAction::Mode(_) | StickAction::Click { .. } => unreachable!(),
                     StickAction::Side(side) => gamepad(side, ink),

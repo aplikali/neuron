@@ -43,7 +43,7 @@ pub(super) fn valid(unit: &model::Unit, action: Action) -> bool {
 impl Studio {
     pub(super) fn pad_tabs(&self, page: Page, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut tabs = row().gap(px(3.)).rounded(px(9.)).p(px(3.)).bg(rgb(t.bg));
+        let mut tabs = segments(t);
         for (i, (tab, title)) in [
             (Page::Profiles, "Profils"),
             (Page::Keymaps, "Dispositions"),
@@ -55,7 +55,7 @@ impl Studio {
         {
             let on = page == tab;
             tabs = tabs.child(
-                button(("pad-tab", i), title, cx, move |s, _, _| {
+                segment(t, on, ("pad-tab", i), title, cx, move |s, _, _| {
                     if let Some(p) = &mut s.picker
                         && p.pad_page != tab
                     {
@@ -63,11 +63,9 @@ impl Studio {
                         p.choice = None;
                     }
                 })
-                .aria_selected(on)
                 .flex_1()
                 .h(px(30.))
-                .when_else(on, |b| b.bg(rgb(t.raised)), |b| b.hover(move |b| b.bg(rgb(t.hover))))
-                .child(bold(title, 12., if on { t.text } else { t.sub })),
+                .child(bold(title, 12., t.segment_ink(on))),
             );
         }
         tabs
@@ -83,7 +81,7 @@ impl Studio {
         let r = unit.reading.as_ref().unwrap();
         let t = self.theme;
         let group = |id, list: &[(&str, Action)]| {
-            row().gap(px(5.)).flex_shrink_0().children(
+            segments(t).children(
                 list.iter()
                     .enumerate()
                     .map(|(i, &(title, action))| option(id, i, title.into(), Command::Tartarus { action })),
@@ -116,7 +114,7 @@ impl Studio {
                     ));
                 }
                 for pair in maps.names.chunks(2) {
-                    body = body.child(row().gap(px(5.)).flex_shrink_0().children(pair.iter().map(|(n, name)| {
+                    body = body.child(segments(t).children(pair.iter().map(|(n, name)| {
                         let title = if name.is_empty() { format!("Disposition {n}") } else { format!("{n} · {name}") };
                         option(
                             "device-keymap",
