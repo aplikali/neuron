@@ -135,6 +135,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75",
             "air75-via",
             "air75-search",
+            "air75-selected",
             "air75-comparison",
             "air75-layer-filter",
             "air75-edit",
@@ -184,6 +185,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "air75-selected" {
+                        w.click("native", cx);
+                    }
                     if name == "air75-shared" {
                         w.click(("via-position", 14usize), cx);
                     }
@@ -829,10 +833,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_library(Library::ViaKeys, w, cx);
                         studio.filter.update(cx, |f, cx| f.set_value("p", w, cx));
                     }
-                    "air75-search" => {
-                        studio.choose(Library::ViaKeys, 14, w, cx);
-                        studio.open_library(Library::NativeLayers, w, cx);
-                    }
+                    "air75-search" => studio.choose(Library::ViaKeys, 14, w, cx),
+                    "air75-selected" => studio.open_library(Library::NativeLayers, w, cx),
                     "air75-comparison" => studio.filter.update(cx, |f, cx| f.replace_all("couche 7", w, cx)),
                     "air75-layer-filter" => {
                         studio.close_library(w, cx);
