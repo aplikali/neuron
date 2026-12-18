@@ -562,6 +562,28 @@ write and reads the rate back. If confirmation fails, refresh with ⌘R before
 trying again. The displayed value is the configured rate, not a measurement
 of USB traffic. No profile switch or DPI write is involved.
 
+### Mouse wheel and power
+
+On an identified Basilisk V3 Pro or Naga V3 Pro connected over USB or HyperSpeed,
+open **Réglages → Molette et autonomie**. The left column shows the last readings.
+Choose a row, preview one change and select **Appliquer**. Choosing another row discards
+the preview. Neuron checks the mouse, active profile and original value, saves a backup,
+sends one change and reads it back. Press **⌘R** after using a physical switch.
+Only readable settings appear. Bluetooth is not supported here.
+
+- **Mode** selects **Crantée** or **Roue libre** for the current session. This leaves the
+  saved wheel mode and button mappings alone. Under **Commander un appareil → Molette**
+  you can also bind either mode or **Basculer** to an input on any device. The
+  [local API](../../docs/remote.md) exposes the same three commands.
+- **Smart-Reel** enables automatic switching from tactile to free spin on a fast flick.
+  Select tactile mode before changing it. **Accélération** controls accelerated scrolling.
+- **Mise en veille** offers 1, 2, 3, 5, 10 or 15 minutes of inactivity.
+  **Économie d’énergie** adjusts the battery threshold from 5% to 30% in 5-point steps.
+  The mouse handles the transition. These preferences apply to the mouse across profiles.
+
+A rapid second mode change may be acknowledged without taking effect. Neuron checks the
+actual mode and reports an unconfirmed change instead of repeating the command.
+
 ### Saved DPI stages
 
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use

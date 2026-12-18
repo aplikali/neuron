@@ -47,6 +47,8 @@ pub struct Reading {
     pub serial_confirmed: bool,
     pub bluetooth: bool,
     pub polling_hz: Option<u16>,
+    pub mouse_settings: neuron_devices::razer::mouse::Settings,
+    pub can_edit_mouse: bool,
     pub naga_plate_buttons: Option<u8>,
     pub dpi: Option<u16>,
     pub live_dpi_y: Option<u16>,
@@ -306,6 +308,7 @@ pub(super) fn read_unit(
     };
     let reading = Reading {
         can_select_dpi_stage: device.can_select_dpi_stage(),
+        can_edit_mouse: device.can_edit_mouse(),
         serial_confirmed: neuron_io::units::read_by_serial(&device),
         supports_stick_edit: neuron_runtime::HardwareCommand::supports_stick_edit(&device),
         stats,
@@ -324,6 +327,7 @@ pub(super) fn read_unit(
         mouse: device.kind == Some(neuron_runtime::DeviceKind::Mouse),
         bluetooth: device.bluetooth,
         polling_hz: device.polling_hz,
+        mouse_settings: device.mouse_settings,
         naga_plate_buttons,
         dpi: device.dpi,
         live_dpi_y: device.live_dpi_y,
@@ -507,6 +511,8 @@ impl Live {
                 reading.via = standard_keyboard::via::Preview::default();
                 reading.status = State::Disconnected;
                 reading.naga_plate_buttons = None;
+                reading.mouse_settings.clear();
+                reading.can_edit_mouse = false;
                 reading.issue = None;
                 reading.stats = vec!["Déconnecté".into(), "Dernière lecture".into()];
                 units.push(Unit { reading: Some(reading), ..old });
@@ -523,6 +529,10 @@ impl Live {
             .or_else(|| units.iter().position(|u| u.kind != Device::Other))
             .unwrap_or(0);
         s.units = units;
+        // A wheel change may have overtaken the background inventory.
+        if let Some(reader) = &self.reader {
+            s.sync_wheels(|id, address| reader.engine.cached_wheel(id, address));
+        }
         s.device_names = inventory.device_names;
         s.update_device_titles();
         s.selected = s.units.get(s.slot).map_or(0, |u| u.last_key);
@@ -534,6 +544,24 @@ impl Live {
             s.native = true;
         }
         self.loaded = true;
+    }
+}
+
+impl Session {
+    /// Preserve the preview and drafts. Rebuilding the inventory would reload
+    /// both button layers of an inactive slot on each wheel switch.
+    pub(super) fn sync_wheels(&mut self, cached: impl Fn(&str, &str) -> Option<u16>) {
+        use neuron_devices::razer::mouse::Setting::Wheel;
+        for unit in &mut self.units {
+            let Some(r) = unit.reading.as_mut().filter(|r| r.can_edit_mouse && r.status == State::Ready) else {
+                continue;
+            };
+            if let Some(value) = cached(&unit.id.0, &r.address) {
+                r.mouse_settings.insert(Wheel, value);
+            } else {
+                r.mouse_settings.remove(&Wheel);
+            }
+        }
     }
 }
 

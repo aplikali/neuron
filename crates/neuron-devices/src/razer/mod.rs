@@ -4,6 +4,7 @@
 pub mod analog;
 pub mod ble;
 pub mod mapping;
+pub mod mouse;
 pub mod presets;
 pub mod report;
 pub mod tartarus;

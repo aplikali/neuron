@@ -696,7 +696,7 @@ the device page shows.
 
 - Tap/hold: one input sends an action when tapped and engages a layer when held. Telling a tap from a hold
   delays the tap action, so it is opt-in.
-- More actions: macros, the scroll mode.
+- More actions: macros.
 - An optional "inherits from" setting per layer, defaulting to the layer below.
 - Automatic profile switching.
 - On-screen indication of the layer in effect (HUD and menu bar icon).

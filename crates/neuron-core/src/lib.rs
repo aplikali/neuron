@@ -24,6 +24,7 @@ pub use layer_engine::{LayerEngine, Output, Reaction};
 pub use media::MediaKey;
 pub use profile::{
     Action, DeviceCommand, DpiStep, Layer, LayerId, LayerMode, LocalStick, Profile, StickSetting, TartarusAction,
+    WheelMode,
 };
 pub use script::{ScriptCall, ScriptRunner, combo_name};
 pub use shortcut::{Modifiers, ProfileId, Shortcut, ShortcutProblem, Shortcuts, Trigger};

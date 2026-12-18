@@ -125,6 +125,14 @@ fn device_command(parts: &[&str]) -> Option<DeviceCommand> {
     Some(match *parts {
         ["profile", n] => DeviceCommand::Profile { profile: number(n)? },
         ["dpi", "stage", n @ ("1" | "2" | "3" | "4" | "5")] => DeviceCommand::DpiStage { stage: number(n)? },
+        ["wheel", mode] => DeviceCommand::Wheel {
+            mode: match mode {
+                "tactile" => neuron_core::WheelMode::Tactile,
+                "free-spin" => neuron_core::WheelMode::FreeSpin,
+                "toggle" => neuron_core::WheelMode::Toggle,
+                _ => return None,
+            },
+        },
         ["dpi", "up"] => DeviceCommand::Dpi { step: DpiStep::Up },
         ["dpi", "down"] => DeviceCommand::Dpi { step: DpiStep::Down },
         ["dpi", "cycle"] => DeviceCommand::Dpi { step: DpiStep::Cycle },
@@ -521,6 +529,11 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
         lines.push((url("dpi/up"), "Palier DPI suivant".into()));
         lines.push((url("dpi/down"), "Palier DPI précédent".into()));
         lines.push((url("dpi/cycle"), "Palier DPI suivant, puis le premier après le dernier".into()));
+        if device.can_set_wheel() {
+            for (slug, label) in [("tactile", "Mode cranté"), ("free-spin", "Roue libre"), ("toggle", "Basculer")] {
+                lines.push((url(&format!("wheel/{slug}")), format!("Molette · {label}")));
+            }
+        }
         if device.can_select_dpi_stage() {
             for (i, (x, y)) in device.dpi_stages.iter().zip(&device.live_stage_y).enumerate() {
                 let stage = i + 1;
@@ -670,6 +683,36 @@ mod tests {
         ] {
             assert_eq!(parse(&format!("/device/{path}")), None, "{path}");
         }
+    }
+
+    #[test]
+    fn mouse_settings_wheel_urls_are_only_advertised_on_a_readable_mouse() {
+        use neuron_core::WheelMode::*;
+        let mut d = DeviceStatus {
+            id: "razer:MOUSE".into(),
+            serial: Some("MOUSE".into()),
+            location: Some(50),
+            vendor_id: 0x1532,
+            connection: "1532:00ab".into(),
+            kind: Some(DeviceKind::Mouse),
+            ..Default::default()
+        };
+        let paths = |d: &DeviceStatus| {
+            device_lines("", d, None).into_iter().filter(|(p, _)| p.contains("/wheel/")).collect::<Vec<_>>()
+        };
+        assert!(paths(&d).is_empty());
+        d.mouse_settings.insert(neuron_devices::razer::mouse::Setting::Wheel, 0);
+        let lines = paths(&d);
+        assert_eq!(lines.len(), 3);
+        for ((path, _), mode) in lines.iter().zip([Tactile, FreeSpin, Toggle]) {
+            assert_eq!(parse(path), device(&d.id, DeviceCommand::Wheel { mode }));
+        }
+        assert_eq!(parse("/device/razer:MOUSE/wheel/unknown"), None);
+        d.bluetooth = true;
+        assert!(paths(&d).is_empty());
+        d.bluetooth = false;
+        d.serial = None;
+        assert!(paths(&d).is_empty());
     }
 
     #[test]

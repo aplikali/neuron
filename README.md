@@ -26,7 +26,7 @@ Windows support, sharing the same configuration, is planned.
 - The sidebar lists devices. Each device has its own live settings, native mappings and Neuron assignments.
   The two editing targets share the same device view. A preview of a Razer profile, Standard or Hypershift
   mapping, or Defy layer leaves the hardware alone. The gear next to the device name controls the active
-  slot, DPI stages and supported mouse polling rates.
+  slot, DPI stages, polling rate and supported mouse wheel and power settings.
 - Create, duplicate, rename and delete Neuron profiles and layers. Save a draft with ⌘S. An active profile
   updates immediately. Link a saved profile to macOS apps to use it while one of them is in front.
   See the [editor guide](app/desktop#application-profiles).

@@ -36,6 +36,9 @@ After a safety stop, resume routing from Neuron and confirm the 15-second trial.
 | `/layer/<id>`                          | Selects a layer in the active profile, as in the menu bar              |
 | `/device/<id>/dpi/up`, `down`, `cycle` | Moves a Razer mouse through its DPI stages, over USB                   |
 | `/device/<id>/dpi/stage/<n>`           | Selects stage 1–5 from the live DPI table of a supported USB mouse     |
+| `/device/<id>/wheel/tactile`           | Switches the live wheel to tactile scrolling                          |
+| `/device/<id>/wheel/free-spin`         | Switches the live wheel to free spin                                  |
+| `/device/<id>/wheel/toggle`            | Reads the current wheel mode and switches to the other mode           |
 | `/device/<id>/profile/<n>`             | Puts profile `n` (from 1) of a Razer device in use, over Bluetooth too |
 | `/device/<id>/layer/<n>`               | Moves a Dygma keyboard to its layer `n` (from 1)                       |
 | `/device/<id>/layer/<n>/toggle`        | Turns a Dygma keyboard's layer `n` on or off                           |
@@ -45,6 +48,11 @@ For a Basilisk V3 Pro or Naga V3 Pro connected by USB cable or receiver, the ind
 each available stage with its current X and Y values. For example, `/device/razer:MOUSE/dpi/stage/2`
 selects the second stage of the profile in use at request time. The mouse must be identified,
 the stage must exist and any DPI hold must have ended. This leaves saved profiles unchanged.
+
+For a supported USB mouse with a readable wheel mode, the catalogue also lists three
+wheel actions. Each checks the connected mouse and reads the live mode again after a
+change. The stored mode is untouched. Wait for the response before switching again.
+If a request fails, check the current mode in Neuron before retrying a toggle.
 
 A device is named as in `device` actions: a Razer device by its serial number (`razer:PM2414H26300793`), which the
 page `/` shows, another one by its USB vendor and product ids (`35ef:0012`). A Razer device's ids name it too

@@ -50,6 +50,7 @@ pub fn unit(kind: Device) -> model::Unit {
         device.kind = Some(DeviceKind::Mouse);
         device.battery = Some(86);
         device.polling_hz = Some(1000);
+        device.mouse_settings = super::mouse_settings::demo();
         device.dpi = Some(1600);
         device.live_dpi_y = Some(1600);
         device.dpi_stages = vec![400, 800, 1600, 3200, 6400];
@@ -91,6 +92,7 @@ pub fn unit(kind: Device) -> model::Unit {
         && let Some(p) = &mut read.razer
     {
         read.can_select_dpi_stage = kind == Device::Mouse;
+        read.can_edit_mouse = kind == Device::Mouse;
         p.slots[1].populate(&read.base, &p.buttons, &buttons(2));
     }
     unit

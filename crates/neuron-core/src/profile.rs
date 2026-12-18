@@ -142,6 +142,15 @@ pub enum TartarusAction {
     },
 }
 
+/// A live wheel command. Never changes the stored wheel setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WheelMode {
+    Tactile,
+    FreeSpin,
+    Toggle,
+}
+
 /// An explicit command to a physical device. Unsupported commands do nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -152,6 +161,9 @@ pub enum DeviceCommand {
     /// Moves a mouse through its DPI stages, as its own DPI buttons do.
     Dpi {
         step: DpiStep,
+    },
+    Wheel {
+        mode: WheelMode,
     },
     /// Selects a one-based stage in the current live table, without changing stored profiles.
     DpiStage {

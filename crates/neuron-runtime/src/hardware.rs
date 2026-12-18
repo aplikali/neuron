@@ -10,6 +10,7 @@ pub enum HardwareCommand {
     Dpi(DpiStep),
     SetDpi(DpiChange),
     Polling(neuron_io::PollingTarget, u16),
+    MouseSetting(neuron_io::MouseEdit),
     SavePresets(PresetTarget, PresetEdit),
     SetStick(neuron_devices::razer::tartarus::StickChange),
     Create,
@@ -54,6 +55,17 @@ impl HardwareCommand {
             Self::Activate { from, to } => o.active == *from && holds(to),
             Self::SetStick(change) => {
                 Self::supports_stick_edit(d) && d.keymaps.as_ref().is_some_and(|maps| change.matches(o.active, maps))
+            }
+            Self::MouseSetting(edit) => {
+                mouse
+                    && !d.bluetooth
+                    && edit.valid()
+                    && edit.unit == d.id
+                    && edit.address == d.address()
+                    && neuron_io::units::read_by_serial(d)
+                    && edit.active == o.active
+                    && holds(&o.active)
+                    && d.mouse_settings.get(&edit.setting) == Some(&edit.before)
             }
             Self::Polling(target, hz) => {
                 mouse
@@ -194,6 +206,7 @@ impl Reader {
                 self.devices.set_tartarus_stick(id, address, change, self.config.clone())?;
             }
             HardwareCommand::SetDpi(change) => self.devices.set_current_dpi(id, address, change)?,
+            HardwareCommand::MouseSetting(edit) => self.devices.edit_mouse(edit, self.config.clone())?,
             HardwareCommand::Polling(target, hz) => self.devices.set_polling_rate(target, hz, self.config.clone())?,
             HardwareCommand::SavePresets(target, edit) => {
                 self.devices.dpi_presets(target, Some((edit, self.config.clone())))?;

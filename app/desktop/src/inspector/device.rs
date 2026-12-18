@@ -77,6 +77,11 @@ impl Studio {
             return None;
         }
         match command {
+            Command::Wheel { .. }
+                if unit.kind.is_mouse()
+                    && !r.bluetooth
+                    && r.can_edit_mouse
+                    && r.mouse_settings.contains_key(&neuron_devices::razer::mouse::Setting::Wheel) => {}
             Command::DpiStage { stage }
                 if unit.kind.is_mouse()
                     && !r.bluetooth
@@ -288,6 +293,16 @@ impl Studio {
                         );
                     }
                     body = body.child(title).child(stages);
+                }
+                if r.can_edit_mouse && r.mouse_settings.contains_key(&neuron_devices::razer::mouse::Setting::Wheel) {
+                    use neuron_core::WheelMode::*;
+                    let mut wheel = row().gap(px(6.)).flex_shrink_0();
+                    for (i, (mode, name)) in
+                        [(Tactile, "Crantée"), (FreeSpin, "Roue libre"), (Toggle, "Basculer")].into_iter().enumerate()
+                    {
+                        wheel = wheel.child(option("wheel-mode", i, name.into(), Command::Wheel { mode }));
+                    }
+                    body = body.child(section("Molette", t)).child(wheel);
                 }
             } else if r.bluetooth {
                 body = body.child(text("En Bluetooth, seuls les profils natifs sont disponibles.", 13., t.sub));

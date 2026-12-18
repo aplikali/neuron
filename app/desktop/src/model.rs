@@ -285,6 +285,12 @@ pub fn command_legend(command: DeviceCommand) -> String {
         DeviceCommand::Dpi { step: DpiStep::Up } => "DPI+".into(),
         DeviceCommand::Dpi { step: DpiStep::Down } => "DPI−".into(),
         DeviceCommand::Dpi { step: DpiStep::Cycle } => "DPI↻".into(),
+        DeviceCommand::Wheel { mode } => match mode {
+            neuron_core::WheelMode::Tactile => "Crantée",
+            neuron_core::WheelMode::FreeSpin => "Libre",
+            neuron_core::WheelMode::Toggle => "Molette ↻",
+        }
+        .into(),
         DeviceCommand::DpiStage { stage } => format!("DPI {stage}"),
         DeviceCommand::DpiHold { dpi } => dpi.to_string(),
         DeviceCommand::Profile { profile } => format!("P{profile}"),
@@ -495,6 +501,12 @@ impl Session {
                     format!("{verb} · {title}")
                 }
                 DeviceCommand::Macro { number } => format!("Macro {number}"),
+                DeviceCommand::Wheel { mode } => match mode {
+                    neuron_core::WheelMode::Tactile => "Molette crantée",
+                    neuron_core::WheelMode::FreeSpin => "Roue libre",
+                    neuron_core::WheelMode::Toggle => "Basculer le mode de la molette",
+                }
+                .into(),
                 DeviceCommand::DpiStage { stage } => format!("Palier DPI {stage}"),
                 DeviceCommand::DpiHold { dpi } => format!("Maintenir {dpi} DPI"),
                 DeviceCommand::Dpi { step: DpiStep::Cycle } => "Cycle DPI".into(),
