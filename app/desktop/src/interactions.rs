@@ -7432,6 +7432,67 @@ fn prepare_shared_via_keys(view: &Entity<Studio>, w: &mut Window, cx: &mut App) 
 }
 
 #[gpui_kit::test]
+fn via_neuron_search_leaves_shared_signals_unanchored_until_a_switch_is_chosen(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        prepare_shared_via_keys(&view, w, cx);
+        let insert = ("via-position", 14usize);
+        let original = ("via-position", 41usize);
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).popup.is_some());
+        assert_eq!(view.read(cx).session.control().id.0, "key:p");
+        assert_eq!(view.read(cx).via_comparison_position(), None);
+        assert_eq!(w.find(insert).selected(), Some(false));
+        assert_eq!(w.find(original).selected(), Some(false));
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_some());
+        assert_eq!(view.read(cx).session.control().id.0, "key:p");
+        w.press("escape", cx);
+        assert!(view.read(cx).picker.is_none());
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_none());
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        w.click("via-sources", cx);
+        assert_eq!(w.find(("option", 0usize)).selected(), Some(false));
+        assert_eq!(w.find(("option", 1usize)).selected(), Some(false));
+        w.press("escape", cx);
+        w.click("native", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).modal.is_none());
+        w.click("neuron", cx);
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        w.click("via-sources", cx);
+        w.click(("option", 1usize), cx);
+        assert_eq!(w.find(original).selected(), Some(true));
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), Some(41));
+        w.press("escape", cx);
+        w.click("native", cx);
+        assert_eq!(w.find(("via-slot", 41usize)).selected(), Some(true));
+        w.click("neuron", cx);
+        w.press("cmd-f", cx);
+        w.input("a", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), Some(47));
+        w.press("escape", cx);
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        assert!(w.try_find("via-sources").is_some());
+        w.press("cmd-r", cx);
+        assert!(view.read(cx).popup.is_none() && !view.read(cx).refreshing_via_position());
+        assert!(!view.read(cx).is_saving() && view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn via_signal_selection_does_not_reopen_an_unrelated_physical_switch(cx: &mut TestAppContext) {
     with_studio(cx, 980., 620., |view, w, cx| {
         prepare_shared_via_keys(&view, w, cx);

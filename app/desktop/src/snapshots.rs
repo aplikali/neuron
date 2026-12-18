@@ -141,6 +141,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-edit",
             "air75-action",
             "air75-base",
+            "air75-signal",
+            "air75-signal-sources",
             "air75-shared",
             "air75-sources",
             "air75-refresh",
@@ -195,10 +197,15 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if name == "air75-selected" {
                         w.click("native", cx);
                     }
+                    if name == "air75-signal" {
+                        w.press("cmd-f", cx);
+                        w.input("p", cx);
+                        w.press("enter", cx);
+                    }
                     if name == "air75-shared" {
                         w.click(("via-position", 14usize), cx);
                     }
-                    if name == "air75-sources" {
+                    if matches!(name, "air75-sources" | "air75-signal-sources") {
                         w.click("via-sources", cx);
                     }
                     if name == "air75-action" {
@@ -857,7 +864,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.set_via_mode(false, w, cx);
                         w.resize(size(px(980.), px(620.)));
                     }
-                    "air75-base" | "air75-shared" => {}
+                    "air75-base" | "air75-signal" | "air75-shared" => {}
+                    "air75-signal-sources" => studio.close_library(w, cx),
                     "air75-sources" => {
                         studio.close_library(w, cx);
                         studio.refresh(w, cx);

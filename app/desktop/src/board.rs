@@ -553,7 +553,8 @@ impl Studio {
     pub(super) fn control_selected(&self, i: usize) -> bool {
         self.session.selected == i
             && (self.key_focus == ControlFocus::Physical
-                || (self.popup.is_some() && self.key_focus == ControlFocus::None))
+                || (self.popup.is_some()
+                    && matches!(self.key_focus, ControlFocus::None | ControlFocus::SharedViaSignal)))
     }
 
     pub(super) fn control_lit(&self, i: usize) -> bool {
