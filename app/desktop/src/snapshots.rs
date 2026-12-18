@@ -138,6 +138,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-base",
             "air75-shared",
             "air75-sources",
+            "air75-refresh",
+            "air75-refreshed",
             "air75-layers",
             "air75-fn",
             "mac-iso",
@@ -836,6 +838,16 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "air75-base" | "air75-shared" => {}
                     "air75-sources" => {
                         studio.close_library(w, cx);
+                        studio.refresh(cx);
+                    }
+                    "air75-refresh" => {
+                        studio.live.as_mut().unwrap().next_read = None;
+                        studio.via_preview_mut().unwrap().start_read(1);
+                        let mut sample = super::standard_keyboard::via::sample();
+                        sample.map.layers[0][15] = 0x14;
+                        studio.finish_via_preview(1, Ok(sample));
+                    }
+                    "air75-refreshed" => {
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
                         studio.open_library(Library::NativeLayers, w, cx);
                     }

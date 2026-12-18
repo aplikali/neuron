@@ -468,6 +468,9 @@ impl Studio {
                 w,
                 cx,
             );
+        } else if self.refreshing_via_position() {
+            // The refreshed position might no longer send the previous signal.
+            return;
         } else if self.via_mode() {
             match key.key.as_str() {
                 "f" if key.modifiers.platform && self.can_find_via() => self.open_library(Library::ViaKeys, w, cx),

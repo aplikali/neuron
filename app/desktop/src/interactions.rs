@@ -7182,3 +7182,119 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
         assert!(!view.read(cx).is_saving());
     });
 }
+
+#[gpui_kit::test]
+fn via_refresh_tracks_the_physical_switch_and_resolves_the_fresh_signal(cx: &mut TestAppContext) {
+    use super::{snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    with_studio(cx, 980., 620., |view, w, cx| {
+        let wired = || {
+            let mut inv = keyboard_inventory();
+            inv.devices[2].name = "NuPhy Air75 V2".into();
+            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+            inv
+        };
+        let duplicate = || {
+            let mut snapshot = sample();
+            snapshot.map.layers[0][15] = 0x13; // Both Insert and P send P.
+            snapshot
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, wired());
+            studio.session.select_slot(2);
+            studio.via_preview_mut().unwrap().set(Ok(duplicate()));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let insert = ("via-position", 14usize);
+        let original = ("via-position", 41usize);
+        w.click(original, cx);
+        w.press("escape", cx);
+        w.press("cmd-r", cx);
+        assert!(view.read(cx).refreshing_via_position());
+        assert!(w.try_find("find-key").is_none());
+        w.press("enter", cx);
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).popup.is_none() && view.read(cx).picker.is_none());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().next_read = None;
+            studio.apply_inventory(wired(), cx);
+            studio.via_preview_mut().unwrap().start_read(1);
+            studio.finish_via_preview(1, Ok(duplicate()));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(original).selected(), Some(true));
+        assert_eq!(w.find(insert).selected(), Some(false));
+        w.click(insert, cx);
+        w.press("escape", cx);
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, _| studio.via_preview_mut().unwrap().start_read(2));
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().next_read = None;
+            studio.via_preview_mut().unwrap().start_read(3);
+            studio.finish_via_preview(2, Ok(duplicate()));
+            assert!(studio.via_keys().is_none());
+            let mut changed = sample();
+            changed.map.layers[0][15] = 0x14;
+            studio.finish_via_preview(3, Ok(changed));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(insert).selected(), Some(true));
+        assert_eq!(view.read(cx).session.control().id.0, "key:q");
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().next_read = None;
+            studio.via_preview_mut().unwrap().start_read(4);
+            let mut changed = sample();
+            changed.map.layers[0][15] = 1;
+            studio.finish_via_preview(4, Ok(changed));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(insert).selected(), Some(true));
+        w.press("enter", cx);
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).popup.is_none() && view.read(cx).picker.is_none());
+        w.click("native", cx);
+        w.click("native-layers", cx);
+        w.click(("option", 7usize), cx);
+        assert_eq!(view.read(cx).via_comparison_position(), Some(14));
+        w.click("via-refresh", cx);
+        assert!(view.read(cx).refreshing_via_position());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().next_read = None;
+            studio.apply_inventory(wired(), cx);
+            studio.via_preview_mut().unwrap().start_read(5);
+            assert!(studio.refreshing_via_position());
+            studio.finish_via_preview(5, Ok(sample()));
+            assert_eq!(studio.via_comparison_position(), Some(14));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(view.read(cx).via_mode());
+        assert_eq!(view.read(cx).session.via_preview().unwrap().layer, 7);
+        assert_eq!(w.find(("via-slot", 14usize)).selected(), Some(true));
+        w.press("cmd-r", cx);
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().next_read = None;
+            studio.via_preview_mut().unwrap().start_read(6);
+            studio.apply_inventory(keyboard_inventory(), cx);
+            assert!(studio.session.via_preview().is_none());
+            studio.apply_inventory(wired(), cx);
+            studio.finish_via_preview(6, Ok(duplicate()));
+            assert!(studio.via_keys().is_none());
+            studio.via_preview_mut().unwrap().start_read(7);
+            studio.finish_via_preview(7, Ok(sample()));
+            assert!(!studio.via_mode());
+            assert_eq!(studio.session.via_preview().unwrap().layer, 0);
+            assert_eq!(studio.via_comparison_position(), None);
+            assert!(studio.live.as_ref().unwrap().test_command.is_none());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(insert).selected(), Some(false));
+    });
+}
