@@ -21,6 +21,7 @@ pub enum Op {
     ReadingPresets(u64),
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
+    Polling(neuron_io::PollingTarget, u16),
     Sensitivity(hardware::Sensitivity),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
@@ -84,6 +85,7 @@ impl Op {
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
+            Polling(..) => "Fréquence d’interrogation",
             PresetsSaved(_) => "Paliers DPI vérifiés",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
@@ -474,6 +476,9 @@ impl Studio {
             cx,
             Self::close_op,
         )));
+        if let Polling(target, hz) = op {
+            return frame.child(panel.child(self.polling_panel(target, *hz, cx)));
+        }
         if let Presets(draft) = op {
             return frame.child(panel.w(px(540.)).child(self.preset_panel(draft, cx)));
         }

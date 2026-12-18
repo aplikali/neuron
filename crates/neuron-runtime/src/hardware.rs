@@ -9,6 +9,7 @@ pub enum HardwareCommand {
     Activate { from: u8, to: u8 },
     Dpi(DpiStep),
     SetDpi(DpiChange),
+    Polling(neuron_io::PollingTarget, u16),
     SavePresets(PresetTarget, PresetEdit),
     SetStick(neuron_devices::razer::tartarus::StickChange),
     Create,
@@ -53,6 +54,19 @@ impl HardwareCommand {
             Self::Activate { from, to } => o.active == *from && holds(to),
             Self::SetStick(change) => {
                 Self::supports_stick_edit(d) && d.keymaps.as_ref().is_some_and(|maps| change.matches(o.active, maps))
+            }
+            Self::Polling(target, hz) => {
+                mouse
+                    && !d.bluetooth
+                    && target.supported()
+                    && target.unit == d.id
+                    && target.address == d.address()
+                    && neuron_io::units::read_by_serial(d)
+                    && target.active == o.active
+                    && holds(&o.active)
+                    && d.polling_hz == Some(target.hz)
+                    && *hz != target.hz
+                    && neuron_devices::razer::report::commands::set_polling_rate(*hz).is_some()
             }
             Self::SavePresets(target, edit) => {
                 mouse
@@ -180,6 +194,7 @@ impl Reader {
                 self.devices.set_tartarus_stick(id, address, change, self.config.clone())?;
             }
             HardwareCommand::SetDpi(change) => self.devices.set_current_dpi(id, address, change)?,
+            HardwareCommand::Polling(target, hz) => self.devices.set_polling_rate(target, hz, self.config.clone())?,
             HardwareCommand::SavePresets(target, edit) => {
                 self.devices.dpi_presets(target, Some((edit, self.config.clone())))?;
             }
@@ -299,6 +314,31 @@ mod tests {
         reject(|d| d.keymaps.as_mut().unwrap().active = 3);
         reject(|d| d.keymaps.as_mut().unwrap().stick.orientation = Some(Orientation::Rotated));
         reject(|d| d.keymaps.as_mut().unwrap().stick.mode = Some(StickMode::EightWay));
+    }
+
+    #[test]
+    fn polling_requires_the_live_mouse_port_profile_and_rate() {
+        let mut d = device(DeviceKind::Mouse);
+        d.id = "razer:TEST123".into();
+        d.serial = Some("TEST123".into());
+        d.location = Some(42);
+        d.polling_hz = Some(1000);
+        for connection in ["1532:00e8", "1532:00aa", "1532:00ab"] {
+            d.connection = connection.into();
+            let target = neuron_io::PollingTarget { unit: d.id.clone(), address: d.address(), active: 3, hz: 1000 };
+            let cmd = Polling(target, 500);
+            assert!(cmd.validate(&d).is_ok());
+            let reject = |mutate: fn(&mut DeviceStatus)| {
+                let mut other = d.clone();
+                mutate(&mut other);
+                assert!(cmd.validate(&other).is_err());
+            };
+            reject(|d| d.polling_hz = Some(125));
+            reject(|d| d.serial = None);
+            reject(|d| d.location = Some(43));
+            reject(|d| d.bluetooth = true);
+            reject(|d| d.onboard.as_mut().unwrap().active = 1);
+        }
     }
 
     #[test]

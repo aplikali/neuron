@@ -143,6 +143,17 @@ pub mod commands {
     pub fn polling_rate() -> Command {
         Command::new(0x00, 0x85, 0x01, &[])
     }
+    /// Standard 00/05, as in OpenRazer's razer_chroma_misc_set_polling_rate.
+    /// The separate HyperPolling protocol uses different codes.
+    pub fn set_polling_rate(hz: u16) -> Option<Command> {
+        let code = match hz {
+            1000 => 1,
+            500 => 2,
+            125 => 8,
+            _ => return None,
+        };
+        Some(Command::new(0, 5, 1, &[code]))
+    }
     pub fn dpi() -> Command {
         Command::new(0x04, 0x85, 0x07, &[LIVE])
     }
@@ -274,7 +285,8 @@ pub mod decode {
         (slots, held.collect())
     }
     pub fn polling_rate_hz(r: &Reply) -> Option<u16> {
-        match r.args[0] {
+        let &[code] = r.payload()? else { return None };
+        match code {
             0x01 => Some(1000),
             0x02 => Some(500),
             0x08 => Some(125),
@@ -326,6 +338,27 @@ mod tests {
         r[..bytes.len()].copy_from_slice(&bytes);
         r[88] = checksum(&r);
         r
+    }
+
+    #[test]
+    fn standard_polling_rate_uses_only_known_single_byte_values() {
+        // Both USB receivers returned 01 initially and 02 at 500 Hz on 2026-12-18.
+        let mut reply = Reply::parse(&padded("02 1f 00 00 00 01 00 85 01")).unwrap();
+        for (rate, code) in [(1000, 1), (500, 2), (125, 8)] {
+            reply.args[0] = code;
+            assert_eq!(decode::polling_rate_hz(&reply), Some(rate));
+            assert_eq!(commands::set_polling_rate(rate), Some(Command::new(0, 5, 1, &[code])));
+        }
+        for rate in [0, 250, 2000, 4000, 8000] {
+            assert!(commands::set_polling_rate(rate).is_none());
+        }
+        reply.args[0] = 4;
+        assert_eq!(decode::polling_rate_hz(&reply), None);
+        reply.args[0] = 1;
+        for size in [0, 2, 81] {
+            reply.size = size;
+            assert_eq!(decode::polling_rate_hz(&reply), None);
+        }
     }
 
     /// The Basilisk's buttons, read on 2026-12-10.

@@ -542,6 +542,21 @@ The stored presets stay intact. A preset step, a profile switch or the end of a 
 can restore a preset value. In the demo, stepping away and back returns to 1600 DPI.
 For a change only while a button is held, use **Maintenir les DPI** instead.
 
+### Mouse polling rate
+
+On an identified Basilisk V3 Pro or Naga V3 Pro, open **Réglages → Fréquence**
+and select 125, 500 or 1000 Hz. **Actuelle** shows the last value reported by the
+mouse. Choosing a value only changes the preview. Click **Appliquer** to update
+the connected mouse, even if you are previewing another profile in the editor.
+The demo offers **Simuler** instead. Bluetooth, unknown rates and unverified
+connections do not offer this control.
+
+Neuron checks the port, serial number, active profile and original frequency,
+backs up the previous setting under `backups/`, checks again, then sends one
+write and reads the rate back. If confirmation fails, refresh with ⌘R before
+trying again. The displayed value is the configured rate, not a measurement
+of USB traffic. No profile switch or DPI write is involved.
+
 ### Saved DPI stages
 
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use
