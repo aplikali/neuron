@@ -85,6 +85,14 @@ pub fn button(
     cx: &Context<Studio>,
     callback: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
 ) -> ObservedElement<Stateful<Div>> {
+    button_with_click(id, name, cx, move |studio, _, w, cx| callback(studio, w, cx))
+}
+pub fn button_with_click(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &Context<Studio>,
+    callback: impl Fn(&mut Studio, &ClickEvent, &mut Window, &mut Context<Studio>) + 'static,
+) -> ObservedElement<Stateful<Div>> {
     row()
         .id(id)
         .test_support()
@@ -95,8 +103,8 @@ pub fn button(
         .rounded(px(8.))
         .gap(px(8.))
         .justify_center()
-        .on_click(cx.listener(move |studio, _, w, cx| {
-            callback(studio, w, cx);
+        .on_click(cx.listener(move |studio, event, w, cx| {
+            callback(studio, event, w, cx);
             cx.notify();
         }))
 }

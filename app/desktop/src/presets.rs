@@ -117,9 +117,12 @@ impl Studio {
         self.open_op(Op::Presets(Box::new(Draft { target, count: fields.len(), before, fields, review: None })), w, cx);
     }
 
-    pub(super) fn confirm_presets(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_presets(&mut self, reviewing: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(Op::Presets(d)) = &self.modal else { return };
-        if self.is_saving() || self.preset_target(d.target.profile).as_ref() != Some(&d.target) {
+        if reviewing != d.review.is_some()
+            || self.is_saving()
+            || self.preset_target(d.target.profile).as_ref() != Some(&d.target)
+        {
             return;
         }
         let Some(edit) = d.edit(cx) else {
@@ -269,12 +272,22 @@ impl Studio {
                     .child(bold(cancel, 13., t.sub)),
                 )
                 .child(
-                    button("confirm-op", apply, cx, Self::confirm_presets)
-                        .h(px(35.))
-                        .px(px(13.))
-                        .bg(rgb(t.text))
-                        .when(!valid, |b| b.opacity(0.4).cursor_default())
-                        .child(bold(apply, 13., t.bg)),
+                    button_with_click(
+                        if review { "write-presets" } else { "confirm-op" },
+                        apply,
+                        cx,
+                        move |s, event, w, cx| {
+                            // A shorter review can put the write button under the first click.
+                            if event.click_count() == 1 {
+                                s.confirm_presets(review, w, cx);
+                            }
+                        },
+                    )
+                    .h(px(35.))
+                    .px(px(13.))
+                    .bg(rgb(t.text))
+                    .when(!valid, |b| b.opacity(0.4).cursor_default())
+                    .child(bold(apply, 13., t.bg)),
                 ),
         )
     }

@@ -66,10 +66,9 @@ impl Presets {
         bytes[2] = axes.len() as u8;
         bytes[1] = self.selected().min(bytes[2]);
         for (i, (&(x, y), row)) in axes.iter().zip(bytes[3..].as_chunks_mut::<7>().0.iter_mut()).enumerate() {
-            if self.axes().nth(i) == Some((x, y)) {
-                continue;
-            }
-            if [x, y].into_iter().any(|d| !(100..=30_000).contains(&d) || d % 50 != 0) {
+            let old = self.axes().nth(i);
+            let valid = |d: u16| (100..=30_000).contains(&d) && d.is_multiple_of(50);
+            if (!valid(x) && old.map(|a| a.0) != Some(x)) || (!valid(y) && old.map(|a| a.1) != Some(y)) {
                 return None;
             }
             row[0] = self.0[3] + i as u8;
@@ -115,6 +114,15 @@ mod tests {
         expected[5] = 194;
         assert_eq!(change.command(), Command::new(4, 6, 38, &expected));
         assert_eq!(change.after().edit(&original).unwrap().after(), &table);
+    }
+
+    #[test]
+    fn only_changed_axes_must_match_the_step() {
+        let table = Presets::parse(5, &[5, 1, 1, 1, 1, 144, 1, 169, 7, 9]).unwrap();
+        let change = table.edit(&[(450, 425)]).unwrap();
+        assert_eq!(change.after().bytes(), &[5, 1, 1, 1, 1, 194, 1, 169, 7, 9]);
+        assert!(table.edit(&[(450, 475)]).is_none());
+        assert!(table.edit(&[(425, 425)]).is_none());
     }
 
     #[test]

@@ -7727,7 +7727,7 @@ fn saved_dpi_presets_review_is_separate_from_live_dpi(cx: &mut TestAppContext) {
         w.click("cancel-op", cx);
         assert!(w.find(("preset-axes", 0usize)).visible());
         w.click("confirm-op", cx);
-        w.click("confirm-op", cx);
+        w.click("write-presets", cx);
         assert!(view.read(cx).modal.is_none());
         let s = &view.read(cx).session;
         let r = s.unit().reading.as_ref().unwrap();
@@ -7768,25 +7768,26 @@ fn saved_dpi_presets_target_the_preview_and_reject_a_changed_connection(cx: &mut
                 studio.show_presets(target, Ok(super::demo::presets(5)), w, cx);
             });
             w.render_frame(cx);
-            w.click(("dpi-count", 3usize), cx);
-            w.click("confirm-op", cx);
+            w.click(("dpi-count", 2usize), cx);
+            // The review button and final action can overlap at the same pointer position.
+            w.double_click("confirm-op", cx);
             w.press("enter", cx);
             assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
             if stale {
                 view.update(cx, |studio, cx| {
                     studio.session.units[0].reading.as_mut().unwrap().address = "1532:00ab@0000002b".into();
-                    studio.confirm_presets(w, cx);
+                    studio.confirm_presets(true, w, cx);
                 });
                 assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
                 w.press("escape", cx);
             } else {
-                w.click("confirm-op", cx);
+                w.click("write-presets", cx);
                 let Some(Cmd::SavePresets(target, edit)) = &view.read(cx).live.as_ref().unwrap().test_command else {
                     panic!()
                 };
                 assert_eq!(
                     (target.active, target.profile, edit.after().profile(), edit.after().axes().len()),
-                    (1, 5, 5, 3)
+                    (1, 5, 5, 2)
                 );
             }
         }

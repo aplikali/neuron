@@ -808,7 +808,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                             d.fields[2] = hardware::DpiAxes::new((2400, 1850), w, cx);
                         }
                     }
-                    "dpi-presets" => studio.confirm_presets(w, cx),
+                    "dpi-presets" => studio.confirm_presets(false, w, cx),
                     "dpi-review" => {
                         studio.close_op(w, cx);
                         let s = &mut studio.session;
