@@ -80,16 +80,12 @@ impl Studio {
             let ink = t.segment_ink(selected);
             let choice = StickEdit::new(&self.session, StickAction::Mode(mode));
             bar = bar.child(
-                segment(t, selected, id, label, cx, move |s, w, cx| {
-                    if enabled && !selected {
-                        s.preview_stick(choice.clone(), w, cx);
-                    }
+                segment_with_enabled(t, selected, enabled && !selected, id, label, cx, move |s, w, cx| {
+                    s.preview_stick(choice.clone(), w, cx);
                 })
                 .h(px(24.))
                 .gap(px(5.))
                 .px(px(6.))
-                .when(!enabled || selected, |d| d.cursor_default())
-                .when(!enabled && !selected, |d| d.hover(move |h| h.bg(rgb(t.panel))))
                 .child(diagram(mode, 16., ink))
                 .child(bold(label, 12., ink)),
             );

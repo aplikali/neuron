@@ -129,11 +129,28 @@ pub fn segment(
     cx: &Context<Studio>,
     callback: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
 ) -> ObservedElement<Stateful<Div>> {
-    button(id, name, cx, callback).aria_selected(selected).h(px(32.)).when_else(
-        selected,
-        |d| d.bg(rgb(t.text)),
-        |d| d.hover(move |d| d.bg(rgb(t.hover))),
-    )
+    segment_with_enabled(t, selected, true, id, name, cx, callback)
+}
+
+pub fn segment_with_enabled(
+    t: Palette,
+    selected: bool,
+    enabled: bool,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &Context<Studio>,
+    callback: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> ObservedElement<Stateful<Div>> {
+    button(id, name, cx, move |s, w, cx| {
+        if enabled {
+            callback(s, w, cx);
+        }
+    })
+    .aria_selected(selected)
+    .h(px(32.))
+    .when(selected, |d| d.bg(rgb(t.text)))
+    .when(!enabled, |d| d.cursor_default())
+    .when(enabled && !selected, |d| d.hover(move |d| d.bg(rgb(t.hover))))
 }
 
 pub fn tool(
