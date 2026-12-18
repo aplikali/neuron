@@ -249,7 +249,14 @@ and the list always use the simple layer menu.
 
 In **Neuron**, click a key on the selected layer to bind its signal. If Insert
 was changed to P, that position shows P with a small Ins. Both P keys open the
-same Neuron binding, even across VIA layers. Keys without a Neuron signal open
+same Neuron binding, even across VIA layers. **Affectation partagée** lists each
+position and layer that explicitly sends the same signal. Filter by physical key
+or layer, then select a row to preview that position without activating a layer.
+Only the chosen position is highlighted while editing. **Tester** highlights all
+matching positions on the displayed layer because the signal alone cannot
+identify a physical key. Inherited and disabled cells have no explicit signal.
+
+Keys without a Neuron signal open
 their physical VIA position on the selected layer. A ▽ inherits from the lower
 active layers. Select the layer that supplies the key to bind its signal.
 The US and French guides and the complete list remain available. On Bluetooth,

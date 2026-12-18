@@ -6949,6 +6949,88 @@ fn via_layers_compare_one_physical_position_without_activating_or_editing(cx: &m
 }
 
 #[gpui_kit::test]
+fn via_sources_follow_the_selected_switch_and_share_only_explicit_signals(cx: &mut TestAppContext) {
+    use super::{Key, Library::ViaSources, snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = keyboard_inventory();
+            inv.devices[2].name = "NuPhy Air75 V2".into();
+            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select_slot(2);
+            let mut snapshot = sample();
+            snapshot.map.layers[0][15] = 0x13; // Insert sends P.
+            snapshot.map.layers[1][15] = 0;
+            snapshot.map.layers[2][15] = 0x5227;
+            snapshot.map.layers[7][14] = 0x13; // Delete sends P.
+            studio.via_preview_mut().unwrap().set(Ok(snapshot));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let key = Key(0x13);
+        let insert = ("via-position", 14usize);
+        let original = ("via-position", 41usize);
+        let delete = ("via-position", 15usize);
+        {
+            let s = &view.read(cx).session;
+            assert_eq!(s.via_sources(key), [(0, 14), (0, 41), (7, 15)]);
+            for code in [0, 1, 0x5227, 0x7e0b] {
+                assert!(s.via_sources(Key(code)).is_empty());
+            }
+            assert_eq!(ViaSources(key).results(s, "P"), [1]);
+            assert_eq!(ViaSources(key).results(s, "7 del"), [2]);
+            assert_eq!(ViaSources(key).results(s, "Couche 7"), [2]);
+            assert!(s.via_source_matches(0, 7, "f7"));
+            assert!(!s.via_source_matches(0, 7, "couche 7"));
+        }
+        w.click("activity", cx);
+        w.click(insert, cx);
+        assert!(view.read(cx).session.trace.is_some());
+        assert_eq!(w.find(insert).selected(), Some(true));
+        assert_eq!(w.find(original).selected(), Some(true));
+        w.click("done", cx);
+        w.click(insert, cx);
+        assert_eq!(w.find(insert).selected(), Some(true));
+        assert_eq!(w.find(original).selected(), Some(false));
+        assert_eq!(w.find("via-sources").label(), Some("Affectation partagée · 3 positions VIA"));
+        w.click("via-sources", cx);
+        assert_eq!(w.find(("option", 0usize)).label(), Some("Couche 0 · INSERT"));
+        assert_eq!(w.find(("option", 0usize)).selected(), Some(true));
+        w.click(("option", 1usize), cx);
+        assert_eq!(w.find(insert).selected(), Some(false));
+        assert_eq!(w.find(original).selected(), Some(true));
+        w.press("enter", cx);
+        w.click("via-sources", cx);
+        w.input("7", cx);
+        w.press("enter", cx);
+        assert_eq!(w.find(delete).selected(), Some(true));
+        assert!(view.read(cx).popup.is_none() && view.read(cx).modal.is_none());
+        assert_eq!(view.read(cx).session.control().id.0, "key:p");
+        w.press("enter", cx);
+        w.click("via-sources", cx);
+        w.press("escape", cx);
+        assert_eq!(w.find(delete).selected(), Some(true));
+        w.press("enter", cx);
+        w.click("via-sources", cx);
+        w.input("ins", cx);
+        view.update(cx, |studio, cx| studio.inventory_changed(cx));
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).switcher.is_some());
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.via_preview().unwrap().layer, 7);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        view.update(cx, |studio, _| {
+            studio.via_preview_mut().unwrap().set(Ok(sample()));
+            assert_eq!(studio.session.via_sources(key), [(0, 41)]);
+            studio.via_preview_mut().unwrap().invalidate();
+            assert!(studio.session.via_sources(key).is_empty());
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut TestAppContext) {
     use super::{editor::Op, snapshots::keyboard_inventory, standard_keyboard::via::sample};
     with_studio(cx, 980., 620., |view, w, cx| {

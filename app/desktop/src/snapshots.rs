@@ -136,6 +136,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-edit",
             "air75-action",
             "air75-base",
+            "air75-shared",
+            "air75-sources",
             "air75-layers",
             "air75-fn",
             "mac-iso",
@@ -174,6 +176,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "air75-shared" {
+                        w.click(("via-position", 14usize), cx);
+                    }
+                    if name == "air75-sources" {
+                        w.click("via-sources", cx);
+                    }
                     if name == "air75-action" {
                         w.click(("via-tab", 1usize), cx);
                         w.click(("via-target", 7usize), cx);
@@ -820,11 +828,17 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.close_op(w, cx);
                         let mut sample = super::standard_keyboard::via::sample();
                         sample.map.layers[0][15] = 0x13;
+                        sample.map.layers[7][14] = 0x13;
                         studio.via_preview_mut().unwrap().set(Ok(sample));
                         studio.set_via_mode(false, w, cx);
                         w.resize(size(px(980.), px(620.)));
                     }
-                    "air75-base" => studio.open_library(Library::NativeLayers, w, cx),
+                    "air75-base" | "air75-shared" => {}
+                    "air75-sources" => {
+                        studio.close_library(w, cx);
+                        studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
+                        studio.open_library(Library::NativeLayers, w, cx);
+                    }
                     "air75-layers" => {
                         studio.close_library(w, cx);
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
