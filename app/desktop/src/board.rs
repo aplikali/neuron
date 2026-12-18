@@ -113,6 +113,11 @@ impl Studio {
             }
         }
         if self.via_mode() {
+            if self.can_find_via() {
+                right = right.child(tool("search", "Rechercher dans cette couche   ⌘F", t, cx, |s, w, cx| {
+                    s.open_library(Library::ViaKeys, w, cx)
+                }));
+            }
             right = right.child(tool("refresh-cw", "Relire le clavier   ⌘R", t, cx, |s, _, cx| s.refresh(cx)));
         } else if unit.kind.standard_keyboard() {
             let hint =

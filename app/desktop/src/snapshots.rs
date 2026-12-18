@@ -131,6 +131,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "recovery-done",
             "air75",
             "air75-via",
+            "air75-search",
             "air75-edit",
             "air75-action",
             "air75-base",
@@ -794,7 +795,17 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
                         studio.set_via_mode(true, w, cx);
                     }
-                    "air75-via" => {}
+                    "air75-via" => {
+                        let mut sample = super::standard_keyboard::via::sample();
+                        sample.map.layers[0][15] = 0x13;
+                        studio.via_preview_mut().unwrap().set(Ok(sample));
+                        studio.open_library(Library::ViaKeys, w, cx);
+                        studio.filter.update(cx, |f, cx| f.set_value("p", w, cx));
+                    }
+                    "air75-search" => {
+                        studio.close_library(w, cx);
+                        studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
+                    }
                     "air75-edit" => {}
                     "air75-action" => {
                         studio.close_op(w, cx);

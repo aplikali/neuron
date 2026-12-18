@@ -470,6 +470,7 @@ impl Studio {
             );
         } else if self.via_mode() {
             match key.key.as_str() {
+                "f" if key.modifiers.platform && self.can_find_via() => self.open_library(Library::ViaKeys, w, cx),
                 "escape" => self.set_via_mode(false, w, cx),
                 "left" | "right" | "up" | "down" => self.move_on_keyboard(&key.key),
                 "enter" if !ev.is_held => {

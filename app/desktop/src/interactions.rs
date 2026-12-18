@@ -6778,6 +6778,85 @@ fn configuration_backup_retries_without_saving_a_draft_or_starting_routing(cx: &
 }
 
 #[gpui_kit::test]
+fn via_search_selects_positions_on_the_displayed_layer_without_editing(cx: &mut TestAppContext) {
+    use super::{Library::ViaKeys, snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = keyboard_inventory();
+            inv.devices[2].name = "NuPhy Air75 V2".into();
+            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select_slot(2);
+            let mut snapshot = sample();
+            snapshot.map.layers[0][15] = 0x13; // Insert and P both send P.
+            snapshot.map.layers[7][15] = 0x5264;
+            snapshot.map.layers[7][14] = 0;
+            studio.via_preview_mut().unwrap().set(Ok(snapshot));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        let selected = |cx: &App| view.read(cx).session.via_preview().unwrap().selected;
+        {
+            let s = &view.read(cx).session;
+            assert_eq!(ViaKeys.results(s, "").len(), 84);
+            assert_eq!(ViaKeys.results(s, "P"), [14, 41]);
+            assert_eq!(ViaKeys.results(s, "insert"), [14]);
+            assert_eq!(ViaKeys.results(s, "ins p"), [14]);
+            assert!(ViaKeys.results(s, "ins e").is_empty());
+            assert_eq!(ViaKeys.results(s, "MO(1)"), [79]);
+            assert_eq!(ViaKeys.results(s, "mo"), [79]);
+            assert!(ViaKeys.results(s, "to").is_empty());
+            assert_eq!(ViaKeys.results(s, "pgup"), [30]);
+            assert_eq!(ViaKeys.results(s, "maintenir 1"), [79]);
+            assert_eq!(ViaKeys.results(s, "commande droite"), [78]);
+            assert_eq!(ViaKeys.results(s, "f1")[0], 1);
+            assert!(ViaKeys.results(s, "TG(4)").is_empty());
+        }
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        assert_eq!(w.find(("option", 14usize)).label(), Some("INSERT · P"));
+        assert_eq!(w.find(("option", 41usize)).label(), Some("P · P"));
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert_eq!(selected(cx), Some(41));
+        assert!(view.read(cx).modal.is_none());
+        w.click("search", cx);
+        w.input("ins", cx);
+        w.click(("option", 14usize), cx);
+        assert_eq!(selected(cx), Some(14));
+        assert!(view.read(cx).modal.is_none());
+        w.press("cmd-shift-l", cx);
+        w.click(("option", 7usize), cx);
+        w.press("cmd-f", cx);
+        w.input("tg", cx);
+        assert_eq!(w.find(("option", 14usize)).label(), Some("INSERT · TG(4) · Basculer"));
+        w.press("escape", cx);
+        assert_eq!(selected(cx), Some(14));
+        {
+            let s = &view.read(cx).session;
+            assert_eq!(ViaKeys.results(s, "heriter").len(), 82);
+            assert_eq!(ViaKeys.results(s, "aucune"), [15]);
+            assert_eq!(ViaKeys.results(s, "basculer"), [14]);
+            assert_eq!(ViaKeys.results(s, "p"), [41]);
+        }
+        w.press("cmd-f", cx);
+        w.input("aucune", cx);
+        view.update(cx, |studio, cx| studio.inventory_changed(cx));
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert_eq!(selected(cx), Some(14));
+        assert!(view.read(cx).switcher.is_some());
+        w.press("escape", cx);
+        let studio = view.read(cx);
+        assert!(studio.via_mode() && studio.modal.is_none());
+        assert_eq!(studio.session.via_preview().unwrap().layer, 7);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut TestAppContext) {
     use super::{editor::Op, snapshots::keyboard_inventory, standard_keyboard::via::sample};
     with_studio(cx, 980., 620., |view, w, cx| {

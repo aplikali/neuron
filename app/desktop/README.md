@@ -247,7 +247,13 @@ active layers. Select the layer that supplies the key to bind its signal.
 The US and French guides and the complete list remain available. On Bluetooth,
 use those guides to edit Neuron bindings. Use ⌘R after changes in another configurator.
 
-In **VIA**, click a physical key on the selected layer and choose a replacement,
+In **VIA**, use the magnifier or ⌘F to search the displayed layer by physical key
+or assignment. Try `MO(1)`, `TG`, `maintenir`, `hériter` or `aucune`. If both Insert
+and P send P, searching for `p` shows both positions. Choose a result to highlight
+its physical key. Escape cancels the search. Searching uses the last reading and
+leaves the keyboard untouched.
+
+Press Enter on a highlighted key or click a physical key to choose a replacement,
 a media action, **Aucune** to disable the key, or **Hériter** to fall through to
 a lower active layer (above layer 0). Check the position and layer, confirm with
 **Écrire sur le clavier**, and keep the cable connected until verification finishes.
