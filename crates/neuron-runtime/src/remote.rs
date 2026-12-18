@@ -124,6 +124,7 @@ fn device_command(parts: &[&str]) -> Option<DeviceCommand> {
     }
     Some(match *parts {
         ["profile", n] => DeviceCommand::Profile { profile: number(n)? },
+        ["dpi", "stage", n @ ("1" | "2" | "3" | "4" | "5")] => DeviceCommand::DpiStage { stage: number(n)? },
         ["dpi", "up"] => DeviceCommand::Dpi { step: DpiStep::Up },
         ["dpi", "down"] => DeviceCommand::Dpi { step: DpiStep::Down },
         ["dpi", "cycle"] => DeviceCommand::Dpi { step: DpiStep::Cycle },
@@ -520,6 +521,13 @@ fn device_lines(base: &str, device: &DeviceStatus, names: Option<&BTreeMap<u8, S
         lines.push((url("dpi/up"), "Palier DPI suivant".into()));
         lines.push((url("dpi/down"), "Palier DPI précédent".into()));
         lines.push((url("dpi/cycle"), "Palier DPI suivant, puis le premier après le dernier".into()));
+        if device.can_select_dpi_stage() {
+            for (i, (x, y)) in device.dpi_stages.iter().zip(&device.live_stage_y).enumerate() {
+                let stage = i + 1;
+                let axes = if x == y { x.to_string() } else { format!("{x} × {y}") };
+                lines.push((url(&format!("dpi/stage/{stage}")), format!("Palier {stage} · {axes} DPI")));
+            }
+        }
         if neuron_io::service::supports_remote_hold(device, DeviceCommand::DpiHold { dpi: 400 }) {
             lines.push((
                 url("dpi/hold/400/press"),
@@ -662,6 +670,42 @@ mod tests {
         ] {
             assert_eq!(parse(&format!("/device/{path}")), None, "{path}");
         }
+    }
+
+    #[test]
+    fn dpi_stage_urls_target_only_available_live_stages() {
+        let mut mouse = DeviceStatus {
+            id: "razer:MOUSE".into(),
+            serial: Some("MOUSE".into()),
+            location: Some(12),
+            vendor_id: 0x1532,
+            connection: "1532:00e8".into(),
+            kind: Some(DeviceKind::Mouse),
+            dpi_stage: Some(1),
+            dpi_stages: vec![400, 800],
+            live_stage_y: vec![400, 950],
+            ..Default::default()
+        };
+        let stages = |d: &DeviceStatus| {
+            device_lines("", d, None).into_iter().filter(|(path, _)| path.contains("/dpi/stage/")).collect::<Vec<_>>()
+        };
+        let lines = stages(&mouse);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1].1, "Palier 2 · 800 × 950 DPI");
+        for (i, (path, _)) in lines.iter().enumerate() {
+            assert_eq!(parse(path), device(&mouse.id, DeviceCommand::DpiStage { stage: i as u8 + 1 }));
+        }
+        for suffix in ["0", "6", "-1", "1/press", "2/release", "256", "+2", "01"] {
+            assert_eq!(parse(&format!("/device/razer:MOUSE/dpi/stage/{suffix}")), None);
+        }
+        mouse.bluetooth = true;
+        assert!(stages(&mouse).is_empty());
+        mouse.bluetooth = false;
+        mouse.location = None;
+        assert!(stages(&mouse).is_empty());
+        mouse.location = Some(12);
+        mouse.live_stage_y.clear();
+        assert!(stages(&mouse).is_empty());
     }
 
     #[test]

@@ -153,6 +153,10 @@ pub enum DeviceCommand {
     Dpi {
         step: DpiStep,
     },
+    /// Selects a one-based stage in the current live table, without changing stored profiles.
+    DpiStage {
+        stage: u8,
+    },
     /// Holds a mouse at `dpi` while the input is held (a sniper button), then puts back the DPI it
     /// had.
     DpiHold {

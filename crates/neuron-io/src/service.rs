@@ -341,6 +341,10 @@ impl DeviceService {
                                     played
                                 }
                                 DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
+                                DeviceCommand::DpiStage { .. } if release => Ok(()),
+                                DeviceCommand::DpiStage { stage } => {
+                                    dpi::select_stage(ensure_api(&mut api), &holds, &unit, &device, stage)
+                                }
                                 DeviceCommand::Dpi { step } => {
                                     dpi::apply(ensure_api(&mut api), &mut holds, &unit, &device, DpiRequest::Step(step))
                                 }
@@ -652,8 +656,8 @@ impl DeviceService {
     /// the device thread does it after what it is busy with, in order. With `release`, ends a command
     /// that lasts while its input is held (`DeviceCommand::held`).
     pub fn command(&self, device: &str, command: DeviceCommand, release: bool) {
-        let at = match self.address(device) {
-            Ok(at) => at,
+        let (at, unit) = match self.reach(device) {
+            Ok(pair) => pair,
             Err(e) => return eprintln!("[device] {e}"),
         };
         if razer_ble::is_bluetooth(&at) {
@@ -669,7 +673,6 @@ impl DeviceService {
             }
             return;
         }
-        let unit = self.unit(device);
         let request = Request::Command { device: at, unit, command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
         if matches!(command, DeviceCommand::Profile { .. }) && !release {
@@ -782,7 +785,8 @@ impl DeviceService {
         if command.held() {
             return Err("Utilise les commandes d’appui et de relâchement.".into());
         }
-        let result = self.run_command_now(&self.address(device)?, self.unit(device), command);
+        let (at, unit) = self.reach(device)?;
+        let result = self.run_command_now(&at, unit, command);
         if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
             self.changed(device);
         }

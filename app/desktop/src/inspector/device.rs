@@ -77,6 +77,11 @@ impl Studio {
             return None;
         }
         match command {
+            Command::DpiStage { stage }
+                if unit.kind.is_mouse()
+                    && !r.bluetooth
+                    && r.can_select_dpi_stage
+                    && (1..=r.stages.len()).contains(&usize::from(stage)) => {}
             Command::Dpi { .. } if unit.kind.is_mouse() && !r.bluetooth => {}
             Command::DpiHold { .. } if unit.kind.is_mouse() && !r.bluetooth => {
                 let dpi = Self::read_dpi(p.dpi.as_ref()?, cx)?;
@@ -265,6 +270,24 @@ impl Studio {
                                 text("DPI jusqu’au relâchement · 100 à 30 000 par 50", 12., t.sub)
                             }),
                     );
+                }
+                if r.can_select_dpi_stage {
+                    let mut stages = row().gap(px(6.)).flex_shrink_0();
+                    let mut title = row().justify_between().child(section("Palier du profil actif", t));
+                    for (i, (x, y)) in r.stages.iter().zip(&r.live_stage_y).enumerate() {
+                        let stage = (i + 1) as u8;
+                        let command = Command::DpiStage { stage };
+                        let axes = if x == y { x.to_string() } else { format!("{x} × {y}") };
+                        let value = format!("{axes} DPI");
+                        if selected == Some(command) {
+                            title = title.child(bold(value.clone(), 13., t.accent));
+                        }
+                        stages = stages.child(
+                            option("dpi-stage", i + 1, stage.to_string(), command)
+                                .tooltip(move |w, cx| Tooltip::new(value.clone()).build(w, cx)),
+                        );
+                    }
+                    body = body.child(title).child(stages);
                 }
             } else if r.bluetooth {
                 body = body.child(text("En Bluetooth, seuls les profils natifs sont disponibles.", 13., t.sub));

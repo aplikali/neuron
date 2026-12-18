@@ -12,14 +12,29 @@ pub struct PresetEdit {
     after: Presets,
 }
 
+/// Build only a volatile stage selection. Keep the saved-profile editor
+/// closed to slot zero, even though the two tables share a wire format.
+pub fn select_live_stage(payload: &[u8], stage: u8) -> Option<(Command, (u16, u16))> {
+    let mut table = Presets::parse_table(commands::LIVE, payload)?;
+    let axes = table.axes().nth(usize::from(stage.checked_sub(1)?))?;
+    table.0[1] = stage;
+    Some((commands::set_dpi_stages(table.bytes()), axes))
+}
+
 impl Presets {
     /// 04/86 uses seven bytes per stage. Keep the two opaque bytes and the
     /// device's index convention. Reject incomplete or ambiguous records.
     pub fn parse(profile: u8, payload: &[u8]) -> Option<Self> {
+        if !(1..=5).contains(&profile) {
+            return None;
+        }
+        Self::parse_table(profile, payload)
+    }
+
+    fn parse_table(profile: u8, payload: &[u8]) -> Option<Self> {
         let &[slot, selected, count, first, ..] = payload else { return None };
         let len = 3 + usize::from(count) * 7;
         if slot != profile
-            || !(1..=5).contains(&profile)
             || !(1..=5).contains(&count)
             || !(1..=count).contains(&selected)
             || first > 1

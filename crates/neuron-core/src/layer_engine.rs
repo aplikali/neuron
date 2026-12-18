@@ -1073,6 +1073,20 @@ mod tests {
     }
 
     #[test]
+    fn dpi_stage_serializes_the_number_and_runs_only_on_press() {
+        let target = "razer:TEST";
+        let command = DeviceCommand::DpiStage { stage: 2 };
+        assert_eq!(serde_json::to_value(command).unwrap(), serde_json::json!({"type":"dpi_stage","stage":2}));
+        let mut engine = LayerEngine::new(Profile {
+            name: "Desk".into(),
+            layers: vec![Layer::new("base", "Base").bind(NAGA, "forward", device(target, command))],
+        });
+        assert_eq!(engine.press(&naga(), &i("forward")), outputs(&[Output::Device { device: target.into(), command }]));
+        assert_eq!(engine.press(&naga(), &i("forward")), Reaction::default());
+        assert_eq!(engine.release(&naga(), &i("forward")), Reaction::default());
+    }
+
+    #[test]
     fn tartarus_setting_runs_once_on_press_after_a_profile_round_trip() {
         let command = DeviceCommand::Tartarus {
             action: crate::TartarusAction::Stick {

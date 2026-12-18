@@ -481,6 +481,11 @@ layers or play a stored macro. Selecting a macro shows the keys in order without
 Held modifiers appear with the keys they modify. A modifier pressed and released on its own
 can be omitted. The preview skips pauses and does not show how long keys overlap or how
 the firmware groups reports.
+On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, pick a number under
+**Palier du profil actif** to go straight to that DPI stage. The preview shows the current values.
+The binding follows the stage number across profile changes. A missing stage or a pending DPI
+hold blocks the change. Saved profiles stay intact. **Tester** only previews the command.
+
 Choose **Maintenir** to hold a DPI value or layer until release.
 Wheel ticks only offer commands that complete on press. The
 [local API](../../docs/remote.md#hold-a-dpi-value-or-a-defy-layer) lists separate press and release

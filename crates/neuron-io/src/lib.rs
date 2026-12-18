@@ -8,7 +8,7 @@
 //! - `onboard`: the profiles in a Razer device's memory, and the records of its buttons.
 //! - `razer_buttons`: a Razer device's profiles as the device page edits them.
 //! - `defy_layer`: the Dygma Defy's layers, as the device page edits and switches them.
-//! - `dpi`: a mouse's DPI, for the `dpi` and `dpi_hold` commands of `device` actions.
+//! - `dpi`: a mouse's DPI, for the `dpi`, `dpi_stage` and `dpi_hold` commands of `device` actions.
 //! - `service`: the single long-lived thread every HID call must go through.
 //! - `registry`: what macOS says of a device, as where it is plugged in.
 //! - `units`: which physical unit each device is, by its serial number.

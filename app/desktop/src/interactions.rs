@@ -5701,6 +5701,34 @@ fn device_command_tartarus_v2_offers_only_reported_profiles(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn device_command_dpi_stage_uses_a_number_and_tester_leaves_the_mouse_alone(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 0usize), cx);
+        w.click(("dpi-stage", 5usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        let index = s.selected;
+        assert_eq!(
+            s.visible_binding(index),
+            Some(&Action::Device { device: super::model::MOUSE.into(), command: DeviceCommand::DpiStage { stage: 5 } })
+        );
+        w.click("activity", cx);
+        view.update(cx, |studio, _| studio.session.select(index));
+        let s = &view.read(cx).session;
+        assert_eq!(s.trace.as_ref().unwrap()[3], "Palier DPI 5 · Basilisk V3 Pro");
+        assert_eq!(s.units[0].reading.as_ref().unwrap().stage, Some(3));
+    });
+}
+
+#[gpui_kit::test]
 fn device_command_held_dpi_validates_and_simulates_locally(cx: &mut TestAppContext) {
     use neuron_core::{Action, DeviceCommand};
     with_studio(cx, 1060., 680., |view, w, cx| {
