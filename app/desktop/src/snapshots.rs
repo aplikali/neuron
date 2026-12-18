@@ -132,6 +132,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75",
             "air75-via",
             "air75-search",
+            "air75-comparison",
             "air75-edit",
             "air75-action",
             "air75-base",
@@ -798,11 +799,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "air75-via" => {
                         let mut sample = super::standard_keyboard::via::sample();
                         sample.map.layers[0][15] = 0x13;
+                        sample.map.layers[1][15] = 0x5224;
+                        sample.map.layers[2][15] = 0x49;
+                        sample.map.layers[3][15] = 0;
+                        sample.map.layers[5][15] = 0x5287;
                         studio.via_preview_mut().unwrap().set(Ok(sample));
                         studio.open_library(Library::ViaKeys, w, cx);
                         studio.filter.update(cx, |f, cx| f.set_value("p", w, cx));
                     }
                     "air75-search" => {
+                        studio.choose(Library::ViaKeys, 14, w, cx);
+                        studio.open_library(Library::NativeLayers, w, cx);
+                    }
+                    "air75-comparison" => {
                         studio.close_library(w, cx);
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
                     }

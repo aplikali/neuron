@@ -267,6 +267,8 @@ impl Studio {
     // row or column instead, including keys spanning multiple cells.
     pub(super) fn move_on_keyboard(&mut self, direction: &str) {
         let native = self.via_mode();
+        let focus = self.session.via_preview().and_then(|p| p.focus);
+        let mut unbound_origin = None;
         let mut positions = Vec::new();
         let board = Board::for_unit(self.session.unit()).layout(self.french_diagram());
         if let Some(keys) = self.via_keys() {
@@ -275,6 +277,10 @@ impl Studio {
                     positions.push((p, cap, Some(p)));
                 } else if let Some(i) = self.via_control(keys[p]) {
                     positions.push((i, cap, Some(p)));
+                } else if focus == Some(p) {
+                    // A transparent or firmware-only key can remain the origin after a
+                    // layer preview. The previous signal may now belong to another key.
+                    unbound_origin = Some(cap);
                 }
             }
         } else {
@@ -286,17 +292,19 @@ impl Studio {
                 }
             }
         }
-        let focus = self.session.via_preview().and_then(|p| p.focus);
         let current = if native {
             self.session.via_preview().and_then(|p| p.selected).unwrap_or(0)
         } else {
             self.session.selected
         };
-        let from = positions
-            .iter()
-            .filter(|(i, _, _)| *i == current)
-            .min_by_key(|(_, _, p)| *p != focus)
-            .map(|(_, cap, _)| *cap)
+        let from = unbound_origin
+            .or_else(|| {
+                positions
+                    .iter()
+                    .filter(|(i, _, _)| *i == current)
+                    .min_by_key(|(_, _, p)| *p != focus)
+                    .map(|(_, cap, _)| *cap)
+            })
             .or_else(|| board.get(&Key::LEFT_SHIFT).copied());
         let Some(from) = from else { return };
         let next = positions
@@ -323,6 +331,8 @@ impl Studio {
             if let Some(p) = self.via_preview_mut() {
                 p.focus = position;
             }
+        } else if unbound_origin.is_some() {
+            return;
         }
         self.key_focus = ControlFocus::Physical;
     }
@@ -422,6 +432,10 @@ impl Studio {
                 let bound = index.filter(|&i| s.visible_binding(i).is_some());
                 let selected = if native {
                     preview.selected == Some(p)
+                } else if index.is_none() {
+                    // Keep the physical marker on inherited and firmware-only cells without
+                    // selecting a stale Neuron signal for Enter or ⌘K.
+                    self.page == Page::Configure && preview.focus == Some(p)
                 } else {
                     index.is_some_and(|i| self.control_selected(i)) && (self.page != Page::Test || s.trace.is_some())
                 };

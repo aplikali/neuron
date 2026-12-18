@@ -53,6 +53,10 @@ impl Preview {
         }
     }
 
+    pub(crate) fn code(&self, layer: usize, position: usize) -> Option<u16> {
+        self.snapshot.as_ref()?.map.code(layer, position)
+    }
+
     pub(super) fn keys(&self, layer: usize) -> Option<[u16; 84]> {
         let map = &self.snapshot.as_ref()?.map;
         let cells = map.layers.get(layer)?;
@@ -213,7 +217,37 @@ impl Session {
 
     pub(crate) fn via_code(&self, position: usize) -> Option<u16> {
         let p = self.via_preview()?;
-        p.snapshot.as_ref()?.map.code(p.layer, position)
+        p.code(p.layer, position)
+    }
+
+    fn via_aliases(&self, name: &str) -> String {
+        let local = Key::from_name(name)
+            .and_then(|key| self.controls().iter().find(|c| c.position == usize::from(key.usage())));
+        format!("{} {}", name.replace('_', " "), local.map_or("", |c| c.name.as_str()))
+    }
+
+    // Use the same assignment matching in both directions: across a layer's keys or one key's layers.
+    pub(crate) fn via_matches(&self, code: u16, context: &str, query: &str) -> bool {
+        if let Some(action) = LayerAction::ALL.into_iter().find(|&a| abbr(a).eq_ignore_ascii_case(query)) {
+            return LayerAction::decode(code).is_some_and(|(a, _)| a == action);
+        }
+        let key = Key(code).name().unwrap_or_default();
+        if matches!(query.as_bytes(), [b'a'..=b'z']) {
+            return key == query;
+        }
+        let terms = navigation::searchable(&format!(
+            "{context} {} {} {}",
+            label(code),
+            self.via_aliases(key),
+            assignment(code)
+        ));
+        query.split_whitespace().all(|word| {
+            if matches!(word.as_bytes(), [b'a'..=b'z']) {
+                terms.split_whitespace().any(|term| term == word)
+            } else {
+                terms.contains(word)
+            }
+        })
     }
 
     // Search physical positions, never the deduplicated list of Neuron signals.
@@ -222,41 +256,15 @@ impl Session {
         let mut exact = Vec::new();
         let mut other = Vec::new();
         let query = query.trim();
-        let layer_action = LayerAction::ALL.into_iter().find(|&a| abbr(a).eq_ignore_ascii_case(query));
-        let aliases = |name: &str| {
-            let local = Key::from_name(name)
-                .and_then(|key| self.controls().iter().find(|c| c.position == usize::from(key.usage())));
-            format!("{} {}", name.replace('_', " "), local.map_or("", |c| c.name.as_str()))
-        };
         for (i, &name) in POSITIONS.iter().enumerate() {
             let Some(code) = self.via_code(i) else { continue };
-            if let Some(action) = layer_action {
-                if LayerAction::decode(code).is_some_and(|(a, _)| a == action) {
-                    exact.push(i);
-                }
-                continue;
-            }
             let source = searchable(&physical(name));
             let key = Key(code).name().unwrap_or_default();
             let symbol = searchable(&label(code));
             let cap = air75_legend(name).unwrap_or_default();
             if [name, &source, key, &symbol].contains(&query) || cap.eq_ignore_ascii_case(query) {
                 exact.push(i);
-                continue;
-            }
-            // A single letter should not find every label containing it.
-            if matches!(query.as_bytes(), [b'a'..=b'z']) {
-                continue;
-            }
-            let terms =
-                searchable(&format!("{source} {cap} {} {symbol} {} {}", aliases(name), aliases(key), assignment(code)));
-            if query.split_whitespace().all(|word| {
-                if matches!(word.as_bytes(), [b'a'..=b'z']) {
-                    terms.split_whitespace().any(|term| term == word)
-                } else {
-                    terms.contains(word)
-                }
-            }) {
+            } else if self.via_matches(code, &format!("{source} {cap} {}", self.via_aliases(name)), query) {
                 other.push(i);
             }
         }
@@ -306,6 +314,20 @@ impl Studio {
         .detach();
     }
 
+    // A reference guide or a signal in the list does not identify a physical switch.
+    pub(crate) fn via_comparison_position(&self) -> Option<usize> {
+        let p = self.session.via_preview()?;
+        if self.page != Page::Configure || self.list || p.reference {
+            return None;
+        }
+        let pos = if p.workspace { p.selected? } else { p.focus? };
+        let code = p.code(p.layer, pos)?;
+        if !p.workspace && self.via_control(code).is_some_and(|i| !self.control_selected(i)) {
+            return None;
+        }
+        Some(pos)
+    }
+
     pub(crate) fn can_find_via(&self) -> bool {
         self.via_mode() && !self.inventory_pending() && self.session.via_code(0).is_some()
     }
@@ -348,7 +370,7 @@ impl Studio {
         if !self.via_mode()
             && let Some(p) = self.session.via_preview()
             && let Some(position) = p.focus
-            && let Some(code) = p.snapshot.as_ref().and_then(|s| s.map.code(p.layer, position))
+            && let Some(code) = p.code(p.layer, position)
             && let Some(index) = self.via_control(code)
         {
             self.session.selected = index;

@@ -6857,6 +6857,98 @@ fn via_search_selects_positions_on_the_displayed_layer_without_editing(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn via_layers_compare_one_physical_position_without_activating_or_editing(cx: &mut TestAppContext) {
+    use super::{Library::ViaLayers, snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = keyboard_inventory();
+            inv.devices[2].name = "NuPhy Air75 V2".into();
+            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select_slot(2);
+            let mut snapshot = sample();
+            // Insert and P both send P on layer 0.
+            for (layer, code) in [0x13, 0x5227, 0, 1, 0x5266, 0x5287, 1, 0x14].into_iter().enumerate() {
+                snapshot.map.layers[layer][15] = code;
+            }
+            // The former Q signal is still present at P. Delete, to the right of Insert, sends D.
+            snapshot.map.layers[3][2 * neuron_devices::via::COLS + 10] = 0x14;
+            snapshot.map.layers[3][14] = 0x07;
+            studio.via_preview_mut().unwrap().set(Ok(snapshot));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("native-layers", cx);
+        assert_eq!(w.find(("option", 0usize)).label(), Some("Couche 0"));
+        w.press("escape", cx);
+        w.press("cmd-f", cx);
+        w.input("insert", cx);
+        w.press("enter", cx);
+        w.click("native-layers", cx);
+        assert_eq!(w.find(("option", 0usize)).label(), Some("Couche 0 · P"));
+        assert_eq!(w.find(("option", 1usize)).label(), Some("Couche 1 · MO(7) · Maintenir"));
+        assert_eq!(w.find(("option", 2usize)).label(), Some("Couche 2 · Aucune"));
+        assert_eq!(w.find(("option", 3usize)).label(), Some("Couche 3 · ▽ Hériter"));
+        {
+            let s = &view.read(cx).session;
+            let search = ViaLayers(14);
+            assert_eq!(search.results(s, "heriter"), [3, 6]);
+            assert_eq!(search.results(s, "osl"), [5]);
+            assert!(search.results(s, "to").is_empty());
+            assert_eq!(search.results(s, "p"), [0]);
+            assert_eq!(search.results(s, "TG(6)"), [4]);
+            assert_eq!(search.results(s, "7"), [7]);
+        }
+        w.input("maintenir", cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.via_preview().unwrap().layer, 0);
+        w.press("cmd-shift-l", cx);
+        w.input("7", cx);
+        w.press("enter", cx);
+        assert_eq!(w.find(("via-slot", 14usize)).selected(), Some(true));
+        assert_eq!(w.find(("via-slot", 14usize)).label(), Some("INSERT · VIA 7 → Q"));
+        assert!(view.read(cx).modal.is_none());
+        w.press("escape", cx);
+        assert!(!view.read(cx).via_mode());
+        assert_eq!(view.read(cx).session.control().id.0, "key:q");
+        w.click("native-layers", cx);
+        assert_eq!(w.find(("option", 7usize)).selected(), Some(true));
+        w.click(("option", 3usize), cx);
+        assert_eq!(w.find(("via-position", 14usize)).selected(), Some(true));
+        w.press("up", cx);
+        assert_eq!(w.find(("via-position", 41usize)).selected(), Some(false));
+        w.press("enter", cx);
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).popup.is_none() && view.read(cx).picker.is_none());
+        w.press("right", cx);
+        assert_eq!(w.find(("via-position", 15usize)).selected(), Some(true));
+        w.click(("via-position", 14usize), cx);
+        w.press("escape", cx);
+        w.press("escape", cx);
+        w.press("cmd-shift-l", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:p");
+        w.click("native", cx);
+        assert_eq!(w.find(("via-slot", 14usize)).selected(), Some(true));
+        assert_eq!(w.find(("via-slot", 41usize)).selected(), Some(false));
+        w.click("native-layers", cx);
+        w.input("7", cx);
+        view.update(cx, |studio, cx| studio.inventory_changed(cx));
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).switcher.is_some());
+        w.press("escape", cx);
+        let studio = view.read(cx);
+        assert_eq!(studio.session.via_preview().unwrap().layer, 0);
+        assert!(studio.modal.is_none() && !studio.is_saving());
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut TestAppContext) {
     use super::{editor::Op, snapshots::keyboard_inventory, standard_keyboard::via::sample};
     with_studio(cx, 980., 620., |view, w, cx| {
