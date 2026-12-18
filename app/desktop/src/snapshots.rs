@@ -129,6 +129,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "dpi-presets",
             "dpi-review",
             "device-targets",
+            "device-dpi-stage",
             "device-tartarus-profiles",
             "configuration-backup",
             "configuration-saved",
@@ -819,7 +820,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
                         studio.open_picker(inspector::Kind::Device, w, cx);
                     }
-                    "device-targets" => studio.choose_target(Device::TartarusV2.id().into(), w, cx),
+                    "device-targets" => studio.choose_target("razer:B2222".into(), w, cx),
+                    "device-dpi-stage" => studio.choose_target(Device::TartarusV2.id().into(), w, cx),
                     "device-tartarus-profiles" => {
                         studio.close_picker(w, cx);
                         w.resize(size(px(1060.), px(680.)));

@@ -3,6 +3,9 @@
 //! never writes to the device's memory. It stays while the mouse sleeps, and the profile's own
 //! stages come back when the device switches profile.
 
+mod stage;
+pub(crate) use stage::select_stage;
+
 use std::collections::HashMap;
 
 use hidapi::HidApi;

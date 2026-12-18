@@ -35,10 +35,16 @@ After a safety stop, resume routing from Neuron and confirm the 15-second trial.
 | `/profile/<id>`                        | Puts a profile in use, named by its file name (see `layers.md`)        |
 | `/layer/<id>`                          | Selects a layer in the active profile, as in the menu bar              |
 | `/device/<id>/dpi/up`, `down`, `cycle` | Moves a Razer mouse through its DPI stages, over USB                   |
+| `/device/<id>/dpi/stage/<n>`           | Selects stage 1–5 from the live DPI table of a supported USB mouse     |
 | `/device/<id>/profile/<n>`             | Puts profile `n` (from 1) of a Razer device in use, over Bluetooth too |
 | `/device/<id>/layer/<n>`               | Moves a Dygma keyboard to its layer `n` (from 1)                       |
 | `/device/<id>/layer/<n>/toggle`        | Turns a Dygma keyboard's layer `n` on or off                           |
 | `/device/<id>/macro/<n>`               | Makes a Dygma keyboard play its macro `n` (from 1)                     |
+
+For a Basilisk V3 Pro or Naga V3 Pro connected by USB cable or receiver, the index lists
+each available stage with its current X and Y values. For example, `/device/razer:MOUSE/dpi/stage/2`
+selects the second stage of the profile in use at request time. The mouse must be identified,
+the stage must exist and any DPI hold must have ended. This leaves saved profiles unchanged.
 
 A device is named as in `device` actions: a Razer device by its serial number (`razer:PM2414H26300793`), which the
 page `/` shows, another one by its USB vendor and product ids (`35ef:0012`). A Razer device's ids name it too

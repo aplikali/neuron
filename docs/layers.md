@@ -394,6 +394,10 @@ The runtime reads the active settings again after device changes and periodicall
       changes the stage in use in the mouse's volatile copy of that profile, so nothing is written to its memory.
       The stage stays while the mouse sleeps, and the profile's own stage comes back when the mouse switches
       profile;
+    - `dpi_stage`: select an exact live stage by number, for example `{ "type": "dpi_stage", "stage": 2 }`.
+      The Basilisk V3 Pro and Naga V3 Pro use the current profile's X and Y values over USB or a USB receiver.
+      An unavailable stage, a pending DPI hold or an unverified mouse prevents the change. The number starts
+      at 1 and never wraps. No stored profile is edited.
     - `dpi_hold`: hold a Razer mouse at a DPI while the input is held, a sniper button
       (`{ "type": "dpi_hold", "dpi": 400 }`). Released, the mouse gets back the stages it had before the press.
       Like `dpi`, it only changes the mouse's volatile copy of its profile.

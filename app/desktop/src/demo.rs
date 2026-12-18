@@ -90,6 +90,7 @@ pub fn unit(kind: Device) -> model::Unit {
     if let Some(read) = &mut unit.reading
         && let Some(p) = &mut read.razer
     {
+        read.can_select_dpi_stage = kind == Device::Mouse;
         p.slots[1].populate(&read.base, &p.buttons, &buttons(2));
     }
     unit

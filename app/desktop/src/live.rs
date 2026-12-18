@@ -51,6 +51,7 @@ pub struct Reading {
     pub live_dpi_y: Option<u16>,
     pub stages: Vec<u16>,
     pub live_stage_y: Vec<u16>,
+    pub can_select_dpi_stage: bool,
     pub stage: Option<u8>,
     pub layers: Vec<(String, Vec<Control>)>,
     pub base: Vec<Control>,
@@ -293,6 +294,7 @@ pub(super) fn read_unit(
         base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)
     };
     let reading = Reading {
+        can_select_dpi_stage: device.can_select_dpi_stage(),
         serial_confirmed: neuron_io::units::read_by_serial(&device),
         supports_stick_edit: neuron_runtime::HardwareCommand::supports_stick_edit(&device),
         stats,

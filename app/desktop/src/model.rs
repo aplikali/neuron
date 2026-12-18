@@ -285,6 +285,7 @@ pub fn command_legend(command: DeviceCommand) -> String {
         DeviceCommand::Dpi { step: DpiStep::Up } => "DPI+".into(),
         DeviceCommand::Dpi { step: DpiStep::Down } => "DPI−".into(),
         DeviceCommand::Dpi { step: DpiStep::Cycle } => "DPI↻".into(),
+        DeviceCommand::DpiStage { stage } => format!("DPI {stage}"),
         DeviceCommand::DpiHold { dpi } => dpi.to_string(),
         DeviceCommand::Profile { profile } => format!("P{profile}"),
         DeviceCommand::Layer { layer, .. } => format!("C{layer}"),
@@ -494,6 +495,7 @@ impl Session {
                     format!("{verb} · {title}")
                 }
                 DeviceCommand::Macro { number } => format!("Macro {number}"),
+                DeviceCommand::DpiStage { stage } => format!("Palier DPI {stage}"),
                 DeviceCommand::DpiHold { dpi } => format!("Maintenir {dpi} DPI"),
                 DeviceCommand::Dpi { step: DpiStep::Cycle } => "Cycle DPI".into(),
                 DeviceCommand::Dpi { .. } => command_legend(*command),
