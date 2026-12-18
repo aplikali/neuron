@@ -206,11 +206,11 @@ impl Studio {
         let heading = |index: usize, label: &'static str| {
             row()
                 .gap(px(7.))
-                .child(dot(if index == d.row { t.green } else { t.stroke }))
+                .child(dot(if index == d.row { t.accent } else { t.stroke }))
                 .child(bold(label, 13., t.text))
         };
         let choices = |index: usize, labels: &[&'static str], selected: usize| {
-            let mut list = row().gap(px(4.)).rounded(px(10.)).p(px(3.)).bg(rgb(t.bg));
+            let mut list = segments(t);
             for (i, &label) in labels.iter().enumerate() {
                 let on = i == selected;
                 let id = match index {
@@ -219,7 +219,7 @@ impl Studio {
                     _ => "stick-turn",
                 };
                 list = list.child(
-                    button((id, i), label, cx, move |s, _, cx| {
+                    segment(t, on, (id, i), label, cx, move |s, _, cx| {
                         if let Some(Op::Stick(d)) = &mut s.modal {
                             d.row = index;
                             if index == 3 {
@@ -232,11 +232,9 @@ impl Studio {
                             d.changed(cx);
                         }
                     })
-                    .aria_selected(on)
                     .flex_1()
                     .h(px(32.))
-                    .when_else(on, |b| b.bg(rgb(t.green)), |b| b.hover(move |h| h.bg(rgb(t.hover))))
-                    .child(bold(label, 13., if on { t.bg } else { t.sub })),
+                    .child(bold(label, 13., t.segment_ink(on))),
                 );
             }
             list
@@ -262,7 +260,7 @@ impl Studio {
         let mut bar = row().flex_1().gap(px(3.));
         for n in 1..=20 {
             bar = bar.child(div().flex_1().h(px(8.)).rounded(px(2.)).bg(rgb(if n * 5 <= z {
-                t.green
+                t.accent
             } else {
                 t.stroke
             })));
@@ -297,7 +295,7 @@ impl Studio {
                         t.sub,
                     ))
                     .child(icon("arrow-right", 13., t.dim))
-                    .child(bold(format!("Neuron · {}", d.preview.read(cx).top()), 12., t.green)),
+                    .child(bold(format!("Neuron · {}", d.preview.read(cx).top()), 12., t.text)),
             )
             .child(heading(2, "Zone morte"))
             .child(

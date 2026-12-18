@@ -170,7 +170,7 @@ impl Studio {
                         .child(gap())
                         .child(text(show(old), 14., t.sub))
                         .child(icon("arrow-right", 15., t.dim))
-                        .child(bold(show(new), 14., t.green)),
+                        .child(bold(show(new), 14., t.text)),
                 );
             }
             if before.selected() != after.selected() {
@@ -182,10 +182,10 @@ impl Studio {
             }
         } else {
             let count = d.count;
-            let mut controls = row().gap(px(6.)).child(bold("Nombre de paliers", 13., t.sub)).child(gap());
+            let mut controls = segments(t);
             for n in 1..=5usize {
                 controls = controls.child(
-                    button(("dpi-count", n), format!("{n} paliers"), cx, move |s, w, cx| {
+                    segment(t, count == n, ("dpi-count", n), format!("{n} paliers"), cx, move |s, w, cx| {
                         if let Some(Op::Presets(d)) = &mut s.modal
                             && d.review.is_none()
                         {
@@ -198,18 +198,19 @@ impl Studio {
                         }
                     })
                     .size(px(31.))
-                    .bg(rgb(if count == n { t.green } else { t.raised }))
-                    .child(bold(n.to_string(), 13., if count == n { t.bg } else { t.text })),
+                    .child(bold(n.to_string(), 13., t.segment_ink(count == n))),
                 );
             }
-            panel = panel.child(controls).child(line(t));
+            panel = panel
+                .child(row().child(bold("Nombre de paliers", 13., t.sub)).child(gap()).child(controls))
+                .child(line(t));
             for (i, f) in d.fields.iter().take(count).enumerate() {
                 let old = d.before.axes().nth(i);
                 let changed = old != f.values(cx) || old.is_none();
                 let mut row = row()
                     .h(px(40.))
                     .gap(px(8.))
-                    .child(bold(format!("Palier {}", i + 1), 13., if changed { t.green } else { t.text }).w(px(58.)))
+                    .child(bold(format!("Palier {}", i + 1), 13., if changed { t.text } else { t.sub }).w(px(58.)))
                     .child(text(old.map_or("Ajout".into(), label), 12., t.sub).w(px(93.)))
                     .child(text(if f.y.is_some() { "X" } else { "X et Y" }, 12., t.sub))
                     .child(div().w(px(77.)).child(Input::new(&f.x).aria_label(format!("Palier {} DPI X", i + 1))));

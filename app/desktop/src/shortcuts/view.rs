@@ -268,17 +268,17 @@ impl Studio {
 
     fn shortcut_form(&self, e: &Draft, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut modes = row().gap(px(6.));
+        let mut modes = segments(t);
         for (i, on) in [Trigger::Press, Trigger::Release, Trigger::Double].into_iter().enumerate() {
             let selected = on == e.on;
             let name = trigger_name(on);
             modes = modes.child(
-                button(("shortcut-on", i), name, cx, move |s, _, _| s.change_shortcut(|e| e.set_trigger(on)))
-                    .aria_selected(selected)
-                    .h(px(33.))
-                    .flex_1()
-                    .bg(rgb(if selected { t.text } else { t.raised }))
-                    .child(bold(name, 13., if selected { t.bg } else { t.sub })),
+                segment(t, selected, ("shortcut-on", i), name, cx, move |s, _, _| {
+                    s.change_shortcut(|e| e.set_trigger(on))
+                })
+                .h(px(33.))
+                .flex_1()
+                .child(bold(name, 13., t.segment_ink(selected))),
             );
         }
         let hint = match e.on {

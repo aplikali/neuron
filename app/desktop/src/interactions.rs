@@ -7939,24 +7939,56 @@ fn mouse_settings_demo_previews_one_change_then_applies_it(cx: &mut TestAppConte
         let state = |cx: &App| view.read(cx).session.unit().reading.as_ref().unwrap().mouse_settings.clone();
         let mut expected = state(cx);
         w.click("device-settings", cx);
-        w.click("mouse-settings", cx);
+        w.click("mouse-wheel", cx);
         w.click(("mouse-value", 1usize), cx);
         w.click("cancel-op", cx);
         assert_eq!(state(cx), expected);
         for (key, n) in [(SmartReel, 1), (Acceleration, 0), (IdleMinutes, 10), (LowPowerPercent, 25), (Wheel, 1)] {
             w.click("device-settings", cx);
-            w.click("mouse-settings", cx);
+            let power = matches!(key, IdleMinutes | LowPowerPercent);
+            w.click(if power { "mouse-power" } else { "mouse-wheel" }, cx);
+            let other = if power { Wheel } else { IdleMinutes };
+            assert!(w.try_find(("mouse-option", other as usize)).is_none());
             w.click(("mouse-option", key as usize), cx);
             w.click(("mouse-value", n as usize), cx);
+            for &choice in key.choices() {
+                let item = w.find(("mouse-value", usize::from(choice)));
+                assert_eq!(item.selected(), Some(choice == n));
+                assert!(item.bounds().size.width >= px(54.));
+            }
             assert_eq!(state(cx), expected);
             w.click("apply-mouse", cx);
             expected.insert(key, n);
             assert_eq!(state(cx), expected);
         }
         w.click("device-settings", cx);
-        w.click("mouse-settings", cx);
+        w.click("mouse-wheel", cx);
         w.click(("mouse-option", SmartReel as usize), cx);
         assert!(w.try_find(("mouse-value", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_settings_only_offer_readable_groups_and_open_the_first_available_row(cx: &mut TestAppContext) {
+    use neuron_devices::razer::mouse::Setting::*;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        for (setting, id, absent) in
+            [(Acceleration, "mouse-wheel", "mouse-power"), (LowPowerPercent, "mouse-power", "mouse-wheel")]
+        {
+            view.update(cx, |studio, cx| {
+                let s = &mut studio.session;
+                let mut settings = super::mouse_settings::demo();
+                settings.retain(|k, _| *k == setting);
+                s.units[s.slot].reading.as_mut().unwrap().mouse_settings = settings;
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.click("device-settings", cx);
+            assert!(w.try_find(absent).is_none());
+            w.click(id, cx);
+            assert_eq!(w.find(("mouse-option", setting as usize)).selected(), Some(true));
+            w.press("escape", cx);
+        }
     });
 }
 
@@ -8010,7 +8042,8 @@ fn mouse_settings_five_profiles_fit_and_replacing_the_mouse_invalidates_the_edit
         w.click("device-settings", cx);
         let bottom = w.find("rename-device").bounds().bottom();
         assert!(bottom <= w.viewport_size().height - px(10.), "bottom={bottom:?}");
-        w.click("mouse-settings", cx);
+        assert!(w.find("mouse-wheel").bounds().bottom() <= w.find("mouse-power").bounds().top());
+        w.click("mouse-wheel", cx);
         w.click(("mouse-value", 1usize), cx);
         w.press("enter", cx);
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());

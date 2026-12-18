@@ -236,7 +236,7 @@ impl Studio {
                         .flex_shrink_0(),
                 )
                 .child(gap())
-                .child(bold("Aperçu", 13., t.green))
+                .child(bold("Aperçu", 13., t.text))
         } else {
             let label = match (active, s.keymaps()) {
                 (Some(n), Some(maps)) => format!("Profil actif {n}  ·  Disposition {}", maps.active),
@@ -311,9 +311,15 @@ impl Studio {
                             .px(px(11.))
                             .gap(px(9.))
                             .border_1()
-                            .border_color(rgb(if selected || on { t.green } else { t.stroke }))
+                            .border_color(rgb(if selected {
+                                t.text
+                            } else if on {
+                                t.green
+                            } else {
+                                t.stroke
+                            }))
                             .when(selected || (picking.is_none() && on), |d| d.bg(rgb(t.tint)))
-                            .when(selected, |d| d.child(icon("arrow-right", 13., t.green)))
+                            .when(selected, |d| d.child(icon("arrow-right", 13., t.text)))
                             .child(bold(n.to_string(), 13., t.sub).w(px(10.)))
                             .child(lights(*n, t))
                             .child(text(name.to_owned(), 13., t.text).min_w_0().truncate())

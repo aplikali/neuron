@@ -180,15 +180,21 @@ impl Studio {
                     .gap(px(5.))
                     .aria_selected(selected)
                     .border_1()
-                    .border_color(rgb(if changed || selected { t.green } else { t.stroke }))
+                    .border_color(rgb(if selected {
+                        t.text
+                    } else if changed {
+                        t.sub
+                    } else {
+                        t.stroke
+                    }))
                     .when_else(
                         selected,
-                        |d| d.bg(rgb(t.green)),
+                        |d| d.bg(rgb(t.text)),
                         |d| d.bg(rgb(t.raised)).hover(move |d| d.bg(rgb(t.hover))),
                     )
                     .when(inactive && !selected, |d| d.opacity(0.55))
                     .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                    .child(bold(arrow, 16., if selected { ink } else { t.green }))
+                    .child(bold(arrow, 16., if selected { ink } else { t.sub }))
                     .child(bold(current, 12., ink).min_w_0().truncate()),
             );
         }

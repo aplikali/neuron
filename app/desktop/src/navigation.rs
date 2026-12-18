@@ -990,8 +990,14 @@ impl Studio {
             );
         }
         // Keep five mouse profiles and the actions below them visible at 680 px.
-        let mouse_settings = settings.then(|| self.mouse_settings_button(cx)).flatten();
-        let compact = mouse_settings.is_some() && library.count(s) >= 5;
+        let wheel = settings.then(|| self.mouse_settings_button(mouse_settings::Group::Wheel, cx)).flatten();
+        let power = settings.then(|| self.mouse_settings_button(mouse_settings::Group::Power, cx)).flatten();
+        let spacing = match (wheel.is_some() || power.is_some(), library.count(s)) {
+            (true, 5..) => 2.,
+            (true, 4) => 5.,
+            (true, 3) => 8.,
+            _ => 9.,
+        };
         let panel = col()
             .absolute()
             .when_else(
@@ -1018,7 +1024,7 @@ impl Studio {
             .border_1()
             .border_color(rgb(t.stroke))
             .p(px(10.))
-            .gap(px(if compact { 5. } else { 9. }))
+            .gap(px(spacing))
             .when(settings, |d| {
                 let r = s.unit().reading.as_ref().unwrap();
                 d.child(
@@ -1034,7 +1040,8 @@ impl Studio {
                 .when_some(r.adjustable_dpi(), |d, dpi| d.child(self.dpi_controls(dpi, cx)))
                 .when_some(self.preset_button(r.active, cx), |d, b| d.child(b))
                 .when_some(self.polling_button(cx), |d, b| d.child(b))
-                .when_some(mouse_settings, |d, b| d.child(b))
+                .when_some(wheel, |d, b| d.child(b))
+                .when_some(power, |d, b| d.child(b))
                 .when(library.count(s) > 0, |d| d.child(line(t)))
             })
             .when(library.count(s) > 0, |d| {

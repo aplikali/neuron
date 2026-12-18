@@ -23,28 +23,18 @@ impl Studio {
                 Device::Tartarus | Device::TartarusV2 => "Tartarus",
                 Device::MacKeyboard | Device::ExternalKeyboard | Device::Other => "Appareil",
             };
-            let mut target = row()
-                .flex_shrink_0()
-                .gap(px(3.))
-                .rounded(px(10.))
-                .p(px(3.))
-                .bg(rgb(t.panel))
-                .border_1()
-                .border_color(rgb(t.stroke));
+            let mut target = segments(t);
             for (native, id, label) in [(false, "neuron", "Neuron"), (true, "native", short)] {
                 let on = (if via { self.via_mode() } else { s.native }) == native;
-                let color = if on { t.bg } else { t.sub };
+                let color = t.segment_ink(on);
                 let dirty = if native { s.native_count() > 0 } else { self.dirty(s.profile) };
                 target = target.child(
-                    button(id, format!("Modifier les assignations · {label}"), cx, move |s, w, cx| {
+                    segment(t, on, id, format!("Modifier les assignations · {label}"), cx, move |s, w, cx| {
                         if via { s.set_via_mode(native, w, cx) } else { s.set_workspace(native, cx) }
                     })
-                    .aria_selected(on)
                     .h(px(32.))
                     .gap(px(6.))
                     .px(px(12.))
-                    .when(on, |d| d.bg(rgb(t.text)))
-                    .when(!on, |d| d.hover(move |d| d.bg(rgb(t.hover))))
                     .when_else(
                         native,
                         |d| d.child(icon(if unit.kind.is_mouse() { "mouse" } else { "keyboard" }, 15., color)),
@@ -82,21 +72,18 @@ impl Studio {
                 .child(icon("chevron-down", 14., t.sub)),
             );
             if razer {
-                let mut modes = row().gap(px(2.)).p(px(3.)).bg(rgb(t.panel)).rounded(px(9.));
+                let mut modes = segments(t);
                 for (i, (name, _)) in s.native_layers().iter().enumerate() {
                     let on = i == unit.native_layer;
                     modes = modes.child(
-                        button(("layer", i), name.clone(), cx, move |s, _, _| {
+                        segment(t, on, ("layer", i), name.clone(), cx, move |s, _, _| {
                             s.session.preview_layer(i);
                             s.hovered = None;
                         })
-                        .aria_selected(on)
                         .h(px(28.))
                         .px(px(10.))
-                        .when(on, |d| d.bg(rgb(t.hover)))
-                        .when(!on, |d| d.hover(move |d| d.bg(rgb(t.raised))))
-                        .child(bold(name.clone(), 12., if on { t.text } else { t.dim }))
-                        .when(s.draft().is_some_and(|d| d.touches_layer(i)), |d| d.child(dot(t.accent))),
+                        .child(bold(name.clone(), 12., t.segment_ink(on)))
+                        .when(s.draft().is_some_and(|d| d.touches_layer(i)), |d| d.child(dot(t.segment_ink(on)))),
                     );
                 }
                 right = right.child(modes);
@@ -229,27 +216,26 @@ impl Studio {
             text("Préparation du schéma…", 14., t.dim).into_any_element()
         };
         let mut footer = row().w_full().h(px(64.)).px(px(23.)).gap(px(4.)).flex_shrink_0();
+        let mut views = segments(t);
         for (id, label, list) in [("crosshair", "Schéma", false), ("list", "Liste", true)] {
             if s.unit().kind.list_only() && !list {
                 continue;
             }
             let on = list == self.list || s.unit().kind.list_only();
-            let color = if on { t.text } else { t.dim };
-            footer = footer.child(
-                button(id, label, cx, move |s, _, _| {
+            let color = t.segment_ink(on);
+            views = views.child(
+                segment(t, on, id, label, cx, move |s, _, _| {
                     s.list = list;
                     s.key_focus = ControlFocus::None;
                     s.hovered = None;
                 })
-                .aria_selected(on)
                 .px(px(12.))
                 .h(px(32.))
-                .when(on, |d| d.bg(rgb(t.raised)))
-                .hover(move |d| d.bg(rgb(t.hover)))
                 .child(icon(id, 15., color))
                 .child(bold(label, 12., color)),
             );
         }
+        footer = footer.child(views);
         if self.can_find_native() {
             footer = footer.child(
                 button("find-native", "Rechercher une affectation", cx, |studio, w, cx| {
@@ -579,8 +565,7 @@ impl Studio {
         } else {
             self.selected_side().map_or(0, |p| p.count)
         };
-        let mut switch =
-            row().gap(px(4.)).p(px(3.)).rounded(px(11.)).bg(rgb(t.panel)).border_1().border_color(rgb(t.stroke));
+        let mut switch = segments(t);
         let top = if basilisk { &art.mouse } else { &art.naga };
         let views = std::iter::once((0, top))
             .chain(basilisk.then_some((3, &art.basilisk_side.image)))
@@ -595,7 +580,7 @@ impl Studio {
                 _ => (n.to_string(), format!("Pavé latéral à {n} boutons")),
             };
             switch = switch.child(
-                button(("plate", n), hint.clone(), cx, move |s, _, _| {
+                segment(t, on, ("plate", n), hint.clone(), cx, move |s, _, _| {
                     if !on {
                         if basilisk {
                             s.show_basilisk_side(n != 0);
@@ -606,18 +591,15 @@ impl Studio {
                     s.key_focus = ControlFocus::None;
                     s.hovered = None;
                 })
-                .aria_selected(on)
                 .h(px(38.))
                 .px(px(11.))
                 .gap(px(7.))
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                .when(on, |d| d.bg(rgb(t.tint)).border_1().border_color(rgb(t.sub)))
-                .when(!on, |d| d.hover(move |d| d.bg(rgb(t.hover))))
                 .child(
                     img(image.clone()).object_fit(ObjectFit::Contain).w(px(if n == 3 { 36. } else { 20. })).h(px(33.)),
                 )
-                .child(bold(name, 12., if on { t.text } else { t.sub }))
-                .when(installed, |d| d.child(icon("check", 15., t.green))),
+                .child(bold(name, 12., t.segment_ink(on)))
+                .when(installed, |d| d.child(icon("check", 15., if on { t.bg } else { t.green }))),
             );
         }
         switch
