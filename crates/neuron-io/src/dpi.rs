@@ -101,6 +101,12 @@ impl Held {
 #[derive(Default)]
 pub(crate) struct Holds(HashMap<String, Held>);
 
+impl Holds {
+    pub(crate) fn pending(&self, unit: &str) -> bool {
+        self.0.get(unit).is_some_and(|held| held.before.is_some() || !held.dpis.is_empty())
+    }
+}
+
 /// Carries out `request` on the mouse `unit`, on the connection `device` (`1532:00e8`). Holds and
 /// releases from physical inputs are counted before talking to the mouse, even when offline.
 /// Switching onboard profiles restores the new profile's stages. Discard holds from the old

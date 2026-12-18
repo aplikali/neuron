@@ -20,8 +20,10 @@ use hidapi::HidApi;
 use neuron_core::DeviceCommand;
 use neuron_devices::razer::tartarus::{self, StickSettings};
 
+use crate::PresetTarget;
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
+use neuron_devices::razer::presets::{PresetEdit, Presets};
 
 use crate::config::{Config, Settings, StickRoute, StickTuning};
 use crate::defy_layer::{KeyChange, KeymapStatus, LayerHolds};
@@ -72,6 +74,11 @@ enum Request {
         change: tartarus::StickChange,
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
+    },
+    Presets {
+        target: PresetTarget,
+        save: Option<(PresetEdit, Config)>,
+        reply: mpsc::Sender<Result<Presets, String>>,
     },
     SetDpi {
         device: String,
@@ -284,6 +291,10 @@ impl DeviceService {
                         Request::SetStick { device, unit, change, config, reply } => {
                             let result = ensure_api(&mut api)
                                 .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
+                            let _ = reply.send(result);
+                        }
+                        Request::Presets { target, save, reply } => {
+                            let result = ensure_api(&mut api).and_then(|api| target.run(api, &holds, save));
                             let _ = reply.send(result);
                         }
                         Request::SetDpi { device, unit, change, reply } => {
@@ -712,6 +723,15 @@ impl DeviceService {
         }
         let (reply, answer) = mpsc::channel();
         self.ask(Request::SetStick { device, unit, change, config, reply }, answer)
+    }
+
+    pub fn dpi_presets(&self, target: PresetTarget, save: Option<(PresetEdit, Config)>) -> Result<Presets, String> {
+        let (device, unit) = self.reach(&target.unit)?;
+        if device != target.address || unit != target.unit || !target.supported() {
+            return Err("Actualise la connexion de la souris.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::Presets { target, save, reply }, answer)
     }
 
     /// Direct sensitivity edits only apply to the mouse on the connection the editor showed.

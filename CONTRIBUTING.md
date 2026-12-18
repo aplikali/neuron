@@ -71,6 +71,8 @@ These rules protect real hardware. They apply to code, tests, probes and manual 
   the profile in the configuration folder's `backups/` and writes only the buttons the user saves on the
   device page. Never overwrite a button that changed on the device since the page read it. Creating or
   deleting a profile also requires an explicit request.
+- Saving mouse DPI stages requires a separate confirmation for the named profile. Back up the stored table,
+  recheck it before writing and verify the result. Never use live sensitivity as the editor baseline.
 - Tartarus keymap selection and stick edits can also come from a saved binding or an explicit local API request.
   Include the device serial, profile and keymap in every API address that edits a stick setting. Recheck
   the selection, use the same backup and verification as the device page and restrict stick edits to the

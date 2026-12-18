@@ -21,6 +21,8 @@ pub mod config;
 pub mod defy;
 mod defy_layer;
 mod dpi;
+mod dpi_presets;
+pub use dpi_presets::PresetTarget;
 pub mod input;
 pub mod onboard;
 pub mod razer;

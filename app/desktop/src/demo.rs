@@ -120,3 +120,12 @@ fn buttons(slot: u8) -> Vec<ButtonActions> {
         })
         .collect()
 }
+
+pub fn presets(profile: u8) -> neuron_devices::razer::presets::Presets {
+    let mut raw = vec![profile, 3, 5];
+    for (i, dpi) in [400u16, 800, 1600, 3200, 6400].into_iter().enumerate() {
+        let [a, b] = dpi.to_be_bytes();
+        raw.extend([i as u8 + 1, a, b, a, b, 0, 0]);
+    }
+    neuron_devices::razer::presets::Presets::parse(profile, &raw).unwrap()
+}

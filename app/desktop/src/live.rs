@@ -44,6 +44,7 @@ pub struct Reading {
     pub active: Option<u8>,
     pub codes: Vec<Vec<u16>>,
     pub mouse: bool,
+    pub serial_confirmed: bool,
     pub bluetooth: bool,
     pub dpi: Option<u16>,
     pub live_dpi_y: Option<u16>,
@@ -291,6 +292,7 @@ pub(super) fn read_unit(
         base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)
     };
     let reading = Reading {
+        serial_confirmed: neuron_io::units::read_by_serial(&device),
         supports_stick_edit: neuron_runtime::HardwareCommand::supports_stick_edit(&device),
         stats,
         connection,

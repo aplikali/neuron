@@ -18,6 +18,9 @@ pub enum Op {
     EditStick(keymaps::StickEdit),
     ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
+    ReadingPresets(u64),
+    Presets(Box<presets::Draft>),
+    PresetsSaved(u8),
     Sensitivity(hardware::Sensitivity),
     RenameDevice(neuron_core::DeviceId),
     ManageNative,
@@ -80,6 +83,8 @@ impl Op {
             Via(_) => "NuPhy Air75 V2 · Mémoire du clavier",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
+            ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
+            PresetsSaved(_) => "Paliers DPI vérifiés",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
             ManageNative => "Mémoire de l’appareil",
@@ -469,6 +474,16 @@ impl Studio {
             cx,
             Self::close_op,
         )));
+        if let Presets(draft) = op {
+            return frame.child(panel.w(px(540.)).child(self.preset_panel(draft, cx)));
+        }
+        if matches!(op, ReadingPresets(_)) {
+            return frame.child(panel.child(text("Lecture du profil sur la souris…", 13., t.sub)));
+        }
+        if let PresetsSaved(slot) = op {
+            return frame.child(panel.child(text(format!("Profil {slot} · Les paliers ont été enregistrés et relus. La sensibilité en cours peut rester différente jusqu’au prochain changement de profil."),13.,t.sub))
+                .child(button("close-presets","Fermer",cx,Self::close_op).h(px(35.)).bg(rgb(t.text)).child(bold("Fermer",13.,t.bg))));
+        }
         if let Preferences { cursor, .. } = op {
             return frame.child(
                 panel
@@ -550,6 +565,11 @@ impl Studio {
             };
             panel = panel.child(text(label, 13., t.sub).truncate()).child(line(t));
             let mut actions = col().gap(px(3.));
+            if *op == ManageNative
+                && let Some(b) = self.preset_button(s.native_number(), cx)
+            {
+                actions = actions.child(b);
+            }
             if *op == Profiles && !s.native {
                 actions = actions.child(
                     button("profile-bindings", "Affectations du profil", cx, Self::open_bindings)
