@@ -1129,6 +1129,67 @@ fn keyboard_diagram_fits_every_observable_position_without_overlap(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn keyboard_search_follows_the_french_legend_and_keeps_us_positions_available(cx: &mut TestAppContext) {
+    let (window, view) = mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, super::snapshots::keyboard_inventory());
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        for (query, position) in [
+            ("a", "key:q"),
+            ("Q", "key:a"),
+            ("us a", "key:a"),
+            ("é", "key:2"),
+            ("è", "key:7"),
+            ("e", "key:e"),
+            ("à", "key:0"),
+            ("ç", "key:9"),
+            ("ù", "key:quote"),
+            ("@", "key:intl_backslash"),
+            ("<", "key:grave"),
+            ("=", "key:slash"),
+            ("-", "key:equal"),
+            ("’", "key:4"),
+            ("m", "key:semicolon"),
+            (",", "key:m"),
+            ("fleche haut", "key:up"),
+        ] {
+            w.press("cmd-f", cx);
+            w.input(query, cx);
+            w.press("enter", cx);
+            assert!(view.read(cx).popup.is_some(), "{query}");
+            assert_eq!(view.read(cx).session.control().id.0, position, "{query}");
+            w.press("escape", cx);
+        }
+        w.click("find-key", cx);
+        w.input("a", cx);
+    })
+    .unwrap();
+    // Let the filter subscription scroll back from the arrow keys to the first results.
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        let us_a = view.read(cx).session.controls().iter().position(|c| c.id.0 == "key:a").unwrap();
+        assert_eq!(w.find(("option", us_a)).label(), Some("Q · Position US A"));
+        w.click(("option", us_a), cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:a");
+        w.press("escape", cx);
+        w.click("list", cx);
+        w.press("cmd-f", cx);
+        w.input("a", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:a");
+        assert!(!view.read(cx).dirty(0));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn mac_keyboard_search_prefers_the_physical_key_to_another_keys_action(cx: &mut TestAppContext) {
     with_studio(cx, 1024., 660., |view, w, cx| {
         view.update(cx, |studio, cx| {

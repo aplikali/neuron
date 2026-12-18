@@ -146,6 +146,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-layers",
             "air75-fn",
             "mac-iso",
+            "mac-iso-positions",
+            "mac-iso-search",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
         let keyboards = std::env::args_os().any(|a| a == "--keyboard-views");
@@ -870,7 +872,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.select_slot(1);
                         w.resize(size(px(1400.), px(900.)));
                     }
-                    "mac-iso" => cx.quit(),
+                    "mac-iso" => {
+                        studio.session.select(studio.session.controls().len() - 1);
+                        studio.open_library(Library::Keys, w, cx);
+                    }
+                    "mac-iso-positions" => studio.filter.update(cx, |f, cx| f.replace_all("a", w, cx)),
+                    "mac-iso-search" => cx.quit(),
                     _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();

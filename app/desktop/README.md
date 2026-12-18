@@ -173,9 +173,11 @@ vendor/product pair.
 
 Hover over A on the French diagram, for example, to see its US position Q. The assignment
 menu also gives both names. Changing the diagram leaves the macOS input source, output
-text and bindings alone. **Liste**, **Rechercher une touche**, bindings and action labels
-use US positions. The ISO-only position remains available through the list and search
-even when the ANSI diagram is selected.
+text and bindings alone. On the French diagram, **Rechercher une touche** (⌘F) puts
+the printed legend first. Search for `A` to select the key at US Q, `US A` for the
+physical US A position, or `é` and `è` for the 2 and 7 keys. **Liste**, bindings and
+action labels still use US positions. The ISO-only position remains available through
+the list and search even when the ANSI diagram is selected.
 
 ### Caps Lock on standard keyboards
 
