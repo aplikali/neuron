@@ -417,8 +417,7 @@ impl Studio {
             .shadow_lg();
         let radius = px((pitch * 0.15).min(9.));
         if let Some(keys) = self.via_keys() {
-            // Multiple physical positions can emit the same signal. They share the binding
-            // and highlight, but keyboard navigation needs one unambiguous anchor.
+            // Configure selects a physical position. The Tester only knows the signal.
             let native = self.via_mode();
             let preview = self.session.via_preview().unwrap();
             let layer = preview.layer;
@@ -437,13 +436,14 @@ impl Studio {
                     // selecting a stale Neuron signal for Enter or ⌘K.
                     self.page == Page::Configure && preview.focus == Some(p)
                 } else {
-                    index.is_some_and(|i| self.control_selected(i)) && (self.page != Page::Test || s.trace.is_some())
+                    index.is_some_and(|i| self.control_selected(i))
+                        && if self.page == Page::Test { s.trace.is_some() } else { focus == Some(p) }
                 };
                 let mut hint = format!("{} · VIA {layer} → {label}", via::physical(name));
                 if code == 1 {
                     hint.push_str(" · Hérite des couches actives inférieures");
                 }
-                if keys.iter().filter(|&&c| c == code).count() > 1 && index.is_some() {
+                if index.is_some() && s.via_sources(Key(code)).len() > 1 {
                     hint.push_str(" · Affectation Neuron partagée");
                 }
                 if let Some(i) = bound {

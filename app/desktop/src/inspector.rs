@@ -726,7 +726,22 @@ impl Studio {
                 .child(icon("chevron-right", 13., t.dim)),
             );
         }
-        summary.p(px(11.)).gap(px(4.)).child(heading).child(bold(shown, 16., t.text).truncate()).when(!s.native, |d| {
+        let mut summary = summary.p(px(11.)).gap(px(4.)).child(heading).child(bold(shown, 16., t.text).truncate());
+        if let Some(key) = self.shared_via_key() {
+            let note = format!("Affectation partagée · {} positions VIA", s.via_sources(key).len());
+            summary = summary.child(
+                button("via-sources", note.clone(), cx, move |studio, w, cx| {
+                    studio.open_library(Library::ViaSources(key), w, cx)
+                })
+                .h(px(26.))
+                .gap(px(4.))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .tooltip(|w, cx| Tooltip::new("Voir les touches qui envoient le même signal").build(w, cx))
+                .child(bold(note, 12., t.green))
+                .child(icon("chevron-right", 13., t.green)),
+            );
+        }
+        summary.when(!s.native, |d| {
             d.when_some(resolved.filter(|(l, _)| *l != s.layer), |d, (l, _)| {
                 d.child(text(format!("Hérité de {}", s.neuron_layers()[l].name), 12., t.dim).truncate())
             })
@@ -754,6 +769,13 @@ impl Studio {
         let top = (f32::from(pos.y) - 180.).clamp(BAR + 80., (height - space).max(BAR + 80.));
         let title = if let Some(key) = self.offboard_key() {
             format!("{} · Hors schéma", model::key_label(key))
+        } else if let Some(key) = self.shared_via_key()
+            && let Some(index) = s.via_source_index(key)
+        {
+            let (layer, pos) = s.via_sources(key)[index];
+            let name = standard_keyboard::via::POSITIONS[pos];
+            let source = standard_keyboard::via::physical(name);
+            format!("{source} → {} · VIA {layer}", model::key_label(key))
         } else if s.unit().kind == Device::Keyboard && s.native {
             format!("Touche {}", c.position + 1)
         } else {

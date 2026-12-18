@@ -10,6 +10,9 @@ pub(crate) struct Preview {
     pub(crate) connection: Option<u64>,
     request: Option<u64>,
     snapshot: Option<std::sync::Arc<ViaSnapshot>>,
+    // Explicit keyboard usages in layer and physical order. Transparent cells
+    // have no determined signal without the active layer stack.
+    sources: Arc<BTreeMap<Key, Vec<(usize, usize)>>>,
     error: Option<String>,
     workspace: bool,
     pub(crate) layer: usize,
@@ -33,6 +36,7 @@ impl Preview {
     pub(crate) fn invalidate(&mut self) {
         self.request = None;
         self.snapshot = None;
+        self.sources = Arc::default();
         self.names.clear();
         self.error = None;
         self.saved = false;
@@ -46,6 +50,17 @@ impl Preview {
             Ok(s) if self.connection == s.connection() && !s.map.layers.is_empty() => {
                 self.layer = self.layer.min(s.map.layers.len() - 1);
                 self.names = (0..s.map.layers.len()).map(|i| format!("Couche {i}")).collect();
+                let mut sources = BTreeMap::<Key, Vec<_>>::new();
+                for layer in 0..s.map.layers.len() {
+                    for pos in 0..via::POSITIONS.len() {
+                        if let Some(code) = s.map.code(layer, pos)
+                            && Key(code).name().is_some()
+                        {
+                            sources.entry(Key(code)).or_default().push((layer, pos));
+                        }
+                    }
+                }
+                self.sources = Arc::new(sources);
                 self.snapshot = Some(std::sync::Arc::new(s));
             }
             Ok(_) => self.error = Some("Connexion USB modifiée. Actualise avec ⌘R.".into()),
@@ -220,6 +235,28 @@ impl Session {
         p.code(p.layer, position)
     }
 
+    pub(crate) fn via_sources(&self, key: Key) -> &[(usize, usize)] {
+        self.via_preview().and_then(|p| p.sources.get(&key)).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn via_source_index(&self, key: Key) -> Option<usize> {
+        let p = self.via_preview()?;
+        self.via_sources(key).binary_search(&(p.layer, p.focus?)).ok()
+    }
+
+    pub(crate) fn via_source_matches(&self, layer: usize, pos: usize, query: &str) -> bool {
+        let name = POSITIONS[pos];
+        let terms = navigation::searchable(&format!(
+            "couche {layer} {} {} {}",
+            physical(name),
+            air75_legend(name).unwrap_or_default(),
+            self.via_aliases(name)
+        ));
+        query
+            .split_whitespace()
+            .all(|word| if matches!(word.as_bytes(), [b'a'..=b'z']) { word == name } else { terms.contains(word) })
+    }
+
     fn via_aliases(&self, name: &str) -> String {
         let local = Key::from_name(name)
             .and_then(|key| self.controls().iter().find(|c| c.position == usize::from(key.usage())));
@@ -326,6 +363,26 @@ impl Studio {
             return None;
         }
         Some(pos)
+    }
+
+    pub(crate) fn shared_via_key(&self) -> Option<Key> {
+        let s = &self.session;
+        if self.via_mode() || self.inventory_pending() || self.via_comparison_position().is_none() {
+            return None;
+        }
+        let neuron_core::Signal::Key(key) = s.signal(s.selected)? else { return None };
+        (s.via_sources(key).len() > 1 && s.via_source_index(key).is_some()).then_some(key)
+    }
+
+    pub(crate) fn preview_via_source(&mut self, key: Key, index: usize) {
+        if self.shared_via_key() != Some(key) {
+            return;
+        }
+        let Some(&(layer, pos)) = self.session.via_sources(key).get(index) else { return };
+        if let Some(p) = self.via_preview_mut() {
+            p.focus = Some(pos);
+            self.preview_via_layer(layer);
+        }
     }
 
     pub(crate) fn can_find_via(&self) -> bool {
