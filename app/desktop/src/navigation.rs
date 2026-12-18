@@ -477,6 +477,51 @@ impl Studio {
         }
     }
 
+    fn library_results(&self, library: Library, query: &str) -> Vec<usize> {
+        let s = &self.session;
+        if library != Keys || s.native || !self.shows_french_guide() || query.trim().is_empty() {
+            return library.results(s, query);
+        }
+        // Match the printed key before folding accents. The legends é and è
+        // refer to two different number keys, neither of which is E.
+        let typed = query.trim().to_lowercase();
+        let us = typed.strip_prefix("us ").or_else(|| typed.strip_prefix("position us "));
+        // Match single key symbols, leaving punctuation in action names alone.
+        let symbol = match us.unwrap_or(&typed).trim() {
+            "’" => "'",
+            "-" => "−",
+            "\\" => "＼",
+            other => other,
+        };
+        if us.is_some() {
+            return Keys.results(s, symbol);
+        }
+        // A pasted legend may contain a separate combining mark.
+        let typed = match symbol {
+            "e\u{301}" => "é",
+            "e\u{300}" => "è",
+            "a\u{300}" => "à",
+            "u\u{300}" => "ù",
+            "c\u{327}" => "ç",
+            other => other,
+        };
+        let Some(i) = s.controls().iter().position(|c| {
+            standard_keyboard::guide_legend(c).is_some_and(|legend| {
+                let label = legend.to_lowercase();
+                label == typed || label.split_whitespace().any(|part| part == typed)
+            })
+        }) else {
+            return Keys.results(s, typed);
+        };
+        if searchable(typed) != typed {
+            return vec![i];
+        }
+        let mut results = Keys.results(s, typed);
+        results.retain(|&other| other != i);
+        results.insert(0, i);
+        results
+    }
+
     pub fn navigate(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
         if self.switcher.as_ref().is_some_and(|p| self.search_interrupted(p.library)) {
             if key == "escape" {
@@ -484,10 +529,10 @@ impl Studio {
             }
             return;
         }
-        let Some(p) = &mut self.switcher else { return };
+        let Some(p) = &self.switcher else { return };
         let library = p.library;
         let query = self.filter.read(cx).value();
-        let results = library.results(&self.session, &query);
+        let results = self.library_results(library, &query);
         let cursor = p.position(&self.session, &query);
         match key {
             "escape" => self.close_library(w, cx),
@@ -499,6 +544,7 @@ impl Studio {
             _ if !results.is_empty() => {
                 let n = results.len();
                 let next = (cursor + if key == "up" { n - 1 } else { 1 }) % n;
+                let Some(p) = &mut self.switcher else { return };
                 p.cursor = Some(next);
                 p.scroll.scroll_to_item(next);
                 cx.notify();
@@ -743,14 +789,20 @@ impl Studio {
         let query = self.filter.read(cx).value();
         let native_search = matches!(library, ViaKeys | ViaLayers(_) | ViaSources(_)) || library == Keys && s.native;
         let interrupted = self.search_interrupted(library);
-        let results = if interrupted { vec![] } else { library.results(s, &query) };
+        let results = if interrupted { vec![] } else { self.library_results(library, &query) };
+        let french_keys = library == Keys && !s.native && self.shows_french_guide();
         let cursor = p.position(s, &query);
         let (title, shortcut, left, top) = match library {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
             ViaSources(_) => ("Affectation partagée", "", 24., BAR + 60.),
             ViaKeys => ("Affectations VIA", "⌘F", 24., BAR + 60.),
             Keys if native_search => ("Affectations de la couche", "⌘F", 24., BAR + 60.),
-            Keys => ("Touches · Positions US", if self.page == Page::Configure { "⌘F" } else { "" }, 24., BAR + 60.),
+            Keys => (
+                if french_keys { "Touches · FR et positions US" } else { "Touches · Positions US" },
+                if self.page == Page::Configure { "⌘F" } else { "" },
+                24.,
+                BAR + 60.,
+            ),
             NativeLayers => ("Couches du clavier", "⇧⌘L", 24., BAR + 60.),
             ViaLayers(_) | KeyLayers(_) => ("Aperçu par couche", "", 24., BAR + 60.),
             DeviceSettings => (
@@ -880,6 +932,8 @@ impl Studio {
                 NativeLayers => s.draft().is_some_and(|d| d.touches_layer(i)),
                 _ => false,
             };
+            let guide = if french_keys { self.keyboard_guide_name(&s.controls()[i]) } else { None };
+            let name = guide.as_deref().unwrap_or(name);
             list = list.child(
                 button(("option", i), name.to_owned(), cx, move |s, w, cx| s.choose(library, i, w, cx))
                     .aria_selected(active)
@@ -940,6 +994,7 @@ impl Studio {
             .w(px(match library {
                 Devices => 350.,
                 Keys if native_search => 488.,
+                Keys if french_keys => 380.,
                 ViaLayers(_) | ViaSources(_) => 380.,
                 ViaKeys | KeyLayers(_) => 488.,
                 _ => 312.,

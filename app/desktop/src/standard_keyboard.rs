@@ -180,6 +180,11 @@ fn french_legend(name: &str) -> Option<&'static str> {
     })
 }
 
+pub(super) fn guide_legend(control: &model::Control) -> Option<&'static str> {
+    let neuron_core::Signal::Key(key) = control.signal? else { return None };
+    french_legend(key.name()?)
+}
+
 fn air75_legend(name: &str) -> Option<&'static str> {
     Some(match name {
         "page_up" => "PgUp",
@@ -337,16 +342,15 @@ impl Studio {
         self.key_focus = ControlFocus::Physical;
     }
 
+    pub(super) fn shows_french_guide(&self) -> bool {
+        !self.list && self.session.unit().kind.standard_keyboard() && self.via_keys().is_none() && self.french_diagram()
+    }
+
     pub(super) fn keyboard_guide_name(&self, control: &model::Control) -> Option<String> {
-        if self.list
-            || !self.session.unit().kind.standard_keyboard()
-            || self.via_keys().is_some()
-            || !self.french_diagram()
-        {
+        if !self.shows_french_guide() {
             return None;
         }
-        let neuron_core::Signal::Key(key) = control.signal? else { return None };
-        let guide = french_legend(key.name()?)?;
+        let guide = guide_legend(control)?;
         Some(format!("{guide} · Position US {}", control.name))
     }
 
