@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn polling_always_verifies_and_never_resends() {
-        for failure in ["none", "timeout", "unchanged"] {
+        for failure in ["none", "timeout", "unchanged", "unit", "active"] {
             let mut reads = 0;
             let mut writes = 0;
             let backed = Cell::new(false);
@@ -143,6 +143,8 @@ mod tests {
                 500,
                 |cmd| {
                     let data: &[u8] = match (cmd.class, cmd.id) {
+                        (0, 0x82) if writes == 1 && failure == "unit" => b"OTHER456",
+                        (5, 0x84) if writes == 1 && failure == "active" => &[1],
                         (0, 0x82) => b"MOUSE123",
                         (5, 0x84) => &[3],
                         (0, 0x85) => {
@@ -169,7 +171,9 @@ mod tests {
                 },
             );
             assert_eq!(result.is_ok(), failure == "none");
-            assert_eq!((writes, reads), (1, 3));
+            assert_eq!(writes, 1);
+            // Reject the new target before asking for its frequency.
+            assert_eq!(reads, if matches!(failure, "unit" | "active") { 2 } else { 3 });
         }
     }
 
