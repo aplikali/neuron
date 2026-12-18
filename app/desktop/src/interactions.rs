@@ -5292,6 +5292,8 @@ fn naga_search_keeps_preview_until_confirmed_and_follows_the_last_read(cx: &mut 
         assert_eq!(ids("plaque 2 précédent"), ["plate2_1"]);
         assert_eq!(ids("plaque installée bouton 1"), ["plate6_1"]);
         assert_eq!(ids("plaque 12 bouton 1"), ["side_1"]);
+        assert_eq!(ids("plaque 12 bouton").len(), 12);
+        assert_eq!(ids("plaque 12 2"), ["side_2"]);
         assert_eq!(ids("bouton 2").len(), 3);
         assert_eq!(ids("plaque").len(), 20);
         assert_eq!(ids("pavé 12").len(), 12);
@@ -5358,7 +5360,11 @@ fn naga_search_preserves_native_drafts_and_distinguishes_duplicate_assignments(c
         assert!(studio.list);
         assert_eq!(studio.session.active_layer(), 1);
         assert_eq!(studio.session.native_count(), 2);
-        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.click("neuron", cx);
+        w.press("cmd-f", cx);
+        w.input("plaque 6 brouillon", cx);
+        assert!(w.find(("option", target)).label().unwrap().contains("Brouillon natif"));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
 

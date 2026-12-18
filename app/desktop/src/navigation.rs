@@ -186,7 +186,8 @@ impl Library {
                 if drafts_only && s.native_change(i).is_none() {
                     continue;
                 }
-                let name = searchable(&s.list_name(i));
+                let name = if s.unit().kind == Device::Naga { s.naga_button_name(i) } else { s.list_name(i) };
+                let name = searchable(&name);
                 let action = searchable(&s.assignment_label(i));
                 if name == phrase || action == phrase {
                     exact.push(i);
@@ -902,7 +903,11 @@ impl Studio {
                     Keys if naga => 202.,
                     _ => 156.,
                 };
-                let status = if modified { " · Brouillon" } else { "" };
+                let status = match (modified, naga) {
+                    (true, true) => " · Brouillon natif",
+                    (true, false) => " · Brouillon",
+                    _ => "",
+                };
                 let state = if live { " · Active" } else { "" };
                 let hint = if assignment_search {
                     format!("{title} · {label}{status}")

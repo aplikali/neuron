@@ -36,13 +36,15 @@ impl Session {
         self.unit().reading.as_ref()?.naga_plate_buttons
     }
 
-    pub(super) fn naga_title(&self, index: usize) -> String {
-        let (area, number) = self.naga_position(index);
-        let name = match (area, number) {
+    pub(super) fn naga_button_name(&self, index: usize) -> String {
+        match self.naga_position(index) {
             (Area::Plate(6 | 12), Some(n)) => format!("Bouton {n}"),
             _ => self.list_name(index),
-        };
-        format!("{} · {name}", area.label())
+        }
+    }
+
+    pub(super) fn naga_title(&self, index: usize) -> String {
+        format!("{} · {}", self.naga_position(index).0.label(), self.naga_button_name(index))
     }
 
     pub(super) fn naga_results(&self, mut area: Area, query: &str) -> Vec<usize> {
@@ -82,6 +84,16 @@ impl Session {
                 return vec![];
             }
             area = filter;
+        }
+        // A lone digit within one plate identifies the printed button, even
+        // when other buttons on that plate send the same number.
+        if matches!(area, Area::Plate(_))
+            && number.is_none()
+            && let [word] = terms.as_slice()
+            && let Ok(n) = word.parse::<u8>()
+        {
+            number = Some(n);
+            terms.clear();
         }
         let mut results = Library::Keys.results(self, &terms.join(" "));
         results.retain(|&i| {

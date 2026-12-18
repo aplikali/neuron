@@ -650,8 +650,10 @@ editing another plate. **Aucune plaque** means the receiver confirmed removal.
 In either **Neuron** or **Naga**, press ⌘F and filter by **Dessus** or a specific plate.
 The check marks the last detected plate. **Aperçu** follows the selected button instead.
 Try `installée bouton 1`, `plaque 2 précédent` or `aperçu`. With no confirmed plate,
-`installée` has no matches. Filters keep your search text and preview. Escape cancels,
-and choosing a result highlights that physical button in the current diagram or list.
+`installée` has no matches. A number on its own within one plate identifies the physical
+button. For instance, `plaque 12 2` selects button 2. In both views, `brouillon` finds
+pending native edits. Filters keep your search text and preview. Escape cancels, and
+choosing a result highlights that physical button in the current diagram or list.
 
 Select a button on the drawing or its label. Each Tartarus has enlarged thumb controls beside the device, with
 separate wheel controls on the Pro. The Tartarus Pro has fixed signals and only
