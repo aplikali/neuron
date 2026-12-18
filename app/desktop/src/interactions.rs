@@ -4167,6 +4167,7 @@ fn defy_key_layers_filter_one_position_and_preview_without_activation(cx: &mut T
             s.preview_layer(1);
             s.select(0);
             s.stage(Value::Key(K::Disabled));
+            assert_eq!(super::Library::KeyLayers(s.control().position).results(s, "active brouillon"), [1]);
             s.select(index);
             assert_eq!(s.defy_assignment(0, 70), ("F17".into(), true));
             assert!(!s.defy_assignment(1, 70).1);
@@ -4211,6 +4212,86 @@ fn defy_key_layers_filter_one_position_and_preview_without_activation(cx: &mut T
         w.click("neuron", cx);
         w.press("enter", cx);
         assert!(w.try_find("key-layers").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn defy_key_layers_match_status_and_number_separately_from_assignments(cx: &mut TestAppContext) {
+    use super::{Library::KeyLayers, native::Value};
+    use neuron_devices::defy::KeymapKey;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.devices[0].layer_codes[0][70] = KeymapKey::Disabled.code().unwrap();
+            inv.devices[0].layer_codes[0][0] = neuron_core::Key::from_name("f12").unwrap().usage();
+            inv.layer_names.insert("35ef:0012".into(), [(1, "Brouillon".into()), (2, "Écriture".into())].into());
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.preview_layer(0);
+            s.select(s.controls().iter().position(|c| c.position == 70).unwrap());
+            assert_eq!(KeyLayers(70).results(s, "désactivé"), [0]);
+            assert!(KeyLayers(70).results(s, "activ").contains(&1));
+            assert_eq!(KeyLayers(70).results(s, "active"), [1]);
+            assert_eq!(KeyLayers(0).results(s, "couche 2"), [1]);
+            assert_eq!(KeyLayers(0).results(s, "F12"), [0]);
+            assert!(KeyLayers(0).results(s, "couche 1 couche 2").is_empty());
+            assert!(KeyLayers(70).results(s, "couche 1 d").is_empty());
+            assert!(KeyLayers(0).results(s, "brouillon").is_empty());
+            assert_eq!(KeyLayers(0).results(s, "active couche 2 ecriture"), [1]);
+            s.stage(Value::Key(KeymapKey::Transparent));
+            assert_eq!(KeyLayers(70).results(s, "brouillon couche 1"), [0]);
+            assert!(KeyLayers(70).results(s, "active brouillon").is_empty());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-z", cx);
+        w.press("enter", cx);
+        w.click("key-layers", cx);
+        w.input("active", cx);
+        assert!(w.try_find(("option", 0usize)).is_none());
+        w.press("enter", cx);
+        let studio = view.read(cx);
+        assert_eq!(studio.session.active_layer(), 1);
+        assert_eq!(studio.session.control().position, 70);
+        assert!(!studio.session.native_dirty());
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn defy_key_layers_reject_a_stale_row_after_an_inventory_event(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, reading(&["35ef:0012"]));
+            s.native = true;
+            s.preview_layer(0);
+            s.select(0);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("key-layers", cx);
+        w.input("active", cx);
+        assert!(w.find(("option", 1usize)).visible());
+        view.update(cx, |studio, cx| {
+            studio.inventory_changed(cx);
+            // A click can be dispatched before the old rows have been redrawn.
+            studio.choose(super::Library::KeyLayers(0), 1, w, cx);
+        });
+        w.render_frame(cx);
+        assert!(w.try_find(("option", 1usize)).is_none());
+        w.press("enter", cx);
+        let studio = view.read(cx);
+        assert!(studio.switcher.is_some() && studio.popup.is_none());
+        assert_eq!(studio.session.active_layer(), 0);
+        assert!(!studio.session.native_dirty());
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        w.press("escape", cx);
+        assert!(view.read(cx).switcher.is_none());
     });
 }
 

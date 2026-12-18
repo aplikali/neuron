@@ -87,6 +87,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "automatic-profiles",
             "defy-studio",
             "defy-key-layers",
+            "defy-key-active",
+            "defy-key-refresh",
             "defy-activation",
             "automatic-layers",
             "workspace-neuron",
@@ -640,7 +642,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         let position = studio.session.control().position;
                         studio.open_library(Library::KeyLayers(position), w, cx);
                     }
-                    "defy-key-layers" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "defy-key-layers" => studio.filter.update(cx, |f, cx| f.set_value("active", w, cx)),
+                    "defy-key-active" => studio.inventory_changed(cx),
+                    "defy-key-refresh" => {
+                        studio.live.as_mut().unwrap().next_read = None;
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
                     "defy-activation" => {
                         studio.open_switching(w, cx);
                         studio.switching_key("down", cx);
