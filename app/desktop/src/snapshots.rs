@@ -145,6 +145,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-sources",
             "air75-refresh",
             "air75-refreshed",
+            "air75-guide-return",
             "air75-layers",
             "air75-fn",
             "mac-iso",
@@ -185,6 +186,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "air75-guide-return" {
+                        w.click(("keyboard-guide", 0usize), cx);
+                        w.click(("keyboard-key", 0x04usize), cx);
+                        w.press("escape", cx);
+                        w.click("native", cx);
+                    }
                     if name == "air75-selected" {
                         w.click("native", cx);
                     }
@@ -862,7 +869,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         sample.map.layers[0][15] = 0x14;
                         studio.finish_via_preview(1, Ok(sample));
                     }
-                    "air75-refreshed" => {
+                    "air75-refreshed" => {}
+                    "air75-guide-return" => {
+                        studio.set_via_mode(false, w, cx);
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
                         studio.open_library(Library::NativeLayers, w, cx);
                     }

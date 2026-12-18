@@ -253,7 +253,9 @@ Search for `MO(7)` to find layers where that key momentarily activates layer 7.
 Combine filters such as `couche 1 MO(7)` to check a specific assignment.
 Choosing a row keeps the same position in view without activating the layer.
 Escape leaves the preview unchanged. The US and French reference guides and
-the list always use the simple layer menu.
+the list always use the simple layer menu. Looking at a guide keeps the
+previous physical selection. Choosing a signal in a guide or the list clears
+that selection because more than one switch can send the same signal.
 
 In **Neuron**, click a key on the selected layer to bind its signal. If Insert
 was changed to P, that position shows P with a small Ins. Both P keys open the

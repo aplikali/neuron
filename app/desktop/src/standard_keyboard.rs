@@ -247,12 +247,16 @@ impl Studio {
     }
 
     pub(super) fn remember_via_control(&mut self) {
-        let Some(keys) = self.via_keys() else { return };
-        let position = self.via_anchor(&keys);
+        // A new signal selection in a reference guide or the list cannot
+        // identify a switch, even when it sends the same key as the old one.
+        let keys = self.via_keys();
+        let position = keys.as_ref().and_then(|keys| self.via_anchor(keys));
         if let Some(p) = self.via_preview_mut() {
             p.focus = position;
         }
-        self.key_focus = if position.is_some() { ControlFocus::Physical } else { ControlFocus::None };
+        if keys.is_some() {
+            self.key_focus = if position.is_some() { ControlFocus::Physical } else { ControlFocus::None };
+        }
     }
 
     pub(super) fn keyboard_position_hidden(&self, index: usize) -> bool {
@@ -362,8 +366,13 @@ impl Studio {
         if self.session.via_preview().is_some_and(|p| !p.names.is_empty()) {
             group = group.child(
                 button("via-diagram", "Afficher la couche choisie sur le clavier", cx, |s, _, _| {
-                    if let Some(p) = s.via_preview_mut() {
+                    if let Some(p) = s.via_preview_mut()
+                        && p.reference
+                    {
                         p.reference = false;
+                        if s.page == Page::Configure {
+                            s.align_via_focus();
+                        }
                     }
                 })
                 .aria_selected(via)
