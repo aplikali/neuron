@@ -207,14 +207,18 @@ impl Library {
                 if self == NativeProfiles {
                     let n = s.native_profiles().unwrap().slots[i].number;
                     let status = s.razer_slot_status(n);
+                    let modified = s.razer_slot_modified(n);
                     if target_number.is_some_and(|number| number != usize::from(n))
                         || active_only && !matches!(status, Some(live::State::Ready))
                         || last_read_only && matches!(status, None | Some(live::State::Ready))
-                        || drafts_only && !s.razer_slot_modified(n)
+                        || drafts_only && !modified
                     {
                         return false;
                     }
                     terms.push_str(&format!(" profil {}", searchable(razer_status_label(status))));
+                    if modified {
+                        terms.push_str(" brouillon");
+                    }
                     return words.iter().all(|word| terms.contains(word));
                 }
                 if let ViaLayers(pos) = self {

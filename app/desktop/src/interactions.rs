@@ -1610,6 +1610,7 @@ fn native_profiles_search_uses_slot_numbers_and_live_status_over_similar_names(c
             s.preview_layer(1);
             s.select(s.controls().iter().position(|c| c.id.0 == "dpi_cycle").unwrap());
             s.stage(Value::Button(Action::Disabled));
+            assert_eq!(Profiles.results(s, "brouill"), [2]);
             assert_eq!(Profiles.results(s, "brouillon creation"), [2]);
             assert_eq!(Profiles.results(s, "brouillon 3"), [2]);
             assert!(Profiles.results(s, "actif brouillon").is_empty());
