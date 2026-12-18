@@ -125,13 +125,13 @@ impl Library {
         let mut tokens = query.split_whitespace().peekable();
         while let Some(word) = tokens.next() {
             match (self, word) {
-                (_, "brouillon") => drafts_only = true,
+                (Keys | KeyLayers(_) | NativeProfiles, "brouillon") => drafts_only = true,
                 (KeyLayers(_), "active") | (NativeProfiles, "actif") => active_only = true,
                 (NativeProfiles, "derniere") if tokens.peek() == Some(&"lecture") => {
                     tokens.next();
                     last_read_only = true;
                 }
-                (KeyLayers(_), "couche") | (NativeProfiles, "profil")
+                (KeyLayers(_) | ViaLayers(_), "couche") | (NativeProfiles, "profil")
                     if let Some(n) = tokens.peek().and_then(|n| n.parse::<usize>().ok()) =>
                 {
                     tokens.next();
@@ -142,15 +142,32 @@ impl Library {
                 _ => words.push(word),
             }
         }
-        // A bare number selects the actual slot, even in a sparse list. Keep
-        // digits in longer names such as "FPS 3" available for text search.
-        if self == NativeProfiles
+        // A bare number selects the slot or VIA layer, not a digit in
+        // another row's name or assignment. Keep "FPS 3" searchable.
+        if matches!(self, NativeProfiles | ViaLayers(_))
             && target_number.is_none()
             && let [word] = words.as_slice()
             && let Ok(n) = word.parse::<usize>()
         {
             target_number = Some(n);
             words.clear();
+        }
+        if let ViaLayers(pos) = self {
+            let Some(preview) = s.via_preview() else { return Vec::new() };
+            // VIA uses zero-based layers. Once the row is specified, match
+            // the remaining terms against its assignment alone.
+            let assignment = words.join(" ");
+            return items
+                .filter(|&i| {
+                    if target_number.is_some_and(|n| n != i) {
+                        return false;
+                    }
+                    let context = if target_number.is_some() { "" } else { &preview.names[i] };
+                    preview
+                        .code(i, pos)
+                        .is_some_and(|code| assignment.is_empty() || s.via_matches(code, context, &assignment))
+                })
+                .collect();
         }
         let letter = match words.as_slice() {
             [word] if matches!(word.as_bytes(), [b'a'..=b'z']) => Key::from_name(word),
@@ -220,14 +237,6 @@ impl Library {
                         terms.push_str(" brouillon");
                     }
                     return words.iter().all(|word| terms.contains(word));
-                }
-                if let ViaLayers(pos) = self {
-                    let Some(code) = s.via_preview().and_then(|p| p.code(i, pos)) else { return false };
-                    // A layer number must still jump to that row even if an earlier key sends MO(n).
-                    if let Ok(n) = query.trim().parse::<usize>() {
-                        return i == n;
-                    }
-                    return s.via_matches(code, name, query.trim());
                 }
                 if let KeyLayers(pos) = self {
                     if target_number.is_some_and(|n| n != i + 1) || active_only && !s.defy_layer_active(i) {

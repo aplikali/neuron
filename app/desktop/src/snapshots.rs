@@ -136,6 +136,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "air75-via",
             "air75-search",
             "air75-comparison",
+            "air75-layer-filter",
             "air75-edit",
             "air75-action",
             "air75-base",
@@ -832,7 +833,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.choose(Library::ViaKeys, 14, w, cx);
                         studio.open_library(Library::NativeLayers, w, cx);
                     }
-                    "air75-comparison" => {
+                    "air75-comparison" => studio.filter.update(cx, |f, cx| f.replace_all("couche 7", w, cx)),
+                    "air75-layer-filter" => {
                         studio.close_library(w, cx);
                         studio.via_preview_mut().unwrap().set(Ok(super::standard_keyboard::via::sample()));
                     }
