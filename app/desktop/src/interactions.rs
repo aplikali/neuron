@@ -7445,6 +7445,16 @@ fn via_neuron_search_leaves_shared_signals_unanchored_until_a_switch_is_chosen(c
         assert_eq!(view.read(cx).via_comparison_position(), None);
         assert_eq!(w.find(insert).selected(), Some(false));
         assert_eq!(w.find(original).selected(), Some(false));
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_some());
+        assert_eq!(view.read(cx).session.control().id.0, "key:p");
+        w.press("escape", cx);
+        assert!(view.read(cx).picker.is_none());
+        w.press("cmd-k", cx);
+        assert!(view.read(cx).picker.is_none());
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
         w.click("via-sources", cx);
         assert_eq!(w.find(("option", 0usize)).selected(), Some(false));
         assert_eq!(w.find(("option", 1usize)).selected(), Some(false));
