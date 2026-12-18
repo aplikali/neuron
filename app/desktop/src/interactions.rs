@@ -4167,6 +4167,7 @@ fn defy_key_layers_filter_one_position_and_preview_without_activation(cx: &mut T
             s.preview_layer(1);
             s.select(0);
             s.stage(Value::Key(K::Disabled));
+            assert_eq!(super::Library::KeyLayers(s.control().position).results(s, "active brouillon"), [1]);
             s.select(index);
             assert_eq!(s.defy_assignment(0, 70), ("F17".into(), true));
             assert!(!s.defy_assignment(1, 70).1);
