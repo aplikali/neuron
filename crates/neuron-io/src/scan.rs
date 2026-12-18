@@ -75,6 +75,9 @@ pub struct DeviceStatus {
     #[serde(skip)]
     pub live_stage_y: Vec<u16>,
     pub polling_hz: Option<u16>,
+    /// Naga V3 Pro only. Zero means detached and None means unknown.
+    #[serde(skip)]
+    pub naga_plate_buttons: Option<u8>,
     pub active_layer: Option<usize>,
     /// For a keyboard whose keys are configured on the device (the Defy): what each key position
     /// sends on the keyboard's default layer, by position, `None` where the keyboard handles the
@@ -245,6 +248,9 @@ fn razer_status(
             s.dpi_stage = Some(active);
             s.dpi_stages = stages;
         }
+    }
+    if pid == razer::pid::NAGA_V3_PRO {
+        s.naga_plate_buttons = ok(commands::naga_plate()).as_ref().and_then(decode::naga_plate_buttons);
     }
     s.polling_hz = ok(commands::polling_rate()).and_then(|r| decode::polling_rate_hz(&r));
     if let Some(model) = model {

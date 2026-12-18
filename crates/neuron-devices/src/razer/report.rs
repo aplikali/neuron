@@ -219,6 +219,11 @@ pub mod commands {
     pub fn buttons() -> Command {
         Command::new(0x02, 0x84, 0x50, &[])
     }
+    /// Get Mouse Side Pad Connection Status. The button inventory always
+    /// includes all three sets of slots, even with no plate attached.
+    pub fn naga_plate() -> Command {
+        Command::new(0x00, 0xB9, 0x01, &[])
+    }
     /// What `key` does in `profile` on a keypad (the Tartarus V2 Pro, read 2026-12-10), on the
     /// Hypershift layer or the normal one: a record as a mouse's `button_mapping_on` gives it,
     /// `[profile, key, layer, type, size, data…]`. Keys are numbered by the position of their
@@ -249,6 +254,21 @@ pub mod commands {
 /// Decoders for the replies of `commands`.
 pub mod decode {
     use super::Reply;
+
+    /// Fitted Naga V3 Pro plate in buttons. Only a confirmed zero means
+    /// detached. Code 2 is a seven-button plate on a different model.
+    pub fn naga_plate_buttons(r: &Reply) -> Option<u8> {
+        if r.status != super::Status::Ok || !r.answers(&super::commands::naga_plate()) {
+            return None;
+        }
+        match r.payload()? {
+            [0] => Some(0),
+            [1] => Some(2),
+            [3] => Some(12),
+            [4] => Some(6),
+            _ => None,
+        }
+    }
 
     pub fn firmware(r: &Reply) -> (u8, u8) {
         (r.args[0], r.args[1])
@@ -352,6 +372,29 @@ mod tests {
             reply.size = size;
             assert_eq!(decode::polling_rate_hz(&reply), None);
         }
+    }
+
+    #[test]
+    fn naga_plate_reads_one_status_byte_and_distinguishes_detached_from_unknown() {
+        let request = commands::naga_plate();
+        assert_eq!(request, Command::new(0, 0xb9, 1, &[]));
+        assert!(request.is_read());
+        let mut r = Reply::parse(&padded("02 1f 00 00 00 01 00 b9 04")).unwrap();
+        for (code, buttons) in [(4, Some(6)), (3, Some(12)), (1, Some(2)), (0, Some(0)), (2, None), (0xff, None)] {
+            r.args[0] = code;
+            assert_eq!(decode::naga_plate_buttons(&r), buttons);
+        }
+        r.args[0] = 0;
+        for size in [0, 2, 81] {
+            r.size = size;
+            assert_eq!(decode::naga_plate_buttons(&r), None);
+        }
+        r.size = 1;
+        r.status = Status::Timeout;
+        assert_eq!(decode::naga_plate_buttons(&r), None);
+        r.status = Status::Ok;
+        r.class = 2;
+        assert_eq!(decode::naga_plate_buttons(&r), None);
     }
 
     /// The Basilisk's buttons, read on 2026-12-10.

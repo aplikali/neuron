@@ -47,6 +47,7 @@ pub struct Reading {
     pub serial_confirmed: bool,
     pub bluetooth: bool,
     pub polling_hz: Option<u16>,
+    pub naga_plate_buttons: Option<u8>,
     pub dpi: Option<u16>,
     pub live_dpi_y: Option<u16>,
     pub stages: Vec<u16>,
@@ -248,6 +249,16 @@ pub(super) fn read_unit(
     if status != State::Ready {
         stats.push(status.label().to_string());
     }
+    let naga_plate_buttons = if kind == Device::Naga && status == State::Ready {
+        stats.push(match device.naga_plate_buttons {
+            Some(0) => "Aucune plaque".into(),
+            Some(n) => format!("Plaque {n} boutons"),
+            None => "Plaque non identifiée".into(),
+        });
+        device.naga_plate_buttons
+    } else {
+        None
+    };
     if let Some(b) = device.battery {
         stats.push(format!("{b} %"));
     }
@@ -313,6 +324,7 @@ pub(super) fn read_unit(
         mouse: device.kind == Some(neuron_runtime::DeviceKind::Mouse),
         bluetooth: device.bluetooth,
         polling_hz: device.polling_hz,
+        naga_plate_buttons,
         dpi: device.dpi,
         live_dpi_y: device.live_dpi_y,
         stages: device.dpi_stages,
@@ -494,6 +506,7 @@ impl Live {
                 // Keep the last reading clearly marked until this unit returns.
                 reading.via = standard_keyboard::via::Preview::default();
                 reading.status = State::Disconnected;
+                reading.naga_plate_buttons = None;
                 reading.issue = None;
                 reading.stats = vec!["Déconnecté".into(), "Dernière lecture".into()];
                 units.push(Unit { reading: Some(reading), ..old });
