@@ -517,7 +517,7 @@ impl Studio {
         } else if key.modifiers.platform
             && key.key == "f"
             && self.page == Page::Configure
-            && (self.can_find_native() || self.session.unit().kind.standard_keyboard())
+            && (self.can_find_assignments() || self.session.unit().kind.standard_keyboard())
         {
             self.open_library(Library::Keys, w, cx);
         } else if (key.key == "enter" || key.modifiers.platform && key.key == "k")

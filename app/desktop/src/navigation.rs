@@ -22,13 +22,16 @@ use Library::*;
 pub struct Switcher {
     library: Library,
     cursor: Option<usize>,
+    area: naga::Area,
     scroll: ScrollHandle,
 }
 
 impl Switcher {
     fn position(&self, s: &Session, query: &str) -> usize {
         // Keep the list in its natural order. Return alone confirms the current item.
-        self.cursor.unwrap_or_else(|| if query.trim().is_empty() { self.library.active(s) } else { 0 })
+        self.cursor.unwrap_or_else(|| {
+            if self.area == naga::Area::All && query.trim().is_empty() { self.library.active(s) } else { 0 }
+        })
     }
     pub fn reset(&mut self, s: &Session, query: &str) {
         self.cursor = None;
@@ -173,7 +176,7 @@ impl Library {
             [word] if matches!(word.as_bytes(), [b'a'..=b'z']) => Key::from_name(word),
             _ => None,
         };
-        if self == Keys && s.native {
+        if self == Keys && (s.native || s.unit().kind == Device::Naga) {
             // Keep exact assignments ahead of partial matches (F1 before F17),
             // and keep duplicate assignments in physical order.
             let phrase = words.join(" ");
@@ -183,13 +186,14 @@ impl Library {
                 if drafts_only && s.native_change(i).is_none() {
                     continue;
                 }
-                let name = searchable(&s.list_name(i));
-                let action = searchable(&s.native_detail(i));
+                let name = if s.unit().kind == Device::Naga { s.naga_button_name(i) } else { s.list_name(i) };
+                let name = searchable(&name);
+                let action = searchable(&s.assignment_label(i));
                 if name == phrase || action == phrase {
                     exact.push(i);
                 } else if match letter {
-                    Some(key) => s.native_has_letter(i, key),
-                    None => words.iter().all(|&word| name.contains(word) || action.contains(word)),
+                    Some(key) if s.native => s.native_has_letter(i, key),
+                    _ => words.iter().all(|&word| name.contains(word) || action.contains(word)),
                 } {
                     other.push(i);
                 }
@@ -327,6 +331,10 @@ pub(super) fn searchable(text: &str) -> String {
 }
 
 impl Session {
+    fn assignment_label(&self, i: usize) -> String {
+        if self.native { self.native_detail(i) } else { self.visible_label(i) }
+    }
+
     pub(super) fn list_name(&self, index: usize) -> String {
         let c = &self.controls()[index];
         if self.native && self.unit().kind == Device::Keyboard {
@@ -354,10 +362,10 @@ impl Session {
 }
 
 impl Studio {
-    pub(super) fn can_find_native(&self) -> bool {
+    pub(super) fn can_find_assignments(&self) -> bool {
         let s = &self.session;
         self.page == Page::Configure
-            && s.native
+            && (s.native || s.unit().kind == Device::Naga)
             && s.device_ready()
             && !s.controls().is_empty()
             && s.has_native()
@@ -398,7 +406,7 @@ impl Studio {
         if !search {
             w.focus(&self.focus, cx);
         }
-        let mut switcher = Switcher { library, cursor: None, scroll: ScrollHandle::new() };
+        let mut switcher = Switcher { library, cursor: None, area: naga::Area::All, scroll: ScrollHandle::new() };
         switcher.reset(&self.session, "");
         self.switcher = Some(switcher);
         self.hovered = None;
@@ -432,8 +440,9 @@ impl Studio {
             }
             Keys => {
                 self.close_library(w, cx);
-                if self.can_find_native() && i < self.session.controls().len() {
-                    self.focus_native_control(i);
+                if self.can_find_assignments() && i < self.session.controls().len() {
+                    // Every Naga result has a drawing, including controls on other plates.
+                    self.focus_control(i, self.list || self.session.unit().kind != Device::Naga);
                 } else if self.session.unit().kind.standard_keyboard() {
                     self.input_scroll.scroll_to_item(i + 1);
                     self.pick_control(i, w, cx);
@@ -481,13 +490,17 @@ impl Studio {
                 self.inventory_pending()
                     || self.session.controls().get(self.session.selected).is_none_or(|c| c.position != pos)
             }
-            Keys => self.session.native && !self.can_find_native(),
+            Keys => (self.session.native || self.session.unit().kind == Device::Naga) && !self.can_find_assignments(),
             _ => false,
         }
     }
 
     fn library_results(&self, library: Library, query: &str) -> Vec<usize> {
         let s = &self.session;
+        if library == Keys && s.unit().kind == Device::Naga {
+            let area = self.switcher.as_ref().map_or(naga::Area::All, |p| p.area);
+            return s.naga_results(area, &searchable(query));
+        }
         if library != Keys || s.native || !self.shows_french_guide() || query.trim().is_empty() {
             return library.results(s, query);
         }
@@ -791,12 +804,22 @@ impl Studio {
             .child(list)
     }
 
+    pub(super) fn filter_naga(&mut self, area: naga::Area, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.switcher else { return };
+        p.area = area;
+        p.reset(&self.session, &self.filter.read(cx).value());
+        self.filter.update(cx, |field, cx| field.focus(w, cx));
+        cx.notify();
+    }
+
     pub fn library_dialog(&self, p: &Switcher, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
         let library = p.library;
         let query = self.filter.read(cx).value();
-        let native_search = matches!(library, ViaKeys | ViaLayers(_) | ViaSources(_)) || library == Keys && s.native;
+        let naga = library == Keys && s.unit().kind == Device::Naga;
+        let assignment_search =
+            naga || matches!(library, ViaKeys | ViaLayers(_) | ViaSources(_)) || library == Keys && s.native;
         let interrupted = self.search_interrupted(library);
         let results = if interrupted { vec![] } else { self.library_results(library, &query) };
         let french_keys = library == Keys && !s.native && self.shows_french_guide();
@@ -805,7 +828,7 @@ impl Studio {
             NativeProfiles => ("Profils natifs", "⇧⌘P", 118., BAR + 60.),
             ViaSources(_) => ("Affectation partagée", "", 24., BAR + 60.),
             ViaKeys => ("Affectations VIA", "⌘F", 24., BAR + 60.),
-            Keys if native_search => ("Affectations de la couche", "⌘F", 24., BAR + 60.),
+            Keys if assignment_search => ("Affectations de la couche", "⌘F", 24., BAR + 60.),
             Keys => (
                 if french_keys { "Touches · FR et positions US" } else { "Touches · Positions US" },
                 if self.page == Page::Configure { "⌘F" } else { "" },
@@ -834,7 +857,7 @@ impl Studio {
             format!("{} / {}", results.len(), library.count(s))
         };
         let automatic = settings && s.can_switch_automatically();
-        let rows = if automatic {
+        let rows = if automatic || naga {
             6
         } else if matches!(library, NativeLayers | ViaLayers(_)) {
             8
@@ -857,7 +880,7 @@ impl Studio {
             };
             let ready =
                 s.units.get(s.slot).and_then(|u| u.reading.as_ref()).is_some_and(|r| r.status == live::State::Ready);
-            if native_search || matches!(library, KeyLayers(_)) {
+            if assignment_search || matches!(library, KeyLayers(_)) {
                 let (title, label, modified, live) = if let KeyLayers(pos) = library {
                     let (label, modified) = s.defy_assignment(i, pos);
                     (name.to_owned(), label, modified, s.defy_layer_active(i))
@@ -871,16 +894,22 @@ impl Studio {
                     let Some(code) = s.via_code(i) else { continue };
                     (via::physical(name), via::assignment(code), false, false)
                 } else {
-                    (s.list_name(i), s.native_detail(i), s.native_change(i).is_some(), false)
+                    let title = if naga { s.naga_title(i) } else { s.list_name(i) };
+                    (title, s.assignment_label(i), s.native_change(i).is_some(), false)
                 };
                 let title_width = match library {
                     ViaLayers(_) | ViaSources(_) => 92.,
                     KeyLayers(_) => 128.,
+                    Keys if naga => 202.,
                     _ => 156.,
                 };
-                let status = if modified { " · Brouillon" } else { "" };
+                let status = match (modified, naga) {
+                    (true, true) => " · Brouillon natif",
+                    (true, false) => " · Brouillon",
+                    _ => "",
+                };
                 let state = if live { " · Active" } else { "" };
-                let hint = if native_search {
+                let hint = if assignment_search {
                     format!("{title} · {label}{status}")
                 } else {
                     format!("{} · {title} · {label}{status}{state}", i + 1)
@@ -895,7 +924,7 @@ impl Studio {
                         .when(rank == cursor, |d| d.bg(rgb(t.raised)))
                         .hover(move |d| d.bg(rgb(t.hover)))
                         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                        .when(!native_search, |d| d.child(text((i + 1).to_string(), 12., t.dim).w(px(20.))))
+                        .when(!assignment_search, |d| d.child(text((i + 1).to_string(), 12., t.dim).w(px(20.))))
                         .child(bold(title, 13., t.text).w(px(title_width)).truncate())
                         .when(library == ViaKeys, |d| d.child(text("→", 13., t.dim)))
                         .child(text(label, 13., t.sub).flex_1().min_w_0().truncate())
@@ -1011,7 +1040,7 @@ impl Studio {
             .top(px(top))
             .w(px(match library {
                 Devices => 350.,
-                Keys if native_search => 488.,
+                Keys if assignment_search => 488.,
                 Keys if french_keys => 380.,
                 ViaLayers(_) | ViaSources(_) => 380.,
                 ViaKeys | KeyLayers(_) => 488.,
@@ -1066,6 +1095,7 @@ impl Studio {
                         )),
                 )
                 .when(library.show_search(s), |d| d.child(Input::new(&self.filter).aria_label(title)))
+                .when(naga && !interrupted, |d| d.child(self.naga_filters(p.area, cx)))
                 .child(list)
             })
             .when(s.connected && self.page == Page::Configure && matches!(library, Profiles | Layers), |d| {

@@ -3,6 +3,109 @@
 use super::*;
 use std::fmt::Write;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Area {
+    All,
+    Top,
+    Plate(u8),
+}
+
+impl Area {
+    fn label(self) -> String {
+        match self {
+            Self::All => "Tous".into(),
+            Self::Top => "Dessus".into(),
+            Self::Plate(n) => format!("Plaque {n}"),
+        }
+    }
+}
+
+impl Session {
+    // Use physical ids even when the profile has duplicate or reassigned buttons.
+    fn naga_position(&self, index: usize) -> (Area, Option<u8>) {
+        let id = &self.controls()[index].id.0;
+        for (prefix, n) in [("plate2_", 2), ("plate6_", 6), ("side_", 12)] {
+            if let Some(number) = id.strip_prefix(prefix) {
+                return (Area::Plate(n), number.parse().ok());
+            }
+        }
+        (Area::Top, None)
+    }
+
+    fn fitted_plate(&self) -> Option<u8> {
+        self.unit().reading.as_ref()?.naga_plate_buttons
+    }
+
+    pub(super) fn naga_button_name(&self, index: usize) -> String {
+        match self.naga_position(index) {
+            (Area::Plate(6 | 12), Some(n)) => format!("Bouton {n}"),
+            _ => self.list_name(index),
+        }
+    }
+
+    pub(super) fn naga_title(&self, index: usize) -> String {
+        format!("{} · {}", self.naga_position(index).0.label(), self.naga_button_name(index))
+    }
+
+    pub(super) fn naga_results(&self, mut area: Area, query: &str) -> Vec<usize> {
+        let mut terms = Vec::new();
+        let mut number = None;
+        let mut side_only = false;
+        let mut words = query.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            let filter = match word {
+                "dessus" => Area::Top,
+                "apercu" => self.naga_position(self.selected).0,
+                "installee" | "detectee" => match self.fitted_plate() {
+                    Some(n @ (2 | 6 | 12)) => Area::Plate(n),
+                    _ => return vec![],
+                },
+                "plaque" | "pave" if let Some(n) = words.peek().and_then(|n| n.parse().ok()) => {
+                    words.next();
+                    Area::Plate(n)
+                }
+                "plaque" | "pave" => {
+                    side_only = true;
+                    continue;
+                }
+                "bouton" if let Some(n) = words.peek().and_then(|n| n.parse::<u8>().ok()) => {
+                    words.next();
+                    if number.replace(n).is_some_and(|prev| prev != n) {
+                        return vec![];
+                    }
+                    continue;
+                }
+                _ => {
+                    terms.push(word);
+                    continue;
+                }
+            };
+            if area != Area::All && filter != area {
+                return vec![];
+            }
+            area = filter;
+        }
+        // A lone digit within one plate identifies the printed button, even
+        // when other buttons on that plate send the same number.
+        if matches!(area, Area::Plate(_))
+            && number.is_none()
+            && let [word] = terms.as_slice()
+            && let Ok(n) = word.parse::<u8>()
+        {
+            number = Some(n);
+            terms.clear();
+        }
+        let mut results = Library::Keys.results(self, &terms.join(" "));
+        results.retain(|&i| {
+            let (surface, button) = self.naga_position(i);
+            (!side_only || surface != Area::Top)
+                && (area == Area::All || area == surface)
+                && (number.is_none() || number == button)
+        });
+        results
+    }
+}
+
 struct SideKey {
     id: String,
     number: usize,
@@ -115,6 +218,40 @@ impl Side {
 }
 
 impl Studio {
+    pub(super) fn naga_filters(&self, area: Area, cx: &Context<Self>) -> Div {
+        use Area::*;
+        let t = self.theme;
+        let s = &self.session;
+        let preview = s.naga_position(s.selected).0.label();
+        let fitted = s.fitted_plate();
+        let status = match fitted {
+            Some(0) => "Aucune plaque".into(),
+            Some(n @ (2 | 6 | 12)) => format!("Installée · Plaque {n}"),
+            _ => "Plaque non identifiée".into(),
+        };
+        let mut filters = segments(t);
+        for (index, item) in [All, Top, Plate(2), Plate(6), Plate(12)].into_iter().enumerate() {
+            let on = item == area;
+            let installed = matches!(item, Plate(n) if Some(n) == fitted);
+            let name = item.label();
+            let hint = if installed { format!("{name} installée") } else { name.clone() };
+            filters = filters.child(
+                segment(t, on, ("naga-filter", index), hint, cx, move |studio, w, cx| studio.filter_naga(item, w, cx))
+                    .flex_1()
+                    .h(px(28.))
+                    .child(bold(name, 12., t.segment_ink(on)))
+                    .when(installed, |d| d.child(icon("check", 13., if on { t.bg } else { t.green }))),
+            );
+        }
+        col().gap(px(5.)).child(filters).child(
+            row()
+                .px(px(5.))
+                .child(text(format!("Aperçu · {preview}"), 12., t.sub))
+                .child(gap())
+                .child(text(status, 12., t.sub)),
+        )
+    }
+
     // Keep the drawing in sync with keyboard navigation and the selection in list view.
     pub(super) fn selected_side(&self) -> Option<&Side> {
         let c = self.session.controls().get(self.session.selected)?;
