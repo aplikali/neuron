@@ -422,6 +422,10 @@ impl Studio {
                 let bound = index.filter(|&i| s.visible_binding(i).is_some());
                 let selected = if native {
                     preview.selected == Some(p)
+                } else if index.is_none() {
+                    // Keep the physical marker on inherited and firmware-only cells without
+                    // selecting a stale Neuron signal for Enter or ⌘K.
+                    self.page == Page::Configure && preview.focus == Some(p)
                 } else {
                     index.is_some_and(|i| self.control_selected(i)) && (self.page != Page::Test || s.trace.is_some())
                 };
