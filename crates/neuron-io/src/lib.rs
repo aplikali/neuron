@@ -22,6 +22,8 @@ pub mod defy;
 mod defy_layer;
 mod dpi;
 mod dpi_presets;
+mod mouse_settings;
+pub use mouse_settings::MouseEdit;
 mod polling;
 pub use dpi_presets::PresetTarget;
 pub use polling::PollingTarget;

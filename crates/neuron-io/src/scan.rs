@@ -75,6 +75,8 @@ pub struct DeviceStatus {
     #[serde(skip)]
     pub live_stage_y: Vec<u16>,
     pub polling_hz: Option<u16>,
+    #[serde(skip)]
+    pub mouse_settings: razer::mouse::Settings,
     /// Naga V3 Pro only. Zero means detached and None means unknown.
     #[serde(skip)]
     pub naga_plate_buttons: Option<u8>,
@@ -251,6 +253,13 @@ fn razer_status(
     }
     if pid == razer::pid::NAGA_V3_PRO {
         s.naga_plate_buttons = ok(commands::naga_plate()).as_ref().and_then(decode::naga_plate_buttons);
+    }
+    for setting in razer::mouse::Setting::ALL {
+        if let Some(reply) = setting.get(pid).and_then(ok)
+            && let Some(value) = setting.decode(pid, &reply)
+        {
+            s.mouse_settings.insert(setting, value);
+        }
     }
     s.polling_hz = ok(commands::polling_rate()).and_then(|r| decode::polling_rate_hz(&r));
     if let Some(model) = model {

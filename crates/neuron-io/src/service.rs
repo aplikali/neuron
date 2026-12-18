@@ -75,6 +75,7 @@ enum Request {
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
+    MouseEdit(crate::MouseEdit, Config, mpsc::Sender<Result<(), String>>),
     Polling {
         target: PollingTarget,
         hz: u16,
@@ -299,6 +300,9 @@ impl DeviceService {
                                 .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
                             let _ = reply.send(result);
                         }
+                        Request::MouseEdit(edit, config, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| edit.run(api, &config)));
+                        }
                         Request::Polling { target, hz, config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| target.run(api, hz, &config));
                             let _ = reply.send(result);
@@ -341,6 +345,9 @@ impl DeviceService {
                                     played
                                 }
                                 DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
+                                DeviceCommand::Wheel { .. } if release => Ok(()),
+                                DeviceCommand::Wheel { mode } => ensure_api(&mut api)
+                                    .and_then(|api| crate::mouse_settings::wheel(api, &unit, &device, mode)),
                                 DeviceCommand::DpiStage { .. } if release => Ok(()),
                                 DeviceCommand::DpiStage { stage } => {
                                     dpi::select_stage(ensure_api(&mut api), &holds, &unit, &device, stage)
@@ -675,7 +682,7 @@ impl DeviceService {
         }
         let request = Request::Command { device: at, unit, command, release, at: Instant::now(), reply: None };
         let _ = self.requests.send(request);
-        if matches!(command, DeviceCommand::Profile { .. }) && !release {
+        if matches!(command, DeviceCommand::Profile { .. } | DeviceCommand::Wheel { .. }) && !release {
             self.changed(device);
         }
     }
@@ -738,6 +745,14 @@ impl DeviceService {
         self.ask(Request::SetStick { device, unit, change, config, reply }, answer)
     }
 
+    pub fn edit_mouse(&self, edit: crate::MouseEdit, config: Config) -> Result<(), String> {
+        if !edit.valid() || self.reach(&edit.unit)? != (edit.address.clone(), edit.unit.clone()) {
+            return Err("Actualise la connexion de la souris.".into());
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::MouseEdit(edit, config, reply), answer)
+    }
+
     pub fn set_polling_rate(&self, target: PollingTarget, hz: u16, config: Config) -> Result<(), String> {
         let (device, unit) = self.reach(&target.unit)?;
         if device != target.address || unit != target.unit || !target.supported() {
@@ -787,7 +802,7 @@ impl DeviceService {
         }
         let (at, unit) = self.reach(device)?;
         let result = self.run_command_now(&at, unit, command);
-        if result.is_ok() && matches!(command, DeviceCommand::Profile { .. }) {
+        if result.is_ok() && matches!(command, DeviceCommand::Profile { .. } | DeviceCommand::Wheel { .. }) {
             self.changed(device);
         }
         result

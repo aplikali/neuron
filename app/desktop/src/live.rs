@@ -47,6 +47,8 @@ pub struct Reading {
     pub serial_confirmed: bool,
     pub bluetooth: bool,
     pub polling_hz: Option<u16>,
+    pub mouse_settings: neuron_devices::razer::mouse::Settings,
+    pub can_edit_mouse: bool,
     pub naga_plate_buttons: Option<u8>,
     pub dpi: Option<u16>,
     pub live_dpi_y: Option<u16>,
@@ -306,6 +308,7 @@ pub(super) fn read_unit(
     };
     let reading = Reading {
         can_select_dpi_stage: device.can_select_dpi_stage(),
+        can_edit_mouse: device.can_edit_mouse(),
         serial_confirmed: neuron_io::units::read_by_serial(&device),
         supports_stick_edit: neuron_runtime::HardwareCommand::supports_stick_edit(&device),
         stats,
@@ -324,6 +327,7 @@ pub(super) fn read_unit(
         mouse: device.kind == Some(neuron_runtime::DeviceKind::Mouse),
         bluetooth: device.bluetooth,
         polling_hz: device.polling_hz,
+        mouse_settings: device.mouse_settings,
         naga_plate_buttons,
         dpi: device.dpi,
         live_dpi_y: device.live_dpi_y,
@@ -507,6 +511,8 @@ impl Live {
                 reading.via = standard_keyboard::via::Preview::default();
                 reading.status = State::Disconnected;
                 reading.naga_plate_buttons = None;
+                reading.mouse_settings.clear();
+                reading.can_edit_mouse = false;
                 reading.issue = None;
                 reading.stats = vec!["Déconnecté".into(), "Dernière lecture".into()];
                 units.push(Unit { reading: Some(reading), ..old });

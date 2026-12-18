@@ -7931,3 +7931,95 @@ fn polling_requires_explicit_confirmation_and_a_fresh_reading(cx: &mut TestAppCo
         }
     });
 }
+
+#[gpui_kit::test]
+fn mouse_settings_demo_previews_one_change_then_applies_it(cx: &mut TestAppContext) {
+    use neuron_devices::razer::mouse::Setting::*;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let state = |cx: &App| view.read(cx).session.unit().reading.as_ref().unwrap().mouse_settings.clone();
+        let mut expected = state(cx);
+        w.click("device-settings", cx);
+        w.click("mouse-settings", cx);
+        w.click(("mouse-value", 1usize), cx);
+        w.click("cancel-op", cx);
+        assert_eq!(state(cx), expected);
+        for (key, n) in [(SmartReel, 1), (Acceleration, 0), (IdleMinutes, 10), (LowPowerPercent, 25), (Wheel, 1)] {
+            w.click("device-settings", cx);
+            w.click("mouse-settings", cx);
+            w.click(("mouse-option", key as usize), cx);
+            w.click(("mouse-value", n as usize), cx);
+            assert_eq!(state(cx), expected);
+            w.click("apply-mouse", cx);
+            expected.insert(key, n);
+            assert_eq!(state(cx), expected);
+        }
+        w.click("device-settings", cx);
+        w.click("mouse-settings", cx);
+        w.click(("mouse-option", SmartReel as usize), cx);
+        assert!(w.try_find(("mouse-value", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_settings_wheel_can_be_bound_without_moving_the_wheel(cx: &mut TestAppContext) {
+    use neuron_core::{Action, DeviceCommand, WheelMode};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.select_slot(1);
+            cx.notify()
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.click(("target", 0usize), cx);
+        w.click(("wheel-mode", 2usize), cx);
+        w.click("apply", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(
+            s.visible_binding(s.selected),
+            Some(&Action::Device {
+                device: super::model::MOUSE.into(),
+                command: DeviceCommand::Wheel { mode: WheelMode::Toggle }
+            })
+        );
+        assert_eq!(
+            s.units[0].reading.as_ref().unwrap().mouse_settings[&neuron_devices::razer::mouse::Setting::Wheel],
+            0
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_settings_five_profiles_fit_and_replacing_the_mouse_invalidates_the_edit(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let inventory = |location| {
+            let mut inv = reading(&["razer:B2222"]);
+            let d = &mut inv.devices[0];
+            d.location = Some(location);
+            d.mouse_settings = super::mouse_settings::demo();
+            d.polling_hz = Some(1000);
+            d.onboard.as_mut().unwrap().profiles = vec![1, 2, 3, 4, 5];
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory(42));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        let bottom = w.find("rename-device").bounds().bottom();
+        assert!(bottom <= w.viewport_size().height - px(10.), "bottom={bottom:?}");
+        w.click("mouse-settings", cx);
+        w.click(("mouse-value", 1usize), cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory(43));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("apply-mouse").is_none());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}

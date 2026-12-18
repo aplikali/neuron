@@ -989,6 +989,9 @@ impl Studio {
                     .when(active, |d| d.child(icon("check", 15., t.accent))),
             );
         }
+        // Keep five mouse profiles and the actions below them visible at 680 px.
+        let mouse_settings = settings.then(|| self.mouse_settings_button(cx)).flatten();
+        let compact = mouse_settings.is_some() && library.count(s) >= 5;
         let panel = col()
             .absolute()
             .when_else(
@@ -1015,7 +1018,7 @@ impl Studio {
             .border_1()
             .border_color(rgb(t.stroke))
             .p(px(10.))
-            .gap(px(9.))
+            .gap(px(if compact { 5. } else { 9. }))
             .when(settings, |d| {
                 let r = s.unit().reading.as_ref().unwrap();
                 d.child(
@@ -1026,11 +1029,12 @@ impl Studio {
                         .child(icon("settings", 15., t.sub))
                         .child(bold("Réglages", 13., t.text))
                         .child(gap())
-                        .child(text(r.stats.join(" · "), 12., t.sub)),
+                        .child(text(r.stats.join(" · "), 12., t.sub).truncate().min_w_0()),
                 )
                 .when_some(r.adjustable_dpi(), |d, dpi| d.child(self.dpi_controls(dpi, cx)))
                 .when_some(self.preset_button(r.active, cx), |d, b| d.child(b))
                 .when_some(self.polling_button(cx), |d, b| d.child(b))
+                .when_some(mouse_settings, |d, b| d.child(b))
                 .when(library.count(s) > 0, |d| d.child(line(t)))
             })
             .when(library.count(s) > 0, |d| {
