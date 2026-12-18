@@ -31,7 +31,8 @@ opening Tauri. The old app can start routing without the GPUI input trial.
 ## What changed
 
 - The menu bar icon now opens a menu where you can change profiles or layers and pause
-  routing. **Appareils** shows device status and battery percentages when available.
+  routing. **Appareils** shows the last known device status and battery percentages.
+  Opening the menu does not start a scan. Open the editor and press ⌘R for fresh readings.
   The old panel also highlighted the lowest battery at 15% or less and showed a charging
   icon. The native menu omits both indicators and the per-layer activation hints.
   Closing the window keeps the engine running and preserves drafts.
