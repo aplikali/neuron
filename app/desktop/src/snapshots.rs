@@ -838,7 +838,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "air75-base" | "air75-shared" => {}
                     "air75-sources" => {
                         studio.close_library(w, cx);
-                        studio.refresh(cx);
+                        studio.refresh(w, cx);
                     }
                     "air75-refresh" => {
                         studio.live.as_mut().unwrap().next_read = None;

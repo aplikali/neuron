@@ -316,7 +316,7 @@ impl Studio {
             }
             Discard => {
                 live.docs.discard(s);
-                self.refresh(cx);
+                self.refresh(w, cx);
             }
             Quit(_) => cx.quit(),
             Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | Directions(_) | CenterKey | Via(_)

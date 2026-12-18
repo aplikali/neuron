@@ -7209,9 +7209,14 @@ fn via_refresh_tracks_the_physical_switch_and_resolves_the_fresh_signal(cx: &mut
         let insert = ("via-position", 14usize);
         let original = ("via-position", 41usize);
         w.click(original, cx);
-        w.press("escape", cx);
+        assert!(view.read(cx).popup.is_some());
         w.press("cmd-r", cx);
+        assert!(view.read(cx).popup.is_none());
         assert!(view.read(cx).refreshing_via_position());
+        for key in ["tab", "shift-tab"] {
+            w.press(key, cx);
+            assert_eq!(view.read(cx).session.control().id.0, "key:p");
+        }
         assert!(w.try_find("find-key").is_none());
         w.press("enter", cx);
         w.press("cmd-k", cx);

@@ -120,7 +120,7 @@ impl Studio {
             }
             let hint = "Relire le clavier   ⌘R";
             right = right.child(
-                button("via-refresh", hint, cx, |s, _, cx| s.refresh(cx))
+                button("via-refresh", hint, cx, Studio::refresh)
                     .size(px(32.))
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .child(icon("refresh-cw", 16., t.sub))

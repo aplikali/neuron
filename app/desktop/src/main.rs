@@ -437,7 +437,7 @@ impl Studio {
             }
         } else if self.live.is_some() && key.modifiers.platform && key.key == "r" {
             if !ev.is_held {
-                self.refresh(cx);
+                self.refresh(w, cx);
             }
         } else if self.live.is_none() && key.modifiers.platform && matches!(key.key.as_str(), "1" | "2" | "3") {
             self.switch(
@@ -666,6 +666,7 @@ impl Render for Studio {
                     && self.picker.is_none()
                     && self.popup.is_none()
                     && !self.is_saving()
+                    && !self.refreshing_via_position()
                     && !self.session.controls().is_empty(),
                 |root| {
                     root.key_context("DeviceBoard")

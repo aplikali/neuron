@@ -672,12 +672,15 @@ impl Studio {
         .detach();
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let position = self.via_comparison_position();
         if let Some(p) = self.via_preview_mut() {
             p.refresh(position);
             if position.is_some() {
                 self.key_focus = ControlFocus::None;
+                if self.popup.is_some() {
+                    self.close_inspector(w, cx);
+                }
             }
         }
         // Explicit refreshes take precedence over a queued cache read. Automatic
@@ -844,7 +847,7 @@ impl Studio {
                 12.,
                 if live.errors.is_empty() { t.sub } else { t.accent },
             )))
-            .child(tool("refresh-cw", "Actualiser   ⌘R", t, cx, |s, _, cx| s.refresh(cx)))
+            .child(tool("refresh-cw", "Actualiser   ⌘R", t, cx, Studio::refresh))
     }
 
     pub fn empty_inventory(&self, cx: &Context<Self>) -> Div {
@@ -861,7 +864,7 @@ impl Studio {
             .child(text("Connecte ou réveille un appareil Razer ou Dygma.", 14., t.sub))
             .when(!loading, |d| {
                 d.child(
-                    button("retry", "Actualiser", cx, |s, _, cx| s.refresh(cx))
+                    button("retry", "Actualiser", cx, Studio::refresh)
                         .px(px(18.))
                         .h(px(36.))
                         .bg(rgb(t.raised))
