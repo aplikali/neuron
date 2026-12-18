@@ -6980,6 +6980,9 @@ fn via_sources_follow_the_selected_switch_and_share_only_explicit_signals(cx: &m
             }
             assert_eq!(ViaSources(key).results(s, "P"), [1]);
             assert_eq!(ViaSources(key).results(s, "7 del"), [2]);
+            assert_eq!(ViaSources(key).results(s, "Couche 7"), [2]);
+            assert!(s.via_source_matches(0, 7, "f7"));
+            assert!(!s.via_source_matches(0, 7, "couche 7"));
         }
         w.click("activity", cx);
         w.click(insert, cx);

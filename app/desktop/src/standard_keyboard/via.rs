@@ -252,9 +252,24 @@ impl Session {
             air75_legend(name).unwrap_or_default(),
             self.via_aliases(name)
         ));
-        query
-            .split_whitespace()
-            .all(|word| if matches!(word.as_bytes(), [b'a'..=b'z']) { word == name } else { terms.contains(word) })
+        let mut words = query.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            if word == "couche"
+                && let Some(number) = words.peek().and_then(|n| n.parse::<usize>().ok())
+            {
+                if number != layer {
+                    return false;
+                }
+                words.next();
+            } else if matches!(word.as_bytes(), [b'a'..=b'z']) {
+                if word != name {
+                    return false;
+                }
+            } else if !terms.contains(word) {
+                return false;
+            }
+        }
+        true
     }
 
     fn via_aliases(&self, name: &str) -> String {
