@@ -7121,12 +7121,22 @@ fn via_layers_compare_one_physical_position_without_activating_or_editing(cx: &m
             assert_eq!(search.results(s, "p"), [0]);
             assert_eq!(search.results(s, "TG(6)"), [4]);
             assert_eq!(search.results(s, "7"), [7]);
+            // Layers 1 and 5 point to layer 7, but neither row is layer 7.
+            assert_eq!(search.results(s, "Couche 7"), [7]);
+            assert_eq!(search.results(s, "couche 0 p"), [0]);
+            assert_eq!(search.results(s, "couche 1 MO(7)"), [1]);
+            assert_eq!(search.results(s, "hériter couche 6"), [6]);
+            assert_eq!(search.results(s, "osl couche 5"), [5]);
+            assert!(search.results(s, "couche 7 mo").is_empty());
+            assert!(search.results(s, "couche 1 couche 7").is_empty());
+            assert!(search.results(s, "couche 8").is_empty());
+            assert!(search.results(s, "brouillon").is_empty());
         }
         w.input("maintenir", cx);
         w.press("escape", cx);
         assert_eq!(view.read(cx).session.via_preview().unwrap().layer, 0);
         w.press("cmd-shift-l", cx);
-        w.input("7", cx);
+        w.input("couche 7", cx);
         w.press("enter", cx);
         assert_eq!(w.find(("via-slot", 14usize)).selected(), Some(true));
         assert_eq!(w.find(("via-slot", 14usize)).label(), Some("INSERT · VIA 7 → Q"));

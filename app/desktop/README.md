@@ -248,10 +248,12 @@ VIA selection.
 To compare a key, select its physical position on the keyboard diagram in
 **VIA** or **Neuron**, then open **Couche** (⇧⌘L). Each row shows the stored
 assignment at that position. **▽ Hériter** leaves the result up to the lower
-active layers. **Aucune** disables the key. Filter by assignment or type a layer
-number. Choosing a row keeps the same position in view without activating the
-layer. Escape leaves the preview unchanged. The US and French reference guides
-and the list always use the simple layer menu.
+active layers. **Aucune** disables the key. Type `7` or `couche 7` to see layer 7.
+Search for `MO(7)` to find layers where that key momentarily activates layer 7.
+Combine filters such as `couche 1 MO(7)` to check a specific assignment.
+Choosing a row keeps the same position in view without activating the layer.
+Escape leaves the preview unchanged. The US and French reference guides and
+the list always use the simple layer menu.
 
 In **Neuron**, click a key on the selected layer to bind its signal. If Insert
 was changed to P, that position shows P with a small Ins. Both P keys open the
