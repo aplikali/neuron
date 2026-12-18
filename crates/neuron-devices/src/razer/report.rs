@@ -312,15 +312,8 @@ pub mod decode {
     /// Only pair Y with the existing X list for a complete live table.
     /// Exclude stored profile replies and zero-filled or missing axes.
     pub fn live_stage_y(r: &Reply) -> Option<Vec<u16>> {
-        let [profile, active, count, ..] = r.args;
-        if profile != super::commands::LIVE
-            || !(1..=5).contains(&count)
-            || !(1..=count).contains(&active)
-            || r.payload()?.len() < 3 + usize::from(count) * 7
-        {
-            return None;
-        }
-        stage_axes(r).map(|(x, y)| (x != 0 && y != 0).then_some(y)).collect()
+        crate::razer::presets::live_table(r.payload()?)?;
+        Some(stage_axes(r).map(|(_, y)| y).collect())
     }
 }
 
@@ -433,7 +426,7 @@ mod tests {
             .unwrap();
         assert_eq!(decode::dpi_stages(&r), (2, vec![3200, 1600]));
         assert_eq!(decode::live_stage_y(&r), Some(vec![3200, 800]));
-        for (index, bad) in [(0, 1), (1, 0), (1, 3), (2, 0), (2, 6)] {
+        for (index, bad) in [(0, 1), (1, 0), (1, 3), (2, 0), (2, 6), (10, 0)] {
             let original = r.args[index];
             r.args[index] = bad;
             assert_eq!(decode::live_stage_y(&r), None);

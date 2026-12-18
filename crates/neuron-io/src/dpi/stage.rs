@@ -5,7 +5,7 @@ use crate::{
     scan::{DeviceKind, DeviceStatus},
     units,
 };
-use neuron_devices::razer::presets::select_live_stage;
+use neuron_devices::razer::presets::{live_table, select_live_stage};
 
 const UNAVAILABLE: &str = "Palier DPI indisponible. Vérifie la souris, son profil et ses paliers.";
 const UNCERTAIN: &str = "Changement de palier non confirmé. Vérifie les DPI avec ⌘R.";
@@ -83,7 +83,7 @@ fn select(unit: &str, stage: u8, mut call: impl FnMut(Command) -> Result<Reply, 
     // Even a lost acknowledgement may mean the selector changed. Never retry a write.
     let acknowledged = call(cmd.clone()).is_ok();
     let actual = call(commands::dpi_stages(LIVE)).map_err(|_| UNCERTAIN)?;
-    if actual.payload().is_none_or(|p| !p.starts_with(&cmd.args))
+    if actual.payload().and_then(live_table) != Some(cmd.args.as_slice())
         || axes(&mut call).ok() != Some(target)
         || active(&mut call).ok() != Some(profile)
         || !acknowledged
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn dpi_stage_preserves_split_axes_and_opaque_bytes_and_verifies_each_write_once() {
-        for fault in ["none", "wrong unit", "changed profile", "ack", "axes", "readback", "profile after"] {
+        for fault in ["none", "wrong unit", "changed profile", "ack", "axes", "readback", "trailing", "profile after"] {
             let mut writes = 0;
             let mut profiles = 0;
             let mut expected = TABLE;
@@ -129,7 +129,12 @@ mod tests {
                         (fault == "changed profile" && profiles >= 2) || (fault == "profile after" && writes > 0);
                     reply(&cmd, &[if switched { 4 } else { 3 }])
                 } else if cmd == commands::dpi_stages(LIVE) {
-                    reply(&cmd, if writes == 0 || fault == "readback" { &TABLE } else { &expected })
+                    let mut payload = if writes == 0 || fault == "readback" { TABLE } else { expected }.to_vec();
+                    payload.resize(38, 0);
+                    if writes > 0 && fault == "trailing" {
+                        payload[37] = 1;
+                    }
+                    reply(&cmd, &payload)
                 } else if cmd == commands::dpi() {
                     reply(&cmd, &[0, 3, 32, 3, if fault == "axes" { 32 } else { 82 }])
                 } else {
