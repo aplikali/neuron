@@ -236,7 +236,7 @@ impl Studio {
             );
         }
         footer = footer.child(views);
-        if self.can_find_native() {
+        if self.can_find_assignments() {
             footer = footer.child(
                 button("find-native", "Rechercher une affectation", cx, |studio, w, cx| {
                     studio.open_library(Library::Keys, w, cx)
@@ -455,9 +455,9 @@ impl Studio {
         canvas(move |bounds, _, _| center.set(Some(bounds.center())), |_, _, _, _| {}).absolute().inset_0()
     }
 
-    pub(super) fn focus_native_control(&mut self, control: usize) {
+    pub(super) fn focus_control(&mut self, control: usize, list: bool) {
         self.session.selected = control;
-        self.list = true;
+        self.list = list;
         self.hovered = None;
         self.key_focus = ControlFocus::Physical;
         self.input_scroll.scroll_to_item(control + 1);

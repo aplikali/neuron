@@ -97,6 +97,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "naga",
             "prepare-hypershift",
             "naga-2",
+            "naga-search",
             "naga-6",
             "naga-12",
             "tartarus",
@@ -719,7 +720,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.popup = None;
                         studio.show_plate(2);
                     }
-                    "naga-2" => studio.show_plate(6),
+                    "naga-2" => {
+                        studio.open_library(Library::Keys, w, cx);
+                        studio.filter_naga(naga::Area::Plate(6), w, cx);
+                    }
+                    "naga-search" => {
+                        studio.close_library(w, cx);
+                        studio.show_plate(6);
+                    }
                     "naga-6" => studio.show_plate(12),
                     "naga-12" => studio.session.select_slot(1),
                     "tartarus" => studio.session.select_slot(2),

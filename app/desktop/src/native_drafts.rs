@@ -161,7 +161,7 @@ impl Studio {
         }
         self.session.native = true;
         self.session.preview_layer(at.0);
-        self.focus_native_control(control);
+        self.focus_control(control, true);
         cx.notify();
     }
 

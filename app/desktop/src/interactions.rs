@@ -5268,6 +5268,101 @@ fn regression_defy_overlapping_thumb_boxes_deliver_one_press(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn naga_search_keeps_preview_until_confirmed_and_follows_the_last_read(cx: &mut TestAppContext) {
+    use super::{naga::Area::All, navigation::searchable};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, _| studio.prepare_live());
+        let refresh = |plate, w: &mut Window, cx: &mut App| {
+            view.update(cx, |studio, cx| {
+                let mut inv = reading(&["1532:00e8"]);
+                inv.devices[0].naga_plate_buttons = plate;
+                studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+                cx.notify();
+            });
+            w.render_frame(cx);
+        };
+        refresh(Some(6), w, cx);
+        w.click(("plate", 2usize), cx);
+        let s = &view.read(cx).session;
+        assert!(!s.native);
+        let ids = |q| {
+            s.naga_results(All, &searchable(q)).into_iter().map(|i| s.controls()[i].id.0.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids("aperçu"), ["plate2_1", "plate2_2"]);
+        assert_eq!(ids("plaque 2 précédent"), ["plate2_1"]);
+        assert_eq!(ids("plaque installée bouton 1"), ["plate6_1"]);
+        assert_eq!(ids("plaque 12 bouton 1"), ["side_1"]);
+        assert_eq!(ids("bouton 2").len(), 3);
+        assert_eq!(ids("plaque").len(), 20);
+        assert_eq!(ids("pavé 12").len(), 12);
+        assert!(ids("dessus bouton 2").is_empty());
+        assert!(ids("plaque 12 installée").is_empty());
+        assert!(ids("dessus").contains(&"left_click"));
+        w.click("find-native", cx);
+        w.click(("naga-filter", 3usize), cx);
+        w.press("down", cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "plate2_1");
+        w.press("cmd-f", cx);
+        w.input("bouton 1", cx);
+        w.click(("naga-filter", 4usize), cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "side_1");
+        assert!(!view.read(cx).list);
+        refresh(Some(12), w, cx);
+        w.press("cmd-f", cx);
+        w.input("installée", cx);
+        w.press("up", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "side_12");
+        for plate in [Some(0), None] {
+            refresh(plate, w, cx);
+            let s = &view.read(cx).session;
+            assert!(s.naga_results(All, "installee").is_empty());
+            assert_eq!(s.naga_results(All, "apercu").len(), 12);
+            assert_eq!(s.naga_results(All, "plaque 6").len(), 6);
+        }
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn naga_search_preserves_native_drafts_and_distinguishes_duplicate_assignments(cx: &mut TestAppContext) {
+    use super::native::Value;
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let target = view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["1532:00e8"]));
+            let s = &mut studio.session;
+            s.native = true;
+            s.preview_layer(1);
+            let mut last = 0;
+            for id in ["plate2_2", "plate6_3"] {
+                last = s.controls().iter().position(|c| c.id.0 == id).unwrap();
+                s.select(last);
+                s.stage(Value::Button(Action::DpiClutch { x: 1200, y: 2400 }));
+            }
+            s.select(0);
+            cx.notify();
+            last
+        });
+        w.render_frame(cx);
+        w.click("list", cx);
+        w.press("cmd-f", cx);
+        w.input("brouillon 2400", cx);
+        w.click(("naga-filter", 3usize), cx);
+        w.click(("option", target), cx);
+        let studio = view.read(cx);
+        assert!(studio.control_selected(target));
+        assert!(studio.list);
+        assert_eq!(studio.session.active_layer(), 1);
+        assert_eq!(studio.session.native_count(), 2);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn naga_plate_refresh_marks_only_the_hardware_and_preserves_the_preview(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         view.update(cx, |s, _| s.prepare_live());
