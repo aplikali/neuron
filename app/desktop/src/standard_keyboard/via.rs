@@ -466,6 +466,11 @@ impl Studio {
             return;
         }
         let p = self.via_preview_mut().unwrap();
+        // Transfer the physical selection only when leaving a workspace.
+        // The other workspace may still point at an earlier switch.
+        if p.workspace == on {
+            return;
+        }
         if on {
             p.selected = p.focus;
         } else {

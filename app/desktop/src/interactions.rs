@@ -7415,6 +7415,54 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn via_reselecting_the_workspace_keeps_the_current_switch_and_view(cx: &mut TestAppContext) {
+    use super::{editor::Op, snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = keyboard_inventory();
+            inv.devices[2].name = "NuPhy Air75 V2".into();
+            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select_slot(2);
+            let mut snapshot = sample();
+            snapshot.map.layers[0][15] = 0x13; // Insert and P both send P.
+            studio.via_preview_mut().unwrap().set(Ok(snapshot));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("via-position", 14usize), cx);
+        w.press("escape", cx);
+        w.click("native", cx);
+        w.click(("via-slot", 41usize), cx);
+        w.press("escape", cx);
+        w.click("native", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), Some(41));
+        assert_eq!(w.find(("via-slot", 14usize)).selected(), Some(false));
+        w.press("enter", cx);
+        w.click(("via-extra", 0x68usize), cx);
+        let Some(Op::Via(panel)) = &view.read(cx).modal else { panic!("expected VIA picker") };
+        assert_eq!(panel.pending_change().unwrap().position, 41);
+        w.click("via-cancel", cx);
+        w.click("neuron", cx);
+        assert_eq!(w.find(("via-position", 41usize)).selected(), Some(true));
+        w.click(("via-position", 14usize), cx);
+        w.press("escape", cx);
+        w.click("neuron", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), Some(14));
+        w.click(("keyboard-guide", 0usize), cx);
+        w.click("neuron", cx);
+        assert_eq!(w.find(("keyboard-guide", 0usize)).selected(), Some(true));
+        w.click("list", cx);
+        w.click("neuron", cx);
+        let studio = view.read(cx);
+        assert!(studio.list && !studio.is_saving() && studio.modal.is_none());
+        assert_eq!(studio.session.via_code(41), Some(0x13));
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn via_refresh_tracks_the_physical_switch_and_resolves_the_fresh_signal(cx: &mut TestAppContext) {
     use super::{snapshots::keyboard_inventory, standard_keyboard::via::sample};
     with_studio(cx, 980., 620., |view, w, cx| {
