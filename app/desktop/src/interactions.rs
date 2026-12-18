@@ -5268,6 +5268,45 @@ fn regression_defy_overlapping_thumb_boxes_deliver_one_press(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn naga_plate_refresh_marks_only_the_hardware_and_preserves_the_preview(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |s, _| s.prepare_live());
+        let update = |plate: Option<u8>, asleep: bool, connected: bool, w: &mut Window, cx: &mut App| {
+            view.update(cx, |s, cx| {
+                let mut inv = reading(&["1532:00e8"]);
+                inv.devices[0].naga_plate_buttons = plate;
+                inv.devices[0].asleep = asleep;
+                if !connected {
+                    inv.devices.clear();
+                }
+                s.live.as_mut().unwrap().update(&mut s.session, inv);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            let expected = if connected && !asleep { plate } else { None };
+            for n in [0usize, 2, 6, 12] {
+                let fitted =
+                    w.try_find(("plate", n)).is_some_and(|b| b.label().unwrap().starts_with("Plaque installée"));
+                assert_eq!(fitted, n != 0 && Some(n as u8) == expected, "plate {n}, expected {expected:?}");
+            }
+            view.read(cx).session.unit().reading.as_ref().unwrap().status_parts().join(" · ")
+        };
+        assert!(update(Some(6), false, true, w, cx).contains("Plaque 6 boutons"));
+        w.click(("plate", 2usize), cx);
+        w.press("right", cx);
+        assert!(update(Some(12), false, true, w, cx).contains("Plaque 12 boutons"));
+        assert_eq!(view.read(cx).session.control().id.0, "plate2_2");
+        assert!(update(Some(0), false, true, w, cx).contains("Aucune plaque"));
+        assert!(update(None, false, true, w, cx).contains("Plaque non identifiée"));
+        update(Some(2), false, true, w, cx);
+        assert!(!update(Some(2), true, true, w, cx).contains("Plaque"));
+        update(Some(6), false, true, w, cx);
+        assert!(!update(None, false, false, w, cx).contains("Plaque"));
+        update(Some(12), false, true, w, cx);
+    });
+}
+
+#[gpui_kit::test]
 fn regression_naga_keys_wrap_within_the_visible_plate(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         view.update(cx, |s, cx| {

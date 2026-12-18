@@ -695,6 +695,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         let live = studio.live.as_mut().unwrap();
                         let mut inventory =
                             stick_reading(&["1532:00e8", "1532:0244", "1532:02eb", "35ef:0012", "1532:00ab"]);
+                        inventory.devices[0].naga_plate_buttons = Some(6);
                         identify_pad(&mut inventory.devices[2]);
                         let bindings = &mut inventory.profiles[0].1.layers[0].devices;
                         if let Some(keys) = bindings.remove(&"1532:02eb".into()) {

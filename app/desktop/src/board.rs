@@ -573,6 +573,7 @@ impl Studio {
     fn mouse_switch(&self, art: &DeviceArt, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let basilisk = self.session.unit().kind == Device::Mouse;
+        let fitted = self.session.unit().reading.as_ref().and_then(|r| r.naga_plate_buttons).map(usize::from);
         let selected = if basilisk {
             if self.show_thumb && art.basilisk_side.contains(&self.session) { 3 } else { 0 }
         } else {
@@ -586,9 +587,11 @@ impl Studio {
             .chain(art.sides.iter().filter(|_| !basilisk).map(|p| (p.count, &p.image)));
         for (n, image) in views {
             let on = selected == n;
+            let installed = !basilisk && n != 0 && fitted == Some(n);
             let (name, hint): (String, String) = match n {
                 0 => ("Dessus".into(), "Vue de dessus".into()),
                 3 => ("Côté".into(), "Vue latérale".into()),
+                _ if installed => (n.to_string(), format!("Plaque installée · {n} boutons · Actualiser avec ⌘R")),
                 _ => (n.to_string(), format!("Pavé latéral à {n} boutons")),
             };
             switch = switch.child(
@@ -613,7 +616,8 @@ impl Studio {
                 .child(
                     img(image.clone()).object_fit(ObjectFit::Contain).w(px(if n == 3 { 36. } else { 20. })).h(px(33.)),
                 )
-                .child(bold(name, 12., if on { t.text } else { t.sub })),
+                .child(bold(name, 12., if on { t.text } else { t.sub }))
+                .when(installed, |d| d.child(icon("check", 15., t.green))),
             );
         }
         switch

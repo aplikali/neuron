@@ -619,8 +619,12 @@ In the demo, rules last only for the current session.
 Select the device name beside **Neuron**. The controls to its right preview a slot without activating it.
 The Basilisk V3 Pro, Naga V3 Pro, Defy and both Tartarus models have diagrams. **Liste** also
 includes controls such as the underside profile button. On the Naga, the thumbnails below the mouse switch
-between **Dessus** and the 2, 6 and 12 button side views without changing hardware. Select a button
-on the drawing or its label. Each Tartarus has enlarged thumb controls beside the device, with
+between **Dessus** and the 2, 6 and 12 button side views without changing hardware.
+For the Naga V3 Pro over HyperSpeed, a green check marks the plate reported by the last scan.
+Press **⌘R** after a swap. This keeps the current preview and selected button, even when
+editing another plate. **Aucune plaque** means the receiver confirmed removal.
+**Plaque non identifiée** means the plate could not be read. Neither shows a check.
+Select a button on the drawing or its label. Each Tartarus has enlarged thumb controls beside the device, with
 separate wheel controls on the Pro. The Tartarus Pro has fixed signals and only
 shows the Neuron editor. The Tartarus V2 Pro exposes its fixed onboard profile slots and a thumbstick.
 Stick directions use the same Neuron layers as the keys. See [Tartarus V2 Pro stick](#tartarus-v2-pro-stick)
