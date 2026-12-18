@@ -489,7 +489,7 @@ impl Studio {
     }
 
     // Neuron binds the emitted signal. Keep the physical anchor as the layer changes.
-    fn align_via_focus(&mut self) {
+    pub(super) fn align_via_focus(&mut self) {
         self.key_focus = ControlFocus::None;
         if !self.via_mode()
             && let Some(p) = self.session.via_preview()

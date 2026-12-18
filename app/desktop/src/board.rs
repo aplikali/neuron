@@ -520,6 +520,7 @@ impl Studio {
             } else {
                 self.session.selected = next - extra.len();
                 self.key_focus = ControlFocus::Physical;
+                self.remember_via_control();
                 self.input_scroll.scroll_to_item(next + 1 + usize::from(!extra.is_empty()));
             }
             return;

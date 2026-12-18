@@ -7414,23 +7414,85 @@ fn via_workspace_separates_physical_keys_from_shared_neuron_signals(cx: &mut Tes
     });
 }
 
+fn prepare_shared_via_keys(view: &Entity<Studio>, w: &mut Window, cx: &mut App) {
+    use super::{snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    view.update(cx, |studio, cx| {
+        studio.prepare_live();
+        let mut inv = keyboard_inventory();
+        inv.devices[2].name = "NuPhy Air75 V2".into();
+        inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
+        studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+        studio.session.select_slot(2);
+        let mut snapshot = sample();
+        snapshot.map.layers[0][15] = 0x13; // Insert and P both send P.
+        studio.via_preview_mut().unwrap().set(Ok(snapshot));
+        cx.notify();
+    });
+    w.render_frame(cx);
+}
+
+#[gpui_kit::test]
+fn via_signal_selection_does_not_reopen_an_unrelated_physical_switch(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        prepare_shared_via_keys(&view, w, cx);
+        let insert = ("via-position", 14usize);
+        let guide = ("keyboard-guide", 0usize);
+        w.click(insert, cx);
+        w.press("escape", cx);
+        w.click(guide, cx);
+        w.click("via-diagram", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), Some(14));
+        w.click(guide, cx);
+        w.click(("keyboard-key", 0x04usize), cx);
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:a");
+        w.click("native", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), None);
+        w.press("enter", cx);
+        assert!(view.read(cx).modal.is_none());
+        w.click("neuron", cx);
+
+        // A signal selected in the list does not identify which P was pressed.
+        w.click(insert, cx);
+        w.press("escape", cx);
+        w.click("list", cx);
+        w.press("cmd-f", cx);
+        w.input("p", cx);
+        w.press("enter", cx);
+        w.press("escape", cx);
+        w.click("native-layers", cx);
+        w.click(("option", 0usize), cx);
+        assert_eq!(view.read(cx).via_comparison_position(), None);
+        assert_eq!(w.find(insert).selected(), Some(false));
+        assert_eq!(w.find(("via-position", 41usize)).selected(), Some(false));
+
+        w.click(insert, cx);
+        w.press("escape", cx);
+        w.click("list", cx);
+        w.press("tab", cx);
+        w.click("native", cx);
+        assert_eq!(view.read(cx).via_comparison_position(), None);
+        w.click("neuron", cx);
+
+        // Returning from a reference diagram must not highlight an inferred switch.
+        w.click(insert, cx);
+        w.press("escape", cx);
+        w.click(guide, cx);
+        w.press("left", cx);
+        w.click("via-diagram", cx);
+        w.press("enter", cx);
+        let studio = view.read(cx);
+        assert!(studio.popup.is_none() && studio.modal.is_none());
+        assert_eq!(studio.via_comparison_position(), None);
+        assert!(!studio.is_saving() && studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn via_reselecting_the_workspace_keeps_the_current_switch_and_view(cx: &mut TestAppContext) {
-    use super::{editor::Op, snapshots::keyboard_inventory, standard_keyboard::via::sample};
+    use super::editor::Op;
     with_studio(cx, 980., 620., |view, w, cx| {
-        view.update(cx, |studio, cx| {
-            studio.prepare_live();
-            let mut inv = keyboard_inventory();
-            inv.devices[2].name = "NuPhy Air75 V2".into();
-            inv.devices[2].keyboard_transport = Some(neuron_io::scan::KeyboardTransport::Usb);
-            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
-            studio.session.select_slot(2);
-            let mut snapshot = sample();
-            snapshot.map.layers[0][15] = 0x13; // Insert and P both send P.
-            studio.via_preview_mut().unwrap().set(Ok(snapshot));
-            cx.notify();
-        });
-        w.render_frame(cx);
+        prepare_shared_via_keys(&view, w, cx);
         w.click(("via-position", 14usize), cx);
         w.press("escape", cx);
         w.click("native", cx);
