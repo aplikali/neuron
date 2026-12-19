@@ -7,6 +7,7 @@ use neuron_io::PresetBackup;
 pub(super) enum History {
     Loading(u64),
     Unavailable,
+    TooManyFiles,
     Ready(Rc<[PresetBackup]>),
 }
 
@@ -39,7 +40,7 @@ fn demo_history(before: &Presets) -> Vec<PresetBackup> {
 
 impl Studio {
     fn can_load(&self, d: &Draft, cx: &App) -> bool {
-        !self.is_saving() && self.current_presets(d) && d.pristine(cx)
+        !self.is_saving() && !self.inventory_pending() && self.current_presets(d) && d.pristine(cx)
     }
 
     fn browse_presets(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -78,7 +79,11 @@ impl Studio {
         }
         let ready = self.can_load(d, cx);
         if let Some(Op::Presets(d)) = &mut self.modal {
-            d.history = ready.then(|| result.map_or(History::Unavailable, |rows| History::Ready(rows.into())));
+            d.history = ready.then(|| match result {
+                Ok(rows) => History::Ready(rows.into()),
+                Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => History::TooManyFiles,
+                Err(_) => History::Unavailable,
+            });
             cx.notify();
         }
     }
@@ -102,15 +107,16 @@ impl Studio {
 
     pub(super) fn history_button(&self, d: &Draft, cx: &Context<Self>) -> impl IntoElement + use<> {
         let enabled = self.can_load(d, cx);
+        let hint = if self.inventory_pending() {
+            "Actualisation en attente. Rouvre les paliers après l’actualisation pour consulter les sauvegardes."
+        } else {
+            "Les sauvegardes sont accessibles avant toute modification des paliers."
+        };
         button("dpi-history", "Sauvegardes", cx, Self::browse_presets)
             .h(px(35.))
             .px(px(12.))
             .bg(rgb(self.theme.raised))
-            .when(!enabled, |b| {
-                b.opacity(0.45).cursor_default().tooltip(|w, cx| {
-                    Tooltip::new("Les sauvegardes sont accessibles avant toute modification des paliers.").build(w, cx)
-                })
-            })
+            .when(!enabled, |b| b.opacity(0.45).cursor_default().tooltip(move |w, cx| Tooltip::new(hint).build(w, cx)))
             .child(bold("Sauvegardes", 13., self.theme.text))
     }
 
@@ -120,6 +126,10 @@ impl Studio {
         let mut panel = col().gap(px(10.)).child(bold(title, 15., t.text))
             .child(text("Seuls les paliers X × Y sont chargés dans l’éditeur. Le palier enregistré reste sélectionné ou, s’il disparaît, le dernier le remplace.", 13., t.sub));
         let message = match history {
+            _ if self.inventory_pending() => "Actualisation en attente. Ferme cette fenêtre, puis rouvre les paliers.",
+            History::TooManyFiles => {
+                "Le dossier de sauvegardes contient plus de 4 096 éléments. Déplace les anciennes copies avant de réessayer."
+            }
             History::Loading(_) => "Recherche des sauvegardes…",
             History::Unavailable => "Impossible de consulter les sauvegardes.",
             History::Ready(rows) if rows.is_empty() => "Aucune sauvegarde compatible avec des valeurs différentes.",
@@ -299,10 +309,16 @@ mod tests {
             });
             w.render_frame(cx);
             w.click(("load-preset", 0usize), cx);
+            // An unrelated device notification must not strand the open editor.
+            view.update(cx, |studio, cx| studio.inventory_changed(cx));
+            w.render_frame(cx);
             assert!(w.find("dpi-saved").label().unwrap().starts_with("En mémoire · Profil 5"));
             w.click("confirm-op", cx);
             assert!(w.find("dpi-proposed").label().unwrap().ends_with("Palier 3 · 1800 × 1600 DPI"));
             assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            w.click("cancel-op", cx);
+            w.click("confirm-op", cx);
+            assert!(w.find("dpi-proposed").label().unwrap().ends_with("Palier 3 · 1800 × 1600 DPI"));
             w.click("write-presets", cx);
             let Some(Cmd::SavePresets(target, edit)) = &view.read(cx).live.as_ref().unwrap().test_command else {
                 panic!()

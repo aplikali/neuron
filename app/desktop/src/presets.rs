@@ -40,8 +40,7 @@ impl Studio {
         let target = PresetTarget { unit: s.unit().id.0.clone(), address: r.address.clone(), active, profile };
         let profiles = r.razer.as_ref()?;
         let slots = &profiles.slots;
-        (!self.inventory_pending()
-            && profiles.active == active
+        (profiles.active == active
             && s.device_ready()
             && s.unit().identified
             && r.mouse
@@ -76,7 +75,11 @@ impl Studio {
             .child(icon("sliders-horizontal", 15., t.sub))
             .child(bold("Paliers DPI", 13., t.text))
             .child(gap())
-            .child(text(format!("Profil {profile}"), 12., t.sub))
+            .child(text(
+                if self.inventory_pending() { "Actualisation…".into() } else { format!("Profil {profile}") },
+                12.,
+                t.sub,
+            ))
             .child(icon("chevron-right", 14., t.dim)),
         )
     }
@@ -85,6 +88,7 @@ impl Studio {
         let shown = self.session.native_number();
         let displayed = if self.modal == Some(Op::ManageNative) { shown } else { Some(target.active) };
         if self.is_saving()
+            || self.inventory_pending()
             || displayed != Some(target.profile)
             || self.preset_editor_target(target.profile).as_ref() != Some(&target)
         {
@@ -132,6 +136,7 @@ impl Studio {
             Err(e) => return self.open_op(Op::Error(e), w, cx),
             Ok(table)
                 if !self.is_saving()
+                    && !self.inventory_pending()
                     && table.profile() == target.profile
                     && self.preset_editor_target(target.profile).as_ref() == Some(&target) =>
             {
@@ -145,6 +150,8 @@ impl Studio {
         self.open_op(Op::Presets(Box::new(draft)), w, cx);
     }
 
+    // A queued refresh waits until the modal closes. Keep an existing edit
+    // usable: the device thread rechecks the identity and table before saving.
     fn current_presets(&self, d: &Draft) -> bool {
         self.preset_editor_target(d.target.profile).as_ref() == Some(&d.target)
             && self.session.native_number() == Some(d.shown)

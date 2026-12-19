@@ -1,7 +1,7 @@
 //! An editor request always names a stored profile, even while previewing
 //! an inactive one. Never write the live table or switch profiles here.
+#[cfg(unix)]
 mod history;
-pub use history::PresetBackup;
 
 use crate::{config::Config, dpi::Holds, onboard, units};
 use hidapi::HidApi;
@@ -19,6 +19,20 @@ pub struct PresetTarget {
     pub address: String,
     pub active: u8,
     pub profile: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetBackup {
+    pub timestamp: String,
+    pub axes: Vec<(u16, u16)>,
+}
+
+// Browsing requires directory-relative file opens without following links.
+#[cfg(not(unix))]
+impl Config {
+    pub fn preset_backups(&self, _: &PresetTarget, _: &Presets) -> std::io::Result<Vec<PresetBackup>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 fn backup_name(connection: &str, profile: u8) -> String {

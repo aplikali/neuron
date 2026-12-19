@@ -618,6 +618,8 @@ Backups are unavailable while you have edits. Neuron skips unreadable,
 inconsistent or unchanged copies and changes outside the editor limits
 (100–30,000 DPI in steps of 50 per changed axis). It reads regular files
 up to 4 KiB in `backups/` and stops if the directory exceeds 4,096 entries.
+The local reader requires Unix directory handles and rejects symbolic links
+for the configuration directory, the backup directory and the backup files.
 The demo offers sample rows without reading local backups.
 
 The device thread checks the USB port, serial number, active slot, target slot

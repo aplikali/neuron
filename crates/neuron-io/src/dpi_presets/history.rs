@@ -1,5 +1,5 @@
 //! Local pre-write copies. The raw table is evidence for the decoded axes only.
-use super::{Config, PresetTarget, Presets, backup_name};
+use super::{Config, PresetBackup, PresetTarget, Presets, backup_name};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
 use serde::Deserialize;
 use std::{
@@ -12,12 +12,6 @@ use time::Date;
 const MAX_BYTES: u64 = 4096;
 const MAX_ENTRIES: usize = 4096;
 const MAX_RESULTS: usize = 32;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PresetBackup {
-    pub timestamp: String,
-    pub axes: Vec<(u16, u16)>,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +118,10 @@ impl Config {
             }
             count += 1;
             if count > MAX_ENTRIES {
-                return Err(io::Error::other("Trop de fichiers dans le dossier de sauvegardes."));
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "Trop de fichiers dans le dossier de sauvegardes.",
+                ));
             }
             let Ok(name) = entry.file_name().to_str() else { continue };
             for prefix in &prefixes {
