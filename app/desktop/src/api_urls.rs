@@ -190,7 +190,11 @@ impl Studio {
         let search = Input::new(&self.filter).aria_label("Rechercher une commande ou une URL");
         if !self.current_catalog(list) {
             return col().gap(px(12.)).child(search).child(text(
-                "La liste des appareils a changé. Ferme cette fenêtre et rouvre les URL.",
+                if self.inventory_pending() {
+                    "Actualisation en attente. Ferme cette fenêtre, puis rouvre les URL après la lecture."
+                } else {
+                    "Les commandes disponibles ont changé. Ferme cette fenêtre et rouvre les URL."
+                },
                 13.,
                 t.sub,
             ));
