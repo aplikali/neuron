@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seuils du Tartarus V2 Pro</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #101114; color: #f3f4f6 }
+  body { max-width: 860px; margin: auto; padding: 5vh 5vw }
+  h1 { font-size: clamp(24px, 4vw, 36px); letter-spacing: -.035em; margin: .25em 0 }
+  h2 { font-size: 19px; margin: 0 }
+  p { color: #b6bbc6; margin: .5em 0 1.25em }
+  .tag { color: #75dbb5; font-weight: 650; font-size: 14px }
+  form, fieldset, section header { display: flex; flex-wrap: wrap; align-items: center; gap: 14px }
+  fieldset { margin: 0; border: 0; padding: 0; width: 100%; min-width: 0 }
+  label { flex: 1 1 110px; color: #c9cdd5; font-weight: 550; font-size: 14px; min-width: 0 }
+  input, select, button, output { font: inherit; border-radius: 9px; border: 1px solid #373b44 }
+  input, select, output { box-sizing: border-box; display: block; width: 100%; margin-top: 6px; padding: 11px; background: #1b1e23; color: #f4f5f7 }
+  button, ::file-selector-button { font-weight: 650; background: #f3f4f6; color: #111215; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer }
+  button:hover, ::file-selector-button:hover { background: #b9f1db }
+  button:disabled { opacity: .5; cursor: default }
+  ::file-selector-button { margin-right: 10px; padding: 8px 12px }
+  .capture { flex: 1 1 280px; border: 1px solid #30333b; background: #181a20; padding: 18px; border-radius: 13px }
+  .capture input { background: transparent; padding: 6px 0 0; border: none; color: #b6bbc6 }
+  .secondary { background: #282b32; color: inherit; font-size: 14px }
+  .secondary:hover { background: #353942 }
+  section { margin-top: 26px; border-top: 1px solid #30333b; padding-top: 18px }
+  section header { justify-content: space-between }
+  output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 48vh; overflow: auto; font: 14px/1.65 ui-monospace, Consolas, monospace; background: #0c0d10; padding: 17px; margin: 14px 0 }
+  output.error { color: #ffc795 }
+  small { color: #a6acb8; display: block }
+</style>
+<main>
+  <div class="tag">Tartarus V2 Pro · Analyse locale</div>
+  <h1>Comparer les seuils d’une touche</h1>
+  <p>Dans Synapse, change un seul réglage sur la même disposition, puis rétablis-le.
+     Utilise deux captures USBPcap au format .pcap classique, de 32 Mio maximum chacune.</p>
+  <form autocomplete="off">
+    <fieldset aria-label="Périphérique et touche">
+      <label>Bus USB<input id="bus" type="number" min="1" max="65535" required placeholder="Nº du bus"></label>
+      <label>Appareil<input id="device" type="number" min="1" max="65535" required placeholder="Nº USB"></label>
+      <label>Touche<select id="key" required><option value="">Choisir…</option></select></label>
+      <label>Couche<select id="layer" required><option value="">Choisir…</option><option value="0">Standard</option><option value="1">Hypershift</option></select></label>
+    </fieldset>
+    <label class="capture">1 · Modification<input id="change" type="file" accept=".pcap" required></label>
+    <label class="capture">2 · Retour au réglage initial<input id="undo" type="file" accept=".pcap" required></label>
+    <fieldset aria-label="Analyse"><button>Comparer</button><button type="reset" class="secondary">Effacer</button></fieldset>
+  </form>
+  <section>
+    <header><h2>Résumé à partager</h2><button id="select" class="secondary" disabled>Sélectionner le résumé</button></header>
+    <output id="result" aria-live="polite">Indique les numéros décimaux du bus et de l’appareil affichés dans Wireshark.</output>
+    <small>Les fichiers restent sur cet ordinateur. Seules les demandes de réglage 02/12 de cette touche sont comparées.
+    Les valeurs brutes ne confirment ni la profondeur en millimètres, ni Rapid Trigger, ni l’enregistrement sur le pavé.
+    Ne partage pas les captures.</small>
+  </section>
+</main>
+<script id="parser">
+"use strict";
+// Printed numbers 1 to 27 in razer-tartarus-v2-pro.json.
+const buttons = [1,2,3,4,5,6,16,17,18,19,20,21,30,31,32,33,34,35,44,46,47,48,49,58,50,24,61];
+const limit = 32 * 1024 * 1024;
+class CaptureError extends Error {}
+
+function points(buffer, {bus, device, key, layer}) {
+    if (![bus, device].every(n => Number.isInteger(n) && n > 0 && n <= 65535)
+        || !Number.isInteger(key) || !buttons[key-1] || ![0, 1].includes(layer)) {
+        throw new CaptureError("Vérifie le bus, l’appareil, la touche et la couche.");
+    }
+    const bytes = new Uint8Array(buffer);
+    const v = new DataView(buffer);
+    const u16 = i => v.getUint16(i, true);
+    const u32 = i => v.getUint32(i, true);
+    if (v.byteLength > limit || v.byteLength < 24 || ![0xa1b2c3d4, 0xa1b23c4d].includes(u32(0))
+        || u16(4) !== 2 || u16(6) !== 4 || u32(20) !== 249) {
+        throw new CaptureError("Fichier incompatible. Enregistre une capture USBPcap classique complète dans Wireshark.");
+    }
+
+    const rows = [];
+    let packet = 0, invalid = 0;
+    for (let at = 24; at < bytes.length;) {
+        ++packet;
+        if (at + 16 > bytes.length || u32(at + 8) !== u32(at + 12) || at + 16 + u32(at + 8) > bytes.length) {
+            throw new CaptureError("Capture tronquée. Réenregistre les paquets complets.");
+        }
+        const length = u32(at + 8);
+        const p = at + 16;
+        at = p + length;
+        // USBPcap 1.5+, outbound control setup, feature report 0 on interface 3.
+        if ((length !== 126 && length !== 127) || u16(p) !== 28 || bytes[p+16] !== 0
+            || u16(p+17) !== bus || u16(p+19) !== device || bytes[p+21] !== 0 || bytes[p+22] !== 2
+            || u32(p+23) !== length - 28 || bytes[p+27] !== 0 || bytes[p+28] !== 0x21 || bytes[p+29] !== 9
+            || u16(p+30) !== 0x0300 || u16(p+32) !== 3 || u16(p+34) !== length - 36
+            || (length === 127 && bytes[p+36] !== 0)) continue;
+
+        const r = bytes.subarray(at - 90, at);
+        if (r[6] !== 2 || r[7] !== 0x12 || r[9] !== buttons[key-1] || r[10] !== layer) continue;
+        if (rows.length + invalid >= 256) throw new CaptureError("Trop de demandes pour cette touche. Isole une seule modification.");
+        let sum = 0;
+        for (let i = 2; i < 88; ++i) sum ^= r[i];
+        // Ignore the assignment. Check its declared length and padding only.
+        const size = r[14];
+        if (sum !== r[88] || r[0] || r[2] || r[3] || r[4] || r[89] || r[8] < 1 || r[8] > 4
+            || size > 5 || (r[5] !== 80 && r[5] !== 7 + size) || r.subarray(15 + size, 88).some(Boolean)) {
+            ++invalid;
+            continue;
+        }
+        rows.push({packet, profile: r[8], press: r[11], release: r[12]});
+    }
+    return {rows, invalid};
+}
+
+function summary(a, b, target) {
+    const {bus, device, key, layer} = target;
+    const lines = [
+        "USB " + bus + "/" + device + " · Touche " + key + " · " + (layer ? "Hypershift" : "Standard") + " · 02/12",
+        "Valeurs brutes décimales · Disposition à vérifier dans Synapse"
+    ];
+    const profiles = new Set([...a.rows, ...b.rows].map(row => row.profile));
+    if (a.invalid || b.invalid) {
+        lines.push("Comparaison incomplète. Des demandes ont été rejetées. Vérifie les captures.");
+    } else if (!a.rows.length || !b.rows.length) {
+        lines.push("Comparaison incomplète. Vérifie le bus, l’appareil, la touche et la couche.");
+    } else {
+        for (const profile of profiles) {
+            const values = [a, b].map(({rows}) => new Set(rows.filter(r => r.profile === profile)
+                .map(r => r.press + " / " + r.release)));
+            const [forward, reverse] = values;
+            const label = values.some(s => s.size === 0) ? "profil absent d’une capture"
+                : values.some(s => s.size > 1) ? "plusieurs couples de seuils, voir le détail"
+                : forward.has([...reverse][0]) ? "mêmes seuils"
+                : "activation / relâchement · " + [...forward][0] + " → " + [...reverse][0];
+            lines.push("Profil " + profile + " · " + label);
+        }
+    }
+    for (const [title, {rows, invalid}] of [["Modification", a], ["Retour", b]]) {
+        lines.push("", title + " · Demandes valides " + rows.length + " · Rejetées " + invalid);
+        if (rows.length) lines.push("Paquet    Profil    Activation    Relâchement");
+        for (const row of rows) lines.push([row.packet, row.profile, row.press, row.release]
+            .map((n, i) => String(n).padEnd([10, 10, 14, 3][i])).join("").trimEnd());
+    }
+    return lines.join("\n");
+}
+</script>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const form = document.querySelector("form");
+const result = get("result");
+const initial = result.textContent;
+let revision = 0;
+buttons.forEach((_, i) => get("key").add(new Option(String(i+1), String(i+1))));
+
+function display(message, error = false, selectable = false) {
+    result.textContent = message;
+    result.classList.toggle("error", error);
+    get("select").disabled = !selectable;
+}
+function reset() {
+    ++revision;
+    display(initial);
+}
+form.addEventListener("input", reset);
+form.addEventListener("reset", reset);
+form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const token = ++revision;
+    const target = Object.fromEntries(["bus","device","key","layer"].map(id => [id, Number(get(id).value)]));
+    display("Lecture locale…");
+    form.querySelector("button").disabled = true;
+    try {
+        const files = [get("change").files[0], get("undo").files[0]];
+        if (files.some(f => f.size > limit)) throw new CaptureError("Limite de 32 Mio par capture.");
+        const [a, b] = await Promise.all(files.map(f => f.arrayBuffer()));
+        if (token !== revision) return;
+        const first = points(a, target), second = points(b, target);
+        const other = new Uint8Array(b);
+        if (a.byteLength === b.byteLength && new Uint8Array(a).every((v, i) => v === other[i])) {
+            throw new CaptureError("Les captures sont identiques. Choisis la modification puis le retour.");
+        }
+        display(summary(first, second, target), false, true);
+    } catch (e) {
+        if (token === revision) display(e instanceof CaptureError ? e.message : "Lecture impossible. Vérifie les fichiers.", true);
+    } finally {
+        form.querySelector("button").disabled = false;
+    }
+});
+get("select").addEventListener("click", () => {
+    const range = document.createRange();
+    range.selectNodeContents(result);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+});
+</script>
+</html>
