@@ -145,6 +145,14 @@ impl Reader {
         self.devices.dpi_presets(target, None)
     }
 
+    pub fn preset_backups(
+        &self,
+        target: &PresetTarget,
+        before: &Presets,
+    ) -> std::io::Result<Vec<neuron_io::PresetBackup>> {
+        self.config.preset_backups(target, before)
+    }
+
     pub fn via_keymap(&self) -> Result<neuron_io::ViaSnapshot, String> {
         self.devices.via_keymap()
     }

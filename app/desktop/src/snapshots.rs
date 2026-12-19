@@ -848,6 +848,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         draft.axes.x.update(cx, |f, cx| f.set_value("2400", w, cx));
                     }
                     "dpi-current" => {
+                        studio.select_native_profile(2, cx);
                         let target = neuron_io::PresetTarget {
                             unit: "razer:B2222".into(),
                             address: "1532:00ab@0000002a".into(),
@@ -862,6 +863,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "dpi-presets" => studio.confirm_presets(false, w, cx),
                     "dpi-review" => {
                         studio.close_op(w, cx);
+                        studio.select_native_profile(0, cx);
                         let s = &mut studio.session;
                         s.selected = s.controls().iter().position(|c| c.id.0 == "forward").unwrap();
                         studio.open_picker(inspector::Kind::Device, w, cx);

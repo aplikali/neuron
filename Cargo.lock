@@ -4632,10 +4632,12 @@ dependencies = [
  "objc2-core-bluetooth",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "rustix",
  "serde",
  "serde_json",
  "serialport",
  "tempfile",
+ "time",
 ]
 
 [[package]]

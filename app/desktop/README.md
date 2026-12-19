@@ -634,6 +634,23 @@ stage becomes the saved selection. **Vérifier** shows the changes before
 **Écrire sur la souris**. **Retour** keeps your edits. Closing the dialog drops
 them. The demo keeps simulated changes in memory only.
 
+Before editing, choose **Sauvegardes** to browse the latest 32 compatible
+pre-write copies for this mouse and slot, newest first. Each row shows the
+UTC time and the stages in order, as X × Y. Neuron matches the serial number
+and model, so a Basilisk can move between its cable and receiver. **Charger**
+puts only the stage count and axes in the editor. Browsing and loading leave
+the mouse untouched. The current profile keeps its stage numbering, opaque
+data for retained stages and saved selection, subject to the count rule above.
+Review the changes and confirm as for a manual edit.
+
+Backups are unavailable while you have edits. Neuron skips unreadable,
+inconsistent or unchanged copies and changes outside the editor limits
+(100–30,000 DPI in steps of 50 per changed axis). It reads regular files
+up to 4 KiB in `backups/` and stops if the directory exceeds 4,096 entries.
+The local reader requires Unix directory handles and rejects symbolic links
+for the configuration directory, the backup directory and the backup files.
+The demo offers sample rows without reading local backups.
+
 The device thread checks the USB port, serial number, active slot, target slot
 and original table. Release any held DPI action before saving. Neuron saves a
 dated copy of the old table under `backups/`, checks again, then writes once
