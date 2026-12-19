@@ -2,8 +2,10 @@
 //! an inactive one. Never write the live table or switch profiles here.
 #[cfg(unix)]
 mod history;
+#[cfg(unix)]
+mod snapshots;
 
-use crate::{config::Config, dpi::Holds, onboard, units};
+use crate::{ButtonActions, config::Config, dpi::Holds, onboard, units};
 use hidapi::HidApi;
 use neuron_devices::razer::{
     presets::{PresetEdit, Presets},
@@ -13,7 +15,8 @@ use neuron_devices::razer::{
 const STALE: &str = "La souris, le profil ou les paliers ont changé. Actualise avec ⌘R puis rouvre les paliers.";
 const UNCERTAIN: &str = "Écriture non confirmée. Rouvre les paliers du profil avant de réessayer.";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PresetTarget {
     pub unit: String,
     pub address: String,
@@ -27,9 +30,26 @@ pub struct PresetBackup {
     pub axes: Vec<(u16, u16)>,
 }
 
-// Browsing requires directory-relative file opens without following links.
+/// A local profile for comparison only. Unknown actions carry no device data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MouseSnapshot {
+    pub timestamp: String,
+    pub buttons: Vec<ButtonActions>,
+    /// Reconstructed from the stored selector and axes. Never use as an edit baseline.
+    pub dpi: Presets,
+}
+
+// Local history requires directory-relative file opens without following links.
 #[cfg(not(unix))]
 impl Config {
+    pub fn save_mouse_snapshot(&self, _: &PresetTarget, _: &[ButtonActions], _: &Presets) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn mouse_snapshots(&self, _: &PresetTarget, _: &[ButtonActions]) -> std::io::Result<Vec<MouseSnapshot>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
     pub fn preset_backups(&self, _: &PresetTarget, _: &Presets) -> std::io::Result<Vec<PresetBackup>> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
