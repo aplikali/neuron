@@ -1113,6 +1113,9 @@ fn keyboard_tkl_keeps_hidden_keys_searchable_and_legends_independent(cx: &mut Te
         w.click("kind-circle-slash", cx);
         w.click("apply", cx);
         w.click(tkl, cx);
+        assert_eq!(w.find(cap(0x4f)).selected(), Some(true));
+        w.press("left", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:down");
         for french in [false, true] {
             w.click(("keyboard-guide", french as usize), cx);
             assert_eq!(w.find(tkl).selected(), Some(true));
@@ -1137,6 +1140,7 @@ fn keyboard_tkl_keeps_hidden_keys_searchable_and_legends_independent(cx: &mut Te
         w.press("escape", cx);
         w.click("crosshair", cx);
         assert_eq!(w.find(tkl).selected(), Some(true));
+        assert_eq!(w.find(cap(0x4f)).selected(), Some(true));
         w.click(full, cx);
         assert_eq!(w.find(iso).selected(), Some(true));
         assert!(w.find(keypad).label().unwrap().contains("Désactivé"));

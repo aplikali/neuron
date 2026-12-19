@@ -382,6 +382,20 @@ impl Studio {
         }
     }
 
+    // When the keypad disappears, resume navigation at the right edge of the arrow cluster.
+    // Leave the tester's last signal alone.
+    pub(super) fn reconcile_tkl_focus(&mut self) {
+        if self.page == Page::Configure
+            && !self.list
+            && self.keyboard_board() == Board::Tkl
+            && self.keyboard_position_hidden(self.session.selected)
+            && let Some(i) =
+                self.session.controls().iter().position(|c| c.signal == Some(neuron_core::Signal::Key(Key::RIGHT)))
+        {
+            self.focus_control(i, false);
+        }
+    }
+
     pub(super) fn keyboard_format(&self, cx: &Context<Self>) -> Option<Div> {
         let current = self.keyboard_board();
         if !matches!(current, Board::Full | Board::Tkl) {
@@ -397,6 +411,7 @@ impl Studio {
             group = group.child(
                 segment(t, on, ("keyboard-format", tkl as usize), tip, cx, move |s, _, _| {
                     s.preferences.set_tkl_diagram(&s.session.unit().id.0, tkl);
+                    s.reconcile_tkl_focus();
                     s.hovered = None;
                 })
                 .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
@@ -444,6 +459,7 @@ impl Studio {
                         p.reference = true;
                     }
                     s.preferences.set_french_diagram(&s.session.unit().id.0, french);
+                    s.reconcile_tkl_focus();
                 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .px(px(10.))

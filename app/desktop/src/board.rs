@@ -228,6 +228,9 @@ impl Studio {
                     s.list = list;
                     s.key_focus = ControlFocus::None;
                     s.hovered = None;
+                    if s.session.unit().kind == Device::ExternalKeyboard {
+                        s.reconcile_tkl_focus();
+                    }
                 })
                 .px(px(12.))
                 .h(px(32.))
