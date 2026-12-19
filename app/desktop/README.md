@@ -586,6 +586,20 @@ Only readable settings appear. Bluetooth is not supported here.
 A rapid second mode change may be acknowledged without taking effect. Neuron checks the
 actual mode and reports an unconfirmed change instead of repeating the command.
 
+On the Naga V3 Pro receiver (`1532:00e8`), a live value of `2` appears as
+**Précision (48 crans) · à confirmer**. This reading is provisional and read-only.
+Neuron cannot select it or switch away from it. Wheel bindings, wheel URLs and
+Smart-Reel changes are unavailable while it is displayed. After changing the mode
+on the mouse, press **⌘R** to refresh. Acceleration and power settings work as before.
+
+[Razer describes a 48-step precision mode](https://www.razer.com/newsroom/product-news/razer-unveils-the-naga-v3-pro).
+A [wireless tester](https://github.com/openrazer/openrazer/pull/2904#issuecomment-5645847015)
+confirmed mode `2` physically using an [OpenRazer branch](https://github.com/edualb/openrazer/blob/bfa5299ab66d1a5bdc32c09c5e0f9a1f9ed5d370/driver/razerchromacommon.c#L1498-L1523)
+that uses selector `1`. [Neuron's HyperSpeed tests](https://github.com/aplikali/neuron/commit/099a4133ef0146d060222a9c937648d90f840dc8)
+on 2026-12-18 found that switching the live mode on selector `0` left selector `1`
+unchanged. The meaning of the `02/B0` reply `00 02` on selector `0` still needs
+local confirmation.
+
 ### Saved DPI stages
 
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use
@@ -964,6 +978,9 @@ cargo run -p neuron --release --locked -- --demo
 Use `--defy` to open directly on the simulated Defy or `--collection` to try 15 simulated
 device instances and 15 profiles. All three demo options skip device and configuration reads.
 Each copy remembers its own selection and native layer. Edits are discarded on exit.
+In `--collection`, press **⌘D**, search for **Naga** and open **Réglages → Molette**
+to see the simulated read-only precision reading. The Basilisk still offers both
+editable modes.
 
 ## Try the demo workflow
 

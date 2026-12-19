@@ -30,6 +30,20 @@ impl Setting {
         }
     }
 
+    /// A valid reading need not be a safe starting point for an edit. Power
+    /// settings can also report values between the presets offered in the UI.
+    pub fn can_change_from(self, before: u16) -> bool {
+        match self {
+            Self::Wheel | Self::SmartReel | Self::Acceleration => matches!(before, 0 | 1),
+            Self::IdleMinutes | Self::LowPowerPercent => true,
+        }
+    }
+
+    pub fn can_change(self, settings: &Settings) -> bool {
+        settings.get(&self).is_some_and(|&n| self.can_change_from(n))
+            && (self != Self::SmartReel || settings.get(&Self::Wheel) == Some(&0))
+    }
+
     pub fn get(self, pid: u16) -> Option<Command> {
         if !matches!(pid, pid::BASILISK_V3_PRO_WIRELESS | pid::BASILISK_V3_PRO_WIRED | pid::NAGA_V3_PRO) {
             return None;
@@ -59,6 +73,10 @@ impl Setting {
                 let percent = u16::from(raw) * 100 / 255;
                 (percent > 0 && threshold(percent) == raw).then_some(percent)
             }
+            // OpenRazer #2904 (comment 5645847015) tested precision tactile
+            // on selector 1. Its meaning on our independent live selector 0
+            // is unconfirmed. Keep this receiver-only reading out of choices.
+            (Self::Wheel, &[0, 2]) if pid == pid::NAGA_V3_PRO => Some(2),
             (Self::Wheel | Self::SmartReel | Self::Acceleration, &[selector, value @ 0..=1])
                 if selector == get.args[0] =>
             {
@@ -90,6 +108,38 @@ fn threshold(percent: u16) -> u8 {
 mod tests {
     use super::{Setting::*, *};
     use crate::razer::report::ARGS_LEN;
+
+    #[test]
+    fn mouse_settings_only_the_naga_live_wheel_accepts_two_as_read_only() {
+        // Synthetic reply, deliberately separate from measured round trips.
+        let mut r = Reply { class: 2, id: 0xb0, status: Status::Ok, size: 2, transaction_id: 31, args: [0; ARGS_LEN] };
+        for pid in [0xe8, 0xaa, 0xab] {
+            for setting in [Wheel, SmartReel, Acceleration] {
+                let get = setting.get(pid).unwrap();
+                r.id = get.id;
+                r.args[0] = get.args[0];
+                for n in 0..=u8::MAX {
+                    r.args[1] = n;
+                    let readable = n <= 1 || (pid == 0xe8 && setting == Wheel && n == 2);
+                    assert_eq!(setting.decode(pid, &r), readable.then_some(n.into()));
+                    assert_eq!(setting.set(pid, n.into()).is_some(), n <= 1);
+                    assert_eq!(setting.can_change_from(n.into()), n <= 1);
+                }
+            }
+        }
+        for (class, id, size, selector, status) in [
+            (2, 0xb0, 2, 1, Status::Ok),
+            (2, 0xb0, 1, 0, Status::Ok),
+            (2, 0xb0, 3, 0, Status::Ok),
+            (2, 0x94, 2, 0, Status::Ok),
+            (7, 0xb0, 2, 0, Status::Ok),
+            (2, 0xb0, 2, 0, Status::Timeout),
+        ] {
+            r.args[..2].copy_from_slice(&[selector, 2]);
+            assert_eq!(Wheel.decode(0xe8, &Reply { class, id, size, status, ..r }), None);
+        }
+    }
+
     #[test]
     fn mouse_settings_round_trip_measured_reports() {
         for (setting, pid, id, bytes, n) in [

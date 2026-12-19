@@ -3,6 +3,7 @@
 use super::*;
 use model::Unit;
 use neuron_core::{DeviceCommand as Command, DeviceId, DpiStep, Signal};
+use neuron_devices::razer::mouse::Setting::Wheel;
 
 fn available(unit: &Unit) -> bool {
     !unit.id.0.contains('@')
@@ -78,10 +79,7 @@ impl Studio {
         }
         match command {
             Command::Wheel { .. }
-                if unit.kind.is_mouse()
-                    && !r.bluetooth
-                    && r.can_edit_mouse
-                    && r.mouse_settings.contains_key(&neuron_devices::razer::mouse::Setting::Wheel) => {}
+                if unit.kind.is_mouse() && !r.bluetooth && r.can_edit_mouse && Wheel.can_change(&r.mouse_settings) => {}
             Command::DpiStage { stage }
                 if unit.kind.is_mouse()
                     && !r.bluetooth
@@ -291,7 +289,7 @@ impl Studio {
                     }
                     body = body.child(title).child(stages);
                 }
-                if r.can_edit_mouse && r.mouse_settings.contains_key(&neuron_devices::razer::mouse::Setting::Wheel) {
+                if r.can_edit_mouse && Wheel.can_change(&r.mouse_settings) {
                     use neuron_core::WheelMode::*;
                     let mut wheel = segments(t);
                     for (i, (mode, name)) in

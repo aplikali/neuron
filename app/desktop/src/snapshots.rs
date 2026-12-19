@@ -1096,7 +1096,6 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                 d.onboard =
                     Some(OnboardStatus { slots: 2, profiles: vec![1, 2], active: 2, items: vec![], buttons: vec![] });
             } else if let kind @ (Device::Naga | Device::Tartarus | Device::TartarusV2) = Device::from_connection(id) {
-                use neuron_devices::razer::mapping::Action;
                 d.connection = id.into();
                 d.name = kind.name().into();
                 d.kind = Some(if kind.is_mouse() {
@@ -1105,29 +1104,7 @@ pub(super) fn reading(devices: &[&str]) -> neuron_runtime::Inventory {
                     neuron_runtime::DeviceKind::Keypad
                 });
                 if kind != Device::Tartarus {
-                    let model = neuron_devices::models::builtin().into_iter().find(|(k, _)| k.0 == id).unwrap().1;
-                    let buttons = model
-                        .inputs
-                        .into_iter()
-                        .filter_map(|input| {
-                            let button = input.button?;
-                            let normal = match (kind, button) {
-                                (Device::Naga, 4 | 5 | 9 | 10) => Action::MouseButton { button },
-                                (Device::Naga, 11 | 12) => Action::Dpi { step: button - 10 },
-                                (Device::Naga, 14) => Action::Profile { step: 1 },
-                                (Device::Naga, 57) => Action::Hypershift,
-                                (Device::Naga, 106) => Action::ScrollMode,
-                                (Device::Naga, 80..=85) => {
-                                    Action::Key { modifiers: 0, key: Key(0x1e + u16::from(button - 80)) }
-                                }
-                                _ => match input.signal {
-                                    Some(Signal::Key(key)) => Action::Key { modifiers: 0, key },
-                                    signal => signal.and_then(Action::sending).unwrap_or(Action::Disabled),
-                                },
-                            };
-                            Some(neuron_runtime::ButtonActions { button, normal, hypershift: Action::Disabled })
-                        })
-                        .collect();
+                    let buttons = demo::model_buttons(kind);
                     let (slots, profiles) =
                         if kind == Device::TartarusV2 { (4, vec![1, 2, 3, 4]) } else { (5, vec![1, 2]) };
                     if kind == Device::TartarusV2 {

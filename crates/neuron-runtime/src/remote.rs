@@ -718,8 +718,9 @@ mod tests {
     }
 
     #[test]
-    fn mouse_settings_wheel_urls_are_only_advertised_on_a_readable_mouse() {
+    fn mouse_settings_wheel_urls_are_only_advertised_for_writable_modes() {
         use neuron_core::WheelMode::*;
+        use neuron_devices::razer::mouse::Setting::Wheel;
         let mut d = DeviceStatus {
             id: "razer:MOUSE".into(),
             serial: Some("MOUSE".into()),
@@ -733,13 +734,19 @@ mod tests {
             device_lines("", d, None).into_iter().filter(|(p, _)| p.contains("/wheel/")).collect::<Vec<_>>()
         };
         assert!(paths(&d).is_empty());
-        d.mouse_settings.insert(neuron_devices::razer::mouse::Setting::Wheel, 0);
+        d.mouse_settings.insert(Wheel, 0);
         let lines = paths(&d);
         assert_eq!(lines.len(), 3);
         for ((path, _), mode) in lines.iter().zip([Tactile, FreeSpin, Toggle]) {
             assert_eq!(parse(path), device(&d.id, DeviceCommand::Wheel { mode }));
         }
         assert_eq!(parse("/device/razer:MOUSE/wheel/unknown"), None);
+        assert_eq!(parse("/device/razer:MOUSE/wheel/precision"), None);
+        d.connection = "1532:00e8".into();
+        d.mouse_settings.insert(Wheel, 2);
+        assert!(paths(&d).is_empty());
+        d.mouse_settings.insert(Wheel, 1);
+        assert_eq!(paths(&d), lines);
         d.bluetooth = true;
         assert!(paths(&d).is_empty());
         d.bluetooth = false;

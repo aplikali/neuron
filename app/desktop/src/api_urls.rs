@@ -32,11 +32,12 @@ impl Catalog {
     pub fn sync_wheel(&mut self, value: Option<u16>) {
         use neuron_devices::razer::mouse::Setting::Wheel;
         let Some((device, names)) = self.mouse.as_deref_mut() else { return };
-        let old = match value {
+        let available = device.can_set_wheel();
+        match value {
             Some(mode) => device.mouse_settings.insert(Wheel, mode),
             None => device.mouse_settings.remove(&Wheel),
         };
-        if old.is_some() != value.is_some() {
+        if available != device.can_set_wheel() {
             self.lines = device_urls(device, Some(names)).into();
         }
     }

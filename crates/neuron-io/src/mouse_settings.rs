@@ -10,6 +10,7 @@ use neuron_devices::razer::{
 
 const STALE: &str = "La souris ou ses réglages ont changé. Actualise avec ⌘R.";
 const UNCERTAIN: &str = "Réglage non confirmé. Vérifie la souris avec ⌘R avant de réessayer.";
+pub(crate) const READ_ONLY: &str = "Ce mode de molette est en lecture seule. Actualise avec ⌘R après un changement.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MouseEdit {
@@ -41,7 +42,7 @@ impl DeviceStatus {
     }
 
     pub fn can_set_wheel(&self) -> bool {
-        self.can_edit_mouse() && self.mouse_settings.contains_key(&Setting::Wheel)
+        self.can_edit_mouse() && Setting::Wheel.can_change(&self.mouse_settings)
     }
 }
 
@@ -60,18 +61,30 @@ fn read(call: &mut Call<'_>, unit: &str, pid: u16, setting: Setting) -> Result<(
     let mut get = |key: Setting| -> Result<u16, String> {
         key.decode(pid, &call(key.get(pid).ok_or(STALE)?)?).ok_or_else(|| STALE.into())
     };
-    if setting == Setting::SmartReel && get(Setting::Wheel)? != 0 {
-        return Err("Repasse en mode cranté avant de régler Smart-Reel.".into());
+    if setting == Setting::SmartReel {
+        match get(Setting::Wheel)? {
+            0 => {}
+            1 => return Err("Repasse en mode cranté avant de régler Smart-Reel.".into()),
+            _ => return Err(READ_ONLY.into()),
+        }
     }
     Ok((active, get(setting)?))
 }
 
 impl MouseEdit {
     pub fn valid(&self) -> bool {
-        self.unit.starts_with("razer:")
-            && (1..=5).contains(&self.active)
-            && self.before != self.after
-            && product(&self.address).and_then(|pid| self.setting.set(pid, self.after)).is_some()
+        self.command().is_some()
+    }
+
+    fn command(&self) -> Option<Command> {
+        if !self.unit.starts_with("razer:")
+            || !(1..=5).contains(&self.active)
+            || self.before == self.after
+            || !self.setting.can_change_from(self.before)
+        {
+            return None;
+        }
+        self.setting.set(product(&self.address)?, self.after)
     }
 
     pub(crate) fn run(&self, api: &HidApi, config: &Config) -> Result<(), String> {
@@ -103,7 +116,7 @@ impl MouseEdit {
     }
 
     fn write_verified(&self, call: &mut Call<'_>, pid: u16, observed: impl FnOnce(u16)) -> Result<(), String> {
-        let command = self.setting.set(pid, self.after).ok_or(STALE)?;
+        let command = self.command().ok_or(STALE)?;
         // A Naga can acknowledge a rapid switch without applying it. Never replay a write.
         let ack = call(command).is_ok();
         let actual = read(call, &self.unit, pid, self.setting).map_err(|_| UNCERTAIN)?;
@@ -146,10 +159,14 @@ fn live_mode(
     let setting = Setting::Wheel;
     let pid = product(address).ok_or(STALE)?;
     let (active, before) = read(call, unit, pid, setting)?;
+    if !setting.can_change_from(before) {
+        observed(before);
+        return Err(READ_ONLY.into());
+    }
     let after = match mode {
         WheelMode::Tactile => 0,
         WheelMode::FreeSpin => 1,
-        WheelMode::Toggle => 1 - before,
+        WheelMode::Toggle => u16::from(before == 0),
     };
     if after == before {
         observed(before);
@@ -232,20 +249,107 @@ mod tests {
     }
 
     #[test]
-    fn mouse_settings_wheel_preserves_the_observation_on_lost_ack() {
-        for readable in [true, false] {
+    fn mouse_settings_wheel_actions_report_two_without_writing() {
+        for mode in [WheelMode::Tactile, WheelMode::FreeSpin, WheelMode::Toggle] {
+            let mut observed = None;
+            let mut calls = Vec::new();
+            let result = live_mode(
+                &mut |q| {
+                    calls.push(q.id);
+                    match (q.class, q.id) {
+                        (0, 0x82) => reply(q, b"MOUSE"),
+                        (5, 0x84) => reply(q, &[1]),
+                        (2, 0xb0) => {
+                            assert_eq!(q.args, [0]);
+                            reply(q, &[0, 2])
+                        }
+                        _ => panic!("unexpected command {q:?}"),
+                    }
+                },
+                "razer:MOUSE",
+                "1532:00e8@2",
+                mode,
+                |v| observed = Some(v),
+            );
+            assert_eq!(calls, [0x82, 0x84, 0xb0]);
+            assert_eq!(result, Err(READ_ONLY.into()));
+            assert_eq!(observed, Some(2));
+        }
+    }
+
+    #[test]
+    fn mouse_settings_refuse_edits_from_two_and_stale_wheel_or_smart_reel_edits() {
+        let mut edit = MouseEdit {
+            unit: "razer:MOUSE".into(),
+            address: "1532:00e8@2".into(),
+            active: 1,
+            setting: Setting::Wheel,
+            before: 2,
+            after: 0,
+        };
+        for (before, after) in [(2, 0), (2, 1), (0, 2), (1, 2)] {
+            edit.before = before;
+            edit.after = after;
+            assert!(!edit.valid());
+            assert!(edit.checked(&mut |_| panic!(), || panic!()).is_err());
+        }
+        edit.before = 0;
+        edit.after = 1;
+        for setting in [Setting::Wheel, Setting::SmartReel] {
+            edit.setting = setting;
+            // Before backup, between backup and write, or during verification.
+            for changed_on_read in 1..=3 {
+                let saved = Cell::new(false);
+                let mut reads = 0;
+                let mut writes = 0;
+                let result = edit.checked(
+                    &mut |q| match (q.class, q.id) {
+                        (0, 0x82) => reply(q, b"MOUSE"),
+                        (5, 0x84) => reply(q, &[1]),
+                        (2, 0xb0) => {
+                            reads += 1;
+                            reply(q, &[0, if reads == changed_on_read { 2 } else { 0 }])
+                        }
+                        (2, 0x97) => reply(q, &[1, 0]),
+                        (2, 0x30 | 0x17) => {
+                            assert!(saved.get());
+                            assert_eq!(Some(q.clone()), setting.set(0xe8, 1));
+                            writes += 1;
+                            reply(q, &[])
+                        }
+                        _ => panic!("unexpected command {q:?}"),
+                    },
+                    || {
+                        assert!(!saved.replace(true));
+                        Ok(())
+                    },
+                );
+                assert!(result.is_err());
+                assert_eq!(reads, changed_on_read);
+                assert_eq!(saved.get(), changed_on_read > 1);
+                assert_eq!(writes, usize::from(changed_on_read == 3));
+                if writes > 0 {
+                    assert_eq!(result, Err(UNCERTAIN.into()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mouse_settings_wheel_preserves_the_observation_on_uncertain_writes() {
+        for (ack, reading) in [(false, Some(1)), (false, None), (false, Some(2)), (true, Some(2))] {
             let mut sent = false;
             let mut observed = None;
             let result = live_mode(
                 &mut |q| match (q.class, q.id) {
                     (0, 0x82) => reply(q, b"MOUSE"),
                     (5, 0x84) => reply(q, &[5]),
-                    (2, 0xb0) if sent && !readable => Err("timeout".into()),
-                    (2, 0xb0) => reply(q, &[0, u8::from(sent)]),
+                    (2, 0xb0) if sent => reply(q, &[0, reading.ok_or("timeout")?]),
+                    (2, 0xb0) => reply(q, &[0, 0]),
                     (2, 0x30) => {
                         assert!(!sent);
                         sent = true;
-                        Err("timeout".into())
+                        if ack { reply(q, &[]) } else { Err("timeout".into()) }
                     }
                     _ => panic!(),
                 },
@@ -255,7 +359,8 @@ mod tests {
                 |v| observed = Some(v),
             );
             assert_eq!(result, Err(UNCERTAIN.into()));
-            assert_eq!(observed, readable.then_some(1));
+            assert!(sent);
+            assert_eq!(observed, reading.map(u16::from));
         }
     }
 

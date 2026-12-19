@@ -62,10 +62,16 @@ each available stage with its current X and Y values. For example, `/device/raze
 selects the second stage of the profile in use at request time. The mouse must be identified,
 the stage must exist and any DPI hold must have ended. This leaves saved profiles unchanged.
 
-For a supported USB mouse with a readable wheel mode, the catalogue also lists three
+For a supported USB mouse in tactile mode (`0`) or free spin (`1`), the catalogue lists three
 wheel actions. Each checks the connected mouse and reads the live mode again after a
 change. The stored mode is untouched. Wait for the response before switching again.
 If a request fails, check the current mode in Neuron before retrying a toggle.
+
+The Naga V3 Pro receiver's [provisional precision reading](../app/desktop/README.md#mouse-wheel-and-power)
+(`2`) is read-only. Neuron hides all three wheel URLs and refuses saved wheel commands in
+this state. There is no precision URL. A readback of `2` after a change leaves the
+change unconfirmed and never triggers a retry. Refresh with **⌘R** after switching
+the mode on the mouse.
 
 A device is named as in `device` actions: a Razer device by its serial number (`razer:PM2414H26300793`), which the
 page `/` shows, another one by its USB vendor and product ids (`35ef:0012`). A Razer device's ids name it too

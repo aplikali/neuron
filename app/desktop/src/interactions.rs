@@ -7993,12 +7993,13 @@ fn api_urls_follow_cached_wheel_availability_without_refreshing_the_slot(cx: &mu
         view.update(cx, |studio, cx| {
             studio.prepare_live();
             let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].connection = "1532:00e8".into();
             inv.devices[0].vendor_id = neuron_devices::razer::VENDOR_ID;
             inv.devices[0].location = Some(42);
             studio.live.as_mut().unwrap().update(&mut studio.session, inv);
             cx.notify();
         });
-        for mode in [Some(1), None, Some(0)] {
+        for mode in [Some(1), Some(2), Some(0), None, Some(1)] {
             view.update(cx, |studio, cx| {
                 studio.session.sync_wheels(|_, _| mode);
                 cx.notify();
@@ -8011,7 +8012,7 @@ fn api_urls_follow_cached_wheel_availability_without_refreshing_the_slot(cx: &mu
             w.click("device-urls", cx);
             w.input("molette", cx);
             for i in 3..6usize {
-                assert_eq!(w.try_find(("api-copy", i)).is_some(), mode.is_some());
+                assert_eq!(w.try_find(("api-copy", i)).is_some(), matches!(mode, Some(0 | 1)));
             }
         }
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
@@ -8337,6 +8338,42 @@ fn mouse_settings_demo_previews_one_change_then_applies_it(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn mouse_settings_naga_demo_shows_precision_read_only(cx: &mut TestAppContext) {
+    use neuron_devices::razer::mouse::Setting::*;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-d", cx);
+        w.input("Naga", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).session.unit().kind == super::Device::Naga);
+        w.click("device-settings", cx);
+        w.click("mouse-wheel", cx);
+        let mode = w.find(("mouse-option", Wheel as usize));
+        assert_eq!(mode.label(), Some("Précision (48 crans) · à confirmer"));
+        assert_eq!(mode.selected(), Some(true));
+        for key in [Wheel, SmartReel] {
+            w.click(("mouse-option", key as usize), cx);
+            for n in 0..=2usize {
+                assert!(w.try_find(("mouse-value", n)).is_none());
+            }
+            assert!(w.try_find("apply-mouse").is_none());
+            w.press("enter", cx);
+        }
+        w.click(("mouse-option", Acceleration as usize), cx);
+        assert!(w.try_find(("mouse-value", 2usize)).is_none());
+        w.click(("mouse-value", 0usize), cx);
+        w.click("apply-mouse", cx);
+        let settings = &view.read(cx).session.unit().reading.as_ref().unwrap().mouse_settings;
+        assert_eq!(settings[&Wheel], 2);
+        assert_eq!(settings[&Acceleration], 0);
+    });
+}
+
+#[gpui_kit::test]
 fn mouse_settings_only_offer_readable_groups_and_open_the_first_available_row(cx: &mut TestAppContext) {
     use neuron_devices::razer::mouse::Setting::*;
     with_studio(cx, 1060., 680., |view, w, cx| {
@@ -8357,6 +8394,40 @@ fn mouse_settings_only_offer_readable_groups_and_open_the_first_available_row(cx
             assert_eq!(w.find(("mouse-option", setting as usize)).selected(), Some(true));
             w.press("escape", cx);
         }
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_settings_naga_reading_invalidates_a_pending_wheel_binding(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012", "1532:00e8"]);
+            let naga = &mut inv.devices[1];
+            naga.id = "razer:TEST".into();
+            naga.serial = Some("TEST".into());
+            naga.location = Some(42);
+            naga.mouse_settings = super::mouse_settings::demo();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.click("kind-cpu", cx);
+        w.input("Naga", cx);
+        w.press("enter", cx);
+        w.click(("wheel-mode", 2usize), cx);
+        view.update(cx, |studio, cx| {
+            studio.session.sync_wheels(|_, _| Some(2));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        for i in 0..3usize {
+            assert!(w.try_find(("wheel-mode", i)).is_none());
+        }
+        w.click("apply", cx);
+        assert!(view.read(cx).picker.is_some());
+        assert!(!view.read(cx).dirty(0));
     });
 }
 

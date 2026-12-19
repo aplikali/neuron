@@ -565,7 +565,6 @@ impl Session {
         }
     }
 
-    // Large demo collections contain separate units of the two supported models.
     pub fn expand_demo(&mut self) {
         for name in [
             "Photo",
@@ -606,7 +605,11 @@ impl Session {
             self.profiles.push(profile);
         }
         for i in 2..15 {
-            let kind = if i % 2 == 0 { Device::Mouse } else { Device::Keyboard };
+            let kind = match i {
+                2 => Device::Naga,
+                _ if i % 2 == 0 => Device::Mouse,
+                _ => Device::Keyboard,
+            };
             let mut unit = crate::demo::unit(kind);
             unit.name = format!("Poste {} · {}", i / 2 + 1, kind.name());
             unit.id = DeviceId(format!("demo-{i}"));
