@@ -71,7 +71,7 @@ test("never returns unrelated controls, mappings, interrupt data, reads or other
 });
 
 test("bad checksums, headers, lengths and padding cannot yield thresholds", () => {
-    const bad = [request({profile:0}), request({profile:5}), request({size:8}), request({count:6}),
+    const bad = [request({profile:5}), request({size:8}), request({count:6}),
         request({count:1}), request({data:[0,0x42,1]})];
     for (const offset of [0,2,3,4,88,89]) {
         const frame = request();
@@ -98,12 +98,30 @@ test("rejects malformed or oversized captures without returning partial results"
 test("only compares unambiguous values for the same profile", () => {
     const a = points(capture(request(), request({profile:4})), target);
     const b = points(capture(request({press:127,release:121})), target);
-    assert.match(summary(a, b, target), /76 \/ 70 → 127 \/ 121/);
+    assert.match(summary(a, b, target), /Modification 76 \/ 70 · Retour 127 \/ 121/);
     assert.match(summary(a, b, target), /Profil 4 · profil absent/);
     const multi = points(capture(request(), request({press:80})), target);
     assert.match(summary(multi, b, target), /plusieurs couples/);
-    assert.doesNotMatch(summary(multi, b, target), /→/);
+    assert.doesNotMatch(summary(multi, b, target), /· Retour /);
     assert.match(summary(a, points(capture(),target),target), /incomplète/);
+});
+
+test("compares the live copy separately from matching stored slots", () => {
+    const a = points(capture(request(), request({profile:0, press:80})), target);
+    const b = points(capture(request({profile:0, press:90}), request()), target);
+    const text = summary(a, b, target);
+    assert.match(text, /Copie active .*Modification 80 . 70 · Retour 90 . 70/);
+    assert.match(text, /Profil 1 · mêmes seuils/);
+    assert.equal(a.invalid + b.invalid, 0);
+});
+
+test("skips snap-limited bulk packets but refuses truncated feature report candidates", () => {
+    const buf = capture(request({press:20}), request());
+    const view = new DataView(buf);
+    view.setUint32(36, 65536, true);
+    assert.deepEqual(points(buf, target).rows.map(r => r.press).join(), "76");
+    view.setUint32(36, 127, true);
+    assert.throws(() => points(buf, target), /tronqué/);
 });
 
 test("a rejected request prevents a conclusion from partial data", () => {
@@ -115,14 +133,15 @@ test("a rejected request prevents a conclusion from partial data", () => {
         const text = summary(a, b, target);
         assert.match(text, /Comparaison incomplète/);
         assert.match(text, /Demandes valides 1 · Rejetées 1/);
-        assert.doesNotMatch(text, /→|mêmes seuils/);
+        assert.doesNotMatch(text, /· Retour |mêmes seuils/);
     }
     assert.throws(() => points(capture(...Array(257).fill(bad)), target));
 });
 
 test("changing fields during asynchronous reads clears the old selection and results", async () => {
     const handlers = {};
-    const form = {addEventListener: (name, f) => handlers[name] = f, querySelector: () => ({})};
+    const submitButton = {};
+    const form = {addEventListener: (name, f) => handlers[name] = f, querySelector: () => submitButton};
     const fields = Object.fromEntries(Object.entries(target).map(([k,v]) => [k, {value:String(v)}]));
     fields.key.add = () => {};
     fields.result = {textContent:"initial", classList:{toggle(){}}};
@@ -137,8 +156,20 @@ test("changing fields during asynchronous reads clears the old selection and res
     await pending;
     assert.equal(fields.result.textContent, "initial");
     assert.equal(fields.select.disabled, true);
-    await submit();
-    assert.match(fields.result.textContent, /76 \/ 70 → 127 \/ 70/);
+    assert.equal(submitButton.disabled, false);
+    const stale = submit();
+    handlers.reset();
+    const original = fields.undo;
+    let finish;
+    fields.undo = {files:[{arrayBuffer: () => new Promise(resolve => { finish = resolve; })}]};
+    const current = submit();
+    await stale;
+    assert.equal(submitButton.disabled, true);
+    finish(capture(request({press:127})));
+    await current;
+    fields.undo = original;
+    assert.equal(submitButton.disabled, false);
+    assert.match(fields.result.textContent, /Modification 76 \/ 70 · Retour 127 \/ 70/);
     assert.equal(fields.select.disabled, false);
     fields.undo = fields.change;
     await submit();

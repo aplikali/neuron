@@ -79,12 +79,16 @@ function points(buffer, {bus, device, key, layer}) {
     let packet = 0, invalid = 0;
     for (let at = 24; at < bytes.length;) {
         ++packet;
-        if (at + 16 > bytes.length || u32(at + 8) !== u32(at + 12) || at + 16 + u32(at + 8) > bytes.length) {
-            throw new CaptureError("Capture tronquée. Réenregistre les paquets complets.");
-        }
-        const length = u32(at + 8);
         const p = at + 16;
+        if (p > bytes.length) throw new CaptureError("En-tête de paquet tronqué.");
+        const length = u32(at + 8), original = u32(at + 12);
         at = p + length;
+        if (length > original || at > bytes.length) throw new CaptureError("Capture tronquée ou incohérente.");
+        // A snap length can truncate unrelated bulk transfers on a shared hub.
+        if (length < original) {
+            if (original === 126 || original === 127) throw new CaptureError("Rapport tronqué. Capture les paquets complets.");
+            continue;
+        }
         // USBPcap 1.5+, outbound control setup, feature report 0 on interface 3.
         if ((length !== 126 && length !== 127) || u16(p) !== 28 || bytes[p+16] !== 0
             || u16(p+17) !== bus || u16(p+19) !== device || bytes[p+21] !== 0 || bytes[p+22] !== 2
@@ -99,7 +103,7 @@ function points(buffer, {bus, device, key, layer}) {
         for (let i = 2; i < 88; ++i) sum ^= r[i];
         // Ignore the assignment. Check its declared length and padding only.
         const size = r[14];
-        if (sum !== r[88] || r[0] || r[2] || r[3] || r[4] || r[89] || r[8] < 1 || r[8] > 4
+        if (sum !== r[88] || r[0] || r[2] || r[3] || r[4] || r[89] || r[8] > 4
             || size > 5 || (r[5] !== 80 && r[5] !== 7 + size) || r.subarray(15 + size, 88).some(Boolean)) {
             ++invalid;
             continue;
@@ -121,15 +125,15 @@ function summary(a, b, target) {
     } else if (!a.rows.length || !b.rows.length) {
         lines.push("Comparaison incomplète. Vérifie le bus, l’appareil, la touche et la couche.");
     } else {
-        for (const profile of profiles) {
+        for (const profile of [...profiles].sort((a,b) => a - b)) {
             const values = [a, b].map(({rows}) => new Set(rows.filter(r => r.profile === profile)
                 .map(r => r.press + " / " + r.release)));
             const [forward, reverse] = values;
             const label = values.some(s => s.size === 0) ? "profil absent d’une capture"
                 : values.some(s => s.size > 1) ? "plusieurs couples de seuils, voir le détail"
                 : forward.has([...reverse][0]) ? "mêmes seuils"
-                : "activation / relâchement · " + [...forward][0] + " → " + [...reverse][0];
-            lines.push("Profil " + profile + " · " + label);
+                : "activation / relâchement · Modification " + [...forward][0] + " · Retour " + [...reverse][0];
+            lines.push((profile === 0 ? "Copie active (0)" : "Profil " + profile) + " · " + label);
         }
     }
     for (const [title, {rows, invalid}] of [["Modification", a], ["Retour", b]]) {
@@ -157,6 +161,7 @@ function display(message, error = false, selectable = false) {
 }
 function reset() {
     ++revision;
+    form.querySelector("button").disabled = false;
     display(initial);
 }
 form.addEventListener("input", reset);
@@ -181,7 +186,7 @@ form.addEventListener("submit", async event => {
     } catch (e) {
         if (token === revision) display(e instanceof CaptureError ? e.message : "Lecture impossible. Vérifie les fichiers.", true);
     } finally {
-        form.querySelector("button").disabled = false;
+        if (token === revision) form.querySelector("button").disabled = false;
     }
 });
 get("select").addEventListener("click", () => {

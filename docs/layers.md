@@ -330,7 +330,7 @@ most). See the capture precautions below. Keep the captures private.
   copying. Share only the summary, firmware, keymap and settings tested.
 - The page checks outbound interface 3 feature reports for `02/12`, using the
   analog key layout in [report.rs](../crates/neuron-devices/src/razer/report.rs).
-  It groups decimal press and release bytes by slot and lists packet numbers in
+  It groups decimal press and release bytes by slot or live copy (0) and lists packet numbers in
   capture order. It does not show assignment bytes or input events. It refuses
   more than 256 matching records per capture. A rejected matching report
   suppresses the comparison, leaving only the counts and valid rows.
@@ -340,7 +340,8 @@ most). See the capture precautions below. Keep the captures private.
   Compare travel with Rapid Trigger fixed, then vary Rapid Trigger at a fixed
   travel. Do not infer millimeters or a Rapid Trigger flag from a single pair.
 
-Run the fixture tests with `node --test tools/probes/test_tartarus_points.mjs`.
+The offline probe test suite runs the browser fixtures with Node.js 18 or later.
+Run them separately with `node --test tools/probes/test_tartarus_points.mjs`.
 The page itself has no runtime dependencies outside the browser.
 
 #### Compare private Synapse requests offline

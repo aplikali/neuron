@@ -37,6 +37,11 @@ def setup(args=b"\x04\x01", command=0x70, group=2, prefix=False, size=None):
 
 
 class Reports(unittest.TestCase):
+    def test_browser_threshold_comparison(self):
+        # Exercise the actual embedded parser and form in the offline probe suite.
+        probe = Path(__file__).with_name("test_tartarus_points.mjs")
+        subprocess.run(["node", "--test", str(probe)], check=True)
+
     def test_cli_requires_two_files_and_keeps_paths_and_unrelated_data_private(self):
         tool = Path(__file__).with_name("tartarus_reports.py")
         command = [sys.executable, "-I", "-B", str(tool), "--bus", "3", "--device", "9"]
