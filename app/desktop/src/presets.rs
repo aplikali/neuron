@@ -273,19 +273,28 @@ impl Studio {
             let mut controls = segments(t);
             for n in 1..=5usize {
                 controls = controls.child(
-                    segment(t, count == n, ("dpi-count", n), format!("{n} paliers"), cx, move |s, w, cx| {
-                        if let Some(Op::Presets(d)) = &mut s.modal
-                            && d.review.is_none()
-                            && d.history.is_none()
-                        {
-                            while d.fields.len() < n {
-                                d.fields.push(DpiAxes::new((1600, 1600), w, cx));
+                    segment_with_click(
+                        t,
+                        count == n,
+                        true,
+                        ("dpi-count", n),
+                        format!("{n} paliers"),
+                        cx,
+                        move |s, event, w, cx| {
+                            if event.click_count() == 1
+                                && let Some(Op::Presets(d)) = &mut s.modal
+                                && d.review.is_none()
+                                && d.history.is_none()
+                            {
+                                while d.fields.len() < n {
+                                    d.fields.push(DpiAxes::new((1600, 1600), w, cx));
+                                }
+                                d.count = n;
+                                w.focus(&s.focus, cx);
+                                cx.notify();
                             }
-                            d.count = n;
-                            w.focus(&s.focus, cx);
-                            cx.notify();
-                        }
-                    })
+                        },
+                    )
                     .size(px(31.))
                     .child(bold(n.to_string(), 13., t.segment_ink(count == n))),
                 );
@@ -311,8 +320,9 @@ impl Studio {
                 let action = if f.y.is_some() { "Lier à X" } else { "Séparer X et Y" };
                 list = list.child(
                     row.child(gap()).child(
-                        button(("preset-axes", i), action, cx, move |s, w, cx| {
-                            if let Some(Op::Presets(d)) = &mut s.modal
+                        button_with_click(("preset-axes", i), action, cx, move |s, event, w, cx| {
+                            if event.click_count() == 1
+                                && let Some(Op::Presets(d)) = &mut s.modal
                                 && d.review.is_none()
                                 && d.history.is_none()
                                 && let Some(field) = d.fields.get_mut(i)

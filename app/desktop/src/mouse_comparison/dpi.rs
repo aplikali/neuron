@@ -128,6 +128,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn dpi_comparison_double_click_does_not_remove_the_fifth_stage(cx: &mut TestAppContext) {
+        let (window, view) = interactions::mount(cx, 980., 620.);
+        cx.update_window(window, |_, w, cx| {
+            let open =
+                |studio: &mut super::Studio, w: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<super::Studio>| {
+                    studio.session.native = true;
+                    studio.select_native_profile(1, cx);
+                    let s = &mut studio.session;
+                    let values = [(400, 450), (800, 850), (1600, 1600), (3200, 3200), (6400, 6400)];
+                    s.units[s.slot].reading.as_mut().unwrap().razer.as_mut().unwrap().slots[0].demo_presets =
+                        Some(demo::presets(1).edit(&values).unwrap().after().clone());
+                    studio.compare_mouse(1, w, cx);
+                };
+            view.update(cx, |studio, cx| open(studio, w, cx));
+            w.render_frame(cx);
+            let from = w.find("copy-dpi").bounds();
+            w.click("copy-dpi", cx);
+            // At minimum height the fourth count segment can appear under the first click.
+            let to = w.find(("dpi-count", 4usize)).bounds();
+            let position = if from.intersects(&to) { from.intersect(&to).center() } else { from.center() };
+            w.press("escape", cx);
+            view.update(cx, |studio, cx| open(studio, w, cx));
+            let clicks = gpui_kit::test::ClickOptions::new().with_count(2).with_offset(position - from.origin);
+            w.click_with_options("copy-dpi", clicks, cx);
+            assert_eq!(w.find(("dpi-count", 5usize)).selected(), Some(true));
+            w.click(("dpi-count", 4usize), cx);
+            assert_eq!(w.find(("dpi-count", 4usize)).selected(), Some(true));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn dpi_comparison_needs_separate_review_and_confirmation_on_the_destination(cx: &mut TestAppContext) {
         use neuron_runtime::HardwareCommand as Cmd;
         let (window, view) = interactions::mount(cx, 980., 620.);
