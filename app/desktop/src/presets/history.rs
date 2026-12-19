@@ -268,7 +268,7 @@ mod tests {
                 studio.live.as_mut().unwrap().update(&mut studio.session, inv);
                 studio.session.native = true;
                 studio.select_native_profile(2, cx);
-                let target = studio.preset_target(5).unwrap();
+                let target = studio.preset_editor_target(5).unwrap();
                 let before = demo::presets(5);
                 studio.show_presets(target.clone(), Ok(before.clone()), w, cx);
                 let Some(Op::Presets(d)) = &mut studio.modal else { panic!() };
@@ -279,7 +279,8 @@ mod tests {
                 let Some(Op::Presets(d)) = &studio.modal else { panic!() };
                 let Some(History::Ready(preview)) = d.history.clone() else { panic!() };
                 studio.select_native_profile(0, cx);
-                assert!(studio.preset_target(5).is_none());
+                assert_eq!(studio.preset_target(5), Some(target.clone()));
+                assert!(studio.preset_editor_target(5).is_none());
                 studio.load_preset_backup(0, &preview, w, cx);
                 assert!(matches!(&studio.modal, Some(Op::Presets(d)) if d.pristine(cx)));
                 studio.select_native_profile(2, cx);

@@ -40,9 +40,7 @@ impl Studio {
         let target = PresetTarget { unit: s.unit().id.0.clone(), address: r.address.clone(), active, profile };
         let profiles = r.razer.as_ref()?;
         let slots = &profiles.slots;
-        let shown = slots.get(profiles.selected)?.number;
         (!self.inventory_pending()
-            && (profile == active || profile == shown)
             && profiles.active == active
             && s.device_ready()
             && s.unit().identified
@@ -53,9 +51,18 @@ impl Studio {
         .then_some(target)
     }
 
+    // A read-only comparison can inspect any occupied slot. Editing is
+    // limited to the active slot or the one previewed in the native editor.
+    fn preset_editor_target(&self, profile: u8) -> Option<PresetTarget> {
+        let target = self.preset_target(profile)?;
+        let profiles = self.session.native_profiles()?;
+        let shown = profiles.slots.get(profiles.selected)?.number;
+        (profile == target.active || profile == shown).then_some(target)
+    }
+
     pub(super) fn preset_button(&self, profile: Option<u8>, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let profile = profile?;
-        let target = self.preset_target(profile)?;
+        let target = self.preset_editor_target(profile)?;
         let t = self.theme;
         Some(
             button("dpi-presets", "Paliers DPI enregistrés", cx, move |s, w, cx| {
@@ -79,7 +86,7 @@ impl Studio {
         let displayed = if self.modal == Some(Op::ManageNative) { shown } else { Some(target.active) };
         if self.is_saving()
             || displayed != Some(target.profile)
-            || self.preset_target(target.profile).as_ref() != Some(&target)
+            || self.preset_editor_target(target.profile).as_ref() != Some(&target)
         {
             return;
         }
@@ -126,7 +133,7 @@ impl Studio {
             Ok(table)
                 if !self.is_saving()
                     && table.profile() == target.profile
-                    && self.preset_target(target.profile).as_ref() == Some(&target) =>
+                    && self.preset_editor_target(target.profile).as_ref() == Some(&target) =>
             {
                 table
             }
@@ -139,7 +146,7 @@ impl Studio {
     }
 
     fn current_presets(&self, d: &Draft) -> bool {
-        self.preset_target(d.target.profile).as_ref() == Some(&d.target)
+        self.preset_editor_target(d.target.profile).as_ref() == Some(&d.target)
             && self.session.native_number() == Some(d.shown)
     }
 
