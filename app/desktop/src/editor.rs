@@ -23,7 +23,7 @@ pub enum Op {
     ReadingPresets(u64),
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
-    Brightness(neuron_io::BrightnessTarget, brightness::State),
+    Brightness(neuron_io::LightingTarget, brightness::State),
     Polling(neuron_io::PollingTarget, u16),
     MouseSetting(neuron_io::MouseEdit),
     Sensitivity(hardware::Sensitivity),

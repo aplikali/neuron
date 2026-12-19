@@ -25,7 +25,7 @@ mod dpi_presets;
 mod mouse_settings;
 pub use mouse_settings::MouseEdit;
 mod mouse_brightness;
-pub use mouse_brightness::{BrightnessTarget, MouseBrightness};
+pub use mouse_brightness::{LightingRead, LightingTarget, MouseLighting};
 mod polling;
 pub use dpi_presets::{MouseSnapshot, PresetBackup, PresetTarget};
 pub use polling::PollingTarget;

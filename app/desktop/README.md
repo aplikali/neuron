@@ -576,11 +576,21 @@ and active slot before and after the three reads. A change discards the result.
 The wheel, logo and base strip show raw stored brightness in decimal and hex.
 These bytes do not identify the current effect or the color of each LED.
 
-Scans never request brightness. Reading sends each query once, without
-changing the profile or lighting. **Relire** takes another snapshot.
+On the **HyperSpeed receiver only**, **Lire les couleurs fixes** takes a
+separate reading of the effective lighting for those three zones. The
+[effect response](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L591-L596)
+does not echo the numbered bank, so Neuron requests only bank zero. A
+swatch and #RRGGBB require the exact static payload. Other effects have
+no inferred color. Incomplete readings or malformed static replies discard
+the entire result. These are snapshots of the configuration at read time.
+They do not measure light output or track changes made afterwards.
+
+Scans never request brightness or colors. Each button requests only its
+own reading and replaces the previous result. Each query is sent once,
+without changing the profile or lighting.
 OpenSnek documents the [profile banks and lighting zones](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L535-L563)
 and [cable observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-06-17-basilisk-v3-pro-perled/A1-baseline.txt).
-Neuron has only been tested in simulation. Use `--demo` and **Simuler la lecture**.
+Neuron has only been tested in simulation. Use `--demo` and **Réglages → Éclairage** to try both readings.
 
 ### Naga V3 Pro brightness
 
@@ -1150,5 +1160,5 @@ real window with a temporary catalogue and no input or device access. Add `--dia
 check for a 15-second hidden-window interval for CPU and memory sampling. The last command opens a native
 window, captures GPUI scenes at two widths without macOS window decorations, then exits.
 Use `--keyboard-views` with the last command to capture the Air75 V2 diagram, VIA editor and French ISO diagram.
-Use `--brightness-views` with the last command to capture the Naga settings, read action and simulated result.
+Use `--brightness-views` with the last command to capture the Basilisk and Naga settings and simulated lighting readings.
 The snapshots and tests use simulated readings only. The normal build omits the capture routine.
