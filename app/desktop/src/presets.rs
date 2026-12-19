@@ -25,6 +25,26 @@ pub(super) fn label((x, y): (u16, u16)) -> String {
     if x == y { x.to_string() } else { format!("{x} × {y}") }
 }
 
+// Group stages with the same invalid axes, in order of first appearance.
+fn invalid_stages(errors: &[(usize, &str)]) -> String {
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for &(number, axes) in errors {
+        if let Some((_, stages)) = groups.iter_mut().find(|(key, _)| *key == axes) {
+            stages.push(number.to_string());
+        } else {
+            groups.push((axes, vec![number.to_string()]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(axes, stages)| {
+            let label = if stages.len() == 1 { "Palier" } else { "Paliers" };
+            format!("{label} {} ({axes})", stages.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 impl Draft {
     fn edit(&self, cx: &App) -> Option<PresetEdit> {
         let values = self.fields.iter().take(self.count).map(|f| f.values(cx)).collect::<Option<Vec<_>>>()?;
@@ -241,6 +261,7 @@ impl Studio {
         }
         let review = d.review.is_some();
         let mut list = col().gap(px(4.));
+        let mut invalid = Vec::new();
         if let Some(edit) = &d.review {
             panel = panel.child(bold("Vérifier les modifications", 15., t.text));
             let (before, after) = (edit.before(), edit.after());
@@ -288,20 +309,24 @@ impl Studio {
                 .child(line(t));
             for (i, f) in d.fields.iter().take(count).enumerate() {
                 let old = d.before.axes().nth(i);
+                if let Some(axes) = f.invalid_axes(old, cx) {
+                    invalid.push((i + 1, axes));
+                }
                 let changed = old != f.values(cx) || old.is_none();
+                let axes = if f.y.is_some() { "X" } else { "X et Y" };
                 let mut row = row()
                     .h(px(40.))
                     .gap(px(8.))
                     .child(bold(format!("Palier {}", i + 1), 13., if changed { t.text } else { t.sub }).w(px(58.)))
                     .child(text(old.map_or("Ajout".into(), label), 12., t.sub).w(px(93.)))
-                    .child(text(if f.y.is_some() { "X" } else { "X et Y" }, 12., t.sub))
-                    .child(div().w(px(77.)).child(Input::new(&f.x).aria_label(format!("Palier {} DPI X", i + 1))));
+                    .child(text(axes, 12., t.sub))
+                    .child(div().w(px(77.)).child(Input::new(&f.x).aria_label(format!("Palier {} DPI {axes}", i + 1))));
                 if let Some(y) = &f.y {
                     row = row
                         .child(text("Y", 12., t.sub))
                         .child(div().w(px(77.)).child(Input::new(y).aria_label(format!("Palier {} DPI Y", i + 1))));
                 }
-                let action = if f.y.is_some() { "Lier à X" } else { "Séparer X et Y" };
+                let action = if f.y.is_some() { "Lier Y à X" } else { "Séparer X et Y" };
                 list = list.child(
                     row.child(gap()).child(
                         button(("preset-axes", i), action, cx, move |s, w, cx| {
@@ -324,11 +349,19 @@ impl Studio {
         }
         let valid = d.edit(cx).is_some();
         let hint = if review && self.live.is_none() {
-            "Démo · Modifications simulées uniquement."
+            text("Démo · Modifications simulées uniquement.", 13., t.sub)
         } else if review {
-            "Neuron sauvegardera les paliers avant l’écriture et les relira ensuite. Le profil actif ne changera pas."
+            text(
+                "Neuron sauvegardera les paliers avant l’écriture et les relira ensuite. Le profil actif ne changera pas.",
+                13.,
+                t.sub,
+            )
         } else {
-            "De 100 à 30 000 DPI par pas de 50. Les valeurs séparées indiquent X × Y."
+            hardware::dpi_hint(
+                t,
+                &invalid_stages(&invalid),
+                "Chaque axe peut conserver sa valeur enregistrée, même hors de cette plage.",
+            )
         };
         let cancel = if review { "Retour" } else { "Annuler" };
         let apply = if !review {
@@ -338,7 +371,7 @@ impl Studio {
         } else {
             "Écrire sur la souris"
         };
-        panel.child(list).child(text(hint, 13., t.sub)).child(line(t)).child(
+        panel.child(list).child(hint).child(line(t)).child(
             row()
                 .justify_end()
                 .gap(px(8.))

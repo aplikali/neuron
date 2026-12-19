@@ -533,7 +533,9 @@ Choosing a profile or layer in the active list switches the hardware immediately
 On supported USB and HyperSpeed mice, **−** and **+** move between DPI presets.
 To use 2400 DPI between the 1600 and 3200 presets, click the value beside **Sensibilité**,
 type `2400` and choose **Appliquer**. This sets the mouse's current sensitivity immediately,
-even when you are previewing a different profile. The range is 100 to 30,000 in steps of 50.
+even when you are previewing a different profile. Neuron currently accepts 100 to 30,000 DPI
+in steps of 50 on both axes for a live change. A mouse can report other values. Neuron shows
+them as read and identifies which axes need editing before you can apply a change.
 When a complete live table is available, the editor marks the active stage with a green dot.
 Separate X and Y rows appear if any stage has different axes. The table shows the mouse's
 reported stages, even when a temporary value in the input fields differs from the active stage.
@@ -640,8 +642,13 @@ table separate from the live reading. **Après écriture** previews the saved
 selection in the review. Opening this panel never switches profiles.
 
 Choose one to five stages. Edit linked axes together or use **Séparer X et Y**
-for a single stage. New stages start at 1600 DPI. Reducing the count removes
-stages from the end. If this removes the saved selection, the last remaining
+for a single stage. Neuron accepts 100 to 30,000 DPI in steps of 50 for new or
+changed axes. For example, if a stage holds 425 × 400 DPI, you can keep X at 425 and
+change Y to 450. Linking Y to X would copy 425 to Y, so the editor flags Y
+on that stage before review.
+
+New stages start at 1600 DPI. Reducing the count removes stages from the end.
+If this removes the saved selection, the last remaining
 stage becomes the saved selection. **Vérifier** shows the changes before
 **Écrire sur la souris**. **Retour** keeps your edits. Closing the dialog drops
 them. The demo keeps simulated changes in memory only.

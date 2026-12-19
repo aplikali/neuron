@@ -8,7 +8,7 @@ use neuron_core::{DeviceId, DpiStep};
 use neuron_io::DpiChange;
 use neuron_runtime::{HardwareCommand as Cmd, Inventory};
 
-/// Shared by the live sensitivity and onboard clutch editors. Each caller
+/// Shared by the live sensitivity, saved stage and onboard clutch editors. Each caller
 /// validates the pair against its own device command before applying it.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct DpiAxes {
@@ -21,10 +21,31 @@ impl DpiAxes {
         Self { x: Studio::dpi_field(x, w, cx), y: (x != y).then(|| Studio::dpi_field(y, w, cx)) }
     }
 
+    fn parsed(&self, cx: &App) -> (Option<u16>, Option<u16>) {
+        let x = Studio::read_dpi(&self.x, cx);
+        let y = self.y.as_ref().map_or(x, |field| Studio::read_dpi(field, cx));
+        (x, y)
+    }
+
     pub fn values(&self, cx: &App) -> Option<(u16, u16)> {
-        let x = Studio::read_dpi(&self.x, cx)?;
-        let y = self.y.as_ref().map_or(Some(x), |field| Studio::read_dpi(field, cx))?;
-        Some((x, y))
+        let (x, y) = self.parsed(cx);
+        x.zip(y)
+    }
+
+    // Hints only. Live changes write both axes, while a saved stage can keep
+    // either axis unchanged, even when linking X and Y changes just one.
+    pub(super) fn invalid_axes(&self, saved: Option<(u16, u16)>, cx: &App) -> Option<&'static str> {
+        let (x, y) = self.parsed(cx);
+        let valid = |value: Option<u16>, old| {
+            value.is_some_and(|n| Some(n) == old || ((100..=30_000).contains(&n) && n.is_multiple_of(50)))
+        };
+        match (valid(x, saved.map(|a| a.0)), valid(y, saved.map(|a| a.1))) {
+            (true, true) => None,
+            (false, true) => Some("X"),
+            (true, false) if self.y.is_none() => Some("Y copié depuis X"),
+            (true, false) => Some("Y"),
+            (false, false) => Some("X et Y"),
+        }
     }
 
     pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
@@ -49,7 +70,7 @@ impl DpiAxes {
                 .child(field(&self.x, "DPI X"))
                 .child(bold("Y", 13., t.sub))
                 .child(field(y, "DPI Y"));
-            "Lier à X"
+            "Lier Y à X"
         } else {
             fields = fields.child(field(&self.x, "DPI X et Y"));
             "Séparer X et Y"
@@ -67,6 +88,16 @@ impl DpiAxes {
             .child(bold(label, 13., t.text)),
         )
     }
+}
+
+pub(super) fn dpi_hint(t: Palette, invalid: &str, note: &'static str) -> Div {
+    col()
+        .when(!invalid.is_empty(), |d| {
+            let message = format!("À corriger · {invalid}");
+            d.child(bold(message.clone(), 13., t.accent).id("dpi-error").test_support().aria_label(message))
+        })
+        .child(text("Saisie dans Neuron · 100 à 30 000 DPI par pas de 50.", 13., t.sub))
+        .child(text(note, 13., t.sub))
 }
 
 #[derive(Clone, PartialEq, Eq)]
