@@ -22,6 +22,31 @@ pub enum BasiliskZone {
     Underglow = 0x0a,
 }
 
+/// Only a confirmed static effect has a single RGB color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Static([u8; 3]),
+    Other,
+}
+
+impl BasiliskZone {
+    /// [Receiver observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L591-L596).
+    /// The zero in byte 0 is not a stored bank echo. Only query the effective bank.
+    pub fn effect(self, reply: &Reply) -> Option<Effect> {
+        if reply.transaction_id != TRANSACTION_ID
+            || reply.status != Status::Ok
+            || !reply.answers(&Query::ActiveEffect(self).command())
+        {
+            return None;
+        }
+        match reply.payload()? {
+            &[0, led, 1, 0, 0, 1, r, g, b, 0, 0, 0] if led == self as u8 => Some(Effect::Static([r, g, b])),
+            &[0, led, kind, ..] if led == self as u8 && kind != 1 && reply.size == 12 => Some(Effect::Other),
+            _ => None,
+        }
+    }
+}
+
 /// The only requests used during an inspection, including identity checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Query {
@@ -29,6 +54,7 @@ pub enum Query {
     Plate,
     Brightness(Zone),
     ActiveProfile,
+    ActiveEffect(BasiliskZone),
     Basilisk { profile: u8, zone: BasiliskZone },
 }
 
@@ -38,6 +64,7 @@ impl Query {
             Self::Serial => commands::serial(),
             Self::Plate => commands::naga_plate(),
             Self::ActiveProfile => commands::active_profile(),
+            Self::ActiveEffect(zone) => Command::new(0x0f, 0x82, 12, &[0, zone as u8]),
             Self::Basilisk { profile, zone } => Command::new(0x0f, 0x84, 3, &[profile, zone as u8, 0]),
             Self::Brightness(zone) => Command::new(0x0f, 0x84, 3, &[1, zone as u8, 0]),
         }
@@ -64,8 +91,8 @@ impl Query {
                 Status::Ok if reply.size == cmd.size => {}
                 _ => return None,
             }
-            // All three reads share a command ID. Ignore a delayed zone reply.
-            if matches!(self, Self::Brightness(_) | Self::Basilisk { .. }) {
+            // Replies for different zones of the same kind share a command ID.
+            if matches!(self, Self::Brightness(_) | Self::Basilisk { .. } | Self::ActiveEffect(_)) {
                 if reply.args[0] != cmd.args[0] {
                     return None;
                 }
@@ -83,6 +110,38 @@ impl Query {
 mod tests {
     use super::super::report::checksum;
     use super::*;
+
+    #[test]
+    fn basilisk_colors_read_only_the_effective_bank_and_exact_static_shape() {
+        use BasiliskZone::*;
+        for (zone, id) in [(Wheel, 1), (Logo, 4), (Underglow, 10)] {
+            let query = Query::ActiveEffect(zone);
+            let mut r = query.report();
+            assert_eq!(r[..10], [0, 0x1f, 0, 0, 0, 12, 0x0f, 0x82, 0, id]);
+            assert_eq!(r[10..88], [0; 78]);
+            r[0] = 2;
+            r[10] = 1;
+            r[13] = 1;
+            for rgb in [[0, 0, 0], [255, 255, 255], [3, 213, 127]] {
+                r[14..17].copy_from_slice(&rgb);
+                r[88] = checksum(&r);
+                assert_eq!(zone.effect(&query.answer([r]).unwrap()), Some(Effect::Static(rgb)));
+            }
+            for i in [0, 1, 5, 6, 7, 8, 9, 11, 12, 13, 17, 18, 19, 88, 89] {
+                let mut bad = r;
+                bad[i] ^= 1;
+                if i != 88 {
+                    bad[88] = checksum(&bad);
+                }
+                assert_eq!(query.answer([bad]).and_then(|v| zone.effect(&v)), None, "index {i}");
+            }
+            for kind in [0, 2, 3, 4, 5, 0xff] {
+                r[10] = kind;
+                r[88] = checksum(&r);
+                assert_eq!(zone.effect(&query.answer([r]).unwrap()), Some(Effect::Other));
+            }
+        }
+    }
 
     #[test]
     fn basilisk_brightness_requires_the_numbered_bank_and_zone() {
