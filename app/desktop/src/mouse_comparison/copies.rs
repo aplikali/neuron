@@ -29,13 +29,16 @@ impl History {
         let saved = save.is_some();
         let current = if let Some(slot) = save {
             // Save exactly the reading that the user chose. No new device traffic.
-            reader
-                .save_mouse_snapshot(&target, &slot.buttons, &slot.dpi)
-                .map_err(|_| "Impossible d’enregistrer la copie locale.")?;
+            reader.save_mouse_snapshot(&target, &slot.buttons, &slot.dpi).map_err(|e| match e.kind() {
+                std::io::ErrorKind::FileTooLarge => "Le dossier des sauvegardes ou la copie dépasse la limite.",
+                _ => "Impossible d’enregistrer la copie locale.",
+            })?;
             slot
         } else {
             // Confirm the same receiver, profile and table on both sides of the button read.
-            let before = reader.dpi_presets(target.clone()).map_err(|_| STALE)?;
+            let before = reader.dpi_presets(target.clone()).map_err(
+                |_| "Impossible de vérifier le profil. Vérifie la connexion de la souris et actualise avec ⌘R.",
+            )?;
             let slot = Saved::read(&reader, &target)?;
             if slot.buttons.is_empty() || slot.dpi != before {
                 return Err(STALE.into());
@@ -57,7 +60,12 @@ impl History {
 
 impl Studio {
     fn copies_target(&self) -> Option<PresetTarget> {
-        if self.page != Page::Configure || !self.session.native || self.is_saving() || self.inventory_pending() {
+        if (!cfg!(unix) && self.live.is_some())
+            || self.page != Page::Configure
+            || !self.session.native
+            || self.is_saving()
+            || self.inventory_pending()
+        {
             return None;
         }
         self.preset_target(self.session.native_number()?)

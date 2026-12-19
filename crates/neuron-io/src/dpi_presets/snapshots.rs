@@ -41,18 +41,27 @@ enum Layer {
 
 impl Layer {
     fn capture(action: &Action) -> io::Result<Self> {
-        action.check().map_err(io::Error::other)?;
+        Self::validate(action)?;
         Ok(match action {
             Action::Unknown { .. } => Self::Unknown,
             _ => Self::Known(action.clone()),
         })
     }
 
+    fn validate(action: &Action) -> io::Result<()> {
+        // The mouse can report a clutch outside the editor's range. Preserve
+        // both nonzero axes for comparison. Staging still checks Action::check.
+        if matches!(action, Action::DpiClutch { x: 1.., y: 1.. }) {
+            return Ok(());
+        }
+        action.check().map_err(io::Error::other)
+    }
+
     fn decoded(self) -> Option<Action> {
         match self {
             Self::Unknown => Some(Action::Unknown { kind: 0xff, data: vec![] }),
             Self::Known(Action::Unknown { .. }) => None,
-            Self::Known(action) => action.check().ok().map(|()| action),
+            Self::Known(action) => Self::validate(&action).ok().map(|()| action),
         }
     }
 }
@@ -265,6 +274,21 @@ mod tests {
         config.save_mouse_snapshot(&naga, &buttons(), &dpi()).unwrap();
         assert_eq!(list(&naga, &buttons()).len(), 1);
         assert_eq!(list(&mouse(), &buttons()).len(), 1);
+    }
+
+    #[test]
+    fn an_out_of_range_clutch_is_preserved_for_comparison_only() {
+        let home = tempfile::tempdir().unwrap();
+        let config = Config::new(home.path());
+        let target = PresetTarget { address: "1532:00e8@12345678".into(), ..mouse() };
+        let mut saved = buttons();
+        saved[0].normal = Action::DpiClutch { x: 35_000, y: 450 };
+        config.save_mouse_snapshot(&target, &saved, &dpi()).unwrap();
+        let copies = Config::new(home.path()).mouse_snapshots(&target, &buttons()).unwrap();
+        assert_eq!(copies.len(), 1);
+        let action = &copies[0].buttons[0].normal;
+        assert_eq!(action, &saved[0].normal);
+        assert!(action.check().is_err());
     }
 
     #[test]
