@@ -1,69 +1,79 @@
-//! A single explicit inspection on one receiver. Never use interface discovery
+//! A single explicit inspection on one USB interface. Never use interface discovery
 //! here: other interfaces can echo commands or return a late reply.
 use crate::{DeviceKind, DeviceStatus, razer::location, units};
 use hidapi::{BusType, HidApi};
 use neuron_devices::razer::{
     VENDOR_ID,
-    brightness::{Query, Zone},
+    brightness::{BasiliskZone, Query, Zone},
     control_interface,
-    pid::NAGA_V3_PRO,
+    pid::{BASILISK_V3_PRO_WIRED, BASILISK_V3_PRO_WIRELESS, NAGA_V3_PRO},
     report::{REPORT_LEN, Reply, commands, decode},
 };
 use std::time::Duration;
 
-pub(crate) const STALE: &str = "Vérifie la connexion de la Naga et actualise avec ⌘R.";
-const FAILED: &str = "Lecture impossible. Vérifie que la souris est réveillée et à portée du récepteur.";
+pub(crate) const STALE: &str = "Vérifie la connexion de la souris et actualise avec ⌘R.";
+const FAILED: &str = "Lecture impossible. Vérifie que la souris est connectée et réveillée.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrightnessTarget {
     pub unit: String,
     pub address: String,
+    /// Basilisk only. The Naga query uses a fixed selector independent of the preview.
+    pub active: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NagaBrightness {
-    pub wheel: u8,
-    pub logo: u8,
-    pub plate12: Option<u8>,
+pub enum MouseBrightness {
+    Naga { wheel: u8, logo: u8, plate12: Option<u8> },
+    Basilisk { wheel: u8, logo: u8, underglow: u8 },
 }
 
 impl BrightnessTarget {
-    fn port(&self) -> Option<u32> {
-        let ("1532:00e8", Some(port @ 1..)) = units::split_address(&self.address)? else { return None };
+    fn route(&self) -> Option<(u16, u32)> {
+        let (connection, Some(port @ 1..)) = units::split_address(&self.address)? else { return None };
+        let pid = match (connection, self.active) {
+            ("1532:00e8", None) => NAGA_V3_PRO,
+            ("1532:00aa", Some(1..=5)) => BASILISK_V3_PRO_WIRED,
+            ("1532:00ab", Some(1..=5)) => BASILISK_V3_PRO_WIRELESS,
+            _ => return None,
+        };
         let serial = self.unit.strip_prefix("razer:")?;
         (serial.len() <= usize::from(commands::serial().size)
             && units::razer_unit(serial)? == self.unit
-            && units::address("1532:00e8", Some(port)) == self.address)
-            .then_some(port)
+            && units::address(connection, Some(port)) == self.address)
+            .then_some((pid, port))
     }
 
     pub fn supported(&self) -> bool {
-        self.port().is_some()
+        self.route().is_some()
     }
 
     pub(crate) fn matches(&self, present: Option<&str>, reading: Option<&DeviceStatus>) -> bool {
         let Some(d) = reading else { return false };
-        let Some(port) = self.port() else { return false };
+        let Some((pid, port)) = self.route() else { return false };
         present == Some(&self.address)
-            && d.connection == "1532:00e8"
+            && d.connection == units::connection(&self.address)
+            && self.active.is_none_or(|active| {
+                d.onboard.as_ref().is_some_and(|p| p.slots == 5 && p.active == active && p.profiles.contains(&active))
+            })
             && d.location == Some(port)
             && d.id == self.unit
             && units::read_by_serial(d)
             && d.kind == Some(DeviceKind::Mouse)
-            && (d.vendor_id, d.product_id) == (VENDOR_ID, NAGA_V3_PRO)
+            && (d.vendor_id, d.product_id) == (VENDOR_ID, pid)
             && !d.bluetooth
             && !d.asleep
             && d.error.is_none()
     }
 
-    pub(crate) fn read(&self, api: &HidApi) -> Result<NagaBrightness, String> {
-        let port = self.port().ok_or(STALE)?;
+    pub(crate) fn read(&self, api: &HidApi) -> Result<MouseBrightness, String> {
+        let (pid, port) = self.route().ok_or(STALE)?;
         let mut paths = api
             .device_list()
             .filter(|d| {
-                (d.vendor_id(), d.product_id()) == (VENDOR_ID, NAGA_V3_PRO)
+                (d.vendor_id(), d.product_id()) == (VENDOR_ID, pid)
                     && matches!(d.bus_type(), BusType::Usb)
-                    && Some(d.interface_number()) == control_interface(NAGA_V3_PRO)
+                    && Some(d.interface_number()) == control_interface(pid)
                     && location(d.path()) == Some(port)
             })
             .map(|d| d.path());
@@ -90,7 +100,7 @@ impl BrightnessTarget {
         })
     }
 
-    fn inspect(&self, mut exchange: impl FnMut(Query) -> Option<Reply>) -> Result<NagaBrightness, String> {
+    fn inspect(&self, mut exchange: impl FnMut(Query) -> Option<Reply>) -> Result<MouseBrightness, String> {
         use Query::{Brightness, Plate, Serial};
         let mut read = |q: Query| exchange(q).ok_or(FAILED);
         let verify = |r: &Reply| {
@@ -105,6 +115,23 @@ impl BrightnessTarget {
             Ok(())
         };
         verify(&read(Serial)?)?;
+        if let Some(profile) = self.active {
+            let check_profile = |r: Reply| {
+                if r.payload() == Some(&[profile][..]) {
+                    Ok(())
+                } else {
+                    Err("Le profil actif a changé. Actualise avec ⌘R.")
+                }
+            };
+            check_profile(read(Query::ActiveProfile)?)?;
+            let mut zone = |zone| read(Query::Basilisk { profile, zone }).map(|r| r.args[2]);
+            let wheel = zone(BasiliskZone::Wheel)?;
+            let logo = zone(BasiliskZone::Logo)?;
+            let underglow = zone(BasiliskZone::Underglow)?;
+            check_profile(read(Query::ActiveProfile)?)?;
+            verify(&read(Serial)?)?;
+            return Ok(MouseBrightness::Basilisk { wheel, logo, underglow });
+        }
         let wheel = read(Brightness(Zone::Wheel))?.args[2];
         let logo = read(Brightness(Zone::Logo))?.args[2];
         // The user can swap plates without reconnecting the receiver.
@@ -118,7 +145,7 @@ impl BrightnessTarget {
             None
         };
         verify(&read(Serial)?)?;
-        Ok(NagaBrightness { wheel, logo, plate12 })
+        Ok(MouseBrightness::Naga { wheel, logo, plate12 })
     }
 }
 
@@ -130,7 +157,7 @@ mod tests {
     use neuron_devices::razer::report::checksum;
 
     fn target() -> BrightnessTarget {
-        BrightnessTarget { unit: "razer:NAGA123".into(), address: "1532:00e8@0000002a".into() }
+        BrightnessTarget { unit: "razer:NAGA123".into(), address: "1532:00e8@0000002a".into(), active: None }
     }
 
     fn reply(q: Query, plate: u8) -> [u8; REPORT_LEN] {
@@ -147,6 +174,99 @@ mod tests {
         }
         r[88] = checksum(&r);
         r
+    }
+
+    #[test]
+    fn basilisk_requires_the_same_active_slot_and_usb_route() {
+        for (connection, pid) in [("1532:00aa", 0x00aa), ("1532:00ab", 0x00ab)] {
+            let t = BrightnessTarget {
+                unit: "razer:TEST123".into(),
+                address: format!("{connection}@0000002a"),
+                active: Some(3),
+            };
+            let mut d = DeviceStatus {
+                id: t.unit.clone(),
+                serial: Some("TEST123".into()),
+                kind: Some(DeviceKind::Mouse),
+                vendor_id: 0x1532,
+                product_id: pid,
+                connection: connection.into(),
+                location: Some(42),
+                onboard: Some(crate::OnboardStatus {
+                    slots: 5,
+                    profiles: vec![1, 3],
+                    active: 3,
+                    items: vec![],
+                    buttons: vec![],
+                }),
+                ..Default::default()
+            };
+            assert_eq!(t.route(), Some((pid, 42)));
+            let matches = |d: &DeviceStatus| t.matches(Some(&t.address), Some(d));
+            assert!(matches(&d));
+            for active in [None, Some(0), Some(6)] {
+                assert!(!BrightnessTarget { active, ..t.clone() }.supported());
+            }
+            assert!(!BrightnessTarget { active: Some(3), ..target() }.supported());
+            assert!(!matches(&DeviceStatus { bluetooth: true, ..d.clone() }));
+            assert!(!matches(&DeviceStatus { product_id: 0x00e8, ..d.clone() }));
+            assert!(!matches(&DeviceStatus { location: Some(43), ..d.clone() }));
+            assert!(!matches(&DeviceStatus { onboard: None, ..d.clone() }));
+            d.onboard.as_mut().unwrap().active = 1;
+            assert!(!matches(&d));
+            d.onboard.as_mut().unwrap().active = 3;
+            d.onboard.as_mut().unwrap().profiles = vec![1, 5];
+            assert!(!matches(&d));
+        }
+    }
+
+    #[test]
+    fn basilisk_rechecks_profile_and_identity_and_never_resends() {
+        let t =
+            BrightnessTarget { unit: "razer:TEST123".into(), address: "1532:00ab@0000002a".into(), active: Some(3) };
+        let zone = |zone| Basilisk { profile: 3, zone };
+        let expected = [
+            Serial,
+            ActiveProfile,
+            zone(BasiliskZone::Wheel),
+            zone(BasiliskZone::Logo),
+            zone(BasiliskZone::Underglow),
+            ActiveProfile,
+            Serial,
+        ];
+        for fault in 0..=expected.len() {
+            let mut sent = vec![];
+            let result = t.inspect(|q| {
+                let fail = sent.len() == fault;
+                sent.push(q);
+                let mut packet = q.report();
+                assert_ne!(packet[7] & 0x80, 0);
+                packet[0] = 2;
+                match q {
+                    Serial => packet[8..15].copy_from_slice(if fail { b"TEST456" } else { b"TEST123" }),
+                    ActiveProfile => packet[8] = if fail { 1 } else { 3 },
+                    Basilisk { zone, .. } => {
+                        packet[10] = match zone {
+                            BasiliskZone::Wheel => 0,
+                            BasiliskZone::Logo => 0x60,
+                            BasiliskZone::Underglow => 0xff,
+                        };
+                        if fail {
+                            packet[8] = 2;
+                        }
+                    }
+                    _ => panic!("unexpected Naga query"),
+                }
+                packet[88] = checksum(&packet);
+                q.answer([packet])
+            });
+            assert_eq!(sent, expected[..(fault + 1).min(expected.len())]);
+            if fault == expected.len() {
+                assert_eq!(result.unwrap(), MouseBrightness::Basilisk { wheel: 0, logo: 0x60, underglow: 255 });
+            } else {
+                assert!(result.is_err());
+            }
+        }
     }
 
     #[test]
@@ -204,7 +324,7 @@ mod tests {
             }
             expected.push(Serial);
             assert_eq!(seen, expected);
-            assert_eq!(result, NagaBrightness { wheel: 0, logo: 0x55, plate12: (plate == 3).then_some(255) });
+            assert_eq!(result, MouseBrightness::Naga { wheel: 0, logo: 0x55, plate12: (plate == 3).then_some(255) });
         }
     }
 

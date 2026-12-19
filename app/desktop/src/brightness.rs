@@ -1,14 +1,14 @@
-//! Lighting is a temporary inspection of the selected receiver, independent of slot previews.
+//! Lighting is a temporary inspection of the selected mouse, independent of slot previews.
 use super::*;
 use editor::Op;
 use gpui_kit::base::TestSupportExt;
-use neuron_io::{BrightnessTarget, NagaBrightness};
+use neuron_io::{BrightnessTarget, MouseBrightness};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum State {
     Unread,
     Loading(u64),
-    Ready(NagaBrightness),
+    Ready(MouseBrightness),
     Failed(String),
 }
 
@@ -17,9 +17,13 @@ impl Studio {
         let s = &self.session;
         let unit = s.units.get(s.slot)?;
         let r = unit.reading.as_ref()?;
-        let target = BrightnessTarget { unit: unit.id.0.clone(), address: r.address.clone() };
+        let active = match unit.kind {
+            Device::Naga => None,
+            Device::Mouse => Some(self.preset_target(r.active?)?.active),
+            _ => return None,
+        };
+        let target = BrightnessTarget { unit: unit.id.0.clone(), address: r.address.clone(), active };
         (self.page == Page::Configure
-            && unit.kind == Device::Naga
             && unit.identified
             && s.device_ready()
             && r.mouse
@@ -42,7 +46,7 @@ impl Studio {
         let target = self.brightness_target()?;
         let t = self.theme;
         Some(
-            button("naga-lighting", "Éclairage · Lecture seule", cx, move |s, w, cx| {
+            button("mouse-lighting", "Éclairage · Lecture seule", cx, move |s, w, cx| {
                 if s.modal.is_none() && !s.is_saving() && s.brightness_target().as_ref() == Some(&target) {
                     s.open_op(Op::Brightness(target.clone(), State::Unread), w, cx);
                 }
@@ -69,8 +73,12 @@ impl Studio {
             return;
         }
         let Some(live) = &mut self.live else {
-            let plate = self.session.unit().reading.as_ref().and_then(|r| r.naga_plate_buttons);
-            *state = State::Ready(NagaBrightness { wheel: 85, logo: 64, plate12: (plate == Some(12)).then_some(128) });
+            *state = State::Ready(if target.active.is_some() {
+                MouseBrightness::Basilisk { wheel: 102, logo: 96, underglow: 84 }
+            } else {
+                let plate = self.session.unit().reading.as_ref().and_then(|r| r.naga_plate_buttons);
+                MouseBrightness::Naga { wheel: 85, logo: 64, plate12: (plate == Some(12)).then_some(128) }
+            });
             return;
         };
         live.preview_token += 1;
@@ -84,7 +92,7 @@ impl Studio {
             return;
         };
         let request = target.clone();
-        let task = cx.background_spawn(async move { reader.naga_brightness(request) });
+        let task = cx.background_spawn(async move { reader.mouse_brightness(request) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |studio, cx| studio.finish_brightness(token, result, cx));
@@ -95,7 +103,7 @@ impl Studio {
     pub(super) fn finish_brightness(
         &mut self,
         token: u64,
-        result: Result<NagaBrightness, String>,
+        result: Result<MouseBrightness, String>,
         cx: &mut Context<Self>,
     ) {
         let Some(Op::Brightness(target, State::Loading(request))) = &self.modal else { return };
@@ -116,13 +124,24 @@ impl Studio {
             return text("Ferme cette fenêtre et actualise la souris avec ⌘R.", 13., t.sub);
         }
         let demo = self.live.is_none();
-        let mut panel = col().gap(px(14.)).child(bold(self.session.unit().name.clone(), 14., t.text).truncate()).child(
-            text(if demo { "Démo · Lecture simulée" } else { "Récepteur HyperSpeed · Lecture seule" }, 13., t.sub),
-        );
+        let context = match (target.active, demo) {
+            (Some(n), true) => format!("Profil actif {n} · Lecture simulée"),
+            (Some(n), false) => format!("Profil actif {n} · Lecture seule"),
+            (None, true) => "Démo · Lecture simulée".into(),
+            (None, false) => "Récepteur HyperSpeed · Lecture seule".into(),
+        };
+        let mut panel = col()
+            .gap(px(14.))
+            .child(bold(self.session.unit().name.clone(), 14., t.text).truncate())
+            .child(text(context.clone(), 13., t.sub).id("brightness-context").test_support().aria_label(context));
         let action = match state {
             State::Unread => {
                 panel = panel.child(text(
-                    "Lis la luminosité de la molette et du logo. La lecture inclut aussi la plaque latérale à 12 boutons si elle est détectée.",
+                    if target.active.is_some() {
+                        "Lis la luminosité enregistrée pour la molette, le logo et le contour du socle. Le profil en aperçu ne change pas cette lecture."
+                    } else {
+                        "Lis la luminosité de la molette et du logo. La lecture inclut aussi la plaque latérale à 12 boutons si elle est détectée."
+                    },
                     13., t.text,
                 ));
                 if demo { "Simuler la lecture" } else { "Lire la luminosité" }
@@ -134,11 +153,17 @@ impl Studio {
             }
             State::Ready(data) => {
                 panel = panel.child(line(t)).child(section("Luminosité · Octets bruts", t));
-                for (id, label, byte) in [
-                    ("brightness-wheel", "Molette", Some(data.wheel)),
-                    ("brightness-logo", "Logo", Some(data.logo)),
-                    ("brightness-plate", "Plaque latérale · 12 boutons", data.plate12),
-                ] {
+                let (wheel, logo, extra) = match *data {
+                    MouseBrightness::Naga { wheel, logo, plate12 } => {
+                        (wheel, logo, ("brightness-plate", "Plaque latérale · 12 boutons", plate12))
+                    }
+                    MouseBrightness::Basilisk { wheel, logo, underglow } => {
+                        (wheel, logo, ("brightness-base", "Contour du socle", Some(underglow)))
+                    }
+                };
+                for (id, label, byte) in
+                    [("brightness-wheel", "Molette", Some(wheel)), ("brightness-logo", "Logo", Some(logo)), extra]
+                {
                     let value = byte.map_or_else(|| "Non lue".into(), |b| format!("{b} · 0x{b:02X}"));
                     panel = panel.child(
                         row()

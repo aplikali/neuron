@@ -20,7 +20,7 @@ use hidapi::HidApi;
 use neuron_core::DeviceCommand;
 use neuron_devices::razer::tartarus::{self, StickSettings};
 
-use crate::{BrightnessTarget, NagaBrightness, PollingTarget, PresetTarget, TartarusKey};
+use crate::{BrightnessTarget, MouseBrightness, PollingTarget, PresetTarget, TartarusKey};
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
 use neuron_devices::razer::mouse::Setting;
@@ -77,7 +77,7 @@ enum Request {
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
-    NagaBrightness(BrightnessTarget, mpsc::Sender<Result<NagaBrightness, String>>),
+    MouseBrightness(BrightnessTarget, mpsc::Sender<Result<MouseBrightness, String>>),
     MouseEdit(crate::MouseEdit, Config, mpsc::Sender<Result<(), String>>),
     Polling {
         target: PollingTarget,
@@ -354,9 +354,9 @@ impl DeviceService {
                                 .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
                             let _ = reply.send(result);
                         }
-                        Request::NagaBrightness(target, reply) => {
+                        Request::MouseBrightness(target, reply) => {
                             let result = ensure_api(&mut api)
-                                .map_err(|_| crate::naga_brightness::STALE.to_owned())
+                                .map_err(|_| crate::mouse_brightness::STALE.to_owned())
                                 .and_then(|api| target.read(api));
                             let _ = reply.send(result);
                         }
@@ -854,18 +854,18 @@ impl DeviceService {
         self.ask(Request::SetStick { device, unit, change, config, reply }, answer)
     }
 
-    pub fn naga_brightness(&self, target: BrightnessTarget) -> Result<NagaBrightness, String> {
+    pub fn mouse_brightness(&self, target: BrightnessTarget) -> Result<MouseBrightness, String> {
         // Keep the listed route stable through the reply, including the Bluetooth
         // phase of a scan, which happens outside the device thread.
         let _scan = self.scanning.try_lock().map_err(|_| "Actualisation en cours. Réessaie dans un instant.")?;
         {
             let ids = self.identities();
             if !target.matches(ids.present.get(&target.unit).map(String::as_str), ids.read.get(&target.address)) {
-                return Err(crate::naga_brightness::STALE.into());
+                return Err(crate::mouse_brightness::STALE.into());
             }
         }
         let (reply, answer) = mpsc::channel();
-        self.ask(Request::NagaBrightness(target, reply), answer)
+        self.ask(Request::MouseBrightness(target, reply), answer)
     }
 
     pub fn edit_mouse(&self, edit: crate::MouseEdit, config: Config) -> Result<(), String> {

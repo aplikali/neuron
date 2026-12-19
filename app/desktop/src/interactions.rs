@@ -8512,11 +8512,76 @@ fn mouse_settings_demo_previews_one_change_then_applies_it(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn basilisk_brightness_uses_the_active_slot_even_during_preview(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.native = true;
+            studio.select_native_profile(1, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.find("rename-device").bounds().bottom() <= w.viewport_size().height - px(10.));
+        w.click("mouse-lighting", cx);
+        assert_eq!(w.find("brightness-context").label(), Some("Profil actif 1 · Lecture simulée"));
+        assert!(w.try_find("brightness-wheel").is_none());
+        w.click("read-brightness", cx);
+        assert_eq!(w.find("brightness-wheel").label(), Some("Molette · 102 · 0x66"));
+        assert_eq!(w.find("brightness-logo").label(), Some("Logo · 96 · 0x60"));
+        assert_eq!(w.find("brightness-base").label(), Some("Contour du socle · 84 · 0x54"));
+        assert!(w.try_find("brightness-plate").is_none());
+        assert_eq!(view.read(cx).session.native_number(), Some(2));
+        view.update(cx, |studio, cx| {
+            studio.session.units[0].reading.as_mut().unwrap().active = Some(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("brightness-base").is_none());
+        assert!(w.try_find("read-brightness").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn basilisk_brightness_discards_a_reply_after_a_profile_switch(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        let inventory = |active| {
+            let mut inv = reading(&["razer:B2222"]);
+            let d = &mut inv.devices[0];
+            d.location = Some(42);
+            d.vendor_id = 0x1532;
+            d.product_id = 0x00ab;
+            let p = d.onboard.as_mut().unwrap();
+            p.active = active;
+            p.buttons = super::snapshots::razer_buttons(active);
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory(3));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("mouse-lighting", cx);
+        assert_eq!(w.find("brightness-context").label(), Some("Profil actif 3 · Lecture seule"));
+        w.click("read-brightness", cx);
+        view.update(cx, |studio, cx| {
+            let token = studio.live.as_ref().unwrap().preview_token;
+            studio.live.as_mut().unwrap().update(&mut studio.session, inventory(1));
+            let reading = neuron_io::MouseBrightness::Basilisk { wheel: 0, logo: 96, underglow: 255 };
+            studio.finish_brightness(token, Ok(reading), cx);
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("brightness-base").is_none());
+        let live = view.read(cx).live.as_ref().unwrap();
+        assert_eq!(live.test_scans, 0);
+        assert!(live.test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
-        w.click("device-settings", cx);
-        assert!(w.try_find("naga-lighting").is_none());
-        w.press("escape", cx);
         view.update(cx, |studio, cx| {
             studio.session.expand_demo();
             studio.session.select_slot(2);
@@ -8524,7 +8589,7 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
         });
         w.render_frame(cx);
         w.click("device-settings", cx);
-        w.click("naga-lighting", cx);
+        w.click("mouse-lighting", cx);
         assert_eq!(w.find("read-brightness").label(), Some("Simuler la lecture"));
         assert!(w.try_find("brightness-wheel").is_none());
         w.click("read-brightness", cx);
@@ -8534,15 +8599,15 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
         assert!(view.read(cx).live.is_none());
         w.press("escape", cx);
         w.click("device-settings", cx);
-        w.click("naga-lighting", cx);
+        w.click("mouse-lighting", cx);
         assert!(w.try_find("brightness-logo").is_none());
     });
 }
 
 #[gpui_kit::test]
 fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppContext) {
-    use neuron_io::NagaBrightness;
-    with_studio(cx, 1060., 680., |view, w, cx| {
+    use neuron_io::MouseBrightness;
+    with_studio(cx, 980., 620., |view, w, cx| {
         let inventory = |port| {
             let mut inv = reading(&["1532:00e8"]);
             let d = &mut inv.devices[0];
@@ -8559,7 +8624,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
             d.onboard.as_mut().unwrap().profiles = vec![1, 2, 3, 4, 5];
             inv
         };
-        let data = NagaBrightness { wheel: 0, logo: 255, plate12: None };
+        let data = MouseBrightness::Naga { wheel: 0, logo: 255, plate12: None };
         view.update(cx, |studio, cx| {
             studio.prepare_live();
             for issue in ["port", "bluetooth", "unconfirmed", "sleep"] {
@@ -8587,7 +8652,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         assert!(w.find(("option", 4usize)).visible());
         let bottom = w.find("rename-device").bounds().bottom();
         assert!(bottom <= w.viewport_size().height - px(10.), "bottom={bottom:?}");
-        w.click("naga-lighting", cx);
+        w.click("mouse-lighting", cx);
         assert_eq!(token(cx), old);
         assert_eq!(w.find("read-brightness").label(), Some("Lire la luminosité"));
         w.click("read-brightness", cx);
@@ -8595,7 +8660,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         let first = token(cx);
         w.press("escape", cx);
         w.click("device-settings", cx);
-        w.click("naga-lighting", cx);
+        w.click("mouse-lighting", cx);
         w.click("read-brightness", cx);
         let second = token(cx);
         assert!(second > first && first > old);
@@ -8617,7 +8682,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         assert!(w.try_find("brightness-wheel").is_none());
         w.press("escape", cx);
         w.click("device-settings", cx);
-        w.click("naga-lighting", cx);
+        w.click("mouse-lighting", cx);
         w.click("read-brightness", cx);
         let last = token(cx);
         view.update(cx, |studio, cx| {
@@ -8650,7 +8715,7 @@ fn naga_brightness_needs_no_profile_and_blocks_conflicting_operations(cx: &mut T
         });
         w.render_frame(cx);
         w.click("device-settings", cx);
-        w.click("naga-lighting", cx);
+        w.click("mouse-lighting", cx);
         assert!(w.find("read-brightness").visible());
         for scanning in [true, false] {
             view.update(cx, |studio, cx| {
