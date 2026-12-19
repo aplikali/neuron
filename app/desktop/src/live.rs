@@ -29,6 +29,7 @@ impl State {
 }
 
 pub struct Reading {
+    pub urls: api_urls::Catalog,
     pub stats: Vec<String>,
     pub connection: &'static str,
     pub status: State,
@@ -307,6 +308,7 @@ pub(super) fn read_unit(
         base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)
     };
     let reading = Reading {
+        urls: api_urls::Catalog::new(&device, names),
         can_select_dpi_stage: device.can_select_dpi_stage(),
         can_edit_mouse: device.can_edit_mouse(),
         serial_confirmed: neuron_io::units::read_by_serial(&device),
@@ -511,6 +513,7 @@ impl Live {
                 reading.via = standard_keyboard::via::Preview::default();
                 reading.status = State::Disconnected;
                 reading.naga_plate_buttons = None;
+                reading.urls = Default::default();
                 reading.mouse_settings.clear();
                 reading.can_edit_mouse = false;
                 reading.issue = None;
@@ -556,7 +559,9 @@ impl Session {
             let Some(r) = unit.reading.as_mut().filter(|r| r.can_edit_mouse && r.status == State::Ready) else {
                 continue;
             };
-            if let Some(value) = cached(&unit.id.0, &r.address) {
+            let value = cached(&unit.id.0, &r.address);
+            r.urls.sync_wheel(value);
+            if let Some(value) = value {
                 r.mouse_settings.insert(Wheel, value);
             } else {
                 r.mouse_settings.remove(&Wheel);

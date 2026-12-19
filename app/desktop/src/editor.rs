@@ -33,6 +33,7 @@ pub enum Op {
     NativeDrafts,
     DiscardNative { target: native::Target, from_list: bool },
     Profiles,
+    ApiUrls(api_urls::List),
     Bindings(bindings::List),
     RemoveBinding(Box<bindings::Entry>),
     Layers,
@@ -100,6 +101,7 @@ impl Op {
             DiscardNative { from_list: true, .. } => "Modifications du brouillon",
             DiscardNative { .. } => "Abandonner le brouillon natif",
             Profiles => "Gérer le profil",
+            ApiUrls(_) => "API locale · Stream Deck",
             Bindings(_) => "Affectations du profil",
             RemoveBinding(_) => "Retirer cette affectation ?",
             Layers => "Gérer les couches",
@@ -328,8 +330,8 @@ impl Studio {
                 self.refresh(w, cx);
             }
             Quit(_) => cx.quit(),
-            Error(_) | SyncFailed(_) | Layers | Profiles | Bindings(_) | Directions(_) | CenterKey | Via(_)
-            | TartarusKeymaps | ReadingKeymaps(_) | TartarusSticks(_) | StickMonitor(_) => (),
+            Error(_) | SyncFailed(_) | Layers | Profiles | ApiUrls(_) | Bindings(_) | Directions(_) | CenterKey
+            | Via(_) | TartarusKeymaps | ReadingKeymaps(_) | TartarusSticks(_) | StickMonitor(_) => (),
             _ => {
                 if let Err(e) = live.docs.edit_layer(s, op, name) {
                     self.modal = Some(Error(e));
@@ -504,6 +506,9 @@ impl Studio {
         }
         if matches!(op, NativeDrafts) {
             return frame.child(panel.w(px(520.)).child(self.native_drafts_panel(cx)));
+        }
+        if let ApiUrls(list) = op {
+            return frame.child(panel.w(px(708.)).child(self.api_panel(list, cx)));
         }
         if let Bindings(list) = op {
             return frame.child(panel.w(px(654.)).child(self.bindings_panel(list, cx)));

@@ -7875,6 +7875,157 @@ fn via_refresh_tracks_the_physical_switch_and_resolves_the_fresh_signal(cx: &mut
 }
 
 #[gpui_kit::test]
+fn api_urls_copy_only_the_selected_unit_and_reject_pending_inventory(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:A1111", "razer:B2222"]);
+            for (i, d) in inv.devices.iter_mut().enumerate() {
+                d.vendor_id = neuron_devices::razer::VENDOR_ID;
+                d.location = Some(42 + i as u32);
+            }
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.select_slot(1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let clipboard = |cx: &App| cx.read_from_clipboard().and_then(|item| item.text());
+        let before = clipboard(cx);
+        w.click("device-urls", cx);
+        w.input("profil 2", cx);
+        w.press("enter", cx);
+        assert_eq!(clipboard(cx), before);
+        w.press("cmd-a", cx);
+        w.input("creation", cx);
+        assert_eq!(clipboard(cx), before);
+        w.press("enter", cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("http://127.0.0.1:47811/device/razer:B2222/profile/3"));
+        w.press("cmd-a", cx);
+        w.input("maintenir", cx);
+        w.press("down", cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("http://127.0.0.1:47811/device/razer:B2222/profile/3"));
+        w.press("enter", cx);
+        let release = clipboard(cx);
+        assert_eq!(release.as_deref(), Some("http://127.0.0.1:47811/device/razer:B2222/dpi/hold/400/release"));
+        w.press("up", cx);
+        view.update(cx, |studio, cx| studio.inventory_changed(cx));
+        w.press("enter", cx);
+        assert_eq!(clipboard(cx), release);
+        w.press("escape", cx);
+        let studio = view.read(cx);
+        assert_eq!(studio.session.unit().id.0, "razer:B2222");
+        assert!(studio.modal.is_none());
+        let live = studio.live.as_ref().unwrap();
+        assert_eq!(live.test_scans, 0);
+        assert!(live.test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn api_urls_follow_cached_wheel_availability_without_refreshing_the_slot(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].vendor_id = neuron_devices::razer::VENDOR_ID;
+            inv.devices[0].location = Some(42);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        for mode in [Some(1), None, Some(0)] {
+            view.update(cx, |studio, cx| {
+                studio.session.sync_wheels(|_, _| mode);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            if view.read(cx).modal.is_some() {
+                assert!(w.try_find(("api-copy", 3usize)).is_none());
+                w.press("escape", cx);
+            }
+            w.click("device-urls", cx);
+            w.input("molette", cx);
+            for i in 3..6usize {
+                assert_eq!(w.try_find(("api-copy", i)).is_some(), mode.is_some());
+            }
+        }
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn api_urls_use_the_active_tartarus_keymap_and_keep_the_command_scoped(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            let pad = &mut inv.devices[0];
+            pad.vendor_id = neuron_devices::razer::VENDOR_ID;
+            super::snapshots::identify_pad(pad);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-urls", cx);
+        w.input("orientation pivotee", cx);
+        w.press("enter", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "http://127.0.0.1:47811/device/razer:TESTPAD/profile/1/keymap/2/stick/orientation/rotated"
+        );
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn api_urls_keep_defy_edges_together_and_clear_disconnected_commands(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["35ef:0012"]);
+            inv.layer_names.insert("35ef:0012".into(), [(1, "Jeux".into())].into());
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-urls", cx);
+        w.input("couche 2 relâchement", cx);
+        assert!(w.try_find(("api-copy", 2usize)).is_none());
+        w.press("enter", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "http://127.0.0.1:47811/device/35ef:0012/layer/2/hold/release"
+        );
+        w.press("cmd-a", cx);
+        w.input("jeux couche relâchement", cx);
+        w.press("enter", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "http://127.0.0.1:47811/device/35ef:0012/layer/1/hold/release"
+        );
+        assert!(w.try_find(("api-copy", 1usize)).is_none());
+        assert!(w.find(("api-copy", 2usize)).label().unwrap().contains("/layer/1/hold/press"));
+        assert!(w.find(("api-copy", 3usize)).label().unwrap().contains("/layer/1/hold/release"));
+        assert!(w.try_find(("api-copy", 6usize)).is_none());
+        w.click(("api-copy", 2usize), cx);
+        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied, "http://127.0.0.1:47811/device/35ef:0012/layer/1/hold/press");
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&[]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), copied);
+        assert!(w.try_find(("api-copy", 3usize)).is_none());
+        w.press("escape", cx);
+        assert!(view.read(cx).modal.is_none());
+        assert!(w.try_find("device-urls").is_none());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn saved_dpi_presets_review_is_separate_from_live_dpi(cx: &mut TestAppContext) {
     use super::editor::Op;
     with_studio(cx, 1060., 680., |view, w, cx| {
