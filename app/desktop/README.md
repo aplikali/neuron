@@ -573,7 +573,9 @@ during the read and only queries its lighting if it detects the 12-button plate.
 The plate preview in the editor has no effect on this check.
 
 This is a read-only snapshot. **Relire** requests new values. Scans never request
-brightness. If the mouse is asleep, wake it yourself and refresh with ⌘R.
+brightness. Each query is sent once. While the receiver is busy or returning
+an earlier reply, Neuron reads up to 20 responses at 12 ms intervals. A timeout
+ends the inspection. If the mouse is asleep, wake it yourself and refresh with ⌘R.
 The [receiver observations](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/README.md#lighting)
 and [readback examples](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L337-L352)
 come from OpenSnek. Neuron still needs verification on hardware.

@@ -32,26 +32,35 @@ impl Query {
         self.command().to_report(TRANSACTION_ID)
     }
 
-    pub fn answer(self, report: &[u8]) -> Option<Reply> {
-        if report.len() != REPORT_LEN || report[2..5] != [0; 3] || report[89] != 0 {
-            return None;
-        }
-        let reply = Reply::parse(report)?;
+    /// One request can produce several intermediate or stale feature reports.
+    /// Bound reads as in RazerControl::call, without ever resending the request.
+    pub fn answer(self, reports: impl IntoIterator<Item = [u8; REPORT_LEN]>) -> Option<Reply> {
         let cmd = self.command();
-        if reply.transaction_id != TRANSACTION_ID
-            || reply.status != Status::Ok
-            || !reply.answers(&cmd)
-            || reply.size != cmd.size
-        {
-            return None;
+        for report in reports.into_iter().take(20) {
+            let reply = Reply::parse(&report)?;
+            if report[2..5] != [0; 3] || report[89] != 0 {
+                return None;
+            }
+            if reply.transaction_id != TRANSACTION_ID || !reply.answers(&cmd) {
+                continue;
+            }
+            match reply.status {
+                Status::New | Status::Busy => continue,
+                Status::Ok if reply.size == cmd.size => {}
+                _ => return None,
+            }
+            // All three reads share a command ID. Ignore a delayed zone reply.
+            if let Self::Brightness(_) = self {
+                if reply.args[0] != cmd.args[0] {
+                    return None;
+                }
+                if reply.args[1] != cmd.args[1] {
+                    continue;
+                }
+            }
+            return Some(reply);
         }
-        // All three reads share a command ID. A late reply can belong to another zone.
-        if let Self::Brightness(_) = self
-            && reply.args[..2] != cmd.args[..2]
-        {
-            return None;
-        }
-        Some(reply)
+        None
     }
 }
 
@@ -72,8 +81,41 @@ mod tests {
                 packet[0] = 2;
                 packet[10] = byte;
                 packet[88] = checksum(&packet);
-                assert_eq!(query.answer(&packet).unwrap().payload(), Some([1, led, byte].as_slice()));
+                assert_eq!(query.answer([packet]).unwrap().payload(), Some([1, led, byte].as_slice()));
             }
+        }
+    }
+
+    #[test]
+    fn naga_brightness_waits_for_the_requested_zone_without_accepting_stale_values() {
+        let logo = Query::Brightness(Zone::Logo);
+        let new = logo.report();
+        let mut busy = new;
+        busy[0] = 1;
+        let mut previous = Query::Plate.report();
+        previous[0] = 2;
+        let mut wheel = Query::Brightness(Zone::Wheel).report();
+        wheel[0] = 2;
+        let mut good = new;
+        good[0] = 2;
+        good[10] = 85;
+        good[88] = checksum(&good);
+        let mut reports = [new, busy, previous, wheel, good, busy].into_iter();
+        assert_eq!(logo.answer(&mut reports).unwrap().args[2], 85);
+        assert_eq!(reports.len(), 1);
+        let mut delayed = [busy; 21];
+        delayed[20] = good;
+        let mut reports = delayed.into_iter();
+        assert!(logo.answer(&mut reports).is_none());
+        assert_eq!(reports.len(), 1);
+        delayed[19] = good;
+        assert!(logo.answer(delayed).is_some());
+        for status in [3, 4, 5, 0xff] {
+            let mut failed = busy;
+            failed[0] = status;
+            let mut reports = [failed, good].into_iter();
+            assert!(logo.answer(&mut reports).is_none());
+            assert_eq!(reports.len(), 1);
         }
     }
 
@@ -82,8 +124,7 @@ mod tests {
         let query = Query::Brightness(Zone::Wheel);
         let mut good = query.report();
         good[0] = 2;
-        assert!(query.answer(&good[..89]).is_none());
-        assert!(Query::Brightness(Zone::Logo).answer(&good).is_none());
+        assert!(Query::Brightness(Zone::Logo).answer([good]).is_none());
         for (i, byte) in [
             (0, 0),
             (0, 1),
@@ -106,9 +147,9 @@ mod tests {
             let mut bad = good;
             bad[i] = byte;
             bad[88] = checksum(&bad);
-            assert!(query.answer(&bad).is_none(), "{i}: {byte}");
+            assert!(query.answer([bad]).is_none(), "{i}: {byte}");
         }
         good[88] ^= 1;
-        assert!(query.answer(&good).is_none());
+        assert!(query.answer([good]).is_none());
     }
 }

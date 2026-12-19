@@ -50,6 +50,7 @@ impl Studio {
             .w_full()
             .h(px(34.))
             .px(px(8.))
+            .gap(px(8.))
             .hover(move |d| d.bg(rgb(t.raised)))
             .child(icon("sun", 15., t.sub))
             .child(bold("Éclairage", 13., t.text))
@@ -138,7 +139,7 @@ impl Studio {
                     ("brightness-logo", "Logo", Some(data.logo)),
                     ("brightness-plate", "Plaque latérale · 12 boutons", data.plate12),
                 ] {
-                    let value = byte.map_or_else(|| "Non confirmée".into(), |b| format!("{b} · 0x{b:02X}"));
+                    let value = byte.map_or_else(|| "Non lue".into(), |b| format!("{b} · 0x{b:02X}"));
                     panel = panel.child(
                         row()
                             .id(id)

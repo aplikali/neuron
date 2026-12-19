@@ -8529,7 +8529,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         w.render_frame(cx);
         assert_eq!(w.find("brightness-wheel").label(), Some("Molette · 0 · 0x00"));
         assert_eq!(w.find("brightness-logo").label(), Some("Logo · 255 · 0xFF"));
-        assert_eq!(w.find("brightness-plate").label(), Some("Plaque latérale · 12 boutons · Non confirmée"));
+        assert_eq!(w.find("brightness-plate").label(), Some("Plaque latérale · 12 boutons · Non lue"));
         w.click("read-brightness", cx);
         let third = token(cx);
         view.update(cx, |studio, cx| {

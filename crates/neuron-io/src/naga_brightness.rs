@@ -74,28 +74,31 @@ impl BrightnessTarget {
         }
         let device = api.open_path(path).map_err(|_| STALE)?;
         self.inspect(|query| {
-            // Unnumbered feature report. One request and one response, even on timeout.
+            // Send once. Pending or delayed responses only trigger another GET.
             let mut out = [0; REPORT_LEN + 1];
             out[1..].copy_from_slice(&query.report());
             device.send_feature_report(&out).ok()?;
-            std::thread::sleep(Duration::from_millis(12));
-            let mut buf = [0; REPORT_LEN + 1];
-            let n = device.get_feature_report(&mut buf).ok()?;
-            if n != buf.len() || buf[0] != 0 {
-                return None;
-            }
-            buf[1..].try_into().ok()
+            query.answer(std::iter::from_fn(|| {
+                std::thread::sleep(Duration::from_millis(12));
+                let mut buf = [0; REPORT_LEN + 1];
+                let n = device.get_feature_report(&mut buf).ok()?;
+                if n != buf.len() || buf[0] != 0 {
+                    return None;
+                }
+                buf[1..].try_into().ok()
+            }))
         })
     }
 
-    fn inspect(&self, mut exchange: impl FnMut(Query) -> Option<[u8; REPORT_LEN]>) -> Result<NagaBrightness, String> {
+    fn inspect(&self, mut exchange: impl FnMut(Query) -> Option<Reply>) -> Result<NagaBrightness, String> {
         use Query::{Brightness, Plate, Serial};
-        let mut read = |q: Query| q.answer(&exchange(q).ok_or(FAILED)?).ok_or(FAILED);
+        let mut read = |q: Query| exchange(q).ok_or(FAILED);
         let verify = |r: &Reply| {
             let serial = decode::serial(r);
             let payload = r.payload().ok_or(STALE)?;
+            let padding = payload.strip_prefix(serial.as_bytes()).ok_or(STALE)?;
             if units::razer_unit(&serial).as_ref() != Some(&self.unit)
-                || !payload.strip_prefix(serial.as_bytes()).is_some_and(|padding| padding.iter().all(|&b| b == 0))
+                || !padding.iter().skip_while(|&&b| b == b' ').all(|&b| b == 0)
             {
                 return Err(STALE);
             }
@@ -191,7 +194,7 @@ mod tests {
             let result = target()
                 .inspect(|q| {
                     seen.push(q);
-                    Some(reply(q, plate))
+                    q.answer([reply(q, plate)])
                 })
                 .unwrap();
             let mut expected = vec![Serial, Brightness(Wheel), Brightness(Logo), Plate];
@@ -201,6 +204,30 @@ mod tests {
             expected.push(Serial);
             assert_eq!(seen, expected);
             assert_eq!(result, NagaBrightness { wheel: 0, logo: 0x55, plate12: (plate == 3).then_some(255) });
+        }
+    }
+
+    #[test]
+    fn busy_reports_never_resend_a_request_and_serial_padding_is_checked() {
+        for (padding, valid) in [(*b"  \0", true), (*b"\0  ", false), (*b" X\0", false)] {
+            let mut sent = vec![];
+            let result = target().inspect(|q| {
+                sent.push(q);
+                let mut r = reply(q, 4);
+                if q == Serial {
+                    r[15..18].copy_from_slice(&padding);
+                    r[88] = checksum(&r);
+                }
+                let mut busy = q.report();
+                busy[0] = 1;
+                q.answer([busy, r])
+            });
+            assert_eq!(result.is_ok(), valid);
+            if valid {
+                assert_eq!(sent, [Serial, Brightness(Wheel), Brightness(Logo), Plate, Serial]);
+            } else {
+                assert_eq!(sent, [Serial]);
+            }
         }
     }
 
@@ -229,7 +256,7 @@ mod tests {
                         }
                         r[88] = checksum(&r);
                     }
-                    Some(r)
+                    q.answer([r])
                 });
                 assert!(result.is_err());
                 assert_eq!(n, index + 1);
