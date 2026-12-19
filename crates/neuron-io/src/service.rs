@@ -776,9 +776,7 @@ impl DeviceService {
     pub fn tartarus_points(&self, key: TartarusKey) -> Result<Option<[u8; 2]>, String> {
         {
             let ids = self.identities();
-            if ids.present.get(&key.unit) != Some(&key.address)
-                || !ids.read.get(&key.address).is_some_and(|d| key.matches(d))
-            {
+            if !key.matches(ids.present.get(&key.unit).map(String::as_str), ids.read.get(&key.address)) {
                 return Err("Actualise la connexion du Tartarus.".into());
             }
         }

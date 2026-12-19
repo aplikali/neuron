@@ -36,7 +36,7 @@ impl Studio {
         if self.inventory_pending()
             || self.is_saving()
             || self.inspected_key().as_ref() != Some(key)
-            || matches!(self.key_points, Some(Reading { state: State::Loading(_), .. }))
+            || matches!(&self.key_points, Some(Reading { key: pending, state: State::Loading(_) }) if pending == key)
         {
             return;
         }
@@ -121,9 +121,7 @@ impl Studio {
                 return Some(panel.child(values));
             }
             Some(State::Ready(None)) => "Aucun seuil signalé pour cette touche.",
-            Some(State::Failed) => {
-                "Lecture impossible. Les dispositions active et d’édition doivent correspondre. Ferme ce panneau et actualise avec ⌘R."
-            }
+            Some(State::Failed) => "Lecture impossible. Ferme ce panneau, actualise avec ⌘R puis réessaie.",
             _ => return Some(panel),
         };
         Some(panel.child(text(message, 12., t.text).id("key-points").test_support().aria_label(message)))

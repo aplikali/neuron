@@ -4144,7 +4144,10 @@ fn tartarus_key_points_drop_stale_replies_and_keep_drafts(cx: &mut TestAppContex
         let third = token(cx);
         view.update(cx, |studio, cx| studio.finish_key_points(third, Err("timeout".into()), cx));
         w.render_frame(cx);
-        assert!(w.find("key-points").label().unwrap().contains("Lecture impossible"));
+        assert_eq!(
+            w.find("key-points").label(),
+            Some("Lecture impossible. Ferme ce panneau, actualise avec ⌘R puis réessaie.")
+        );
         w.click("read-key-points", cx);
         let fourth = token(cx);
         view.update(cx, |studio, cx| {

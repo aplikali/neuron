@@ -20,8 +20,10 @@ pub struct TartarusKey {
 }
 
 impl TartarusKey {
-    pub(crate) fn matches(&self, d: &DeviceStatus) -> bool {
-        d.connection == "1532:02eb"
+    pub(crate) fn matches(&self, present: Option<&str>, reading: Option<&DeviceStatus>) -> bool {
+        let Some(d) = reading else { return false };
+        present == Some(self.address.as_str())
+            && d.connection == "1532:02eb"
             && d.kind == Some(DeviceKind::Keypad)
             && d.id == self.unit
             && units::read_by_serial(d)
@@ -38,10 +40,7 @@ impl TartarusKey {
 
     pub(crate) fn read(&self, api: &HidApi) -> Result<Option<[u8; 2]>, String> {
         let (control, active, _) = tartarus_stick::open(api, &self.address, &self.unit)?;
-        if active != self.profile {
-            return Err(STALE.into());
-        }
-        self.checked(|cmd| control.call(cmd, 0))
+        self.checked(active, |cmd| control.call(cmd, 0))
     }
 
     fn check_selection(&self, call: &mut impl FnMut(&Command) -> Result<Reply, Error>) -> Result<(), String> {
@@ -58,7 +57,14 @@ impl TartarusKey {
         Ok(())
     }
 
-    fn checked(&self, mut call: impl FnMut(&Command) -> Result<Reply, Error>) -> Result<Option<[u8; 2]>, String> {
+    fn checked(
+        &self,
+        active: u8,
+        mut call: impl FnMut(&Command) -> Result<Reply, Error>,
+    ) -> Result<Option<[u8; 2]>, String> {
+        if active != self.profile {
+            return Err(STALE.into());
+        }
         self.check_selection(&mut call)?;
         let header = [self.profile, self.key, u8::from(self.hypershift)];
         let points = onboard::read_analog_points(header, |cmd| {
@@ -134,7 +140,13 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(key.matches(&d));
+        assert!(key.matches(Some(&key.address), Some(&d)));
+        assert!(!key.matches(None, Some(&d)));
+        assert!(!key.matches(Some(&key.address), None));
+        assert!(!key.matches(Some("1532:02eb@0000002b"), Some(&d)));
+        let maps = d.keymaps.take();
+        assert!(!key.matches(Some(&key.address), Some(&d)));
+        d.keymaps = maps;
         for other in [
             TartarusKey { profile: 1, ..target() },
             TartarusKey { keymap: 2, ..target() },
@@ -142,13 +154,19 @@ mod tests {
             TartarusKey { address: "1532:02eb@0000002b".into(), ..target() },
             TartarusKey { unit: "razer:OTHER".into(), ..target() },
         ] {
-            assert!(!other.matches(&d));
+            assert!(!other.matches(Some(&other.address), Some(&d)));
         }
         d.asleep = true;
-        assert!(!key.matches(&d));
+        assert!(!key.matches(Some(&key.address), Some(&d)));
         d.asleep = false;
         d.serial = None;
-        assert!(!key.matches(&d));
+        assert!(!key.matches(Some(&key.address), Some(&d)));
+    }
+
+    #[test]
+    fn changed_profile_at_open_stops_before_querying_the_keypad() {
+        let result = target().checked(1, |_| panic!("unexpected query after a profile change"));
+        assert_eq!(result, Err(STALE.into()));
     }
 
     #[test]
@@ -156,7 +174,7 @@ mod tests {
         for hypershift in [false, true] {
             let key = TartarusKey { hypershift, ..target() };
             let mut reads = Vec::new();
-            let result = key.checked(|cmd| {
+            let result = key.checked(4, |cmd| {
                 reads.push(cmd.id);
                 if cmd.id == 0x92 {
                     assert_eq!(cmd.args, [4, 0x31, u8::from(hypershift)]);
@@ -174,7 +192,7 @@ mod tests {
             for after in [false, true] {
                 for missing in [false, true] {
                     let mut read = false;
-                    let result = target().checked(|cmd| {
+                    let result = target().checked(4, |cmd| {
                         let mut r = reply(cmd);
                         if read == after && cmd.id == id && cmd.args.first().copied() == arg {
                             if missing {
@@ -195,7 +213,7 @@ mod tests {
     #[test]
     fn no_points_differ_from_zero_short_late_and_failed_reads() {
         for fault in ["none", "zero", "short", "profile", "key", "layer", "timeout"] {
-            let result = target().checked(|cmd| {
+            let result = target().checked(4, |cmd| {
                 let mut r = reply(cmd);
                 if cmd.id == 0x92 {
                     match fault {
