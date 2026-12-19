@@ -25,6 +25,26 @@ pub(super) fn label((x, y): (u16, u16)) -> String {
     if x == y { x.to_string() } else { format!("{x} × {y}") }
 }
 
+// Group stages with the same invalid axes, in order of first appearance.
+fn invalid_stages(errors: &[(usize, &str)]) -> String {
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for &(number, axes) in errors {
+        if let Some((_, stages)) = groups.iter_mut().find(|(key, _)| *key == axes) {
+            stages.push(number.to_string());
+        } else {
+            groups.push((axes, vec![number.to_string()]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(axes, stages)| {
+            let label = if stages.len() == 1 { "Palier" } else { "Paliers" };
+            format!("{label} {} ({axes})", stages.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 impl Draft {
     fn edit(&self, cx: &App) -> Option<PresetEdit> {
         let values = self.fields.iter().take(self.count).map(|f| f.values(cx)).collect::<Option<Vec<_>>>()?;
@@ -290,7 +310,7 @@ impl Studio {
             for (i, f) in d.fields.iter().take(count).enumerate() {
                 let old = d.before.axes().nth(i);
                 if let Some(axes) = f.invalid_axes(old, cx) {
-                    invalid.push(format!("Palier {} ({axes})", i + 1));
+                    invalid.push((i + 1, axes));
                 }
                 let changed = old != f.values(cx) || old.is_none();
                 let axes = if f.y.is_some() { "X" } else { "X et Y" };
@@ -339,8 +359,8 @@ impl Studio {
         } else {
             hardware::dpi_hint(
                 t,
-                &invalid.join(", "),
-                "X × Y · Même hors limites, chaque axe peut garder sa valeur enregistrée.",
+                &invalid_stages(&invalid),
+                "Chaque axe peut conserver sa valeur enregistrée, même hors de cette plage.",
             )
         };
         let cancel = if review { "Retour" } else { "Annuler" };

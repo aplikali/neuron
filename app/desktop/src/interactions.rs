@@ -8289,7 +8289,10 @@ fn saved_dpi_allows_an_atypical_value_only_on_its_original_axis(cx: &mut TestApp
         assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 5 (X)"));
         w.click(("preset-axes", 3usize), cx);
         w.input("abc", cx);
-        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 4 (Y), Palier 5 (X)"));
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 4 (Y) · Palier 5 (X)"));
+        w.click(("preset-axes", 1usize), cx);
+        w.input("30001", cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Paliers 2, 4 (Y) · Palier 5 (X)"));
         assert!(w.find("confirm-op").bounds().bottom() <= px(620.));
         w.click(("dpi-count", 1usize), cx);
         assert!(w.try_find("dpi-error").is_none());
