@@ -658,6 +658,22 @@ If any changed axis is outside the editor limits, the table cannot be copied.
 Review and confirm separately as for a manual edit. Cancel to leave the
 saved stages and any existing button draft untouched.
 
+### Local copies of a mouse profile
+
+In the native Basilisk or Naga editor, preview the desired onboard slot and
+choose **Copies locales** from the profile selector or **…**. Neuron reads
+the saved Standard and Hypershift assignments and the stored DPI table.
+**Créer une copie locale** saves that reading on this Mac. Reopen the panel
+to get a new reading. The copy excludes drafts, live sensitivity, lighting
+and power settings. It is a decoded snapshot, not a firmware image.
+
+**Comparer** shows the slot as read when the panel opened on the left and
+the dated copy on the right. Only copies for the same identified mouse,
+slot and button set are eligible. Earlier address-only button backups cannot
+establish that identity and stay separate. Use the same selection, review and
+confirmation steps as when comparing two slots. Opening a copy never switches
+profiles or writes to the mouse. Demo copies stay in memory for the session.
+
 ### Saved DPI stages
 
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use

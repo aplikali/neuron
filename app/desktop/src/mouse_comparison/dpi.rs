@@ -8,7 +8,7 @@ impl Studio {
             && !self.session.native_conflicts()
             && data.selected.is_empty()
             && !self.is_saving()
-            && self.comparison_current(&data.targets)
+            && self.comparison_current(&data.targets, data.snapshot.is_some())
     }
 
     fn take_stages(&mut self, expected: &Comparison, w: &mut Window, cx: &mut Context<Self>) {
@@ -49,8 +49,7 @@ impl Studio {
             return heading.child(text("Décoche les boutons pour reprendre les paliers.", 12., t.sub));
         }
         let expected = data.clone();
-        let label =
-            format!("Reprendre les paliers · Profil {} → Profil {}", source.dpi.profile(), destination.dpi.profile());
+        let label = format!("Reprendre les paliers · {}", data.direction());
         heading.child(
             button_with_click("copy-dpi", label.clone(), cx, move |s, event, w, cx| {
                 if event.click_count() == 1 {
