@@ -128,6 +128,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn dpi_comparison_needs_separate_review_and_confirmation_on_the_destination(cx: &mut TestAppContext) {
+        use neuron_runtime::HardwareCommand as Cmd;
+        let (window, view) = interactions::mount(cx, 980., 620.);
+        cx.update_window(window, |_, w, cx| {
+            view.update(cx, |studio, cx| {
+                let mut inv = snapshots::reading(&["razer:B2222"]);
+                inv.devices[0].location = Some(42);
+                studio.prepare_live();
+                studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+                studio.session.native = true;
+                studio.compare_mouse(3, w, cx);
+                let token = studio.live.as_ref().unwrap().preview_token;
+                let pair = [demo::presets(1), source(3)]
+                    .map(|dpi| Saved { buttons: snapshots::razer_buttons(dpi.profile()), dpi });
+                studio.finish_mouse_comparison(token, Ok(pair));
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.double_click("copy-dpi", cx);
+            assert!(matches!(view.read(cx).modal, Some(Op::Presets(_))));
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            w.double_click("confirm-op", cx);
+            assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+            w.click("write-presets", cx);
+            let Some(Cmd::SavePresets(target, edit)) = &view.read(cx).live.as_ref().unwrap().test_command else {
+                panic!("expected a saved-stage command");
+            };
+            assert_eq!((target.unit.as_str(), target.active, target.profile), ("razer:B2222", 1, 1));
+            assert_eq!(edit, &demo::presets(1).edit(&[(400, 400), (800, 850)]).unwrap());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn dpi_comparison_rejects_stale_saves_and_unsupported_stages(cx: &mut TestAppContext) {
         let (window, view) = interactions::mount(cx, 980., 620.);
         cx.update_window(window, |_, w, cx| {

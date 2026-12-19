@@ -629,8 +629,10 @@ matches the displayed profile.
 
 When the DPI values differ, **Reprendre les paliers** opens the saved-stage
 editor for the left profile with the count and X/Y values from the right.
-Finish or clear any button selection first. The destination keeps its own
-stage numbering, metadata and saved selection unless its stage is removed.
+Finish or clear any button selection first. The editor uses the comparison
+reading. If the destination table changes, saving stops and you must reopen
+the comparison for fresh values. The destination keeps its own stage
+numbering, metadata and saved selection unless its stage is removed.
 If any changed axis is outside the editor limits, the table cannot be copied.
 Review and confirm separately as for a manual edit. Cancel to leave the
 saved stages and any existing button draft untouched.
