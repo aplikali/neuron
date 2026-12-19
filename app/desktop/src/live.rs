@@ -308,7 +308,7 @@ pub(super) fn read_unit(
         base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)
     };
     let reading = Reading {
-        urls: neuron_runtime::remote::device_urls(&device, names).into(),
+        urls: api_urls::Catalog::new(&device, names),
         can_select_dpi_stage: device.can_select_dpi_stage(),
         can_edit_mouse: device.can_edit_mouse(),
         serial_confirmed: neuron_io::units::read_by_serial(&device),
@@ -559,7 +559,9 @@ impl Session {
             let Some(r) = unit.reading.as_mut().filter(|r| r.can_edit_mouse && r.status == State::Ready) else {
                 continue;
             };
-            if let Some(value) = cached(&unit.id.0, &r.address) {
+            let value = cached(&unit.id.0, &r.address);
+            r.urls.sync_wheel(value);
+            if let Some(value) = value {
                 r.mouse_settings.insert(Wheel, value);
             } else {
                 r.mouse_settings.remove(&Wheel);

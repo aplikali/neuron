@@ -7892,6 +7892,10 @@ fn api_urls_copy_only_the_selected_unit_and_reject_pending_inventory(cx: &mut Te
         let clipboard = |cx: &App| cx.read_from_clipboard().and_then(|item| item.text());
         let before = clipboard(cx);
         w.click("device-urls", cx);
+        w.input("profil 2", cx);
+        w.press("enter", cx);
+        assert_eq!(clipboard(cx), before);
+        w.press("cmd-a", cx);
         w.input("creation", cx);
         assert_eq!(clipboard(cx), before);
         w.press("enter", cx);
@@ -7914,6 +7918,37 @@ fn api_urls_copy_only_the_selected_unit_and_reject_pending_inventory(cx: &mut Te
         let live = studio.live.as_ref().unwrap();
         assert_eq!(live.test_scans, 0);
         assert!(live.test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn api_urls_follow_cached_wheel_availability_without_refreshing_the_slot(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].vendor_id = neuron_devices::razer::VENDOR_ID;
+            inv.devices[0].location = Some(42);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        for mode in [Some(1), None, Some(0)] {
+            view.update(cx, |studio, cx| {
+                studio.session.sync_wheels(|_, _| mode);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            if view.read(cx).modal.is_some() {
+                assert!(w.try_find(("api-copy", 3usize)).is_none());
+                w.press("escape", cx);
+            }
+            w.click("device-urls", cx);
+            w.input("molette", cx);
+            for i in 3..6usize {
+                assert_eq!(w.try_find(("api-copy", i)).is_some(), mode.is_some());
+            }
+        }
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
 
@@ -7953,6 +7988,14 @@ fn api_urls_keep_defy_edges_together_and_clear_disconnected_commands(cx: &mut Te
         });
         w.render_frame(cx);
         w.click("device-urls", cx);
+        w.input("couche 2 relâchement", cx);
+        assert!(w.try_find(("api-copy", 2usize)).is_none());
+        w.press("enter", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "http://127.0.0.1:47811/device/35ef:0012/layer/2/hold/release"
+        );
+        w.press("cmd-a", cx);
         w.input("jeux couche relâchement", cx);
         w.press("enter", cx);
         assert_eq!(

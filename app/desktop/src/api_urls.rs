@@ -4,11 +4,47 @@ use editor::Op;
 use gpui_kit::component::input::Input;
 use navigation::searchable;
 
-pub type Catalog = Arc<[(String, String)]>;
+use neuron_runtime::{DeviceStatus, remote::device_urls};
+use std::collections::BTreeMap;
+
+type Lines = Arc<[(String, String)]>;
+
+#[derive(Default)]
+pub struct Catalog {
+    lines: Lines,
+    // A cached wheel notification can change availability without a scan.
+    // Keep the runtime as the only source of eligibility and URL formatting.
+    mouse: Option<Box<(DeviceStatus, BTreeMap<u8, String>)>>,
+}
+
+impl Catalog {
+    pub fn new(device: &DeviceStatus, names: Option<&BTreeMap<u8, String>>) -> Self {
+        Self {
+            lines: device_urls(device, names).into(),
+            mouse: device.can_edit_mouse().then(|| Box::new((device.clone(), names.cloned().unwrap_or_default()))),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    pub fn sync_wheel(&mut self, value: Option<u16>) {
+        use neuron_devices::razer::mouse::Setting::Wheel;
+        let Some((device, names)) = self.mouse.as_deref_mut() else { return };
+        let old = match value {
+            Some(mode) => device.mouse_settings.insert(Wheel, mode),
+            None => device.mouse_settings.remove(&Wheel),
+        };
+        if old.is_some() != value.is_some() {
+            self.lines = device_urls(device, Some(names)).into();
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct List {
-    urls: Catalog,
+    urls: Lines,
     cursor: Option<usize>,
     copied: Option<usize>,
 }
@@ -21,6 +57,29 @@ impl List {
 
     fn results(&self, query: &str) -> (Vec<usize>, usize) {
         let query = searchable(query);
+        // Match numbered targets by whole path segments. A device serial,
+        // loopback address, timeout or custom name can contain the same digits.
+        let mut words = query.split_whitespace().peekable();
+        let mut targets = Vec::new();
+        let mut terms = Vec::new();
+        while let Some(word) = words.next() {
+            let kind = match word {
+                "profil" | "profile" => "profile",
+                "couche" | "layer" => "layer",
+                "disposition" | "keymap" => "keymap",
+                "palier" | "stage" => "stage",
+                "macro" => "macro",
+                _ => "",
+            };
+            if !kind.is_empty()
+                && let Some(n) = words.peek().filter(|n| n.bytes().all(|c| c.is_ascii_digit()))
+            {
+                targets.push(format!("/{kind}/{n}/"));
+                words.next();
+            } else {
+                terms.push(word);
+            }
+        }
         let mut results = Vec::new();
         let mut i = 0;
         while i < self.urls.len() {
@@ -30,18 +89,32 @@ impl List {
                 self.urls.get(i + 1).and_then(|(url, _)| url.strip_suffix("/release")) == Some(path)
             });
             let end = i + if paired { 2 } else { 1 };
-            let mut terms = String::new();
+            let path = format!("{}/", self.urls[i].0);
+            if !targets.iter().all(|target| path.contains(target)) {
+                i = end;
+                continue;
+            }
+            let mut text = String::new();
             if self.urls[i].0.contains("/layer/") {
-                terms.push_str("couche ");
+                text.push_str("couche ");
             }
             if paired {
-                terms.push_str("appui relachement ");
+                text.push_str("appui relachement ");
             }
             for (url, label) in &self.urls[i..end] {
-                terms.push_str(&format!("{url} {label} "));
+                text.push_str(&format!("{url} {label} "));
             }
-            let terms = searchable(&terms);
-            if query.split_whitespace().all(|word| terms.contains(word)) {
+            let text = searchable(&text);
+            if terms.iter().all(|&word| {
+                if word.bytes().all(|c| c.is_ascii_digit()) {
+                    self.urls[i..end].iter().any(|(url, label)| {
+                        label.split(|c: char| !c.is_ascii_digit()).any(|n| n == word)
+                            || url.split('/').skip(5).any(|n| n == word)
+                    })
+                } else {
+                    text.contains(word)
+                }
+            }) {
                 results.extend(i..end);
             }
             i = end;
@@ -63,7 +136,7 @@ impl Studio {
         if reading.urls.is_empty() {
             return;
         }
-        let list = List { urls: reading.urls.clone(), cursor: None, copied: None };
+        let list = List { urls: reading.urls.lines.clone(), cursor: None, copied: None };
         self.dialog_scroll = ScrollHandle::new();
         self.open_op(Op::ApiUrls(list), w, cx);
         self.filter.update(cx, |f, cx| {
@@ -79,7 +152,7 @@ impl Studio {
                 .units
                 .get(self.session.slot)
                 .and_then(|u| u.reading.as_ref())
-                .is_some_and(|r| Arc::ptr_eq(&r.urls, &list.urls))
+                .is_some_and(|r| Arc::ptr_eq(&r.urls.lines, &list.urls))
     }
 
     fn copy_api_url(&mut self, i: usize, cx: &mut Context<Self>) {
