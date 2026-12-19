@@ -440,8 +440,22 @@ fn apply(app: &Arc<Engine>, command: AppCommand) -> Result<&'static str, (u16, S
 
 /// The commands, as addresses to copy: Neuron's, then those of each connected device that takes
 /// some.
+fn base_url() -> String {
+    format!("http://127.0.0.1:{PORT}")
+}
+
+/// Render the device section from an existing inventory, without scanning,
+/// starting the server or dispatching a request. Port-local ids cannot be
+/// addressed by the API and must never be shortened to a model id.
+pub fn device_urls(device: &DeviceStatus, names: Option<&BTreeMap<u8, String>>) -> Vec<(String, String)> {
+    if device_id(&device.id).is_none() {
+        return Vec::new();
+    }
+    device_lines(&base_url(), device, names)
+}
+
 fn index(app: &Arc<Engine>) -> String {
-    let base = format!("http://127.0.0.1:{PORT}");
+    let base = base_url();
     let routing = &app.routing;
     let snapshot = routing.snapshot();
     let names = routing.layer_names();
@@ -683,6 +697,24 @@ mod tests {
         ] {
             assert_eq!(parse(&format!("/device/{path}")), None, "{path}");
         }
+    }
+
+    #[test]
+    fn device_urls_keep_catalog_names_and_never_redirect_port_local_targets() {
+        let mut mouse = DeviceStatus {
+            id: "razer:TEST".into(),
+            vendor_id: 0x1532,
+            connection: "1532:00ab".into(),
+            kind: Some(DeviceKind::Mouse),
+            ..Default::default()
+        };
+        let names = [(2, "Travail".to_string())].into();
+        let urls = device_urls(&mouse, Some(&names));
+        assert_eq!(urls, device_lines(&base_url(), &mouse, Some(&names)));
+        assert!(urls.contains(&(format!("{}/device/razer:TEST/profile/2", base_url()), "Profil 2 · Travail".into())));
+        assert!(!urls.iter().any(|(url, _)| url.contains("/hold/")));
+        mouse.id = "1532:00ab@0000002a".into();
+        assert!(device_urls(&mouse, None).is_empty());
     }
 
     #[test]

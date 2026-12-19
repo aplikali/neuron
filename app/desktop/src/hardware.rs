@@ -452,6 +452,15 @@ impl Studio {
                     .child(icon("pen-line", 15., t.sub)),
             );
         }
+        if self.page == Page::Configure && !r.urls.is_empty() {
+            title = title.child(
+                button("device-urls", "API locale · Stream Deck", cx, Self::open_api_urls)
+                    .size(px(28.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(|w, cx| Tooltip::new("Copier une URL · API locale et Stream Deck").build(w, cx))
+                    .child(icon("terminal", 16., t.sub)),
+            );
+        }
         let parts = r.status_parts();
         let detail = parts.join(" · ");
         // Keep only whole readings on the first line. The tooltip retains the full status.

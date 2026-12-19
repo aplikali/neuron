@@ -1,3 +1,4 @@
+mod api_urls;
 mod applications;
 mod background;
 mod basilisk;
@@ -173,6 +174,10 @@ impl Studio {
                 if let Some(p) = &mut this.switcher {
                     p.reset(&this.session, &this.filter.read(cx).value());
                 }
+                if let Some(editor::Op::ApiUrls(list)) = &mut this.modal {
+                    list.reset();
+                    this.dialog_scroll.scroll_to_item(0);
+                }
                 if let Some(editor::Op::Bindings(list)) = &mut this.modal {
                     list.cursor = 0;
                     this.dialog_scroll.scroll_to_item(0);
@@ -334,6 +339,11 @@ impl Studio {
                 if !ev.is_held {
                     self.refresh_keymaps(w, cx);
                 }
+            } else if matches!(op, editor::Op::ApiUrls(_))
+                && key.modifiers == Modifiers::default()
+                && matches!(key.key.as_str(), "up" | "down" | "enter")
+            {
+                self.api_key(&key.key, ev.is_held, cx);
             } else if matches!(op, editor::Op::Bindings(_)) && matches!(key.key.as_str(), "up" | "down" | "enter") {
                 self.binding_key(&key.key, ev.is_held, w, cx);
             } else if matches!(op, editor::Op::Preferences { .. })

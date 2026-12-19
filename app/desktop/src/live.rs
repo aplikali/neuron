@@ -29,6 +29,7 @@ impl State {
 }
 
 pub struct Reading {
+    pub urls: api_urls::Catalog,
     pub stats: Vec<String>,
     pub connection: &'static str,
     pub status: State,
@@ -307,6 +308,7 @@ pub(super) fn read_unit(
         base.iter().position(|c| matches!(c.id.0.as_str(), "back" | "key:w")).unwrap_or(0)
     };
     let reading = Reading {
+        urls: neuron_runtime::remote::device_urls(&device, names).into(),
         can_select_dpi_stage: device.can_select_dpi_stage(),
         can_edit_mouse: device.can_edit_mouse(),
         serial_confirmed: neuron_io::units::read_by_serial(&device),
@@ -511,6 +513,7 @@ impl Live {
                 reading.via = standard_keyboard::via::Preview::default();
                 reading.status = State::Disconnected;
                 reading.naga_plate_buttons = None;
+                reading.urls = Default::default();
                 reading.mouse_settings.clear();
                 reading.can_edit_mouse = false;
                 reading.issue = None;

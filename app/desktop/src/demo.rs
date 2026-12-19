@@ -47,6 +47,7 @@ pub fn unit(kind: Device) -> model::Unit {
         ..Default::default()
     };
     if kind == Device::Mouse {
+        device.vendor_id = neuron_devices::razer::VENDOR_ID;
         device.kind = Some(DeviceKind::Mouse);
         device.battery = Some(86);
         device.polling_hz = Some(1000);

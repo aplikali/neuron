@@ -124,6 +124,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-side",
             "inventory-asleep",
             "inventory-awake",
+            "api-urls",
+            "api-hold",
             "dpi-settings",
             "mouse-polling",
             "mouse-wheel",
@@ -800,13 +802,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "inventory-asleep" => {
                         studio.close_library(w, cx);
                         let mut data = reading(&["razer:B2222", "1532:00e8", "1532:0244", "1532:02eb", "35ef:0012"]);
+                        data.devices[0].vendor_id = neuron_devices::razer::VENDOR_ID;
                         data.devices[0].battery = Some(86);
                         data.devices[0].polling_hz = Some(1000);
                         data.devices[0].mouse_settings = mouse_settings::demo();
                         data.devices[0].location = Some(42);
                         studio.live.as_mut().unwrap().update(&mut studio.session, data);
                     }
-                    "inventory-awake" => studio.open_library(Library::DeviceSettings, w, cx),
+                    "inventory-awake" => studio.open_api_urls(w, cx),
+                    "api-urls" => studio.filter.update(cx, |f, cx| f.set_value("maintenir", w, cx)),
+                    "api-hold" => {
+                        studio.close_op(w, cx);
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
                     "dpi-settings" => studio.preview_polling(w, cx),
                     "mouse-polling" => studio.preview_mouse(neuron_devices::razer::mouse::Setting::Wheel, 1, w, cx),
                     "mouse-wheel" => {

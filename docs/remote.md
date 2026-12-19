@@ -11,6 +11,19 @@ Neuron listens on `127.0.0.1` only, so no other computer can reach it. The addre
 lists every command: Neuron's own, then those of each connected device, with its profiles and layers named
 as in the app. Open it in a browser and copy an address from there.
 
+### Copy an address in Neuron
+
+Select the device, then use the terminal icon beside its name (**API locale · Stream Deck**).
+Search for a saved profile or layer name, a command label or part of a URL.
+Click **Copier** or move with the arrow keys and press Return to copy the highlighted
+URL. Escape closes the list. Opening the list, searching and copying send no requests.
+Opening the copied URL executes the command.
+
+The list uses the last device inventory, including the active hardware profile and
+keymap for scoped stick commands. Previewing a different slot does not retarget the
+commands. After a hardware change, close the list and refresh with ⌘R. Devices without
+an addressable command have no terminal icon.
+
 ## Stream Deck
 
 Add a **Website** action ("Site Web" in French), paste the address, and tick **GET request in background**
@@ -63,7 +76,9 @@ Dygma keyboard's layers are numbered as in Bazecor, and only while the keyboard 
 
 ### Hold a DPI value or a Defy layer
 
-Copy both addresses from [the local catalogue](http://127.0.0.1:47811/). Send the first GET on
+Search for **Maintenir** in the device list of URLs. Each pair stays together even
+when only one URL matches the search. Copy the **Appui** and **Relâchement** URLs
+separately, or use [the local catalogue](http://127.0.0.1:47811/). Send the first GET on
 key down and the second on key up. Wait for the press response before sending the release,
 even for a short tap. Two concurrent requests can arrive in either order. For Stream Deck,
 use two separate Website actions or a client that can send both events.
