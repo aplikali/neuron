@@ -218,7 +218,9 @@ For the NuPhy Air75 V2, **Schéma** follows the six-row Mac layout, including th
 right-hand navigation column and arrow cluster. In the US and French reference
 diagrams, Capture and Fn are dim landmarks. **Liste** and search still expose the full
 set of supported positions, including keypad keys and F13–F20. Other external models
-use the full-size reference diagram.
+start with **Complet**. Choose **TKL** to hide the keypad and F16–F20 while keeping the
+navigation cluster. Searching for a hidden key opens it in **Liste**. Neuron remembers
+the format per vendor/product pair, independently of the US or French legends.
 
 The footer shows the vendor and product ID that macOS uses for routing. Devices with
 the same pair share one entry and the same bindings, even across USB and Bluetooth.

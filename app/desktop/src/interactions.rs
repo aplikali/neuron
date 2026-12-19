@@ -1084,6 +1084,68 @@ fn keyboard_air75_keeps_the_navigation_column_and_searches_off_diagram_keys(cx: 
 }
 
 #[gpui_kit::test]
+fn keyboard_tkl_keeps_hidden_keys_searchable_and_legends_independent(cx: &mut TestAppContext) {
+    use super::snapshots::generic_keyboard_inventory;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let tkl = ("keyboard-format", 1usize);
+        let full = ("keyboard-format", 0usize);
+        let iso = ("keyboard-guide", 1usize);
+        let cap = |usage: usize| ("keyboard-key", usage);
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, generic_keyboard_inventory());
+            cx.notify();
+        });
+        for slot in 1..=3 {
+            view.update(cx, |studio, cx| {
+                studio.session.select_slot(slot);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            if slot < 3 {
+                assert!(w.try_find(tkl).is_none());
+            }
+        }
+        assert_eq!(view.read(cx).session.unit().id.0, "1234:abcd");
+        assert_eq!(w.find(full).selected(), Some(true));
+        let keypad = cap(0x5f);
+        w.click(keypad, cx);
+        w.click("kind-circle-slash", cx);
+        w.click("apply", cx);
+        w.click(tkl, cx);
+        for french in [false, true] {
+            w.click(("keyboard-guide", french as usize), cx);
+            assert_eq!(w.find(tkl).selected(), Some(true));
+            assert_eq!(w.try_find("iso-enter-wing").is_some(), french);
+            for usage in (0x53..=0x63).chain([0x67]).chain(0x6b..=0x6f) {
+                assert!(w.try_find(cap(usage)).is_none());
+            }
+            for usage in (0x49..=0x52).chain(0x68..=0x6a) {
+                assert!(w.find(cap(usage)).visible());
+            }
+        }
+        w.click(cap(0x4b), cx);
+        w.press("escape", cx);
+        w.press("right", cx);
+        assert_eq!(view.read(cx).session.control().id.0, "key:page_up");
+        w.press("cmd-f", cx);
+        w.input("pave 7", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).list);
+        assert_eq!(view.read(cx).session.control().id.0, "key:num_7");
+        assert!(view.read(cx).popup.is_some());
+        w.press("escape", cx);
+        w.click("crosshair", cx);
+        assert_eq!(w.find(tkl).selected(), Some(true));
+        w.click(full, cx);
+        assert_eq!(w.find(iso).selected(), Some(true));
+        assert!(w.find(keypad).label().unwrap().contains("Désactivé"));
+        w.press("cmd-z", cx);
+        assert!(!view.read(cx).dirty(0));
+    });
+}
+
+#[gpui_kit::test]
 fn keyboard_diagram_fits_every_observable_position_without_overlap(cx: &mut TestAppContext) {
     with_studio(cx, 980., 620., |view, w, cx| {
         view.update(cx, |studio, cx| {

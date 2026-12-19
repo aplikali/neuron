@@ -33,6 +33,7 @@ pub(super) struct Preferences {
     // The demo and snapshot runner never open the user's defaults.
     defaults: Option<Retained<NSUserDefaults>>,
     diagrams: std::collections::BTreeMap<String, bool>,
+    tkl: std::collections::BTreeMap<String, bool>,
     pub light: bool,
     pub profiles: bool,
     pub layers: bool,
@@ -48,6 +49,7 @@ impl Preferences {
             layers: get(Layer),
             defaults: Some(defaults),
             diagrams: Default::default(),
+            tkl: Default::default(),
             backup: None,
         }
     }
@@ -69,6 +71,19 @@ impl Preferences {
         if let Some(defaults) = &self.defaults {
             defaults
                 .setInteger_forKey(if french { 2 } else { 1 }, &NSString::from_str(&format!("KeyboardDiagram.{id}")));
+        }
+    }
+
+    pub(super) fn tkl_diagram(&self, id: &str) -> bool {
+        self.tkl.get(id).copied().unwrap_or_else(|| {
+            self.defaults.as_ref().is_some_and(|d| d.boolForKey(&NSString::from_str(&format!("KeyboardTKL.{id}"))))
+        })
+    }
+
+    pub(super) fn set_tkl_diagram(&mut self, id: &str, tkl: bool) {
+        self.tkl.insert(id.to_owned(), tkl);
+        if let Some(defaults) = &self.defaults {
+            defaults.setBool_forKey(tkl, &NSString::from_str(&format!("KeyboardTKL.{id}")));
         }
     }
 
@@ -312,7 +327,13 @@ mod tests {
         assert!(!p.french_diagram("1234:abcd", false));
         p.set_french_diagram("builtin", false);
         p.set_french_diagram("1234:abcd", true);
-        let restored = Preferences::load(load());
+        assert!(!p.tkl_diagram("1234:abcd"));
+        p.set_tkl_diagram("1234:abcd", true);
+        let mut restored = Preferences::load(load());
+        assert!(restored.tkl_diagram("1234:abcd"));
+        assert!(!restored.tkl_diagram("1234:0001"));
+        restored.set_tkl_diagram("1234:abcd", false);
+        assert!(!Preferences::load(load()).tkl_diagram("1234:abcd"));
         assert!(!restored.french_diagram("builtin", true));
         assert!(restored.french_diagram("1234:abcd", false));
         assert!(!restored.french_diagram("1234:0001", false));

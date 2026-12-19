@@ -16,6 +16,7 @@ struct Cap {
 enum Board {
     BuiltIn,
     Full,
+    Tkl,
     Air75,
 }
 
@@ -41,6 +42,7 @@ impl Board {
         match self {
             Self::BuiltIn => (15., 6.25),
             Self::Full => (22.75, 6.25),
+            Self::Tkl => (18.375, 6.25),
             Self::Air75 => (16., 6.),
         }
     }
@@ -51,6 +53,8 @@ impl Board {
         static BUILT_IN_FR: Layout = LazyLock::new(|| positions(Board::BuiltIn, true));
         static EXTERNAL: Layout = LazyLock::new(|| positions(Board::Full, false));
         static EXTERNAL_FR: Layout = LazyLock::new(|| positions(Board::Full, true));
+        static TKL: Layout = LazyLock::new(|| positions(Board::Tkl, false));
+        static TKL_FR: Layout = LazyLock::new(|| positions(Board::Tkl, true));
         static AIR75: Layout = LazyLock::new(|| positions(Board::Air75, false));
         static AIR75_FR: Layout = LazyLock::new(|| positions(Board::Air75, true));
         match (self, french) {
@@ -58,6 +62,8 @@ impl Board {
             (Self::BuiltIn, true) => &BUILT_IN_FR,
             (Self::Full, false) => &EXTERNAL,
             (Self::Full, true) => &EXTERNAL_FR,
+            (Self::Tkl, false) => &TKL,
+            (Self::Tkl, true) => &TKL_FR,
             (Self::Air75, false) => &AIR75,
             (Self::Air75, true) => &AIR75_FR,
         }
@@ -116,18 +122,22 @@ fn positions(board: Board, french: bool) -> BTreeMap<Key, Cap> {
         place(12., 5., 1., 1., "right_control left down right");
         return keys;
     }
-    let external = board == Board::Full;
+    let external = matches!(board, Board::Full | Board::Tkl);
     place(12.25, 4.25, 2.75, 1., "right_shift");
     let extra = if external { 0.5 } else { 0. };
     place(0., 5.25, 1. + extra, 1., "left_control left_alt left_gui");
     place(3. + extra * 3., 5.25, 6., 1., "space");
     place(9. + extra * 3., 5.25, 1. + extra, 1., "right_gui right_alt right_control");
     if external {
-        place(14.75, 0., 1., 1., "f13 f14 f15 f16 f17 f18 f19 f20");
         place(15.375, 1.25, 1., 1., "insert home page_up");
         place(15.375, 2.25, 1., 1., "delete end page_down");
         place(16.375, 4.25, 1., 1., "up");
         place(15.375, 5.25, 1., 1., "left down right");
+        if board == Board::Tkl {
+            place(15.375, 0., 1., 1., "f13 f14 f15");
+            return keys;
+        }
+        place(14.75, 0., 1., 1., "f13 f14 f15 f16 f17 f18 f19 f20");
         place(17.375, 3.25, 1., 1., "num_equal");
         place(18.75, 1.25, 1., 1., "num_lock num_slash num_asterisk num_minus");
         place(18.75, 2.25, 1., 1., "num_7 num_8 num_9");
@@ -275,7 +285,7 @@ impl Studio {
         if let Some(keys) = self.via_keys() {
             return !keys.contains(&key.usage());
         }
-        !Board::for_unit(self.session.unit()).layout(self.french_diagram()).contains_key(&key)
+        !self.keyboard_board().layout(self.french_diagram()).contains_key(&key)
     }
 
     // HID usages are alphabetical. On the diagram, follow the adjoining
@@ -285,7 +295,7 @@ impl Studio {
         let focus = self.session.via_preview().and_then(|p| p.focus);
         let mut unbound_origin = None;
         let mut positions = Vec::new();
-        let board = Board::for_unit(self.session.unit()).layout(self.french_diagram());
+        let board = self.keyboard_board().layout(self.french_diagram());
         if let Some(keys) = self.via_keys() {
             for (p, (_, cap)) in via::caps().enumerate() {
                 if native {
@@ -364,6 +374,40 @@ impl Studio {
         Some(format!("{guide} · Position US {}", control.name))
     }
 
+    fn keyboard_board(&self) -> Board {
+        let unit = self.session.unit();
+        match Board::for_unit(unit) {
+            Board::Full if self.preferences.tkl_diagram(&unit.id.0) => Board::Tkl,
+            board => board,
+        }
+    }
+
+    pub(super) fn keyboard_format(&self, cx: &Context<Self>) -> Option<Div> {
+        let current = self.keyboard_board();
+        if !matches!(current, Board::Full | Board::Tkl) {
+            return None;
+        }
+        let t = self.theme;
+        let mut group = segments(t);
+        for (tkl, label, tip) in [
+            (false, "Complet", "Afficher le pavé numérique"),
+            (true, "TKL", "Sans pavé numérique · Retrouve toutes les touches dans la liste ou avec ⌘F"),
+        ] {
+            let on = tkl == (current == Board::Tkl);
+            group = group.child(
+                segment(t, on, ("keyboard-format", tkl as usize), tip, cx, move |s, _, _| {
+                    s.preferences.set_tkl_diagram(&s.session.unit().id.0, tkl);
+                    s.hovered = None;
+                })
+                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                .px(px(10.))
+                .h(px(28.))
+                .child(bold(label, 11., t.segment_ink(on))),
+            );
+        }
+        Some(group)
+    }
+
     pub(super) fn keyboard_guide(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut group = segments(t);
@@ -413,7 +457,7 @@ impl Studio {
     pub(super) fn standard_keyboard(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
-        let board = Board::for_unit(s.unit());
+        let board = self.keyboard_board();
         let french = self.french_diagram();
         let (columns, rows) = board.size();
         let layout = board.layout(french);
