@@ -125,7 +125,7 @@ impl BrightnessTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Query::{Brightness, Plate, Serial};
+    use Query::{ActiveProfile, Basilisk, Brightness, Plate, Serial};
     use Zone::{Logo, Plate12, Wheel};
     use neuron_devices::razer::report::checksum;
 
@@ -138,6 +138,7 @@ mod tests {
         assert_ne!(r[7] & 0x80, 0);
         r[0] = 2;
         match q {
+            ActiveProfile | Basilisk { .. } => panic!("Basilisk query on a Naga"),
             Serial => r[8..15].copy_from_slice(b"NAGA123"),
             Plate => r[8] = plate,
             Brightness(Wheel) => r[10] = 0,
@@ -251,6 +252,7 @@ mod tests {
                                 Plate if index == 3 => r[7] = 0x82,
                                 Plate => r[8] = 4,
                                 Brightness(_) => r[9] = 2,
+                                ActiveProfile | Basilisk { .. } => unreachable!(),
                             },
                             _ => unreachable!(),
                         }
