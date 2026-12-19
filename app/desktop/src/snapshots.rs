@@ -208,17 +208,17 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
-                    if name == "naga-lighting" {
-                        w.click("naga-lighting", cx);
-                    }
-                    if name == "naga-brightness" {
-                        w.click("read-brightness", cx);
-                    }
                     if name == "generic-tkl" {
                         w.click(("keyboard-format", 1usize), cx);
                     }
                     if name == "generic-tkl-iso" {
                         w.click(("keyboard-guide", 1usize), cx);
+                    }
+                    if name == "naga-lighting" {
+                        w.click("naga-lighting", cx);
+                    }
+                    if name == "naga-brightness" {
+                        w.click("read-brightness", cx);
                     }
                     if name == "air75-guide-return" {
                         w.click(("keyboard-guide", 0usize), cx);

@@ -75,8 +75,13 @@ impl Studio {
         live.preview_token += 1;
         let token = live.preview_token;
         *state = State::Loading(token);
-        // Interaction tests complete the request without starting a transport.
-        let Some(reader) = live.reader.clone() else { return };
+        if cfg!(test) {
+            return;
+        }
+        let Some(reader) = live.reader.clone() else {
+            *state = State::Failed("Le moteur est indisponible.".into());
+            return;
+        };
         let request = target.clone();
         let task = cx.background_spawn(async move { reader.naga_brightness(request) });
         cx.spawn(async move |view, cx| {
