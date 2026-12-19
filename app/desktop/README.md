@@ -589,8 +589,12 @@ actual mode and reports an unconfirmed change instead of repeating the command.
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use
 **Réglages → Paliers DPI** for the active profile. To edit an inactive slot,
 preview it in the native editor and choose **… → Paliers DPI**. The panel reads
-that numbered slot directly. The live sensitivity and stage can differ from
-the saved values. Opening this panel never switches profiles.
+that numbered slot directly. **En mémoire** shows its saved selection and DPI.
+**Dernière lecture** shows the last known active profile, live stage and sensitivity.
+Temporary DPI can differ even when the stage numbers match. Values with two axes
+use X × Y. If the live stage was unavailable, **Palier inconnu** keeps a fallback
+table separate from the live reading. **Après écriture** previews the saved
+selection in the review. Opening this panel never switches profiles.
 
 Choose one to five stages. Edit linked axes together or use **Séparer X et Y**
 for a single stage. New stages start at 1600 DPI. Reducing the count removes

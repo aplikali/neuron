@@ -827,10 +827,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         let target = neuron_io::PresetTarget {
                             unit: "razer:B2222".into(),
                             address: "1532:00ab@0000002a".into(),
-                            profile: 1,
+                            profile: 5,
                             active: 1,
                         };
-                        studio.show_presets(target, Ok(demo::presets(1)), w, cx);
+                        studio.show_presets(target, Ok(demo::presets(5)), w, cx);
                         if let Some(editor::Op::Presets(d)) = &mut studio.modal {
                             d.fields[2] = hardware::DpiAxes::new((2400, 1850), w, cx);
                         }

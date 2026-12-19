@@ -7880,6 +7880,10 @@ fn saved_dpi_presets_review_is_separate_from_live_dpi(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         w.click("device-settings", cx);
         w.click("dpi-presets", cx);
+        assert_eq!(w.find("dpi-saved").label().unwrap(), "En mémoire · Profil 1 · Palier 3 · 1600 DPI");
+        assert!(w.find("dpi-live").label().unwrap().ends_with("Palier 3 · 1600 DPI"));
+        assert!(w.try_find("dpi-proposed").is_none());
+        assert!(w.find("confirm-op").visible());
         w.click(("preset-axes", 0usize), cx);
         w.input("405", cx);
         w.click("confirm-op", cx);
@@ -7908,6 +7912,46 @@ fn saved_dpi_presets_review_is_separate_from_live_dpi(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn saved_dpi_split_axes_survive_review_and_reopen_in_demo(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        assert!(view.read(cx).live.is_none());
+        w.click("device-settings", cx);
+        w.click("dpi-presets", cx);
+        w.click(("preset-axes", 2usize), cx);
+        w.input("1850", cx);
+        w.click("confirm-op", cx);
+        assert!(w.find("dpi-proposed").label().unwrap().ends_with("Palier 3 · 1600 × 1850 DPI"));
+        assert!(w.find("dpi-saved").label().unwrap().ends_with("Palier 3 · 1600 DPI"));
+        w.click("write-presets", cx);
+        w.click("device-settings", cx);
+        w.click("dpi-presets", cx);
+        assert!(w.find("dpi-saved").label().unwrap().ends_with("Palier 3 · 1600 × 1850 DPI"));
+        assert!(w.find("dpi-live").label().unwrap().ends_with("Palier 3 · 1600 DPI"));
+    });
+}
+
+#[gpui_kit::test]
+fn saved_dpi_does_not_promote_a_fallback_table_to_live_status(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        w.click("device-settings", cx);
+        w.click("dpi-presets", cx);
+        for (x, expected) in [(Some(1450), "X 1450 DPI"), (None, "DPI inconnus")] {
+            view.update(cx, |studio, cx| {
+                let r = studio.session.units[0].reading.as_mut().unwrap();
+                r.live_dpi_y = None;
+                r.dpi = x;
+                r.stage = Some(3);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            let status = w.find("dpi-live").label().unwrap().to_string();
+            assert!(status.ends_with(&format!("Palier inconnu · {expected}")));
+            assert!(w.find("dpi-saved").label().unwrap().ends_with("Palier 3 · 1600 DPI"));
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn saved_dpi_presets_target_the_preview_and_reject_a_changed_connection(cx: &mut TestAppContext) {
     use super::editor::Op;
     use neuron_runtime::HardwareCommand as Cmd;
@@ -7915,6 +7959,7 @@ fn saved_dpi_presets_target_the_preview_and_reject_a_changed_connection(cx: &mut
         let setup = |studio: &mut Studio, w: &mut Window, cx: &mut gpui_kit::Context<Studio>| {
             let mut inv = reading(&["razer:B2222"]);
             inv.devices[0].location = Some(42);
+            inv.devices[0].live_dpi_y = Some(1850);
             studio.prepare_live();
             studio.live.as_mut().unwrap().update(&mut studio.session, inv);
             studio.session.native = true;
@@ -7936,10 +7981,15 @@ fn saved_dpi_presets_target_the_preview_and_reject_a_changed_connection(cx: &mut
                 studio.show_presets(target, Ok(super::demo::presets(5)), w, cx);
             });
             w.render_frame(cx);
+            let live = "Profil 1 actif · Dernière lecture · Palier 2 · 1600 × 1850 DPI";
+            assert_eq!(w.find("dpi-live").label().unwrap(), live);
+            assert_eq!(w.find("dpi-saved").label().unwrap(), "En mémoire · Profil 5 · Palier 3 · 1600 DPI");
             w.click(("dpi-count", 2usize), cx);
             // The review button and final action can overlap at the same pointer position.
             w.double_click("confirm-op", cx);
             w.press("enter", cx);
+            assert_eq!(w.find("dpi-proposed").label().unwrap(), "Après écriture · Profil 5 · Palier 2 · 800 DPI");
+            assert_eq!(w.find("dpi-live").label().unwrap(), live);
             assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
             if stale {
                 view.update(cx, |studio, cx| {

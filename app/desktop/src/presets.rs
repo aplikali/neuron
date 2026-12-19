@@ -142,6 +142,48 @@ impl Studio {
         }
     }
 
+    fn preset_summary(&self, d: &Draft, reading: &live::Reading) -> Div {
+        let t = self.theme;
+        let entry = |id: &'static str, source: String, stage: Option<u8>, value: String| {
+            let stage = stage.map_or_else(|| "Palier inconnu".into(), |n| format!("Palier {n}"));
+            row()
+                .id(id)
+                .test_support()
+                .aria_label(format!("{source} · {stage} · {value}"))
+                .child(text(source, 13., t.sub).w(px(215.)))
+                .child(bold(stage, 13., t.text))
+                .child(gap())
+                .child(bold(value, 13., t.text))
+        };
+        let saved = |id, source: &str, table: &Presets| {
+            let n = table.selected();
+            let axes = table.axes().nth(usize::from(n - 1)).expect("validated saved stage");
+            entry(id, format!("{source} · Profil {}", table.profile()), Some(n), format!("{} DPI", label(axes)))
+        };
+        let mut summary = col().bg(rgb(t.bg)).rounded(px(9.)).p(px(12.)).gap(px(6.)).child(saved(
+            "dpi-saved",
+            "En mémoire",
+            &d.before,
+        ));
+        if let Some(edit) = &d.review {
+            summary = summary.child(saved("dpi-proposed", "Après écriture", edit.after()));
+        }
+        // The scan may fall back to a stored table. Only a confirmed live
+        // selector is meaningful here. The sensitivity can also be temporary.
+        let stage = reading.editable_dpi().map(|(_, stage, _)| stage);
+        let value = match (reading.dpi, reading.live_dpi_y) {
+            (Some(x), Some(_)) => reading.dpi_label(x),
+            (Some(x), None) => format!("X {x} DPI"),
+            _ => "DPI inconnus".into(),
+        };
+        summary.child(line(t)).child(entry(
+            "dpi-live",
+            format!("Profil {} actif · Dernière lecture", d.target.active),
+            stage,
+            value,
+        ))
+    }
+
     pub(super) fn preset_panel(&self, d: &Draft, cx: &Context<Self>) -> Div {
         let t = self.theme;
         if self.preset_target(d.target.profile).as_ref() != Some(&d.target) {
@@ -150,7 +192,9 @@ impl Studio {
         let profile = d.target.profile;
         let state = if profile == d.target.active { "actif" } else { "inactif" };
         let target = format!("Profil {profile} ({state}) · {}", self.session.unit().name);
-        let mut panel = col().gap(px(12.)).child(bold(target, 14., t.text).truncate());
+        let reading = self.session.unit().reading.as_ref().unwrap();
+        let mut panel =
+            col().gap(px(12.)).child(bold(target, 14., t.text).truncate()).child(self.preset_summary(d, reading));
         let review = d.review.is_some();
         let mut list = col().gap(px(4.));
         if let Some(edit) = &d.review {
@@ -172,13 +216,6 @@ impl Studio {
                         .child(icon("arrow-right", 15., t.dim))
                         .child(bold(show(new), 14., t.text)),
                 );
-            }
-            if before.selected() != after.selected() {
-                list = list.child(text(
-                    format!("Palier sélectionné en mémoire · {} → {}", before.selected(), after.selected()),
-                    13.,
-                    t.text,
-                ));
             }
         } else {
             let count = d.count;
@@ -245,7 +282,7 @@ impl Studio {
         } else if review {
             "Neuron sauvegardera les paliers avant l’écriture et les relira ensuite. Le profil actif ne changera pas."
         } else {
-            "De 100 à 30 000 DPI par pas de 50. La sensibilité en cours peut différer des paliers enregistrés."
+            "De 100 à 30 000 DPI par pas de 50. Les valeurs séparées indiquent X × Y."
         };
         let cancel = if review { "Retour" } else { "Annuler" };
         let apply = if !review {
