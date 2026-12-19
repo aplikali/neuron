@@ -46,19 +46,23 @@ pub fn unit(kind: Device) -> model::Unit {
         connection: kind.id().into(),
         ..Default::default()
     };
-    if kind == Device::Mouse {
+    if kind.is_mouse() {
         device.vendor_id = neuron_devices::razer::VENDOR_ID;
         device.kind = Some(DeviceKind::Mouse);
         device.battery = Some(86);
         device.polling_hz = Some(1000);
         device.mouse_settings = super::mouse_settings::demo();
+        if kind == Device::Naga {
+            device.naga_plate_buttons = Some(12);
+            device.mouse_settings.insert(neuron_devices::razer::mouse::Setting::Wheel, 2);
+        }
         device.dpi = Some(1600);
         device.live_dpi_y = Some(1600);
         device.dpi_stages = vec![400, 800, 1600, 3200, 6400];
         device.live_stage_y = device.dpi_stages.clone();
         device.dpi_stage = Some(3);
         device.onboard =
-            Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons: buttons(1) });
+            Some(OnboardStatus { slots: 5, profiles: vec![1, 2], active: 1, items: vec![], buttons: buttons(kind, 1) });
     } else {
         device.kind = Some(DeviceKind::Keyboard);
         device.active_layer = Some(0);
@@ -92,14 +96,42 @@ pub fn unit(kind: Device) -> model::Unit {
     if let Some(read) = &mut unit.reading
         && let Some(p) = &mut read.razer
     {
-        read.can_select_dpi_stage = kind == Device::Mouse;
-        read.can_edit_mouse = kind == Device::Mouse;
-        p.slots[1].populate(&read.base, &p.buttons, &buttons(2));
+        read.can_select_dpi_stage = kind.is_mouse();
+        read.can_edit_mouse = kind.is_mouse();
+        p.slots[1].populate(&read.base, &p.buttons, &buttons(kind, 2));
     }
     unit
 }
 
-fn buttons(slot: u8) -> Vec<ButtonActions> {
+pub(super) fn model_buttons(kind: Device) -> Vec<ButtonActions> {
+    use neuron_core::Signal;
+    let model = neuron_devices::models::builtin().into_iter().find(|(k, _)| k.0 == kind.id()).unwrap().1;
+    model
+        .inputs
+        .into_iter()
+        .filter_map(|input| {
+            let button = input.button?;
+            let normal = match (kind, button) {
+                (Device::Naga, 4 | 5 | 9 | 10) => Action::MouseButton { button },
+                (Device::Naga, 11 | 12) => Action::Dpi { step: button - 10 },
+                (Device::Naga, 14) => Action::Profile { step: 1 },
+                (Device::Naga, 57) => Action::Hypershift,
+                (Device::Naga, 106) => Action::ScrollMode,
+                (Device::Naga, 80..=85) => Action::Key { modifiers: 0, key: Key(0x1e + u16::from(button - 80)) },
+                _ => match input.signal {
+                    Some(Signal::Key(key)) => Action::Key { modifiers: 0, key },
+                    signal => signal.and_then(Action::sending).unwrap_or(Action::Disabled),
+                },
+            };
+            Some(ButtonActions { button, normal, hypershift: Action::Disabled })
+        })
+        .collect()
+}
+
+fn buttons(kind: Device, slot: u8) -> Vec<ButtonActions> {
+    if kind == Device::Naga {
+        return model_buttons(kind);
+    }
     let key = |name| Action::Key { modifiers: 0, key: Key::from_name(name).unwrap() };
     model::mouse()
         .into_iter()

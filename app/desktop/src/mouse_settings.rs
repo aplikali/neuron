@@ -7,6 +7,8 @@ use neuron_devices::razer::mouse::{
 };
 use neuron_io::MouseEdit;
 
+const PRECISION: &str = "Précision (48 crans) · à confirmer";
+
 pub(super) fn demo() -> Settings {
     [(Wheel, 0), (SmartReel, 0), (Acceleration, 1), (IdleMinutes, 15), (LowPowerPercent, 30)].into()
 }
@@ -48,11 +50,15 @@ fn label(setting: Setting) -> &'static str {
 }
 
 fn value(setting: Setting, n: u16) -> String {
-    match setting {
-        Wheel => if n == 0 { "Crantée" } else { "Roue libre" }.into(),
-        SmartReel | Acceleration => if n == 0 { "Non" } else { "Oui" }.into(),
-        IdleMinutes => format!("{n} min"),
-        LowPowerPercent => format!("{n} %"),
+    match (setting, n) {
+        (Wheel, 0) => "Crantée".into(),
+        (Wheel, 1) => "Roue libre".into(),
+        (Wheel, 2) => "Précision · à confirmer".into(),
+        (SmartReel | Acceleration, 0) => "Non".into(),
+        (SmartReel | Acceleration, 1) => "Oui".into(),
+        (IdleMinutes, _) => format!("{n} min"),
+        (LowPowerPercent, _) => format!("{n} %"),
+        _ => "Inconnu".into(),
     }
 }
 
@@ -68,6 +74,9 @@ impl Studio {
             return None;
         }
         let before = *r.mouse_settings.get(&setting)?;
+        if !setting.can_change_from(before) && !(unit.kind == Device::Naga && setting == Wheel && before == 2) {
+            return None;
+        }
         Some(MouseEdit { unit: unit.id.0.clone(), address: r.address.clone(), active, setting, before, after: before })
     }
 
@@ -76,6 +85,13 @@ impl Studio {
             now.after = edit.after;
             &now == edit
         })
+    }
+
+    pub(super) fn can_apply_mouse(&self, edit: &MouseEdit) -> bool {
+        self.mouse_current(edit)
+            && edit.before != edit.after
+            && edit.setting.choices().contains(&edit.after)
+            && edit.setting.can_change(&self.session.unit().reading.as_ref().unwrap().mouse_settings)
     }
 
     pub(super) fn mouse_settings_button(&self, group: Group, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -120,8 +136,9 @@ impl Studio {
             let key = item.setting;
             let active = edit.setting == key;
             let current = value(key, item.before);
+            let name = if key == Wheel && item.before == 2 { PRECISION } else { label(key) };
             menu = menu.child(
-                button(("mouse-option", key as usize), label(key), cx, move |s, w, cx| {
+                button(("mouse-option", key as usize), name, cx, move |s, w, cx| {
                     if !active && s.mouse_current(&item) {
                         s.open_op(Op::MouseSetting(item.clone()), w, cx)
                     }
@@ -138,9 +155,14 @@ impl Studio {
             );
         }
         let key = edit.setting;
-        let blocked = key == SmartReel && self.mouse_edit(Wheel).is_none_or(|m| m.before != 0);
+        let blocked = !key.can_change(&self.session.unit().reading.as_ref().unwrap().mouse_settings);
+        let precision = self.mouse_edit(Wheel).is_some_and(|m| m.before == 2);
+        let read_only = precision && matches!(key, Wheel | SmartReel);
+        let title = if key == Wheel && precision { PRECISION } else { label(key) };
         let hint = match key {
+            Wheel if precision => "Mode en lecture seule. Après un changement sur la souris, actualise avec ⌘R.",
             Wheel => "Choisis une rotation par crans ou sans résistance. Ce changement est temporaire.",
+            SmartReel if precision => "Le réglage Smart-Reel est indisponible dans ce mode.",
             SmartReel if blocked => "Choisis d’abord le mode cranté pour régler Smart-Reel.",
             SmartReel => "Passe automatiquement en roue libre quand tu fais tourner la molette rapidement.",
             Acceleration => "Augmente la distance parcourue quand tu accélères le défilement.",
@@ -152,7 +174,7 @@ impl Studio {
             .min_w_0()
             .gap(px(12.))
             .pt(px(6.))
-            .child(bold(label(key), 16., t.text))
+            .child(bold(title, 16., t.text))
             .child(text(hint, 13., t.sub));
         if !blocked {
             let mut options = segments(t);
@@ -174,8 +196,9 @@ impl Studio {
             detail = detail.child(options);
         }
         let demo = self.live.is_none();
-        let enabled = !blocked && edit.before != edit.after && !self.is_saving();
+        let enabled = self.can_apply_mouse(edit) && !self.is_saving();
         let action = if demo { "Simuler" } else { "Appliquer" };
+        let cancel = if read_only { "Fermer" } else { "Annuler" };
         let target = edit.clone();
         let caption = if enabled {
             format!("{} · {} → {}", label(key), value(key, edit.before), value(key, edit.after))
@@ -199,29 +222,31 @@ impl Studio {
                     .child(bold(caption, 13., t.sub).truncate())
                     .child(gap())
                     .child(
-                        button("cancel-op", "Annuler", cx, Self::close_op)
+                        button("cancel-op", cancel, cx, Self::close_op)
                             .h(px(35.))
                             .px(px(12.))
-                            .child(bold("Annuler", 13., t.sub)),
+                            .child(bold(cancel, 13., t.sub)),
                     )
-                    .child(
-                        button_with_click("apply-mouse", action, cx, move |s, event, w, cx| {
-                            if enabled
-                                && event.click_count() == 1
-                                && !s.is_saving()
-                                && s.mouse_current(&target)
-                                && matches!(&s.modal,Some(Op::MouseSetting(e)) if e==&target)
-                            {
-                                s.close_op(w, cx);
-                                s.run(neuron_runtime::HardwareCommand::MouseSetting(target.clone()), cx);
-                            }
-                        })
-                        .h(px(35.))
-                        .px(px(14.))
-                        .bg(rgb(t.text))
-                        .when(!enabled, |d| d.opacity(0.4).cursor_default())
-                        .child(bold(action, 13., t.bg)),
-                    ),
+                    .when(!read_only, |d| {
+                        d.child(
+                            button_with_click("apply-mouse", action, cx, move |s, event, w, cx| {
+                                if enabled
+                                    && event.click_count() == 1
+                                    && !s.is_saving()
+                                    && s.mouse_current(&target)
+                                    && matches!(&s.modal,Some(Op::MouseSetting(e)) if e==&target)
+                                {
+                                    s.close_op(w, cx);
+                                    s.run(neuron_runtime::HardwareCommand::MouseSetting(target.clone()), cx);
+                                }
+                            })
+                            .h(px(35.))
+                            .px(px(14.))
+                            .bg(rgb(t.text))
+                            .when(!enabled, |d| d.opacity(0.4).cursor_default())
+                            .child(bold(action, 13., t.bg)),
+                        )
+                    }),
             )
     }
 }

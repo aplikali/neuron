@@ -65,6 +65,7 @@ impl HardwareCommand {
                     && neuron_io::units::read_by_serial(d)
                     && edit.active == o.active
                     && holds(&o.active)
+                    && edit.setting.can_change(&d.mouse_settings)
                     && d.mouse_settings.get(&edit.setting) == Some(&edit.before)
             }
             Self::Polling(target, hz) => {
@@ -331,6 +332,38 @@ mod tests {
         reject(|d| d.keymaps.as_mut().unwrap().active = 3);
         reject(|d| d.keymaps.as_mut().unwrap().stick.orientation = Some(Orientation::Rotated));
         reject(|d| d.keymaps.as_mut().unwrap().stick.mode = Some(StickMode::EightWay));
+    }
+
+    #[test]
+    fn mouse_settings_read_only_wheel_invalidates_pending_mode_and_smart_reel_commands() {
+        use neuron_devices::razer::mouse::Setting::*;
+        let mut d = device(DeviceKind::Mouse);
+        d.id = "razer:MOUSE".into();
+        d.serial = Some("MOUSE".into());
+        d.connection = "1532:00e8".into();
+        d.location = Some(42);
+        d.mouse_settings = [(Wheel, 0), (SmartReel, 0), (Acceleration, 0)].into();
+        let change = |setting, before| {
+            MouseSetting(neuron_io::MouseEdit {
+                unit: d.id.clone(),
+                address: d.address(),
+                active: 3,
+                setting,
+                before,
+                after: 1,
+            })
+        };
+        let wheel = change(Wheel, 0);
+        let precision = change(Wheel, 2);
+        let smart = change(SmartReel, 0);
+        let acceleration = change(Acceleration, 0);
+        assert!(wheel.validate(&d).is_ok());
+        assert!(smart.validate(&d).is_ok());
+        d.mouse_settings.insert(Wheel, 2);
+        assert!(wheel.validate(&d).is_err());
+        assert!(precision.validate(&d).is_err());
+        assert!(smart.validate(&d).is_err());
+        assert!(acceleration.validate(&d).is_ok());
     }
 
     #[test]

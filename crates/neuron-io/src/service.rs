@@ -23,6 +23,7 @@ use neuron_devices::razer::tartarus::{self, StickSettings};
 use crate::{PollingTarget, PresetTarget, TartarusKey};
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
+use neuron_devices::razer::mouse::Setting;
 use neuron_devices::razer::presets::{PresetEdit, Presets};
 
 use crate::config::{Config, Settings, StickRoute, StickTuning};
@@ -202,6 +203,14 @@ pub struct StickInputs {
 }
 
 impl Identities {
+    // A queued binding or a bookmarked URL can outlive the controls that
+    // offered it. A missing reading still gets the usual live check.
+    fn read_only_wheel(&self, address: &str, unit: &str) -> bool {
+        self.read.get(address).is_some_and(|d| {
+            d.id == unit && d.mouse_settings.get(&Setting::Wheel).is_some_and(|&n| !Setting::Wheel.can_change_from(n))
+        })
+    }
+
     fn set_wheel(d: &mut DeviceStatus, unit: &str, mode: Option<u16>) -> bool {
         use neuron_devices::razer::mouse::Setting::Wheel;
         if d.id != unit || !d.can_edit_mouse() || d.mouse_settings.get(&Wheel).copied() == mode {
@@ -283,6 +292,9 @@ impl DeviceService {
                 // Until when each keyboard's macro presses are ignored, after it played one.
                 let mut playing: HashMap<String, Instant> = HashMap::new();
                 let mut remote = remote::RemoteHolds::default();
+                let read_only_wheel = |address: &str, unit: &str| {
+                    inventory.lock().unwrap_or_else(PoisonError::into_inner).read_only_wheel(address, unit)
+                };
                 loop {
                     let mut io = remote::Devices {
                         api: &mut api,
@@ -342,7 +354,14 @@ impl DeviceService {
                             let _ = reply.send(result);
                         }
                         Request::MouseEdit(edit, config, reply) => {
-                            let _ = reply.send(ensure_api(&mut api).and_then(|api| edit.run(api, &config)));
+                            let result = if matches!(edit.setting, Setting::Wheel | Setting::SmartReel)
+                                && read_only_wheel(&edit.address, &edit.unit)
+                            {
+                                Err(crate::mouse_settings::READ_ONLY.into())
+                            } else {
+                                ensure_api(&mut api).and_then(|api| edit.run(api, &config))
+                            };
+                            let _ = reply.send(result);
                         }
                         Request::Polling { target, hz, config, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| target.run(api, hz, &config));
@@ -387,6 +406,9 @@ impl DeviceService {
                                 }
                                 DeviceCommand::Macro { .. } => Err("Neuron plays the macros of Dygma keyboards".into()),
                                 DeviceCommand::Wheel { .. } if release => Ok(()),
+                                DeviceCommand::Wheel { .. } if read_only_wheel(&device, &unit) => {
+                                    Err(crate::mouse_settings::READ_ONLY.into())
+                                }
                                 DeviceCommand::Wheel { mode } => {
                                     let mut observed = None;
                                     let result = ensure_api(&mut api).and_then(|api| {
@@ -615,7 +637,7 @@ impl DeviceService {
         if d.id != unit || !d.can_edit_mouse() {
             return None;
         }
-        d.mouse_settings.get(&neuron_devices::razer::mouse::Setting::Wheel).copied()
+        d.mouse_settings.get(&Setting::Wheel).copied()
     }
 
     /// Notify the desktop after a small verified cache update. No device scan is needed.
@@ -1203,7 +1225,13 @@ mod tests {
         assert_eq!(ids.read[&at].mouse_settings[&Wheel], 1);
         ids.finish_wheels(std::slice::from_mut(&mut d));
         assert_eq!(d.mouse_settings[&Wheel], 1);
+        assert!(!ids.read_only_wheel(&at, &d.id));
+        assert!(ids.wheel_read(&at, &d.id, Some(2)).is_some());
+        assert!(ids.read_only_wheel(&at, &d.id));
+        assert!(!ids.read_only_wheel(&at, "razer:OTHER"));
+        assert!(!ids.read[&at].can_set_wheel());
         assert!(ids.wheel_read(&at, &d.id, None).is_some());
+        assert!(!ids.read_only_wheel(&at, &d.id));
         assert!(!ids.read[&at].mouse_settings.contains_key(&Wheel));
         assert_eq!(ids.read[&at].mouse_settings[&Acceleration], 1);
     }

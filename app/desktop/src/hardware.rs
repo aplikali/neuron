@@ -263,6 +263,11 @@ impl Studio {
         if self.page != Page::Configure || self.is_saving() || !self.session.device_ready() {
             return;
         }
+        if let Cmd::MouseSetting(edit) = &command
+            && !self.can_apply_mouse(edit)
+        {
+            return;
+        }
         if self.live.is_none() {
             let slot = self.session.slot;
             let r = self.session.units[slot].reading.as_mut().unwrap();
