@@ -141,8 +141,12 @@ pub struct StoredActions {
 }
 
 impl Reader {
-    pub fn mouse_brightness(&self, target: neuron_io::BrightnessTarget) -> Result<neuron_io::MouseBrightness, String> {
-        self.devices.mouse_brightness(target)
+    pub fn mouse_lighting(
+        &self,
+        target: neuron_io::LightingTarget,
+        kind: neuron_io::LightingRead,
+    ) -> Result<neuron_io::MouseLighting, String> {
+        self.devices.mouse_lighting(target, kind)
     }
 
     pub fn dpi_presets(&self, target: PresetTarget) -> Result<Presets, String> {

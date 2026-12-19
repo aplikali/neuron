@@ -4,6 +4,7 @@
 //! and [probe log](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L337-L352).
 //!
 //! Basilisk V3 Pro 00aa/00ab uses the numbered bank and a different third LED.
+//! Brightness on 00ab differed between banks 1 and 3. Do not hardcode VARSTORE.
 //! [Bank observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L535-L563)
 //! and [zone format](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROFILE_CRUD_SPEC.md#L340-L357).
 use super::report::{Command, REPORT_LEN, Reply, Status, TRANSACTION_ID, commands};
@@ -39,9 +40,9 @@ impl BasiliskZone {
         {
             return None;
         }
-        match reply.payload()? {
-            &[0, led, 1, 0, 0, 1, r, g, b, 0, 0, 0] if led == self as u8 => Some(Effect::Static([r, g, b])),
-            &[0, led, kind, ..] if led == self as u8 && kind != 1 && reply.size == 12 => Some(Effect::Other),
+        match *reply.payload()? {
+            [0, led, 1, 0, 0, 1, r, g, b, 0, 0, 0] if led == self as u8 => Some(Effect::Static([r, g, b])),
+            [0, led, kind, ..] if led == self as u8 && kind != 1 && reply.size == 12 => Some(Effect::Other),
             _ => None,
         }
     }

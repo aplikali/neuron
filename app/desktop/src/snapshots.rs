@@ -12,6 +12,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-settings",
             "basilisk-lighting",
             "basilisk-brightness",
+            "basilisk-colors",
             "naga-settings",
             "naga-lighting",
             "naga-brightness",
@@ -228,6 +229,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if matches!(name, "naga-brightness" | "basilisk-brightness") {
                         w.click("read-brightness", cx);
                     }
+                    if name == "basilisk-colors" {
+                        w.click("read-colors", cx);
+                    }
                     if name == "air75-guide-return" {
                         w.click(("keyboard-guide", 0usize), cx);
                         w.click(("keyboard-key", 0x04usize), cx);
@@ -371,8 +375,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.select_native_profile(1, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
-                    "basilisk-settings" | "basilisk-lighting" => {}
-                    "basilisk-brightness" => {
+                    "basilisk-settings" | "basilisk-lighting" | "basilisk-brightness" => {}
+                    "basilisk-colors" => {
                         studio.close_op(w, cx);
                         studio.session.native = false;
                         let s = &mut studio.session;

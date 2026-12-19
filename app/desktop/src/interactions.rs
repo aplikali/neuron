@@ -8526,10 +8526,20 @@ fn basilisk_brightness_uses_the_active_slot_even_during_preview(cx: &mut TestApp
         assert_eq!(w.find("brightness-context").label(), Some("Profil actif 1 · Lecture simulée"));
         assert!(w.try_find("brightness-wheel").is_none());
         w.click("read-brightness", cx);
+        assert_eq!(w.find("brightness-context").label(), Some("Profil 1 · actif lors de la lecture · Simulation"));
         assert_eq!(w.find("brightness-wheel").label(), Some("Molette · 102 · 0x66"));
         assert_eq!(w.find("brightness-logo").label(), Some("Logo · 96 · 0x60"));
         assert_eq!(w.find("brightness-base").label(), Some("Contour du socle · 84 · 0x54"));
         assert!(w.try_find("brightness-plate").is_none());
+        assert!(w.try_find("color-logo").is_none());
+        w.click("read-colors", cx);
+        assert!(w.try_find("brightness-wheel").is_none());
+        assert_eq!(w.find("color-wheel").label(), Some("Molette · #27C398"));
+        assert_eq!(w.find("color-logo").label(), Some("Logo · #FF860B"));
+        assert_eq!(w.find("color-base").label(), Some("Contour du socle · Couleur fixe non identifiée"));
+        w.click("read-brightness", cx);
+        assert!(w.try_find("color-wheel").is_none());
+        assert!(w.find("brightness-base").visible());
         assert_eq!(view.read(cx).session.native_number(), Some(2));
         view.update(cx, |studio, cx| {
             studio.session.units[0].reading.as_mut().unwrap().active = Some(2);
@@ -8538,6 +8548,38 @@ fn basilisk_brightness_uses_the_active_slot_even_during_preview(cx: &mut TestApp
         w.render_frame(cx);
         assert!(w.try_find("brightness-base").is_none());
         assert!(w.try_find("read-brightness").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn brightness_controls_require_the_matching_transport_and_device(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        w.click(("unit", 1usize), cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find("mouse-lighting").is_none());
+        assert!(w.find("rename-device").bounds().bottom() <= w.viewport_size().height - px(10.));
+        w.press("escape", cx);
+        w.click(("unit", 0usize), cx);
+        view.update(cx, |studio, cx| {
+            let r = studio.session.units[0].reading.as_mut().unwrap();
+            r.address = "1532:00aa".into();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("mouse-lighting", cx);
+        assert!(w.find("read-brightness").visible());
+        assert!(w.try_find("read-colors").is_none());
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            let r = studio.session.units[0].reading.as_mut().unwrap();
+            r.bluetooth = true;
+            r.address = "068e:00ac".into();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        assert!(w.try_find("mouse-lighting").is_none());
     });
 }
 
@@ -8564,11 +8606,30 @@ fn basilisk_brightness_discards_a_reply_after_a_profile_switch(cx: &mut TestAppC
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
         assert_eq!(w.find("brightness-context").label(), Some("Profil actif 3 · Lecture seule"));
+        let before = view.read(cx).live.as_ref().unwrap().preview_token;
+        w.click("read-colors", cx);
+        assert!(w.try_find("read-brightness").is_none());
+        assert!(w.try_find("read-colors").is_none());
+        view.update(cx, |studio, cx| {
+            use neuron_devices::razer::brightness::Effect::{Other, Static};
+            let token = studio.live.as_ref().unwrap().preview_token;
+            assert_eq!(token, before + 1);
+            let colors = neuron_io::MouseLighting::BasiliskColors {
+                wheel: Static([0, 0, 0]),
+                logo: Other,
+                underglow: Static([0, 1, 255]),
+            };
+            studio.finish_brightness(token, Ok(colors), cx);
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find("brightness-context").label(), Some("Profil 3 · actif lors de la lecture · Lecture seule"));
+        assert_eq!(w.find("color-wheel").label(), Some("Molette · #000000"));
+        assert_eq!(w.find("color-base").label(), Some("Contour du socle · #0001FF"));
         w.click("read-brightness", cx);
         view.update(cx, |studio, cx| {
             let token = studio.live.as_ref().unwrap().preview_token;
             studio.live.as_mut().unwrap().update(&mut studio.session, inventory(1));
-            let reading = neuron_io::MouseBrightness::Basilisk { wheel: 0, logo: 96, underglow: 255 };
+            let reading = neuron_io::MouseLighting::Basilisk { wheel: 0, logo: 96, underglow: 255 };
             studio.finish_brightness(token, Ok(reading), cx);
         });
         w.render_frame(cx);
@@ -8590,6 +8651,7 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        assert!(w.try_find("read-colors").is_none());
         assert_eq!(w.find("read-brightness").label(), Some("Simuler la lecture"));
         assert!(w.try_find("brightness-wheel").is_none());
         w.click("read-brightness", cx);
@@ -8606,7 +8668,7 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppContext) {
-    use neuron_io::MouseBrightness;
+    use neuron_io::MouseLighting;
     with_studio(cx, 980., 620., |view, w, cx| {
         let inventory = |port| {
             let mut inv = reading(&["1532:00e8"]);
@@ -8624,7 +8686,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
             d.onboard.as_mut().unwrap().profiles = vec![1, 2, 3, 4, 5];
             inv
         };
-        let data = MouseBrightness::Naga { wheel: 0, logo: 255, plate12: None };
+        let data = MouseLighting::Naga { wheel: 0, logo: 255, plate12: None };
         view.update(cx, |studio, cx| {
             studio.prepare_live();
             for issue in ["port", "bluetooth", "unconfirmed", "sleep"] {

@@ -20,7 +20,7 @@ use hidapi::HidApi;
 use neuron_core::DeviceCommand;
 use neuron_devices::razer::tartarus::{self, StickSettings};
 
-use crate::{BrightnessTarget, MouseBrightness, PollingTarget, PresetTarget, TartarusKey};
+use crate::{LightingRead, LightingTarget, MouseLighting, PollingTarget, PresetTarget, TartarusKey};
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
 use neuron_devices::razer::mouse::Setting;
@@ -77,7 +77,7 @@ enum Request {
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
-    MouseBrightness(BrightnessTarget, mpsc::Sender<Result<MouseBrightness, String>>),
+    MouseLighting(LightingTarget, LightingRead, mpsc::Sender<Result<MouseLighting, String>>),
     MouseEdit(crate::MouseEdit, Config, mpsc::Sender<Result<(), String>>),
     Polling {
         target: PollingTarget,
@@ -354,10 +354,10 @@ impl DeviceService {
                                 .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
                             let _ = reply.send(result);
                         }
-                        Request::MouseBrightness(target, reply) => {
+                        Request::MouseLighting(target, kind, reply) => {
                             let result = ensure_api(&mut api)
                                 .map_err(|_| crate::mouse_brightness::STALE.to_owned())
-                                .and_then(|api| target.read(api));
+                                .and_then(|api| target.read(api, kind));
                             let _ = reply.send(result);
                         }
                         Request::MouseEdit(edit, config, reply) => {
@@ -854,18 +854,20 @@ impl DeviceService {
         self.ask(Request::SetStick { device, unit, change, config, reply }, answer)
     }
 
-    pub fn mouse_brightness(&self, target: BrightnessTarget) -> Result<MouseBrightness, String> {
+    pub fn mouse_lighting(&self, target: LightingTarget, kind: LightingRead) -> Result<MouseLighting, String> {
         // Keep the listed route stable through the reply, including the Bluetooth
         // phase of a scan, which happens outside the device thread.
         let _scan = self.scanning.try_lock().map_err(|_| "Actualisation en cours. Réessaie dans un instant.")?;
         {
             let ids = self.identities();
-            if !target.matches(ids.present.get(&target.unit).map(String::as_str), ids.read.get(&target.address)) {
+            if !target.allows(kind)
+                || !target.matches(ids.present.get(&target.unit).map(String::as_str), ids.read.get(&target.address))
+            {
                 return Err(crate::mouse_brightness::STALE.into());
             }
         }
         let (reply, answer) = mpsc::channel();
-        self.ask(Request::MouseBrightness(target, reply), answer)
+        self.ask(Request::MouseLighting(target, kind, reply), answer)
     }
 
     pub fn edit_mouse(&self, edit: crate::MouseEdit, config: Config) -> Result<(), String> {
