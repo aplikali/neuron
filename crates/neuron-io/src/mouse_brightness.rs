@@ -12,6 +12,7 @@ use neuron_devices::razer::{
 use std::time::Duration;
 
 pub(crate) const STALE: &str = "Vérifie la connexion de la souris et actualise avec ⌘R.";
+const UNRECOGNIZED_EFFECT: &str = "Réponse d’éclairage non reconnue. Aucune couleur n’est affichée.";
 const FAILED: &str = "Lecture impossible. Vérifie que la souris est connectée et réveillée.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,7 +161,8 @@ impl LightingTarget {
                     MouseLighting::Basilisk { wheel: zone(Wheel)?, logo: zone(Logo)?, underglow: zone(Underglow)? }
                 }
                 LightingRead::StaticColors => {
-                    let mut zone = |z: BasiliskZone| z.effect(&read(Query::ActiveEffect(z))?).ok_or(FAILED);
+                    let mut zone =
+                        |z: BasiliskZone| z.effect(&read(Query::ActiveEffect(z))?).ok_or(UNRECOGNIZED_EFFECT);
                     MouseLighting::BasiliskColors {
                         wheel: zone(Wheel)?,
                         logo: zone(Logo)?,
@@ -366,6 +368,8 @@ mod tests {
                         underglow: Effect::Static([1, 10, 255])
                     }
                 );
+            } else if matches!(expected[fault], ActiveEffect(_)) {
+                assert_eq!(result.unwrap_err(), UNRECOGNIZED_EFFECT);
             } else {
                 assert!(result.is_err());
             }

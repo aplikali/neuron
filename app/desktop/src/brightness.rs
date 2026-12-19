@@ -153,7 +153,7 @@ impl Studio {
             .gap(px(14.))
             .child(bold(self.session.unit().name.clone(), 14., t.text).truncate())
             .child(text(context.clone(), 13., t.sub).id("brightness-context").test_support().aria_label(context));
-        let action = match state {
+        match state {
             State::Unread => {
                 panel = panel.child(text(
                     if colors {
@@ -165,22 +165,19 @@ impl Studio {
                     },
                     13., t.text,
                 ));
-                if demo { "Simuler la lecture" } else { "Lire la luminosité" }
             }
             State::Loading(_) => return panel.child(text("Lecture de l’éclairage…", 13., t.sub)),
             State::Failed(message) => {
                 panel = panel.child(text(message.clone(), 13., t.text));
-                "Réessayer"
             }
             State::Ready(data) => {
                 panel = lighting_result(panel.child(line(t)), *data, t);
-                "Relire"
             }
         };
-        panel.child(self.lighting_actions(target, action, cx))
+        panel.child(self.lighting_actions(target, state, cx))
     }
 
-    fn lighting_actions(&self, target: &LightingTarget, action: &'static str, cx: &Context<Self>) -> Div {
+    fn lighting_actions(&self, target: &LightingTarget, state: &State, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let read = |id: &'static str, label: &'static str, kind| {
             let original = target.clone();
@@ -194,9 +191,17 @@ impl Studio {
         };
         let buttons = if self.color_read_available(target) {
             let mut buttons = row().gap(px(8.));
+            let (brightness, colors) = match state {
+                _ if self.live.is_none() => ("Simuler la luminosité", "Simuler les couleurs"),
+                State::Ready(MouseLighting::BasiliskColors { .. }) => {
+                    ("Lire la luminosité", "Relire les couleurs fixes")
+                }
+                State::Ready(_) => ("Relire la luminosité", "Lire les couleurs fixes"),
+                _ => ("Lire la luminosité", "Lire les couleurs fixes"),
+            };
             for (id, label, kind) in [
-                ("read-brightness", "Lire la luminosité", LightingRead::Brightness),
-                ("read-colors", "Lire les couleurs fixes", LightingRead::StaticColors),
+                ("read-brightness", brightness, LightingRead::Brightness),
+                ("read-colors", colors, LightingRead::StaticColors),
             ] {
                 buttons = buttons.child(
                     read(id, label, kind)
@@ -208,6 +213,12 @@ impl Studio {
             }
             buttons
         } else {
+            let action = match state {
+                State::Ready(_) => "Relire",
+                State::Failed(_) => "Réessayer",
+                _ if self.live.is_none() => "Simuler la lecture",
+                _ => "Lire la luminosité",
+            };
             row().justify_end().child(
                 read("read-brightness", action, LightingRead::Brightness)
                     .bg(rgb(t.text))
@@ -236,7 +247,7 @@ fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
                         );
                         format!("#{color:06X}")
                     }
-                    Effect::Other => "Couleur fixe non identifiée".to_owned(),
+                    Effect::Other => "Autre effet".to_owned(),
                 };
                 panel = panel.child(
                     entry.id(id).test_support().aria_label(format!("{label} · {value}")).child(bold(value, 13., t.sub)),

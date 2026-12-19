@@ -8534,9 +8534,10 @@ fn basilisk_brightness_uses_the_active_slot_even_during_preview(cx: &mut TestApp
         assert!(w.try_find("color-logo").is_none());
         w.click("read-colors", cx);
         assert!(w.try_find("brightness-wheel").is_none());
+        assert_eq!(w.find("read-colors").label(), Some("Simuler les couleurs"));
         assert_eq!(w.find("color-wheel").label(), Some("Molette · #27C398"));
         assert_eq!(w.find("color-logo").label(), Some("Logo · #FF860B"));
-        assert_eq!(w.find("color-base").label(), Some("Contour du socle · Couleur fixe non identifiée"));
+        assert_eq!(w.find("color-base").label(), Some("Contour du socle · Autre effet"));
         w.click("read-brightness", cx);
         assert!(w.try_find("color-wheel").is_none());
         assert!(w.find("brightness-base").visible());
@@ -8623,6 +8624,8 @@ fn basilisk_brightness_discards_a_reply_after_a_profile_switch(cx: &mut TestAppC
         });
         w.render_frame(cx);
         assert_eq!(w.find("brightness-context").label(), Some("Profil 3 · actif lors de la lecture · Lecture seule"));
+        assert_eq!(w.find("read-colors").label(), Some("Relire les couleurs fixes"));
+        assert_eq!(w.find("color-logo").label(), Some("Logo · Autre effet"));
         assert_eq!(w.find("color-wheel").label(), Some("Molette · #000000"));
         assert_eq!(w.find("color-base").label(), Some("Contour du socle · #0001FF"));
         w.click("read-brightness", cx);
