@@ -642,11 +642,21 @@ destination (left). Changing the source clears the selection. Switching between
 **Différences** and **Tout** keeps it. One undo removes the batch and leaves
 earlier edits in place. Saving still requires the normal review and confirmation.
 
-Rows without a checkbox stay read-only. This includes DPI stages, unsupported
+Button rows without a checkbox stay read-only. This includes unsupported
 actions, existing edits at the same position, the primary Standard button,
 left-click assignments and existing Hypershift access. Hover over a changed
 button for details. The entire batch is rejected if a selected value no longer
 matches the displayed profile.
+
+When the DPI values differ, **Reprendre les paliers** opens the saved-stage
+editor for the left profile with the count and X/Y values from the right.
+Finish or clear any button selection first. The editor uses the comparison
+reading. If the destination table changes, saving stops and you must reopen
+the comparison for fresh values. The destination keeps its own stage
+numbering, metadata and saved selection unless its stage is removed.
+If any changed axis is outside the editor limits, the table cannot be copied.
+Review and confirm separately as for a manual edit. Cancel to leave the
+saved stages and any existing button draft untouched.
 
 ### Saved DPI stages
 

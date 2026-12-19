@@ -1,5 +1,6 @@
 //! Compare stored slots independently of the live table and pending edits.
-//! Only an explicit copy adds a batch to the displayed profile's draft.
+//! Buttons go to a native draft. DPI stages use their own review and confirmation.
+mod dpi;
 use super::*;
 use editor::Op;
 use gpui_kit::base::TestSupportExt;
@@ -330,7 +331,11 @@ impl Studio {
             }
             if group != r.group {
                 group = r.group;
-                list = list.child(section(group, t).py(px(8.)).flex_shrink_0());
+                list = list.child(if r.at.is_none() {
+                    self.stage_heading(data, pair, cx)
+                } else {
+                    section(group, t).py(px(8.)).flex_shrink_0()
+                });
             }
             let mut hint = format!("{} · {} · {} / {}", group, r.name, r.values[0], r.values[1]);
             let location = r.at.filter(|&at| {
@@ -426,7 +431,7 @@ impl Studio {
                 );
         } else {
             let hint = if !s.native {
-                "Pour copier des boutons, ouvre l’éditeur de la souris."
+                "Pour copier des boutons ou des paliers, ouvre l’éditeur de la souris."
             } else if n > 0 || !copying {
                 "Vérifie le profil et son brouillon avant de copier."
             } else if rows
@@ -435,7 +440,7 @@ impl Studio {
             {
                 "Coche les boutons à copier du profil de droite vers celui de gauche."
             } else {
-                "Lecture seule · Brouillons exclus"
+                "Comparaison des valeurs enregistrées · Brouillons exclus"
             };
             footer = footer.child(text(hint, 12., t.sub));
         }

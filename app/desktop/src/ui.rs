@@ -141,9 +141,21 @@ pub fn segment_with_enabled(
     cx: &Context<Studio>,
     callback: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
 ) -> ObservedElement<Stateful<Div>> {
-    button(id, name, cx, move |s, w, cx| {
+    segment_with_click(t, selected, enabled, id, name, cx, move |s, _, w, cx| callback(s, w, cx))
+}
+
+pub fn segment_with_click(
+    t: Palette,
+    selected: bool,
+    enabled: bool,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    cx: &Context<Studio>,
+    callback: impl Fn(&mut Studio, &ClickEvent, &mut Window, &mut Context<Studio>) + 'static,
+) -> ObservedElement<Stateful<Div>> {
+    button_with_click(id, name, cx, move |s, event, w, cx| {
         if enabled {
-            callback(s, w, cx);
+            callback(s, event, w, cx);
         }
     })
     .aria_selected(selected)
