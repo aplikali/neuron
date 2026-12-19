@@ -369,8 +369,8 @@ impl Studio {
                 .rounded(px(7.))
                 .when(r.different, |d| d.bg(rgb(t.raised)))
                 .when_some(location, |d, at| {
-                    d.role(Role::Button)
-                        .aria_selected(checked)
+                    d.role(Role::CheckBox)
+                        .aria_toggled(if checked { accesskit::Toggled::True } else { accesskit::Toggled::False })
                         .cursor_pointer()
                         .hover(move |d| d.bg(rgb(t.hover)))
                         .on_click(cx.listener(move |s, _, _, cx| {

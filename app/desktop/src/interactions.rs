@@ -8544,15 +8544,31 @@ fn mouse_comparison_copies_both_layers_to_one_undo_step(cx: &mut TestAppContext)
         w.click("compare-mouse", cx);
         let row = |i: usize| ("comparison-row", i);
         assert!(w.find(row(10)).label().unwrap().contains("brouillon"));
-        assert_eq!(w.find(row(10)).selected(), None);
+        assert_eq!(w.find(row(10)).checked(), None);
+        assert_eq!(w.find(row(8)).role(), Some(gpui_kit::Role::CheckBox));
+        assert_eq!(w.find(row(8)).checked(), Some(false));
         w.click(row(8), cx);
-        assert_eq!(w.find(row(8)).selected(), Some(true));
+        assert_eq!(w.find(row(8)).checked(), Some(true));
         w.click(("compare-filter", 1usize), cx);
-        assert_eq!(w.find(row(8)).selected(), Some(true));
+        assert_eq!(w.find(row(8)).checked(), Some(true));
         w.click(("compare-filter", 0usize), cx);
         w.click(row(20), cx);
         assert!(w.find("stage-comparison").label().unwrap().contains("(2)"));
         assert_eq!(view.read(cx).session.native_count(), 1);
+        // An external change to the pre-existing draft must block the whole batch.
+        let mut other = Action::Media { media: neuron_core::MediaKey::NextTrack };
+        for conflict in [true, false] {
+            view.update(cx, |studio, cx| {
+                let s = &mut studio.session;
+                let profiles = s.units[s.slot].reading.as_mut().unwrap().razer.as_mut().unwrap();
+                let button = profiles.slots[1].mappings.iter_mut().find(|b| b.button == 5).unwrap();
+                std::mem::swap(&mut button.normal, &mut other);
+                assert_eq!(s.native_conflicts(), conflict);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert_eq!(w.try_find("stage-comparison").is_none(), conflict);
+        }
         w.click("stage-comparison", cx);
         view.update(cx, |studio, _| {
             assert!(studio.modal.is_none());
@@ -8600,7 +8616,12 @@ fn mouse_comparison_checks_naga_plate_ids_and_rejects_an_entire_stale_batch(cx: 
                 source.iter_mut().find(|b| b.button == id).unwrap().normal =
                     Action::Media { media: neuron_core::MediaKey::NextTrack };
             }
-            assert!(s.can_copy_mouse_button(&pair, (0, 57)).is_err());
+            for id in [1, 57] {
+                assert_eq!(
+                    s.can_copy_mouse_button(&pair, (0, id)),
+                    Err("Modifie le clic gauche ou l’accès Hypershift directement dans l’éditeur.")
+                );
+            }
             let selected = [(0, 4), (0, 80)].into();
             let mut bad = pair.clone();
             bad[0].buttons.iter_mut().find(|b| b.button == 80).unwrap().normal = Action::Disabled;
@@ -8657,9 +8678,17 @@ fn mouse_comparison_clears_picks_when_changing_source_and_blocks_pending_scans(c
         });
         w.render_frame(cx);
         assert!(w.try_find("stage-comparison").is_none());
-        assert_eq!(w.find(("comparison-row", 9usize)).selected(), Some(false));
+        assert_eq!(w.find(("comparison-row", 9usize)).checked(), Some(false));
         w.click(("comparison-row", 9usize), cx);
         assert!(w.find("stage-comparison").visible());
+        for saving in [true, false] {
+            view.update(cx, |studio, cx| {
+                studio.live.as_mut().unwrap().docs.saving = saving;
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert_eq!(w.try_find("stage-comparison").is_none(), saving);
+        }
         view.update(cx, |studio, cx| {
             studio.live.as_mut().unwrap().busy = true;
             cx.notify();
