@@ -156,6 +156,10 @@ impl Reader {
         self.devices.save_via(before, edit, self.config.clone())
     }
 
+    pub fn tartarus_points(&self, key: neuron_io::TartarusKey) -> Result<Option<[u8; 2]>, String> {
+        self.devices.tartarus_points(key)
+    }
+
     pub fn tartarus_sticks(
         &self,
         id: &str,

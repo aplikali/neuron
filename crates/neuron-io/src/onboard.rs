@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use neuron_core::{DeviceModel, InputDef, InputId, Sends, Signal};
 use neuron_devices::razer::mapping::{Action, ButtonRecord, RECORD_LEN};
-use neuron_devices::razer::report::{Status, commands, decode};
+use neuron_devices::razer::report::{Command, Reply, Status, commands, decode};
 use neuron_devices::razer::tartarus;
 use serde::Serialize;
 
@@ -146,11 +146,18 @@ pub(crate) fn read_record_on(
 /// The actuation and release points of a keypad's analog key, in the profile and on the layer of
 /// `record`; `None` for a key without them, which answers "failed".
 pub(crate) fn analog_points(control: &RazerControl, record: &Record) -> Result<Option<[u8; 2]>, Error> {
-    let command = commands::analog_key_mapping(record[0], record[1], record[2] != 0);
+    read_analog_points([record[0], record[1], record[2]], |command| control.call(command, 1))
+}
+
+pub(crate) fn read_analog_points(
+    header: [u8; 3],
+    mut call: impl FnMut(&Command) -> Result<Reply, Error>,
+) -> Result<Option<[u8; 2]>, Error> {
+    let command = commands::analog_key_mapping(header[0], header[1], header[2] != 0);
     // A late reply about another key or layer answers the same command: ask again.
     for _ in 0..3 {
-        match control.call(&command, 1) {
-            Ok(reply) if reply.args[..3] == record[..3] => return Ok(Some([reply.args[3], reply.args[4]])),
+        match call(&command) {
+            Ok(reply) if reply.args[..3] == header => return Ok(Some([reply.args[3], reply.args[4]])),
             Ok(_) => {}
             Err(Error::Status(Status::Failed)) => return Ok(None),
             Err(e) => return Err(e),

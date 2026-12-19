@@ -696,6 +696,15 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   to preview the same button on that layer. This keeps the current profile and
   keymap and leaves the device untouched. Selecting a profile in **Réglages**
   uses the saved mappings on the device, even when the editor has a draft.
+- On an identified USB Tartarus V2 Pro running firmware 1.02, open a key in the
+  active onboard profile. Choose **Standard** or **Hypershift**, then **Lire les seuils**.
+  **Activation** and **Relâchement** show the two raw decimal values recorded for
+  that key on the displayed keymap and layer. There is no calibration for physical
+  travel or evidence of Rapid Trigger in these bytes. **Relire** requests a fresh
+  reading. Changing layers or reopening the inspector clears the result.
+  If the active and editing keymaps disagree, Neuron refuses the reading and
+  leaves both selectors alone. Close the inspector and refresh with ⌘R after a
+  change on the keypad. A key can also report no thresholds.
 - On a mouse, choose **Fonction de l’appareil** and **Maintenir les DPI** to set the sensitivity
   while the button is down (100 to 30,000 DPI). A new assignment starts at 400.
   **Séparer X et Y** and **Lier à X** work as in **Sensibilité**. Existing assignments
@@ -964,6 +973,8 @@ cargo run -p neuron --release --locked -- --demo
 Use `--defy` to open directly on the simulated Defy or `--collection` to try 15 simulated
 device instances and 15 profiles. All three demo options skip device and configuration reads.
 Each copy remembers its own selection and native layer. Edits are discarded on exit.
+With `--demo`, open the simulated Tartarus V2 Pro and compare **Lire les seuils**
+on both layers of key 23. Its three auxiliary buttons simulate missing readings.
 
 ## Try the demo workflow
 

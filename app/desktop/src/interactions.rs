@@ -4070,6 +4070,100 @@ fn razer_layer_rows_distinguish_similar_commands(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tartarus_key_points_are_explicit_and_follow_the_demo_layer(cx: &mut TestAppContext) {
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.units.push(super::demo::tartarus());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("unit", 2usize), cx);
+        w.click(("tile", 22usize), cx);
+        assert!(w.try_find("read-key-points").is_none());
+        w.press("escape", cx);
+        w.click("native", cx);
+        w.click(("tile", 22usize), cx);
+        assert!(w.try_find("key-points").is_none());
+        assert_eq!(w.find("read-key-points").label(), Some("Lire les seuils · Profil 1 · Disposition 2 · Standard"));
+        w.click("read-key-points", cx);
+        assert_eq!(w.find("key-points").label(), Some("Valeurs brutes · Démo · Activation 76 · Relâchement 70"));
+        w.click(("razer-layer", 1usize), cx);
+        assert!(w.try_find("key-points").is_none());
+        w.click("read-key-points", cx);
+        assert_eq!(w.find("key-points").label(), Some("Valeurs brutes · Démo · Activation 127 · Relâchement 121"));
+        w.press("escape", cx);
+        w.click(("tile", 22usize), cx);
+        assert!(w.try_find("key-points").is_none());
+        w.press("escape", cx);
+        w.click(("tile", 27usize), cx);
+        w.click("read-key-points", cx);
+        assert!(w.find("key-points").label().unwrap().contains("Aucun seuil"));
+        let studio = view.read(cx);
+        assert!(studio.live.is_none());
+        assert!(!studio.session.native_dirty());
+    });
+}
+
+#[gpui_kit::test]
+fn tartarus_key_points_drop_stale_replies_and_keep_drafts(cx: &mut TestAppContext) {
+    use super::{native::Value, snapshots::identify_pad};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            identify_pad(&mut inv.devices[0]);
+            let s = &mut studio.session;
+            studio.live.as_mut().unwrap().update(s, inv);
+            s.native = true;
+            s.select(22);
+            s.stage(Value::Button(Action::Disabled));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).session.control().position, 0x31);
+        assert!(view.read(cx).key_points.is_none());
+        let token = |cx: &App| view.read(cx).live.as_ref().unwrap().preview_token;
+        w.click("read-key-points", cx);
+        let first = token(cx);
+        assert!(w.try_find("read-key-points").is_none());
+        w.click(("razer-layer", 1usize), cx);
+        w.click(("razer-layer", 0usize), cx);
+        w.click("read-key-points", cx);
+        let second = token(cx);
+        assert_ne!(first, second);
+        view.update(cx, |studio, cx| studio.finish_key_points(first, Ok(Some([76, 70])), cx));
+        w.render_frame(cx);
+        assert!(w.try_find("key-points").is_none());
+        view.update(cx, |studio, cx| studio.finish_key_points(second, Ok(Some([0, 255])), cx));
+        w.render_frame(cx);
+        assert_eq!(w.find("key-points").label(), Some("Valeurs brutes · Activation 0 · Relâchement 255"));
+        w.click("read-key-points", cx);
+        assert!(w.try_find("key-points").is_none());
+        let third = token(cx);
+        view.update(cx, |studio, cx| studio.finish_key_points(third, Err("timeout".into()), cx));
+        w.render_frame(cx);
+        assert!(w.find("key-points").label().unwrap().contains("Lecture impossible"));
+        w.click("read-key-points", cx);
+        let fourth = token(cx);
+        view.update(cx, |studio, cx| {
+            studio.inventory_changed(cx);
+            studio.finish_key_points(fourth, Ok(Some([76, 70])), cx);
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("key-points").is_none());
+        assert!(w.try_find("read-key-points").is_none());
+        let studio = view.read(cx);
+        assert!(studio.key_points.is_none());
+        assert_eq!(studio.session.native_count(), 1);
+        assert_eq!(studio.session.native_number(), Some(1));
+        assert_eq!(studio.session.keymaps().unwrap().active, 2);
+        assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn razer_layer_rows_respect_the_keypad_map_and_deferred_refresh(cx: &mut TestAppContext) {
     use super::native::Value;
     use neuron_devices::razer::mapping::Action;

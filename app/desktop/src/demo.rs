@@ -133,3 +133,49 @@ pub fn presets(profile: u8) -> neuron_devices::razer::presets::Presets {
     }
     neuron_devices::razer::presets::Presets::parse(profile, &raw).unwrap()
 }
+
+pub fn tartarus() -> model::Unit {
+    use neuron_devices::razer::tartarus::{Keymaps, StickMode, StickSettings};
+
+    let kind = Device::TartarusV2;
+    let (_, model) = neuron_devices::models::builtin().into_iter().find(|(id, _)| id.0 == kind.id()).unwrap();
+    let buttons = model
+        .inputs
+        .into_iter()
+        .filter_map(|input| {
+            let button = input.button?;
+            let normal = match input.signal {
+                Some(Signal::Key(key)) => Action::Key { modifiers: 0, key },
+                _ => Action::Disabled,
+            };
+            Some(ButtonActions { button, normal, hypershift: Action::Disabled })
+        })
+        .collect();
+    let device = DeviceStatus {
+        id: "razer:DEMOPAD".into(),
+        serial: Some("DEMOPAD".into()),
+        location: Some(42),
+        firmware: Some("1.02".into()),
+        name: kind.name().into(),
+        connection: kind.id().into(),
+        kind: Some(DeviceKind::Keypad),
+        onboard: Some(OnboardStatus { slots: 4, profiles: vec![1], active: 1, items: vec![], buttons }),
+        keymaps: Some(Keymaps {
+            active: 2,
+            names: vec![(2, "Jeu".into())],
+            stick: StickSettings { mode: Some(StickMode::Analog), ..Default::default() },
+            click: None,
+        }),
+        ..Default::default()
+    };
+    live::read_unit(device, None, &Default::default())
+}
+
+pub fn key_points(key: &neuron_io::TartarusKey) -> Option<[u8; 2]> {
+    // Simulate missing points on the three auxiliary buttons.
+    match (key.key, key.hypershift) {
+        (0x3b | 0xd9 | 0xda, _) => None,
+        (_, false) => Some([76, 70]),
+        (_, true) => Some([127, 121]),
+    }
+}

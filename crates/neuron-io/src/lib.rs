@@ -36,6 +36,8 @@ mod razer_buttons;
 mod registry;
 pub mod scan;
 pub mod service;
+mod tartarus_key;
+pub use tartarus_key::TartarusKey;
 mod tartarus_stick;
 pub mod units;
 

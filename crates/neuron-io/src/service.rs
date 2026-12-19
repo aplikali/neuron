@@ -20,7 +20,7 @@ use hidapi::HidApi;
 use neuron_core::DeviceCommand;
 use neuron_devices::razer::tartarus::{self, StickSettings};
 
-use crate::{PollingTarget, PresetTarget};
+use crate::{PollingTarget, PresetTarget, TartarusKey};
 use neuron_devices::defy::KeymapKey;
 use neuron_devices::razer::mapping::Action;
 use neuron_devices::razer::presets::{PresetEdit, Presets};
@@ -61,6 +61,7 @@ enum Request {
         reply: mpsc::Sender<Result<PadSelection, String>>,
     },
     Scan(Option<String>, mpsc::Sender<Vec<DeviceStatus>>),
+    TartarusPoints(TartarusKey, mpsc::Sender<Result<Option<[u8; 2]>, String>>),
     TartarusSticks {
         device: String,
         unit: String,
@@ -313,6 +314,9 @@ impl DeviceService {
                         }
                         Request::Via(save, reply) => {
                             let _ = reply.send(ensure_api(&mut api).and_then(|api| crate::via::keymap(api, save)));
+                        }
+                        Request::TartarusPoints(key, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| key.read(api)));
                         }
                         Request::TartarusSticks { device, unit, active, keymap, reply } => {
                             let result = ensure_api(&mut api).and_then(|api| {
@@ -766,6 +770,20 @@ impl DeviceService {
     ) -> Result<crate::ViaSnapshot, String> {
         let (reply, answer) = mpsc::channel();
         self.ask(Request::Via(Some(crate::via::Save { before, edit, config }), reply), answer)
+    }
+
+    /// Inspect raw actuation and release bytes without selecting a profile or keymap.
+    pub fn tartarus_points(&self, key: TartarusKey) -> Result<Option<[u8; 2]>, String> {
+        {
+            let ids = self.identities();
+            if ids.present.get(&key.unit) != Some(&key.address)
+                || !ids.read.get(&key.address).is_some_and(|d| key.matches(d))
+            {
+                return Err("Actualise la connexion du Tartarus.".into());
+            }
+        }
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::TartarusPoints(key, reply), answer)
     }
 
     /// Compare the keypad's stored settings only on demand. No profile activation.
