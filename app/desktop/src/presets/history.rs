@@ -91,17 +91,13 @@ impl Studio {
     fn load_preset_backup(&mut self, i: usize, preview: &Rc<[PresetBackup]>, w: &mut Window, cx: &mut Context<Self>) {
         let Some(Op::Presets(d)) = &self.modal else { return };
         let Some(History::Ready(backups)) = &d.history else { return };
-        let Some(backup) = backups.get(i) else { return };
+        let Some(backup) = preview.get(i) else { return };
         if !self.can_load(d, cx) || !Rc::ptr_eq(preview, backups) || d.before.edit(&backup.axes).is_none() {
             return;
         }
-        let fields: Vec<_> = backup.axes.iter().map(|&axes| DpiAxes::new(axes, w, cx)).collect();
         if let Some(Op::Presets(d)) = &mut self.modal {
-            d.count = fields.len();
-            d.fields = fields;
-            d.history = None;
+            d.load_axes(&backup.axes, w, cx);
             w.focus(&self.focus, cx);
-            cx.notify();
         }
     }
 

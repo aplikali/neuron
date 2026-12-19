@@ -26,6 +26,13 @@ pub(super) fn label((x, y): (u16, u16)) -> String {
 }
 
 impl Draft {
+    pub(super) fn load_axes(&mut self, axes: &[(u16, u16)], w: &mut Window, cx: &mut Context<Studio>) {
+        self.fields = axes.iter().map(|&a| DpiAxes::new(a, w, cx)).collect();
+        self.count = self.fields.len();
+        self.history = None;
+        cx.notify();
+    }
+
     fn edit(&self, cx: &App) -> Option<PresetEdit> {
         let values = self.fields.iter().take(self.count).map(|f| f.values(cx)).collect::<Option<Vec<_>>>()?;
         self.before.edit(&values)
