@@ -163,6 +163,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "mac-iso",
             "mac-iso-positions",
             "mac-iso-search",
+            "generic-full",
+            "generic-tkl",
+            "generic-tkl-iso",
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
         let keyboards = std::env::args_os().any(|a| a == "--keyboard-views");
@@ -198,6 +201,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "generic-tkl" {
+                        w.click(("keyboard-format", 1usize), cx);
+                    }
+                    if name == "generic-tkl-iso" {
+                        w.click(("keyboard-guide", 1usize), cx);
+                    }
                     if name == "air75-guide-return" {
                         w.click(("keyboard-guide", 0usize), cx);
                         w.click(("keyboard-key", 0x04usize), cx);
@@ -950,7 +959,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_library(Library::Keys, w, cx);
                     }
                     "mac-iso-positions" => studio.filter.update(cx, |f, cx| f.replace_all("a", w, cx)),
-                    "mac-iso-search" => cx.quit(),
+                    "mac-iso-search" => {
+                        studio.close_library(w, cx);
+                        studio.live.as_mut().unwrap().update(&mut studio.session, generic_keyboard_inventory());
+                        studio.session.select_slot(3);
+                        w.resize(size(px(1060.), px(680.)));
+                    }
+                    "generic-full" | "generic-tkl" => {}
+                    "generic-tkl-iso" => cx.quit(),
                     _ => panic!("missing snapshot transition for {name}"),
                 }
                 cx.notify();
@@ -959,6 +975,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
         }
     })
     .detach();
+}
+
+pub(super) fn generic_keyboard_inventory() -> neuron_runtime::Inventory {
+    let mut inv = keyboard_inventory();
+    inv.devices.push(neuron_runtime::DeviceStatus {
+        id: "1234:abcd".into(),
+        connection: "1234:abcd".into(),
+        name: "Clavier externe".into(),
+        kind: Some(neuron_runtime::DeviceKind::StandardKeyboard),
+        keyboard_transport: Some(neuron_io::scan::KeyboardTransport::Usb),
+        ..Default::default()
+    });
+    inv
 }
 
 pub(super) fn keyboard_inventory() -> neuron_runtime::Inventory {

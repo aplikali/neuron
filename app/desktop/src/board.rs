@@ -228,6 +228,9 @@ impl Studio {
                     s.list = list;
                     s.key_focus = ControlFocus::None;
                     s.hovered = None;
+                    if s.session.unit().kind == Device::ExternalKeyboard {
+                        s.reconcile_tkl_focus();
+                    }
                 })
                 .px(px(12.))
                 .h(px(32.))
@@ -250,7 +253,7 @@ impl Studio {
             );
         }
         if s.unit().kind.standard_keyboard() {
-            let hint = if self.via_available() {
+            let hint = if self.via_available() || (!list && width < 960. && s.unit().kind == Device::ExternalKeyboard) {
                 format!("Réglages Neuron partagés · {}", s.unit().id.0)
             } else if s.unit().kind == Device::ExternalKeyboard {
                 format!("Réglages Neuron partagés par les claviers de même identifiant ({})", s.unit().id.0)
@@ -285,7 +288,7 @@ impl Studio {
             footer = footer.child(self.mouse_switch(art, cx)).child(gap());
         }
         if !list && s.unit().kind.standard_keyboard() {
-            footer = footer.child(self.keyboard_guide(cx).flex_shrink_0());
+            footer = footer.children(self.keyboard_format(cx)).child(self.keyboard_guide(cx).flex_shrink_0());
         } else if !list {
             let max = if mouse { 110 } else { 140 };
             for (id, title, step) in [("minus", "Réduire", -10), ("plus", "Agrandir", 10)] {
