@@ -1,9 +1,11 @@
 //! Saved DPI stages are always read on demand from the chosen slot. The live
 //! sensitivity controls and their table never supply values for a write.
+mod history;
 use super::*;
 use editor::Op;
 use gpui_kit::component::input::Input;
 use hardware::DpiAxes;
+use history::History;
 use neuron_devices::razer::presets::{PresetEdit, Presets};
 use neuron_io::PresetTarget;
 use neuron_runtime::HardwareCommand as Cmd;
@@ -15,6 +17,8 @@ pub struct Draft {
     pub fields: Vec<DpiAxes>,
     count: usize,
     review: Option<PresetEdit>,
+    history: Option<History>,
+    shown: u8,
 }
 
 fn label((x, y): (u16, u16)) -> String {
@@ -34,8 +38,13 @@ impl Studio {
         let r = s.units.get(s.slot)?.reading.as_ref()?;
         let active = r.active?;
         let target = PresetTarget { unit: s.unit().id.0.clone(), address: r.address.clone(), active, profile };
-        let slots = &r.razer.as_ref()?.slots;
-        (s.device_ready()
+        let profiles = r.razer.as_ref()?;
+        let slots = &profiles.slots;
+        let shown = slots.get(profiles.selected)?.number;
+        (!self.inventory_pending()
+            && (profile == active || profile == shown)
+            && profiles.active == active
+            && s.device_ready()
             && s.unit().identified
             && r.mouse
             && !r.bluetooth
@@ -66,7 +75,12 @@ impl Studio {
     }
 
     fn read_presets(&mut self, target: PresetTarget, w: &mut Window, cx: &mut Context<Self>) {
-        if self.is_saving() || self.preset_target(target.profile).as_ref() != Some(&target) {
+        let shown = self.session.native_number();
+        let displayed = if self.modal == Some(Op::ManageNative) { shown } else { Some(target.active) };
+        if self.is_saving()
+            || displayed != Some(target.profile)
+            || self.preset_target(target.profile).as_ref() != Some(&target)
+        {
             return;
         }
         let Some(live) = &mut self.live else {
@@ -89,7 +103,11 @@ impl Studio {
             let result = task.await;
             let _ = view.update_in(cx, |studio, w, cx| {
                 if studio.modal == Some(Op::ReadingPresets(token)) {
-                    studio.show_presets(target, result, w, cx);
+                    if studio.session.native_number() == shown {
+                        studio.show_presets(target, result, w, cx);
+                    } else {
+                        studio.open_op(Op::Error("Le profil affiché a changé. Rouvre les paliers.".into()), w, cx);
+                    }
                 }
             });
         })
@@ -106,7 +124,8 @@ impl Studio {
         let before = match result {
             Err(e) => return self.open_op(Op::Error(e), w, cx),
             Ok(table)
-                if table.profile() == target.profile
+                if !self.is_saving()
+                    && table.profile() == target.profile
                     && self.preset_target(target.profile).as_ref() == Some(&target) =>
             {
                 table
@@ -114,15 +133,19 @@ impl Studio {
             _ => return self.open_op(Op::Error("La cible a changé. Actualise la souris avec ⌘R.".into()), w, cx),
         };
         let fields: Vec<_> = before.axes().map(|a| DpiAxes::new(a, w, cx)).collect();
-        self.open_op(Op::Presets(Box::new(Draft { target, count: fields.len(), before, fields, review: None })), w, cx);
+        let shown = self.session.native_number().expect("checked mouse profile");
+        let draft = Draft { target, count: fields.len(), before, fields, review: None, history: None, shown };
+        self.open_op(Op::Presets(Box::new(draft)), w, cx);
+    }
+
+    fn current_presets(&self, d: &Draft) -> bool {
+        self.preset_target(d.target.profile).as_ref() == Some(&d.target)
+            && self.session.native_number() == Some(d.shown)
     }
 
     pub(super) fn confirm_presets(&mut self, reviewing: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(Op::Presets(d)) = &self.modal else { return };
-        if reviewing != d.review.is_some()
-            || self.is_saving()
-            || self.preset_target(d.target.profile).as_ref() != Some(&d.target)
-        {
+        if reviewing != d.review.is_some() || self.is_saving() || d.history.is_some() || !self.current_presets(d) {
             return;
         }
         let Some(edit) = d.edit(cx) else {
@@ -186,8 +209,12 @@ impl Studio {
 
     pub(super) fn preset_panel(&self, d: &Draft, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        if self.preset_target(d.target.profile).as_ref() != Some(&d.target) {
-            return text("La souris ou son profil actif a changé. Rouvre les paliers.", 13., t.sub);
+        if !self.current_presets(d) {
+            return text(
+                "La souris ou le profil doit être vérifié. Ferme cette fenêtre, puis rouvre les paliers.",
+                13.,
+                t.sub,
+            );
         }
         let profile = d.target.profile;
         let state = if profile == d.target.active { "actif" } else { "inactif" };
@@ -195,6 +222,9 @@ impl Studio {
         let reading = self.session.unit().reading.as_ref().unwrap();
         let mut panel =
             col().gap(px(12.)).child(bold(target, 14., t.text).truncate()).child(self.preset_summary(d, reading));
+        if let Some(history) = &d.history {
+            return panel.child(self.history_panel(history, cx));
+        }
         let review = d.review.is_some();
         let mut list = col().gap(px(4.));
         if let Some(edit) = &d.review {
@@ -225,6 +255,7 @@ impl Studio {
                     segment(t, count == n, ("dpi-count", n), format!("{n} paliers"), cx, move |s, w, cx| {
                         if let Some(Op::Presets(d)) = &mut s.modal
                             && d.review.is_none()
+                            && d.history.is_none()
                         {
                             while d.fields.len() < n {
                                 d.fields.push(DpiAxes::new((1600, 1600), w, cx));
@@ -262,6 +293,7 @@ impl Studio {
                         button(("preset-axes", i), action, cx, move |s, w, cx| {
                             if let Some(Op::Presets(d)) = &mut s.modal
                                 && d.review.is_none()
+                                && d.history.is_none()
                                 && let Some(field) = d.fields.get_mut(i)
                             {
                                 field.toggle(w, cx);
@@ -296,6 +328,7 @@ impl Studio {
             row()
                 .justify_end()
                 .gap(px(8.))
+                .when(!review, |row| row.child(self.history_button(d, cx)).child(gap()))
                 .child(
                     button("cancel-op", cancel, cx, move |s, w, cx| {
                         if review && let Some(Op::Presets(d)) = &mut s.modal {

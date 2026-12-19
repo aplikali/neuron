@@ -14,6 +14,8 @@ serde.workspace = true
 serde_json.workspace = true
 hidapi = { version = "2.6.7", features = ["macos-shared-device"] }
 serialport = "4.10.1"
+rustix = { version = "1", features = ["fs"] }
+time = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"

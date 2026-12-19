@@ -1,5 +1,8 @@
 //! An editor request always names a stored profile, even while previewing
 //! an inactive one. Never write the live table or switch profiles here.
+mod history;
+pub use history::PresetBackup;
+
 use crate::{config::Config, dpi::Holds, onboard, units};
 use hidapi::HidApi;
 use neuron_devices::razer::{
@@ -18,12 +21,30 @@ pub struct PresetTarget {
     pub profile: u8,
 }
 
+fn backup_name(connection: &str, profile: u8) -> String {
+    format!("razer-{}-profile-{profile}-dpi", connection.replace(':', "-"))
+}
+
 impl PresetTarget {
+    fn connections(&self) -> &'static [&'static str] {
+        match units::connection(&self.address) {
+            "1532:00aa" | "1532:00ab" => &["1532:00aa", "1532:00ab"],
+            "1532:00e8" => &["1532:00e8"],
+            _ => &[],
+        }
+    }
+
     pub fn supported(&self) -> bool {
-        matches!(units::split_address(&self.address), Some(("1532:00aa" | "1532:00ab" | "1532:00e8", Some(1..))))
-            && self.unit.starts_with("razer:")
+        let Some((connection, Some(port @ 1..))) = units::split_address(&self.address) else { return false };
+        !self.connections().is_empty()
+            && units::address(connection, Some(port)) == self.address
+            && self.unit.strip_prefix("razer:").and_then(units::razer_unit).as_ref() == Some(&self.unit)
             && (1..=5).contains(&self.profile)
             && (1..=5).contains(&self.active)
+    }
+
+    fn backup_name(&self) -> String {
+        backup_name(units::connection(&self.address), self.profile)
     }
 
     pub(crate) fn run(
@@ -43,11 +64,6 @@ impl PresetTarget {
             save.as_ref().map(|(edit, _)| edit),
             |cmd| control.call(&cmd, 0).map_err(onboard::text),
             |table| {
-                let name = format!(
-                    "razer-{}-profile-{}-dpi",
-                    units::connection(&self.address).replace(':', "-"),
-                    self.profile
-                );
                 let body = serde_json::json!({
                     "device": self.unit, "address": self.address, "profile": self.profile,
                     "active_profile": self.active, "selected": table.selected(),
@@ -56,7 +72,7 @@ impl PresetTarget {
                 save.as_ref()
                     .ok_or(STALE)?
                     .1
-                    .save_backup(&name, &body.to_string())
+                    .save_backup(&self.backup_name(), &body.to_string())
                     .map(drop)
                     .map_err(|e| format!("Sauvegarde des paliers impossible. {e}"))
             },

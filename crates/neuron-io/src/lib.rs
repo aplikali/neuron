@@ -25,7 +25,7 @@ mod dpi_presets;
 mod mouse_settings;
 pub use mouse_settings::MouseEdit;
 mod polling;
-pub use dpi_presets::PresetTarget;
+pub use dpi_presets::{PresetBackup, PresetTarget};
 pub use polling::PollingTarget;
 pub mod input;
 pub mod onboard;
