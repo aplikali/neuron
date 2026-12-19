@@ -314,6 +314,36 @@ and 127 and 121 while editing 7. No key or actuation points were written. These 
 cover immediate readback on one unit. They do not establish mode persistence after
 reconnection, physical input behavior or the scope of every other setting.
 
+#### Compare one analog key without Python
+
+Open [tartarus_points.html](../tools/probes/tartarus_points.html) as a local file in
+a browser. Use two complete, little-endian classic USBPcap captures (32 MiB each at
+most). See the capture precautions below. Keep the captures private.
+
+- Record the original travel and Rapid Trigger settings on a backed-up test key.
+  Keep the same keypad, slot, keymap, layer and assignment for both captures.
+  Change just one setting in Synapse and save. Restore that setting and save
+  in the second capture. Check the original settings again before leaving.
+- Enter the decimal USB bus and device numbers from Wireshark, the printed key
+  number (1–27) and layer. Select the change and return files in that order.
+  Choose **Comparer**. **Sélectionner le résumé** selects the text for manual
+  copying. Share only the summary, firmware, keymap and settings tested.
+- The page checks outbound interface 3 feature reports for `02/12`, using the
+  analog key layout in [report.rs](../crates/neuron-devices/src/razer/report.rs).
+  It groups decimal press and release bytes by slot or live copy (0) and lists packet numbers in
+  capture order. It does not show assignment bytes or input events. It refuses
+  more than 256 matching records per capture. A rejected matching report
+  suppresses the comparison, leaving only the counts and valid rows.
+- Multiple values in a slot are ambiguous. Missing records can mean a different
+  command format. The report does not name the editing keymap or establish that a
+  change took effect. Verify the values separately with **Lire les seuils** when available.
+  Compare travel with Rapid Trigger fixed, then vary Rapid Trigger at a fixed
+  travel. Do not infer millimeters or a Rapid Trigger flag from a single pair.
+
+The offline probe test suite runs the browser fixtures with Node.js 18 or later.
+Run them separately with `node --test tools/probes/test_tartarus_points.mjs`.
+The page itself has no runtime dependencies outside the browser.
+
 #### Compare private Synapse requests offline
 
 The [comparison tool](../tools/probes/tartarus_reports.py) reads two local files. It cannot
