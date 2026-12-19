@@ -8,6 +8,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
     std::fs::create_dir_all(&dir).unwrap();
     cx.spawn_in(window, async move |view, cx| {
         let scenes = [
+            "brightness-start",
+            "naga-settings",
+            "naga-lighting",
+            "naga-brightness",
             "mouse",
             "mouse-comparison",
             "preferences-dark",
@@ -170,7 +174,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
         ];
         let focused = std::env::args_os().any(|a| a == "--device-views");
         let keyboards = std::env::args_os().any(|a| a == "--keyboard-views");
-        let start = if keyboards {
+        let start = if std::env::args_os().any(|a| a == "--brightness-views") {
+            "brightness-start"
+        } else if keyboards {
             "recovery-done"
         } else if focused {
             "workspace-devices"
@@ -202,6 +208,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "naga-lighting" {
+                        w.click("naga-lighting", cx);
+                    }
+                    if name == "naga-brightness" {
+                        w.click("read-brightness", cx);
+                    }
                     if name == "generic-tkl" {
                         w.click(("keyboard-format", 1usize), cx);
                     }
@@ -344,6 +356,17 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             }
             view.update_in(cx, |studio, w, cx| {
                 match name {
+                    "brightness-start" => {
+                        let s = &mut studio.session;
+                        let slot = s.units.iter().position(|u| u.kind == Device::Naga).unwrap_or_else(|| {
+                            s.units.push(demo::unit(Device::Naga));
+                            s.units.len() - 1
+                        });
+                        s.select_slot(slot);
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
+                    "naga-settings" | "naga-lighting" => {}
+                    "naga-brightness" => cx.quit(),
                     "mouse" => {
                         studio.session.native = true;
                         studio.compare_mouse(2, w, cx);
@@ -981,6 +1004,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.notify();
             })
             .unwrap();
+            if name == "naga-brightness" {
+                break;
+            }
         }
     })
     .detach();

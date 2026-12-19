@@ -22,6 +22,7 @@ pub enum Op {
     ReadingPresets(u64),
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
+    Brightness(neuron_io::BrightnessTarget, brightness::State),
     Polling(neuron_io::PollingTarget, u16),
     MouseSetting(neuron_io::MouseEdit),
     Sensitivity(hardware::Sensitivity),
@@ -89,6 +90,7 @@ impl Op {
             TartarusSticks(_) => "Stick par profil embarqué",
             CompareMouse(_) => "Comparer les profils embarqués",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
+            Brightness(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
             PresetsSaved(_) => "Paliers DPI vérifiés",
@@ -311,7 +313,7 @@ impl Studio {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
             RemoveBinding(entry) => self.remove_binding(&entry, cx),
-            ManageNative | NativeDrafts | CompareMouse(_) => (),
+            ManageNative | NativeDrafts | CompareMouse(_) | Brightness(..) => (),
             CreateNative => {
                 if s.can_create_slot() {
                     self.run(Cmd::Create, cx)
@@ -484,6 +486,9 @@ impl Studio {
         )));
         if let MouseSetting(edit) = op {
             return frame.child(panel.w(px(680.)).child(self.mouse_panel(edit, cx)));
+        }
+        if let Brightness(target, state) = op {
+            return frame.child(panel.child(self.brightness_panel(target, state, cx)));
         }
         if let Polling(target, hz) = op {
             return frame.child(panel.child(self.polling_panel(target, *hz, cx)));

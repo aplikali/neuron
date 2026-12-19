@@ -437,7 +437,7 @@ impl Studio {
         let Some(r) = &unit.reading else { return block.child(title) };
         if self.page == Page::Configure
             && s.device_ready()
-            && (r.active_name().is_some() || r.adjustable_dpi().is_some())
+            && (r.active_name().is_some() || r.adjustable_dpi().is_some() || self.brightness_target().is_some())
         {
             title = title.child(
                 button("device-settings", "Réglages de l’appareil", cx, |studio, w, cx| {

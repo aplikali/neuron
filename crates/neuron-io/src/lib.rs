@@ -24,6 +24,8 @@ mod dpi;
 mod dpi_presets;
 mod mouse_settings;
 pub use mouse_settings::MouseEdit;
+mod naga_brightness;
+pub use naga_brightness::{BrightnessTarget, NagaBrightness};
 mod polling;
 pub use dpi_presets::{PresetBackup, PresetTarget};
 pub use polling::PollingTarget;

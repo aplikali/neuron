@@ -3,6 +3,7 @@
 
 pub mod analog;
 pub mod ble;
+pub mod brightness;
 pub mod mapping;
 pub mod mouse;
 pub mod presets;

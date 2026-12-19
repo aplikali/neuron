@@ -4,6 +4,7 @@ mod background;
 mod basilisk;
 mod bindings;
 mod board;
+mod brightness;
 mod completion;
 mod defy;
 mod demo;
