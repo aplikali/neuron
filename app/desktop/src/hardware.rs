@@ -190,7 +190,7 @@ impl live::Reading {
         self.live_dpi_y = self.live_stage_y.get(index).copied().or(self.dpi);
     }
 
-    fn editable_dpi(&self) -> Option<(u8, u8, (u16, u16))> {
+    pub(super) fn editable_dpi(&self) -> Option<(u8, u8, (u16, u16))> {
         let stage = self.stage?;
         if self.bluetooth
             || !self.mouse
