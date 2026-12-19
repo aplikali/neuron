@@ -19,6 +19,7 @@ mod layers;
 mod live;
 mod login;
 mod model;
+mod mouse_comparison;
 mod mouse_settings;
 mod naga;
 mod native;

@@ -17,7 +17,7 @@ pub struct Draft {
     review: Option<PresetEdit>,
 }
 
-fn label((x, y): (u16, u16)) -> String {
+pub(super) fn label((x, y): (u16, u16)) -> String {
     if x == y { x.to_string() } else { format!("{x} × {y}") }
 }
 
@@ -29,7 +29,7 @@ impl Draft {
 }
 
 impl Studio {
-    fn preset_target(&self, profile: u8) -> Option<PresetTarget> {
+    pub(super) fn preset_target(&self, profile: u8) -> Option<PresetTarget> {
         let s = &self.session;
         let r = s.units.get(s.slot)?.reading.as_ref()?;
         let active = r.active?;

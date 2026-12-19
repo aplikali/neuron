@@ -1187,6 +1187,9 @@ impl Studio {
                     )
                 },
             )
+            .when(library == NativeProfiles && self.page == Page::Configure, |d| {
+                d.children(self.mouse_comparison_button(cx))
+            })
             .when(library == NativeProfiles, |d| {
                 d.child(line(t)).child(
                     text("La sélection ne change pas le profil actif sur l’appareil.", 12., t.dim)
