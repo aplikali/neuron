@@ -1,5 +1,5 @@
 //! Edits come from the UI, explicit Tartarus bindings or their local URLs. Scans and previews never write.
-use super::{ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
+use super::{ButtonActions, ButtonChange, DeviceKind, DeviceStatus, KeyChange, Reader};
 use neuron_core::{DeviceCommand, DpiStep};
 use neuron_devices::razer::presets::{PresetEdit, Presets};
 use neuron_io::{DpiChange, PresetTarget};
@@ -155,6 +155,25 @@ impl Reader {
         before: &Presets,
     ) -> std::io::Result<Vec<neuron_io::PresetBackup>> {
         self.config.preset_backups(target, before)
+    }
+
+    /// Archive an already decoded profile locally, without reading the device.
+    pub fn save_mouse_snapshot(
+        &self,
+        target: &PresetTarget,
+        buttons: &[ButtonActions],
+        dpi: &Presets,
+    ) -> std::io::Result<()> {
+        self.config.save_mouse_snapshot(target, buttons, dpi)
+    }
+
+    /// Local copies for this mouse, slot and button inventory, newest first.
+    pub fn mouse_snapshots(
+        &self,
+        target: &PresetTarget,
+        buttons: &[ButtonActions],
+    ) -> std::io::Result<Vec<neuron_io::MouseSnapshot>> {
+        self.config.mouse_snapshots(target, buttons)
     }
 
     pub fn via_keymap(&self) -> Result<neuron_io::ViaSnapshot, String> {

@@ -1,4 +1,4 @@
-//! Local pre-write copies. The raw table is evidence for the decoded axes only.
+//! Safe browsing for local mouse backups. Pre-write copies provide only decoded axes.
 use super::{Config, PresetBackup, PresetTarget, Presets, backup_name};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
 use serde::Deserialize;
@@ -10,7 +10,7 @@ use std::{
 use time::Date;
 
 const MAX_BYTES: u64 = 4096;
-const MAX_ENTRIES: usize = 4096;
+pub(super) const MAX_ENTRIES: usize = 4096;
 const MAX_RESULTS: usize = 32;
 
 #[derive(Deserialize)]
@@ -50,7 +50,7 @@ fn stamp(name: &str) -> Option<(&str, u32)> {
 
 // Pin the directory and refuse links even if an entry changes between listing and open.
 // NONBLOCK also protects against a regular file being replaced with a FIFO.
-fn record(dir: &OwnedFd, name: &str) -> Option<Record> {
+fn record(dir: &OwnedFd, name: &str, limit: u64) -> Option<Vec<u8>> {
     let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return None;
@@ -58,16 +58,16 @@ fn record(dir: &OwnedFd, name: &str) -> Option<Record> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = File::from(fs::openat(dir, name, flags, Mode::empty()).ok()?);
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_BYTES {
+    if !meta.is_file() || meta.len() > limit {
         return None;
     }
     let mut bytes = vec![];
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
     // Serde also accepts positional arrays for structs. The writer emits an object.
-    if bytes.len() as u64 > MAX_BYTES || !bytes.trim_ascii_start().starts_with(b"{") {
+    if bytes.len() as u64 > limit || !bytes.trim_ascii_start().starts_with(b"{") {
         return None;
     }
-    serde_json::from_slice(&bytes).ok()
+    Some(bytes)
 }
 
 impl Record {
@@ -102,50 +102,79 @@ impl Config {
             return Err(io::Error::other("Cible DPI invalide."));
         }
         let prefixes: Vec<_> = target.connections().iter().map(|id| backup_name(id, target.profile)).collect();
+        self.backup_records(&prefixes, MAX_BYTES, |bytes, prefix, timestamp| {
+            let axes = serde_json::from_slice::<Record>(bytes).ok()?.compatible(prefix, target, before)?;
+            Some(PresetBackup { timestamp, axes })
+        })
+    }
+
+    pub(super) fn backup_dir(&self, create: bool) -> io::Result<Option<OwnedFd>> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let root = fs::open(self.dir(), flags, Mode::empty())?;
-        let dir = match fs::openat(&root, "backups", flags, Mode::empty()) {
-            Ok(dir) => dir,
-            Err(rustix::io::Errno::NOENT) => return Ok(vec![]),
-            Err(e) => return Err(e.into()),
-        };
+        if create {
+            match fs::mkdirat(&root, "backups", Mode::RWXU) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        match fs::openat(&root, "backups", flags, Mode::empty()) {
+            Ok(dir) => Ok(Some(dir)),
+            Err(rustix::io::Errno::NOENT) if !create => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(super) fn backup_records<T>(
+        &self,
+        prefixes: &[String],
+        limit: u64,
+        decode: impl Fn(&[u8], &str, String) -> Option<T>,
+    ) -> io::Result<Vec<T>> {
+        let Some(dir) = self.backup_dir(false)? else { return Ok(vec![]) };
         let mut files = vec![];
-        let mut count = 0;
-        for entry in Dir::read_from(&dir)? {
-            let entry = entry?;
-            if matches!(entry.file_name().to_bytes(), b"." | b"..") {
-                continue;
-            }
-            count += 1;
-            if count > MAX_ENTRIES {
-                return Err(io::Error::new(
-                    io::ErrorKind::FileTooLarge,
-                    "Trop de fichiers dans le dossier de sauvegardes.",
-                ));
-            }
-            let Ok(name) = entry.file_name().to_str() else { continue };
-            for prefix in &prefixes {
+        visit_entries(&dir, MAX_ENTRIES, |name| {
+            for prefix in prefixes {
                 if let Some((date, n)) = name.strip_prefix(prefix).and_then(|s| s.strip_prefix('-')).and_then(stamp) {
                     files.push((date.to_owned(), n, prefix, name.to_owned()));
                 }
             }
-        }
+        })?;
         files.sort_unstable();
         Ok(files
             .into_iter()
             .rev()
             .filter_map(|(date, n, prefix, name)| {
-                let axes = record(&dir, &name)?.compatible(prefix, target, before)?;
+                let bytes = record(&dir, &name, limit)?;
                 let mut timestamp =
                     format!("{} · {}:{}:{} UTC", &date[..10], &date[11..13], &date[13..15], &date[15..]);
                 if n > 1 {
                     timestamp.push_str(&format!(" · № {n}"));
                 }
-                Some(PresetBackup { timestamp, axes })
+                decode(&bytes, prefix, timestamp)
             })
             .take(MAX_RESULTS)
             .collect())
     }
+}
+
+pub(super) fn visit_entries(dir: &OwnedFd, max: usize, mut visit: impl FnMut(&str)) -> io::Result<()> {
+    let mut count = 0;
+    for entry in Dir::read_from(dir)? {
+        let entry = entry?;
+        if matches!(entry.file_name().to_bytes(), b"." | b"..") {
+            continue;
+        }
+        count += 1;
+        if count > max {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "Trop de fichiers dans le dossier de sauvegardes.",
+            ));
+        }
+        let Ok(name) = entry.file_name().to_str() else { continue };
+        visit(name);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

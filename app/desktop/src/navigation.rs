@@ -1186,7 +1186,7 @@ impl Studio {
                 },
             )
             .when(library == NativeProfiles && self.page == Page::Configure, |d| {
-                d.children(self.mouse_comparison_button(cx))
+                d.children(self.mouse_comparison_button(cx)).children(self.mouse_copies_button(cx))
             })
             .when(library == NativeProfiles, |d| {
                 d.child(line(t)).child(

@@ -578,8 +578,7 @@ impl Config {
     /// configuration folder, as `<name>-<UTC date and time>.txt`, never over an earlier backup
     /// (`-2`, `-3`… within the same second). Returns the file.
     pub fn save_backup(&self, name: &str, text: &str) -> io::Result<PathBuf> {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?;
-        let stem = format!("{name}-{}", utc(since.as_secs()));
+        let stem = backup_stem(name)?;
         let path = (1..)
             .map(|n| match n {
                 1 => self.dir.join("backups").join(format!("{stem}.txt")),
@@ -590,6 +589,11 @@ impl Config {
         write_atomically(&path, text)?;
         Ok(path)
     }
+}
+
+pub(crate) fn backup_stem(name: &str) -> io::Result<String> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?;
+    Ok(format!("{name}-{}", utc(since.as_secs())))
 }
 
 /// `2026-12-08-183005` for a time in seconds since 1970, in UTC (days to a civil date after Howard

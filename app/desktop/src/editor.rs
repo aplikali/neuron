@@ -19,6 +19,7 @@ pub enum Op {
     ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
     CompareMouse(Box<mouse_comparison::Comparison>),
+    MouseCopies(Box<mouse_comparison::Copies>),
     ReadingPresets(u64),
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
@@ -88,7 +89,8 @@ impl Op {
             Via(_) => "NuPhy Air75 V2 · Mémoire du clavier",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
-            CompareMouse(_) => "Comparer les profils embarqués",
+            CompareMouse(data) => data.title(),
+            MouseCopies(_) => "Copies locales du profil",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
             Brightness(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
@@ -313,7 +315,7 @@ impl Studio {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
             RemoveBinding(entry) => self.remove_binding(&entry, cx),
-            ManageNative | NativeDrafts | CompareMouse(_) | Brightness(..) => (),
+            ManageNative | NativeDrafts | CompareMouse(_) | Brightness(..) | MouseCopies(_) => (),
             CreateNative => {
                 if s.can_create_slot() {
                     self.run(Cmd::Create, cx)
@@ -493,6 +495,9 @@ impl Studio {
         if let Polling(target, hz) = op {
             return frame.child(panel.child(self.polling_panel(target, *hz, cx)));
         }
+        if let MouseCopies(data) = op {
+            return frame.child(panel.w(px(570.)).child(self.mouse_copies_panel(data, cx)));
+        }
         if let CompareMouse(data) = op {
             return frame.child(panel.w(px(760.)).child(self.mouse_comparison_panel(data, cx)));
         }
@@ -594,7 +599,7 @@ impl Studio {
                 && let Some(b) = self.preset_button(s.native_number(), cx)
             {
                 actions = actions.child(b);
-                actions = actions.children(self.mouse_comparison_button(cx));
+                actions = actions.children(self.mouse_comparison_button(cx)).children(self.mouse_copies_button(cx));
             }
             if *op == Profiles && !s.native {
                 actions = actions.child(
