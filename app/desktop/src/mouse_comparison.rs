@@ -1,0 +1,357 @@
+//! A comparison is a separate read of two stored slots. It never feeds the
+//! active table, a draft baseline or the editor's slot selection.
+use super::*;
+use editor::Op;
+use gpui_kit::base::TestSupportExt;
+use neuron_devices::razer::{mapping::Action, presets::Presets};
+use neuron_io::PresetTarget;
+use neuron_runtime::ButtonActions;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Saved {
+    pub buttons: Vec<ButtonActions>,
+    pub dpi: Presets,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Comparison {
+    targets: [PresetTarget; 2],
+    token: u64,
+    result: Option<Result<[Saved; 2], String>>,
+    all: bool,
+}
+
+const STALE: &str = "La souris ou les profils ont changé. Ferme cette fenêtre et actualise avec ⌘R.";
+
+struct Entry {
+    group: &'static str,
+    name: String,
+    values: [String; 2],
+    different: bool,
+    incomplete: bool,
+}
+
+fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, String>) -> Vec<Entry> {
+    let [a, b] = pair;
+    let mut rows = vec![Entry {
+        group: "Sensibilité",
+        name: "Palier sélectionné".into(),
+        values: [a, b].map(|p| format!("Palier {}", p.dpi.selected())),
+        different: a.dpi.selected() != b.dpi.selected(),
+        incomplete: false,
+    }];
+    for i in 0..a.dpi.axes().len().max(b.dpi.axes().len()) {
+        let values = [a, b].map(|p| p.dpi.axes().nth(i));
+        rows.push(Entry {
+            group: "Sensibilité",
+            name: format!("Palier {} · DPI", i + 1),
+            different: values[0] != values[1],
+            incomplete: false,
+            values: values.map(|v| v.map_or_else(|| "Absent".into(), presets::label)),
+        });
+    }
+    let buttons: BTreeSet<_> = pair.iter().flat_map(|p| p.buttons.iter().map(|b| b.button)).collect();
+    for group in ["Standard", "Hypershift"] {
+        for &id in &buttons {
+            let actions = [a, b].map(|p| {
+                let mut matches = p.buttons.iter().filter(|b| b.button == id);
+                let b = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                Some(if group == "Standard" { &b.normal } else { &b.hypershift })
+            });
+            let incomplete = actions.iter().any(|a| matches!(a, None | Some(Action::Unknown { .. })));
+            rows.push(Entry {
+                group,
+                name: names.get(&id).cloned().unwrap_or_else(|| format!("Bouton 0x{id:02X}")),
+                different: !incomplete && actions[0] != actions[1],
+                incomplete,
+                values: actions
+                    .map(|a| a.map_or_else(|| "Non lu".into(), |a| native::Value::Button(a.clone()).detail())),
+            });
+        }
+    }
+    rows
+}
+
+impl Studio {
+    pub(super) fn mouse_comparison_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let t = self.theme;
+        let other = self.default_comparison()?;
+        Some(
+            button("compare-mouse", "Comparer les profils embarqués", cx, move |s, w, cx| {
+                s.compare_mouse(other, w, cx);
+            })
+            .w_full()
+            .h(px(34.))
+            .px(px(8.))
+            .hover(move |d| d.bg(rgb(t.raised)))
+            .child(icon("layers", 15., t.sub))
+            .child(bold("Comparer les profils", 13., t.text))
+            .child(gap())
+            .child(icon("chevron-right", 14., t.dim)),
+        )
+    }
+
+    fn default_comparison(&self) -> Option<u8> {
+        let p = self.session.native_profiles()?;
+        let source = self.preset_target(p.shown().number)?;
+        p.slots
+            .iter()
+            .map(|s| s.number)
+            .filter(|&n| n != source.profile && self.preset_target(n).is_some())
+            .min_by_key(|&n| (n != source.active, n))
+    }
+
+    fn comparison_current(&self, pair: &[PresetTarget; 2]) -> bool {
+        !self.inventory_pending()
+            && self.session.native_number() == Some(pair[0].profile)
+            && pair[0].profile != pair[1].profile
+            && pair.iter().all(|t| self.preset_target(t.profile).as_ref() == Some(t))
+    }
+
+    pub(super) fn compare_mouse(&mut self, other: u8, w: &mut Window, cx: &mut Context<Self>) {
+        if self.is_saving() {
+            return;
+        }
+        let Some(source) = self.session.native_number().and_then(|n| self.preset_target(n)) else { return };
+        let Some(right) = self.preset_target(other) else { return };
+        let targets = [source, right];
+        if !self.comparison_current(&targets) {
+            return self.open_op(Op::Error(STALE.into()), w, cx);
+        }
+        let all = matches!(&self.modal, Some(Op::CompareMouse(d)) if d.all);
+        self.dialog_scroll = ScrollHandle::new();
+        let mut data = Comparison { targets: targets.clone(), token: 0, result: None, all };
+        let Some(live) = &mut self.live else {
+            let slots = &self.session.native_profiles().unwrap().slots;
+            data.result = Some(Ok(targets.map(|t| {
+                let slot = slots.iter().find(|p| p.number == t.profile).unwrap();
+                Saved {
+                    buttons: slot.mappings.clone(),
+                    dpi: slot.demo_presets.clone().unwrap_or_else(|| demo::presets(t.profile)),
+                }
+            })));
+            return self.open_op(Op::CompareMouse(Box::new(data)), w, cx);
+        };
+        live.preview_token += 1;
+        let token = live.preview_token;
+        data.token = token;
+        let reader = live.reader.clone();
+        self.open_op(Op::CompareMouse(Box::new(data)), w, cx);
+        if cfg!(test) {
+            return;
+        }
+        let Some(reader) = reader else { return self.open_op(Op::Error("Le moteur est indisponible.".into()), w, cx) };
+        let task = cx.background_spawn(async move {
+            let read = |t: &PresetTarget| -> Result<Saved, String> {
+                let buttons = reader.razer_buttons(&t.unit, t.profile)?;
+                // Check the serial, occupied slots and active profile after the button read.
+                let dpi = reader.dpi_presets(t.clone())?;
+                Ok(Saved { buttons, dpi })
+            };
+            Ok([read(&targets[0])?, read(&targets[1])?])
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |studio, cx| {
+                studio.finish_mouse_comparison(token, result);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn finish_mouse_comparison(&mut self, token: u64, result: Result<[Saved; 2], String>) {
+        let Some(Op::CompareMouse(data)) = &mut self.modal else { return };
+        if data.token != token || data.result.is_some() {
+            return;
+        }
+        data.result = Some(result.and_then(|pair| {
+            if pair.iter().zip(&data.targets).any(|(p, t)| p.dpi.profile() != t.profile || p.buttons.is_empty()) {
+                return Err("Lecture incomplète. Actualise la souris avec ⌘R.".into());
+            }
+            Ok(pair)
+        }));
+    }
+
+    pub(super) fn mouse_comparison_panel(&self, data: &Comparison, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let s = &self.session;
+        if !self.comparison_current(&data.targets) {
+            return col().child(text(STALE, 14., t.sub));
+        }
+        let p = s.native_profiles().unwrap();
+        let [left, right] = &data.targets;
+        let mut slots = segments(t);
+        for slot in &p.slots {
+            let n = slot.number;
+            if n == left.profile || self.preset_target(n).is_none() {
+                continue;
+            }
+            let on = n == right.profile;
+            slots = slots.child(
+                segment(
+                    t,
+                    on,
+                    ("compare-slot", usize::from(n)),
+                    format!("Comparer avec le profil {n}"),
+                    cx,
+                    move |s, w, cx| {
+                        if !on {
+                            s.compare_mouse(n, w, cx);
+                        }
+                    },
+                )
+                .px(px(12.))
+                .child(bold(n.to_string(), 13., t.segment_ink(on))),
+            );
+        }
+        let mut filters = segments(t);
+        for (all, label) in [(false, "Différences"), (true, "Tout")] {
+            let on = data.all == all;
+            filters = filters.child(
+                segment(t, on, ("compare-filter", all as usize), label, cx, move |s, _, _| {
+                    if let Some(Op::CompareMouse(d)) = &mut s.modal {
+                        d.all = all;
+                        s.dialog_scroll = ScrollHandle::new();
+                    }
+                })
+                .px(px(12.))
+                .child(bold(label, 12., t.segment_ink(on))),
+            );
+        }
+        let panel = col().gap(px(12.)).child(
+            row()
+                .gap(px(10.))
+                .child(text(format!("Profil {} comparé au profil", left.profile), 13., t.sub))
+                .child(slots)
+                .child(gap())
+                .child(filters),
+        );
+        let pair = match &data.result {
+            None => return panel.child(text("Lecture des deux profils sur la souris…", 14., t.sub)),
+            Some(Err(_)) => {
+                return panel.child(text(
+                    "Lecture incomplète. Ferme cette fenêtre, puis actualise la souris avec ⌘R.",
+                    14.,
+                    t.sub,
+                ));
+            }
+            Some(Ok(pair)) => pair,
+        };
+        // The editor's preview may still be loading. Physical labels belong to
+        // the model, not to the assignments in either of the compared slots.
+        let names = s
+            .unit()
+            .reading
+            .as_ref()
+            .unwrap()
+            .base
+            .iter()
+            .filter_map(|c| {
+                let number = p.buttons.get(&c.id)?;
+                Some((*number, if s.unit().kind == Device::Naga { c.naga_title() } else { c.name.clone() }))
+            })
+            .collect();
+        let rows = entries(pair, &names);
+        let count = rows.iter().filter(|r| r.different).count();
+        let missing = rows.iter().filter(|r| r.incomplete).count();
+        let mut header = row().px(px(10.)).gap(px(10.)).child(bold("En mémoire", 13., t.sub).w(px(208.)));
+        for target in &data.targets {
+            let n = target.profile;
+            let name = &p.slots.iter().find(|slot| slot.number == n).unwrap().name;
+            let label = if name == &format!("Profil {n}") { name.clone() } else { format!("{n} · {name}") };
+            header = header.child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(7.))
+                    .child(bold(label, 14., t.text).min_w_0().truncate())
+                    .when(n == target.active, |d| d.child(text("Actif", 12., t.green).flex_shrink_0())),
+            );
+        }
+        let mut list = col()
+            .id("mouse-compare-list")
+            .overflow_y_scroll()
+            .track_scroll(&self.dialog_scroll)
+            .max_h(px(310.))
+            .gap(px(3.));
+        let mut group = "";
+        for (i, r) in rows.iter().enumerate() {
+            if !data.all && !r.different && !r.incomplete {
+                continue;
+            }
+            if group != r.group {
+                group = r.group;
+                list = list.child(section(group, t).py(px(8.)).flex_shrink_0());
+            }
+            let hint = format!("{} · {} · {} / {}", group, r.name, r.values[0], r.values[1]);
+            let mut item = row()
+                .id(("comparison-row", i))
+                .test_support()
+                .aria_label(hint.clone())
+                .h(px(34.))
+                .flex_shrink_0()
+                .px(px(10.))
+                .gap(px(10.))
+                .rounded(px(7.))
+                .when(r.different, |d| d.bg(rgb(t.raised)))
+                .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                .child(text(r.name.clone(), 13., t.sub).w(px(208.)).truncate());
+            for value in &r.values {
+                item = item.child(
+                    bold(value.clone(), 13., if r.incomplete { t.dim } else { t.text }).flex_1().min_w_0().truncate(),
+                );
+            }
+            list = list.child(item);
+        }
+        if group.is_empty() {
+            list = list.child(
+                text("Aucune différence entre les affectations et les paliers lus.", 14., t.sub)
+                    .py(px(24.))
+                    .text_center(),
+            );
+        }
+        let mut summary = match count {
+            0 => "Aucune différence confirmée".to_owned(),
+            1 => "1 différence".to_owned(),
+            n => format!("{n} différences"),
+        };
+        if missing > 0 {
+            summary.push_str(&format!(" · {missing} à vérifier"));
+        }
+        panel.child(line(t)).child(header).child(list).child(line(t)).child(
+            row().child(bold(summary, 13., t.text)).child(gap()).child(text(
+                "Lecture seule · Brouillons exclus",
+                12.,
+                t.sub,
+            )),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, BTreeMap, ButtonActions, Saved, demo, entries};
+    #[test]
+    fn compares_saved_axes_and_layers_by_id_without_equating_unknowns() {
+        let button = |button| ButtonActions { button, normal: Action::Disabled, hypershift: Action::Hypershift };
+        let a = Saved { buttons: vec![button(4), button(5), button(6)], dpi: demo::presets(1) };
+        let mut b = Saved {
+            buttons: vec![button(5), button(4)],
+            dpi: demo::presets(2).edit(&[(400, 450), (800, 800)]).unwrap().after().clone(),
+        };
+        b.buttons[0].normal = Action::Unknown { kind: 0x11, data: vec![0] };
+        b.buttons[1].hypershift = Action::ScrollMode;
+        let rows = entries(&[a, b], &BTreeMap::new());
+        assert_eq!(rows[0].values, ["Palier 3", "Palier 2"]);
+        assert_eq!(rows[1].values, ["400", "400 × 450"]);
+        assert_eq!(rows[3].values, ["1600", "Absent"]);
+        assert_eq!(rows.iter().filter(|r| r.different).count(), 6);
+        assert_eq!(rows.iter().filter(|r| r.incomplete).count(), 3);
+        assert!(rows.iter().any(|r| r.group == "Hypershift" && r.name == "Bouton 0x04" && r.different));
+    }
+}

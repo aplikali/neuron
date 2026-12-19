@@ -18,6 +18,7 @@ pub enum Op {
     EditStick(keymaps::StickEdit),
     ReadingKeymaps(u64),
     TartarusSticks(keymaps::Comparison),
+    CompareMouse(Box<mouse_comparison::Comparison>),
     ReadingPresets(u64),
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
@@ -86,6 +87,7 @@ impl Op {
             Via(_) => "NuPhy Air75 V2 · Mémoire du clavier",
             TartarusKeymaps | ReadingKeymaps(_) => "Dispositions du Tartarus",
             TartarusSticks(_) => "Stick par profil embarqué",
+            CompareMouse(_) => "Comparer les profils embarqués",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
@@ -309,7 +311,7 @@ impl Studio {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
             RemoveBinding(entry) => self.remove_binding(&entry, cx),
-            ManageNative | NativeDrafts => (),
+            ManageNative | NativeDrafts | CompareMouse(_) => (),
             CreateNative => {
                 if s.can_create_slot() {
                     self.run(Cmd::Create, cx)
@@ -486,6 +488,9 @@ impl Studio {
         if let Polling(target, hz) = op {
             return frame.child(panel.child(self.polling_panel(target, *hz, cx)));
         }
+        if let CompareMouse(data) = op {
+            return frame.child(panel.w(px(760.)).child(self.mouse_comparison_panel(data, cx)));
+        }
         if let Presets(draft) = op {
             return frame.child(panel.w(px(540.)).child(self.preset_panel(draft, cx)));
         }
@@ -584,6 +589,7 @@ impl Studio {
                 && let Some(b) = self.preset_button(s.native_number(), cx)
             {
                 actions = actions.child(b);
+                actions = actions.children(self.mouse_comparison_button(cx));
             }
             if *op == Profiles && !s.native {
                 actions = actions.child(

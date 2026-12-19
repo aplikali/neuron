@@ -586,6 +586,17 @@ Only readable settings appear. Bluetooth is not supported here.
 A rapid second mode change may be acknowledged without taking effect. Neuron checks the
 actual mode and reports an unconfirmed change instead of repeating the command.
 
+### Compare onboard mouse profiles
+
+In the Basilisk or Naga editor, preview a profile and choose **Comparer les profils**
+from the onboard profile selector or the **…** menu.
+The left column follows the preview. Choose another occupied slot on the right.
+Neuron reads both stored DPI tables, including the saved stage, and both layers
+of button assignments over USB or HyperSpeed. **Différences** keeps unread or
+unrecognized entries visible for review. **Tout** includes matching assignments.
+The comparison excludes unsaved drafts and live sensitivity. It never activates
+a profile or edits the mouse. Close and reopen it to read the profiles again.
+
 ### Saved DPI stages
 
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use

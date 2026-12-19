@@ -20,10 +20,10 @@ impl Area {
     }
 }
 
-impl Session {
+impl model::Control {
     // Use physical ids even when the profile has duplicate or reassigned buttons.
-    fn naga_position(&self, index: usize) -> (Area, Option<u8>) {
-        let id = &self.controls()[index].id.0;
+    fn naga_position(&self) -> (Area, Option<u8>) {
+        let id = &self.id.0;
         for (prefix, n) in [("plate2_", 2), ("plate6_", 6), ("side_", 12)] {
             if let Some(number) = id.strip_prefix(prefix) {
                 return (Area::Plate(n), number.parse().ok());
@@ -32,19 +32,33 @@ impl Session {
         (Area::Top, None)
     }
 
+    fn naga_button_name(&self) -> String {
+        match self.naga_position() {
+            (Area::Plate(6 | 12), Some(n)) => format!("Bouton {n}"),
+            _ => self.name.clone(),
+        }
+    }
+
+    pub(super) fn naga_title(&self) -> String {
+        format!("{} · {}", self.naga_position().0.label(), self.naga_button_name())
+    }
+}
+
+impl Session {
     fn fitted_plate(&self) -> Option<u8> {
         self.unit().reading.as_ref()?.naga_plate_buttons
     }
 
+    fn naga_position(&self, index: usize) -> (Area, Option<u8>) {
+        self.controls()[index].naga_position()
+    }
+
     pub(super) fn naga_button_name(&self, index: usize) -> String {
-        match self.naga_position(index) {
-            (Area::Plate(6 | 12), Some(n)) => format!("Bouton {n}"),
-            _ => self.list_name(index),
-        }
+        self.controls()[index].naga_button_name()
     }
 
     pub(super) fn naga_title(&self, index: usize) -> String {
-        format!("{} · {}", self.naga_position(index).0.label(), self.naga_button_name(index))
+        self.controls()[index].naga_title()
     }
 
     pub(super) fn naga_results(&self, mut area: Area, query: &str) -> Vec<usize> {

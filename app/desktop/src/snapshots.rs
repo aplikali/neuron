@@ -9,6 +9,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
     cx.spawn_in(window, async move |view, cx| {
         let scenes = [
             "mouse",
+            "mouse-comparison",
             "preferences-dark",
             "preferences-light",
             "shortcuts",
@@ -344,6 +345,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             view.update_in(cx, |studio, w, cx| {
                 match name {
                     "mouse" => {
+                        studio.session.native = true;
+                        studio.compare_mouse(2, w, cx);
+                    }
+                    "mouse-comparison" => {
+                        studio.close_op(w, cx);
+                        studio.session.native = false;
                         studio.toggle_preference(preferences::Setting::Profile, w, cx);
                         studio.open_preferences(w, cx);
                     }

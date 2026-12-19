@@ -8446,3 +8446,82 @@ fn mouse_settings_wheel_notification_keeps_the_loaded_inactive_slot(cx: &mut Tes
         })
     });
 }
+
+#[gpui_kit::test]
+fn mouse_comparison_excludes_drafts_and_preserves_the_preview(cx: &mut TestAppContext) {
+    use super::{editor::Op, native::Value};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.native = true;
+            studio.select_native_profile(1, cx);
+            let s = &mut studio.session;
+            s.selected = s.controls().iter().position(|c| c.position == 3).unwrap();
+            s.stage(Value::Button(Action::Disabled));
+            assert_eq!(s.native_count(), 1);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native-profiles", cx);
+        w.click("compare-mouse", cx);
+        assert!(matches!(view.read(cx).modal, Some(Op::CompareMouse(_))));
+        assert_eq!(w.find(("compare-slot", 1usize)).selected(), Some(true));
+        assert!(w.try_find(("comparison-row", 0usize)).is_none());
+        let label = w.find(("comparison-row", 8usize)).label().unwrap().to_string();
+        assert!(label.contains("F13") && !label.contains("Désactivé"), "{label}");
+        w.click(("compare-filter", 1usize), cx);
+        assert!(w.find(("comparison-row", 0usize)).visible());
+        w.press("escape", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.native_number(), Some(2));
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+        assert_eq!(s.native_count(), 1);
+        assert_eq!(s.control().position, 3);
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_comparison_discards_late_replies_and_invalidates_on_refresh(cx: &mut TestAppContext) {
+    use super::{editor::Op, mouse_comparison::Saved};
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            let mut inv = reading(&["razer:B2222"]);
+            inv.devices[0].location = Some(42);
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.native = true;
+            studio.select_native_profile(2, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("manage-native", cx);
+        w.click("compare-mouse", cx);
+        assert_eq!(w.find(("compare-slot", 1usize)).selected(), Some(true));
+        let old = view.read(cx).live.as_ref().unwrap().preview_token;
+        w.click(("compare-slot", 3usize), cx);
+        assert_eq!(w.find(("compare-slot", 3usize)).selected(), Some(true));
+        view.update(cx, |studio, cx| {
+            let token = studio.live.as_ref().unwrap().preview_token;
+            let source = studio.session.native_profiles().unwrap().slots[0].mappings.clone();
+            assert!(!source.is_empty());
+            studio.finish_mouse_comparison(old, Err("late".into()));
+            studio.finish_mouse_comparison(
+                token,
+                Ok([5, 3].map(|n| Saved { buttons: source.clone(), dpi: super::demo::presets(n) })),
+            );
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(("compare-filter", 1usize), cx);
+        assert!(w.find(("comparison-row", 0usize)).visible());
+        view.update(cx, |studio, cx| {
+            studio.live.as_mut().unwrap().busy = true;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find(("comparison-row", 0usize)).is_none());
+        assert!(matches!(view.read(cx).modal, Some(Op::CompareMouse(_))));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert_eq!(view.read(cx).session.native_number(), Some(5));
+    });
+}
