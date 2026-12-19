@@ -10,6 +10,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
         let scenes = [
             "mouse",
             "mouse-comparison",
+            "mouse-copy",
             "preferences-dark",
             "preferences-light",
             "shortcuts",
@@ -202,6 +203,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "mouse-copy" {
+                        w.click(("comparison-row", 8usize), cx);
+                        w.click(("comparison-row", 20usize), cx);
+                    }
                     if name == "generic-tkl" {
                         w.click(("keyboard-format", 1usize), cx);
                     }
@@ -348,7 +353,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.session.native = true;
                         studio.compare_mouse(2, w, cx);
                     }
-                    "mouse-comparison" => {
+                    "mouse-comparison" => (),
+                    "mouse-copy" => {
                         studio.close_op(w, cx);
                         studio.session.native = false;
                         studio.toggle_preference(preferences::Setting::Profile, w, cx);

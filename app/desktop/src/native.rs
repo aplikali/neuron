@@ -1,5 +1,8 @@
 //! Separate undo logs per physical unit, onboard slot and Tartarus keymap. Each patch retains the
 //! original firmware assignment even when an inventory scan replaces the view.
+mod mouse_copy;
+pub(super) use mouse_copy::action_at;
+
 use super::*;
 use neuron_core::{DeviceId, InputId, LayerMode, Signal};
 use neuron_devices::{

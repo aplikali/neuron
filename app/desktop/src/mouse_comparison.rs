@@ -1,5 +1,5 @@
-//! A comparison is a separate read of two stored slots. It never feeds the
-//! active table, a draft baseline or the editor's slot selection.
+//! Compare stored slots independently of the live table and pending edits.
+//! Only an explicit copy adds a batch to the displayed profile's draft.
 use super::*;
 use editor::Op;
 use gpui_kit::base::TestSupportExt;
@@ -20,6 +20,7 @@ pub(super) struct Comparison {
     token: u64,
     result: Option<Result<[Saved; 2], String>>,
     all: bool,
+    selected: BTreeSet<native::Location>,
 }
 
 const STALE: &str = "La souris ou les profils ont changé. Ferme cette fenêtre et actualise avec ⌘R.";
@@ -30,6 +31,7 @@ struct Button {
 }
 
 struct Entry {
+    at: Option<native::Location>,
     group: &'static str,
     name: String,
     values: [String; 2],
@@ -40,6 +42,7 @@ struct Entry {
 fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
     let [a, b] = pair;
     let mut rows = vec![Entry {
+        at: None,
         group: "Sensibilité",
         name: "Palier sélectionné".into(),
         values: [a, b].map(|p| format!("Palier {}", p.dpi.selected())),
@@ -49,6 +52,7 @@ fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
     for i in 0..a.dpi.axes().len().max(b.dpi.axes().len()) {
         let values = [a, b].map(|p| p.dpi.axes().nth(i));
         rows.push(Entry {
+            at: None,
             group: "Sensibilité",
             name: format!("Palier {} · DPI", i + 1),
             different: values[0] != values[1],
@@ -59,18 +63,13 @@ fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
     let buttons: BTreeSet<_> = pair.iter().flat_map(|p| p.buttons.iter().map(|b| b.button)).collect();
     let mut buttons: Vec<_> = buttons.into_iter().collect();
     buttons.sort_by_key(|id| names.get(id).map_or(u8::MAX, |b| b.area));
-    for group in ["Standard", "Hypershift"] {
+    for (layer, group) in ["Standard", "Hypershift"].into_iter().enumerate() {
         for &id in &buttons {
-            let actions = [a, b].map(|p| {
-                let mut matches = p.buttons.iter().filter(|b| b.button == id);
-                let b = matches.next().ok_or("Non lu")?;
-                if matches.next().is_some() {
-                    return Err("Ambigu");
-                }
-                Ok(if group == "Standard" { &b.normal } else { &b.hypershift })
-            });
+            let at = (layer, usize::from(id));
+            let actions = [a, b].map(|p| native::action_at(&p.buttons, at));
             let incomplete = actions.iter().any(|a| matches!(a, Err(_) | Ok(Action::Unknown { .. })));
             rows.push(Entry {
+                at: Some(at),
                 group,
                 name: names.get(&id).map(|b| b.name.clone()).unwrap_or_else(|| format!("Bouton 0x{id:02X}")),
                 different: !incomplete && actions[0] != actions[1],
@@ -133,7 +132,7 @@ impl Studio {
         }
         let all = matches!(&self.modal, Some(Op::CompareMouse(d)) if d.all);
         self.dialog_scroll = ScrollHandle::new();
-        let mut data = Comparison { targets: targets.clone(), token: 0, result: None, all };
+        let mut data = Comparison { targets: targets.clone(), token: 0, result: None, all, selected: BTreeSet::new() };
         let Some(live) = &mut self.live else {
             let slots = &self.session.native_profiles().unwrap().slots;
             data.result = Some(Ok(targets.map(|t| {
@@ -189,6 +188,20 @@ impl Studio {
             }
             Ok(pair)
         }));
+    }
+
+    fn stage_comparison(&mut self, expected: &Comparison, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Op::CompareMouse(current)) = &self.modal else { return };
+        if current.as_ref() != expected || self.is_saving() || !self.comparison_current(&expected.targets) {
+            return;
+        }
+        let Some(Ok(pair)) = &expected.result else { return };
+        if self.session.stage_mouse_buttons(pair, &expected.selected) {
+            self.close_op(w, cx);
+            self.reconcile_list_focus();
+        } else {
+            self.open_op(Op::Error("Le profil ou le brouillon a changé. Aucun bouton copié.".into()), w, cx);
+        }
     }
 
     pub(super) fn mouse_comparison_panel(&self, data: &Comparison, cx: &Context<Self>) -> Div {
@@ -289,6 +302,7 @@ impl Studio {
         let rows = entries(pair, &names);
         let count = rows.iter().filter(|r| r.different).count();
         let missing = rows.iter().filter(|r| r.incomplete).count();
+        let copying = s.native && !self.is_saving() && !s.native_conflicts();
         let mut header = row().px(px(10.)).gap(px(10.)).child(bold("En mémoire", 13., t.sub).w(px(208.)));
         for target in &data.targets {
             let n = target.profile;
@@ -318,7 +332,32 @@ impl Studio {
                 group = r.group;
                 list = list.child(section(group, t).py(px(8.)).flex_shrink_0());
             }
-            let hint = format!("{} · {} · {} / {}", group, r.name, r.values[0], r.values[1]);
+            let mut hint = format!("{} · {} · {} / {}", group, r.name, r.values[0], r.values[1]);
+            let location = r.at.filter(|&at| {
+                if !copying || !r.different {
+                    return false;
+                }
+                if let Err(reason) = s.can_copy_mouse_button(pair, at) {
+                    hint.push_str(&format!(" · {reason}"));
+                    return false;
+                }
+                true
+            });
+            let checked = location.is_some_and(|at| data.selected.contains(&at));
+            let token = data.token;
+            let source = right.profile;
+            let mut name = row().w(px(208.)).gap(px(8.));
+            if location.is_some() {
+                name = name.child(
+                    div()
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(if checked { t.text } else { t.dim }))
+                        .when(checked, |d| d.bg(rgb(t.text)).child(icon("check", 14., t.bg))),
+                );
+            }
             let mut item = row()
                 .id(("comparison-row", i))
                 .test_support()
@@ -329,8 +368,25 @@ impl Studio {
                 .gap(px(10.))
                 .rounded(px(7.))
                 .when(r.different, |d| d.bg(rgb(t.raised)))
+                .when_some(location, |d, at| {
+                    d.role(Role::CheckBox)
+                        .aria_toggled(if checked { accesskit::Toggled::True } else { accesskit::Toggled::False })
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(Op::CompareMouse(data)) = &mut s.modal
+                                && data.token == token
+                                && data.targets[1].profile == source
+                            {
+                                if !data.selected.remove(&at) {
+                                    data.selected.insert(at);
+                                }
+                                cx.notify();
+                            }
+                        }))
+                })
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                .child(text(r.name.clone(), 13., t.sub).w(px(208.)).truncate());
+                .child(name.child(text(r.name.clone(), 13., t.sub).min_w_0().truncate()));
             for value in &r.values {
                 item = item.child(
                     bold(value.clone(), 13., if r.incomplete { t.dim } else { t.text }).flex_1().min_w_0().truncate(),
@@ -353,13 +409,37 @@ impl Studio {
         if missing > 0 {
             summary.push_str(&format!(" · {missing} à vérifier"));
         }
-        panel.child(line(t)).child(header).child(list).child(line(t)).child(
-            row().child(bold(summary, 13., t.text)).child(gap()).child(text(
-                "Lecture seule · Brouillons exclus",
-                12.,
-                t.sub,
-            )),
-        )
+        let mut footer = row().h(px(34.)).gap(px(10.)).child(bold(summary, 13., t.text)).child(gap());
+        let n = data.selected.len();
+        if n > 0 && copying && data.selected.iter().all(|&at| s.can_copy_mouse_button(pair, at).is_ok()) {
+            let expected = data.clone();
+            let label = format!("Ajouter au brouillon ({n})");
+            footer =
+                footer.child(text(format!("Profil {} → Profil {}", right.profile, left.profile), 13., t.sub)).child(
+                    button("stage-comparison", label.clone(), cx, move |s, w, cx| {
+                        s.stage_comparison(&expected, w, cx);
+                    })
+                    .h(px(34.))
+                    .px(px(12.))
+                    .bg(rgb(t.text))
+                    .child(bold(label, 13., t.bg)),
+                );
+        } else {
+            let hint = if !s.native {
+                "Pour copier des boutons, ouvre l’éditeur de la souris."
+            } else if n > 0 || !copying {
+                "Vérifie le profil et son brouillon avant de copier."
+            } else if rows
+                .iter()
+                .any(|r| r.different && r.at.is_some_and(|at| s.can_copy_mouse_button(pair, at).is_ok()))
+            {
+                "Coche les boutons à copier du profil de droite vers celui de gauche."
+            } else {
+                "Lecture seule · Brouillons exclus"
+            };
+            footer = footer.child(text(hint, 12., t.sub));
+        }
+        panel.child(line(t)).child(header).child(list).child(line(t)).child(footer)
     }
 }
 
