@@ -3622,6 +3622,7 @@ fn direct_dpi_keeps_atypical_readings_but_requires_both_axes_for_a_change(cx: &m
         w.click("dpi-edit", cx);
         assert_eq!(w.find("dpi-error").label(), Some("À corriger · Y"));
         assert_eq!(w.find(("dpi-stage", 3usize)).label(), Some("Palier 3 actif · 1600 DPI"));
+        assert!(w.find("confirm-op").bounds().bottom() <= px(620.));
         w.input("2400", cx);
         w.click("confirm-op", cx);
         let Some(super::editor::Op::Sensitivity(draft)) = &view.read(cx).modal else { panic!() };
@@ -8273,7 +8274,7 @@ fn saved_dpi_allows_an_atypical_value_only_on_its_original_axis(cx: &mut TestApp
         w.click("confirm-op", cx);
         assert!(w.try_find("write-presets").is_none());
         w.click(("preset-axes", 0usize), cx);
-        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 1 (Y)"));
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 1 (Y copié depuis X)"));
         w.click("confirm-op", cx);
         assert!(w.try_find("write-presets").is_none());
         w.click(("preset-axes", 0usize), cx);

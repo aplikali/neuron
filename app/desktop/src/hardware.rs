@@ -42,6 +42,7 @@ impl DpiAxes {
         match (valid(x, saved.map(|a| a.0)), valid(y, saved.map(|a| a.1))) {
             (true, true) => None,
             (false, true) => Some("X"),
+            (true, false) if self.y.is_none() => Some("Y copié depuis X"),
             (true, false) => Some("Y"),
             (false, false) => Some("X et Y"),
         }
@@ -69,7 +70,7 @@ impl DpiAxes {
                 .child(field(&self.x, "DPI X"))
                 .child(bold("Y", 13., t.sub))
                 .child(field(y, "DPI Y"));
-            "Lier à X"
+            "Lier Y à X"
         } else {
             fields = fields.child(field(&self.x, "DPI X et Y"));
             "Séparer X et Y"

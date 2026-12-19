@@ -326,7 +326,7 @@ impl Studio {
                         .child(text("Y", 12., t.sub))
                         .child(div().w(px(77.)).child(Input::new(y).aria_label(format!("Palier {} DPI Y", i + 1))));
                 }
-                let action = if f.y.is_some() { "Lier à X" } else { "Séparer X et Y" };
+                let action = if f.y.is_some() { "Lier Y à X" } else { "Séparer X et Y" };
                 list = list.child(
                     row.child(gap()).child(
                         button(("preset-axes", i), action, cx, move |s, w, cx| {
