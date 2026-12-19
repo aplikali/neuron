@@ -13,6 +13,7 @@ pub(crate) struct Copies {
 enum State {
     Reading,
     Saving,
+    SavedAfterChange,
     Failed(String),
     Ready(Rc<History>),
 }
@@ -88,11 +89,13 @@ impl Studio {
                 dpi: slot.demo_presets.clone().unwrap_or_else(|| demo::presets(slot.number)),
             }
         };
+        let ids = |buttons: &[ButtonActions]| buttons.iter().map(|b| b.button).collect::<BTreeSet<_>>();
+        let expected = ids(&current.buttons);
         let copies = self
             .demo_copies
             .iter()
             .rev()
-            .filter(|(t, _)| t.unit == target.unit && t.profile == target.profile)
+            .filter(|(t, item)| t.unit == target.unit && t.profile == target.profile && ids(&item.buttons) == expected)
             .take(32)
             .map(|(_, item)| item.clone())
             .collect();
@@ -162,7 +165,11 @@ impl Studio {
         }
         data.state =
             if current.as_ref() != Some(&data.target) || self.live.as_ref().is_none_or(|l| l.preview_token != token) {
-                State::Failed(STALE.into())
+                if data.state == State::Saving && result.is_ok() {
+                    State::SavedAfterChange
+                } else {
+                    State::Failed(STALE.into())
+                }
             } else {
                 result.map_or_else(State::Failed, |h| State::Ready(Rc::new(h)))
             };
@@ -200,14 +207,18 @@ impl Studio {
 
     pub(crate) fn mouse_copies_panel(&self, data: &Copies, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        const SAVED: &str = "Copie enregistrée. Ferme cette fenêtre et actualise avec ⌘R.";
         if self.copies_target().as_ref() != Some(&data.target) {
-            return text(STALE, 13., t.sub);
+            let saved = data.state == State::SavedAfterChange || matches!(&data.state, State::Ready(h) if h.saved);
+            let message = if saved { SAVED } else { STALE };
+            return text(message, 13., t.sub);
         }
         let title = format!("Profil {} · {}", data.target.profile, self.session.unit().name);
         let mut panel = col().gap(px(12.)).child(bold(title, 14., t.text).truncate());
         let h = match &data.state {
             State::Reading => return panel.child(text("Lecture du profil et des copies locales…", 13., t.sub)),
             State::Saving => return panel.child(text("Enregistrement sur ce Mac…", 13., t.sub)),
+            State::SavedAfterChange => return text(SAVED, 13., t.sub),
             State::Failed(message) => return panel.child(text(message.clone(), 13., t.sub)),
             State::Ready(h) => h,
         };
@@ -379,6 +390,11 @@ mod tests {
                 studio.finish_copies(last, Ok(history()));
                 let Some(Op::MouseCopies(data)) = &studio.modal else { panic!() };
                 assert!(matches!(data.state, State::Failed(_)));
+                let Some(Op::MouseCopies(data)) = &mut studio.modal else { panic!() };
+                data.state = State::Saving;
+                studio.finish_copies(last, Ok(History { saved: true, ..history() }));
+                let Some(Op::MouseCopies(data)) = &studio.modal else { panic!() };
+                assert!(matches!(data.state, State::SavedAfterChange));
                 assert!(studio.live.as_ref().unwrap().test_command.is_none());
             });
         })

@@ -41,6 +41,11 @@ enum Layer {
 
 impl Layer {
     fn capture(action: &Action) -> io::Result<Self> {
+        // A zero axis is not a usable clutch. Keep the rest of the profile
+        // while making this assignment unavailable for staging.
+        if matches!(action, Action::DpiClutch { x: 0, .. } | Action::DpiClutch { y: 0, .. }) {
+            return Ok(Self::Unknown);
+        }
         Self::validate(action)?;
         Ok(match action {
             Action::Unknown { .. } => Self::Unknown,
@@ -199,7 +204,12 @@ fn publish(dir: &OwnedFd, stem: &str, bytes: &[u8]) -> io::Result<()> {
             .write_all(bytes)
             .and_then(|()| file.sync_all())
             .and_then(|()| fs::linkat(dir, &temp, dir, &name, AtFlags::empty()).map_err(io::Error::from));
-        fs::unlinkat(dir, &temp, AtFlags::empty())?;
+        // Once published, cleanup cannot undo the save. An orphaned
+        // staging name is excluded from discovery.
+        let cleanup = fs::unlinkat(dir, &temp, AtFlags::empty());
+        if result.is_err() {
+            cleanup?;
+        }
         match result {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             _ => return result,
@@ -292,6 +302,22 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_clutch_axis_marks_only_that_assignment_unknown() {
+        let home = tempfile::tempdir().unwrap();
+        let config = Config::new(home.path());
+        let mut saved = buttons();
+        saved[0].normal = Action::DpiClutch { x: 0, y: 400 };
+        saved[0].hypershift = Action::DpiClutch { x: 400, y: 0 };
+        config.save_mouse_snapshot(&mouse(), &saved, &dpi()).unwrap();
+        let copies = config.mouse_snapshots(&mouse(), &saved).unwrap();
+        assert_eq!(copies.len(), 1);
+        let b = &copies[0].buttons;
+        assert!(matches!(b[0].normal, Action::Unknown { .. }));
+        assert!(matches!(b[0].hypershift, Action::Unknown { .. }));
+        assert_eq!(b[1], saved[1]);
+    }
+
+    #[test]
     fn invalid_inputs_never_create_a_backup() {
         let home = tempfile::tempdir().unwrap();
         let config = Config::new(home.path());
@@ -305,9 +331,6 @@ mod tests {
         invalid(&PresetTarget { address: "1532:00aa".into(), ..mouse() }, &buttons());
         let other = PresetTarget { profile: 1, ..mouse() };
         assert!(config.save_mouse_snapshot(&other, &buttons(), &dpi()).is_err());
-        let mut bad = buttons();
-        bad[0].normal = Action::DpiClutch { x: 0, y: 1 };
-        assert!(config.save_mouse_snapshot(&mouse(), &bad, &dpi()).is_err());
         assert!(!home.path().join("backups").exists());
     }
 

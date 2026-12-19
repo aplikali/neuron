@@ -665,7 +665,7 @@ choose **Copies locales** from the profile selector or **…**. Neuron reads
 the saved Standard and Hypershift assignments and the stored DPI table.
 **Créer une copie locale** saves that reading on this Mac. Reopen the panel
 to get a new reading. The copy excludes drafts, live sensitivity, lighting
-and power settings. It keeps decoded values only. Unrecognized actions
+and power settings. It keeps decoded values only. Unrecognized actions and clutches with a zero axis
 appear as **Non reconnu** and their payloads are discarded.
 
 **Comparer** shows the slot as read when the panel opened on the left and
@@ -681,7 +681,12 @@ On Unix, the panel lists the latest 32 compatible copies in UTC order.
 Neuron stores each copy as a separate `mouse-snapshot-*.txt` JSON file
 in the configuration directory's `backups` folder. It only opens regular
 files up to 16 KiB, skips invalid copies and refuses symbolic links.
+The configuration directory and its `backups` folder must be real directories.
 The shared directory limit is 4,096 entries. Saving never replaces a copy.
+To free space, quit Neuron and use ⇧⌘G in Finder to open
+`~/Library/Application Support/com.aplikali.neuron/backups`. Move old
+`mouse-snapshot-*.txt` files to an archive outside that folder. Leave the
+automatic backups in place.
 
 ### Saved DPI stages
 
