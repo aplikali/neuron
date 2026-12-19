@@ -1,7 +1,11 @@
-//! Naga V3 Pro receiver (1532:00e8) only. The first argument is an observed
+//! On the Naga V3 Pro receiver (1532:00e8), the first argument is an observed
 //! constant. The returned byte has no assumed scale or profile association.
 //! [OpenSnek observations](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/README.md#lighting)
 //! and [probe log](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L337-L352).
+//!
+//! Basilisk V3 Pro 00aa/00ab uses the numbered bank and a different third LED.
+//! [Bank observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L535-L563)
+//! and [zone format](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROFILE_CRUD_SPEC.md#L340-L357).
 use super::report::{Command, REPORT_LEN, Reply, Status, TRANSACTION_ID, commands};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,12 +15,21 @@ pub enum Zone {
     Plate12 = 0x05,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasiliskZone {
+    Wheel = 0x01,
+    Logo = 0x04,
+    Underglow = 0x0a,
+}
+
 /// The only requests used during an inspection, including identity checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Query {
     Serial,
     Plate,
     Brightness(Zone),
+    ActiveProfile,
+    Basilisk { profile: u8, zone: BasiliskZone },
 }
 
 impl Query {
@@ -24,6 +37,8 @@ impl Query {
         match self {
             Self::Serial => commands::serial(),
             Self::Plate => commands::naga_plate(),
+            Self::ActiveProfile => commands::active_profile(),
+            Self::Basilisk { profile, zone } => Command::new(0x0f, 0x84, 3, &[profile, zone as u8, 0]),
             Self::Brightness(zone) => Command::new(0x0f, 0x84, 3, &[1, zone as u8, 0]),
         }
     }
@@ -50,7 +65,7 @@ impl Query {
                 _ => return None,
             }
             // All three reads share a command ID. Ignore a delayed zone reply.
-            if let Self::Brightness(_) = self {
+            if matches!(self, Self::Brightness(_) | Self::Basilisk { .. }) {
                 if reply.args[0] != cmd.args[0] {
                     return None;
                 }
@@ -68,6 +83,28 @@ impl Query {
 mod tests {
     use super::super::report::checksum;
     use super::*;
+
+    #[test]
+    fn basilisk_brightness_requires_the_numbered_bank_and_zone() {
+        use BasiliskZone::*;
+        for profile in 1..=5 {
+            for (zone, led) in [(Wheel, 1), (Logo, 4), (Underglow, 10)] {
+                let q = Query::Basilisk { profile, zone };
+                let mut packet = q.report();
+                assert_eq!(&packet[..11], &[0, 0x1f, 0, 0, 0, 3, 0x0f, 0x84, profile, led, 0]);
+                packet[0] = 2;
+                packet[10] = 0x60;
+                packet[88] = checksum(&packet);
+                assert_eq!(q.answer([packet]).unwrap().args[2], 0x60);
+                for (i, bad) in [(8, 0), (8, profile % 5 + 1), (9, 5)] {
+                    let mut other = packet;
+                    other[i] = bad;
+                    other[88] = checksum(&other);
+                    assert!(q.answer([other]).is_none());
+                }
+            }
+        }
+    }
 
     #[test]
     fn naga_brightness_receiver_examples() {

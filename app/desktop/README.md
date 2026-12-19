@@ -566,6 +566,22 @@ write and reads the rate back. If confirmation fails, refresh with ⌘R before
 trying again. The displayed value is the configured rate, not a measurement
 of USB traffic. No profile switch or DPI write is involved.
 
+### Basilisk V3 Pro brightness
+
+On an identified Basilisk V3 Pro over cable (`1532:00aa`) or HyperSpeed
+(`1532:00ab`), open **Réglages → Éclairage → Lire la luminosité**.
+**Profil actif** identifies the numbered onboard slot being read, even
+when the editor previews a different slot. Neuron checks the serial number
+and active slot before and after the three reads. A change discards the result.
+The wheel, logo and base strip show raw stored brightness in decimal and hex.
+These bytes do not identify the current effect or the color of each LED.
+
+Scans never request brightness. Reading sends each query once, without
+changing the profile or lighting. **Relire** takes another snapshot.
+OpenSnek documents the [profile banks and lighting zones](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L535-L563)
+and [cable observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-06-17-basilisk-v3-pro-perled/A1-baseline.txt).
+Neuron has only been tested in simulation. Use `--demo` and **Simuler la lecture**.
+
 ### Naga V3 Pro brightness
 
 On an identified Naga V3 Pro HyperSpeed receiver (`1532:00e8`), open

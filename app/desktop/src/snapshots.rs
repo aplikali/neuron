@@ -9,6 +9,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
     cx.spawn_in(window, async move |view, cx| {
         let scenes = [
             "brightness-start",
+            "basilisk-settings",
+            "basilisk-lighting",
+            "basilisk-brightness",
             "naga-settings",
             "naga-lighting",
             "naga-brightness",
@@ -219,10 +222,10 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if name == "generic-tkl-iso" {
                         w.click(("keyboard-guide", 1usize), cx);
                     }
-                    if name == "naga-lighting" {
-                        w.click("naga-lighting", cx);
+                    if matches!(name, "naga-lighting" | "basilisk-lighting") {
+                        w.click("mouse-lighting", cx);
                     }
-                    if name == "naga-brightness" {
+                    if matches!(name, "naga-brightness" | "basilisk-brightness") {
                         w.click("read-brightness", cx);
                     }
                     if name == "air75-guide-return" {
@@ -362,6 +365,16 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             view.update_in(cx, |studio, w, cx| {
                 match name {
                     "brightness-start" => {
+                        w.resize(size(px(980.), px(620.)));
+                        studio.session.select_slot(0);
+                        studio.session.native = true;
+                        studio.select_native_profile(1, cx);
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
+                    "basilisk-settings" | "basilisk-lighting" => {}
+                    "basilisk-brightness" => {
+                        studio.close_op(w, cx);
+                        studio.session.native = false;
                         let s = &mut studio.session;
                         let slot = s.units.iter().position(|u| u.kind == Device::Naga).unwrap_or_else(|| {
                             s.units.push(demo::unit(Device::Naga));

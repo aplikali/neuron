@@ -1035,16 +1035,6 @@ impl Studio {
             _ => 9.,
         };
         let panel = col()
-            .absolute()
-            .when_else(
-                matches!(
-                    library,
-                    NativeProfiles | NativeLayers | ViaLayers(_) | ViaSources(_) | KeyLayers(_) | Keys | ViaKeys
-                ),
-                |d| d.right(px(left)),
-                |d| d.left(px(left)),
-            )
-            .top(px(top))
             .w(px(match library {
                 Devices => 350.,
                 Keys if assignment_search => 488.,
@@ -1216,6 +1206,32 @@ impl Studio {
                     .occlude()
                     .on_click(cx.listener(|s, _, w, cx| s.close_library(w, cx))),
             )
-            .child(panel)
+            .child(if settings {
+                // A short window may not have room below the settings button.
+                anchored()
+                    .position(point(px(left), px(top)))
+                    .snap_to_window_with_margin(px(10.))
+                    .child(panel)
+                    .into_any_element()
+            } else {
+                panel
+                    .absolute()
+                    .when_else(
+                        matches!(
+                            library,
+                            NativeProfiles
+                                | NativeLayers
+                                | ViaLayers(_)
+                                | ViaSources(_)
+                                | KeyLayers(_)
+                                | Keys
+                                | ViaKeys
+                        ),
+                        |d| d.right(px(left)),
+                        |d| d.left(px(left)),
+                    )
+                    .top(px(top))
+                    .into_any_element()
+            })
     }
 }
