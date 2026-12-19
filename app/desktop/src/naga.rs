@@ -22,7 +22,7 @@ impl Area {
 
 impl model::Control {
     // Use physical ids even when the profile has duplicate or reassigned buttons.
-    fn naga_position(&self) -> (Area, Option<u8>) {
+    pub(super) fn naga_position(&self) -> (Area, Option<u8>) {
         let id = &self.id.0;
         for (prefix, n) in [("plate2_", 2), ("plate6_", 6), ("side_", 12)] {
             if let Some(number) = id.strip_prefix(prefix) {

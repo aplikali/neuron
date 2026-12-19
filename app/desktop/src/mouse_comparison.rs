@@ -24,6 +24,11 @@ pub(super) struct Comparison {
 
 const STALE: &str = "La souris ou les profils ont changé. Ferme cette fenêtre et actualise avec ⌘R.";
 
+struct Button {
+    area: u8,
+    name: String,
+}
+
 struct Entry {
     group: &'static str,
     name: String,
@@ -32,7 +37,7 @@ struct Entry {
     incomplete: bool,
 }
 
-fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, String>) -> Vec<Entry> {
+fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
     let [a, b] = pair;
     let mut rows = vec![Entry {
         group: "Sensibilité",
@@ -52,24 +57,25 @@ fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, String>) -> Vec<Entry> {
         });
     }
     let buttons: BTreeSet<_> = pair.iter().flat_map(|p| p.buttons.iter().map(|b| b.button)).collect();
+    let mut buttons: Vec<_> = buttons.into_iter().collect();
+    buttons.sort_by_key(|id| names.get(id).map_or(u8::MAX, |b| b.area));
     for group in ["Standard", "Hypershift"] {
         for &id in &buttons {
             let actions = [a, b].map(|p| {
                 let mut matches = p.buttons.iter().filter(|b| b.button == id);
-                let b = matches.next()?;
+                let b = matches.next().ok_or("Non lu")?;
                 if matches.next().is_some() {
-                    return None;
+                    return Err("Ambigu");
                 }
-                Some(if group == "Standard" { &b.normal } else { &b.hypershift })
+                Ok(if group == "Standard" { &b.normal } else { &b.hypershift })
             });
-            let incomplete = actions.iter().any(|a| matches!(a, None | Some(Action::Unknown { .. })));
+            let incomplete = actions.iter().any(|a| matches!(a, Err(_) | Ok(Action::Unknown { .. })));
             rows.push(Entry {
                 group,
-                name: names.get(&id).cloned().unwrap_or_else(|| format!("Bouton 0x{id:02X}")),
+                name: names.get(&id).map(|b| b.name.clone()).unwrap_or_else(|| format!("Bouton 0x{id:02X}")),
                 different: !incomplete && actions[0] != actions[1],
                 incomplete,
-                values: actions
-                    .map(|a| a.map_or_else(|| "Non lu".into(), |a| native::Value::Button(a.clone()).detail())),
+                values: actions.map(|a| a.map_or_else(String::from, |a| native::Value::Button(a.clone()).detail())),
             });
         }
     }
@@ -96,6 +102,9 @@ impl Studio {
     }
 
     fn default_comparison(&self) -> Option<u8> {
+        if self.inventory_pending() {
+            return None;
+        }
         let p = self.session.native_profiles()?;
         let source = self.preset_target(p.shown().number)?;
         p.slots
@@ -113,7 +122,7 @@ impl Studio {
     }
 
     pub(super) fn compare_mouse(&mut self, other: u8, w: &mut Window, cx: &mut Context<Self>) {
-        if self.is_saving() {
+        if self.is_saving() || self.inventory_pending() {
             return;
         }
         let Some(source) = self.session.native_number().and_then(|n| self.preset_target(n)) else { return };
@@ -147,9 +156,14 @@ impl Studio {
         let Some(reader) = reader else { return self.open_op(Op::Error("Le moteur est indisponible.".into()), w, cx) };
         let task = cx.background_spawn(async move {
             let read = |t: &PresetTarget| -> Result<Saved, String> {
-                let buttons = reader.razer_buttons(&t.unit, t.profile)?;
+                // Pin the USB route. A unit lookup could follow a reconnect to Bluetooth.
+                let buttons = reader
+                    .razer_buttons(&t.address, t.profile)
+                    .map_err(|_| format!("Impossible de lire les boutons du profil {}.", t.profile))?;
                 // Check the serial, occupied slots and active profile after the button read.
-                let dpi = reader.dpi_presets(t.clone())?;
+                let dpi = reader.dpi_presets(t.clone()).map_err(|_| {
+                    format!("Impossible de confirmer la souris et les paliers du profil {}.", t.profile)
+                })?;
                 Ok(Saved { buttons, dpi })
             };
             Ok([read(&targets[0])?, read(&targets[1])?])
@@ -171,7 +185,7 @@ impl Studio {
         }
         data.result = Some(result.and_then(|pair| {
             if pair.iter().zip(&data.targets).any(|(p, t)| p.dpi.profile() != t.profile || p.buttons.is_empty()) {
-                return Err("Lecture incomplète. Actualise la souris avec ⌘R.".into());
+                return Err("Lecture incomplète.".into());
             }
             Ok(pair)
         }));
@@ -180,6 +194,13 @@ impl Studio {
     pub(super) fn mouse_comparison_panel(&self, data: &Comparison, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
+        if self.inventory_pending() {
+            return col().child(text(
+                "Actualisation en attente. Ferme cette fenêtre, puis rouvre la comparaison.",
+                14.,
+                t.sub,
+            ));
+        }
         if !self.comparison_current(&data.targets) {
             return col().child(text(STALE, 14., t.sub));
         }
@@ -233,9 +254,9 @@ impl Studio {
         );
         let pair = match &data.result {
             None => return panel.child(text("Lecture des deux profils sur la souris…", 14., t.sub)),
-            Some(Err(_)) => {
+            Some(Err(message)) => {
                 return panel.child(text(
-                    "Lecture incomplète. Ferme cette fenêtre, puis actualise la souris avec ⌘R.",
+                    format!("{message} Ferme cette fenêtre, puis actualise la souris avec ⌘R."),
                     14.,
                     t.sub,
                 ));
@@ -253,7 +274,16 @@ impl Studio {
             .iter()
             .filter_map(|c| {
                 let number = p.buttons.get(&c.id)?;
-                Some((*number, if s.unit().kind == Device::Naga { c.naga_title() } else { c.name.clone() }))
+                let button = if s.unit().kind == Device::Naga {
+                    let area = match c.naga_position().0 {
+                        naga::Area::Plate(n) => n,
+                        _ => 0,
+                    };
+                    Button { area, name: c.naga_title() }
+                } else {
+                    Button { area: 0, name: c.name.clone() }
+                };
+                Some((*number, button))
             })
             .collect();
         let rows = entries(pair, &names);
@@ -335,7 +365,25 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, BTreeMap, ButtonActions, Saved, demo, entries};
+    use super::{Action, BTreeMap, Button, ButtonActions, Saved, demo, entries};
+
+    #[test]
+    fn groups_physical_areas_and_flags_duplicate_records() {
+        let button = |button| ButtonActions { button, normal: Action::Disabled, hypershift: Action::Disabled };
+        let a = Saved { buttons: vec![button(4), button(4), button(106)], dpi: demo::presets(1) };
+        let b = Saved { buttons: vec![button(106)], dpi: demo::presets(2) };
+        let names = BTreeMap::from([
+            (4, Button { area: 2, name: "Plate".into() }),
+            (106, Button { area: 0, name: "Top".into() }),
+        ]);
+        let rows = entries(&[a, b], &names);
+        let mut standard = rows.iter().filter(|r| r.group == "Standard");
+        assert_eq!(standard.next().unwrap().name, "Top");
+        let plate = standard.next().unwrap();
+        assert_eq!(plate.values, ["Ambigu", "Non lu"]);
+        assert!(plate.incomplete && !plate.different);
+    }
+
     #[test]
     fn compares_saved_axes_and_layers_by_id_without_equating_unknowns() {
         let button = |button| ButtonActions { button, normal: Action::Disabled, hypershift: Action::Hypershift };
