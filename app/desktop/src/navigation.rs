@@ -857,6 +857,11 @@ impl Studio {
             format!("{} / {}", results.len(), library.count(s))
         };
         let automatic = settings && s.can_switch_automatically();
+        let brightness = settings.then(|| self.brightness_button(cx)).flatten();
+        let show_immediate = settings
+            && (brightness.is_none()
+                || library.count(s) > 0
+                || s.unit().reading.as_ref().is_some_and(|r| r.adjustable_dpi().is_some()));
         let rows = if automatic || naga {
             6
         } else if matches!(library, NativeLayers | ViaLayers(_)) {
@@ -864,7 +869,9 @@ impl Studio {
         } else {
             7
         };
-        let height = (library.count(s).min(rows) * 42) as f32;
+        // Fit all five profiles and the lighting control at the minimum window height.
+        let item_height = if brightness.is_some() && library.count(s) >= 4 { 32 } else { 40 };
+        let height = (library.count(s).min(rows) * (item_height + 2)) as f32;
         let mut list = col().id("options").max_h(px(height)).track_scroll(&p.scroll).overflow_y_scroll().gap(px(2.));
         if results.is_empty() {
             let message =
@@ -976,7 +983,7 @@ impl Studio {
                 button(("option", i), name.to_owned(), cx, move |s, w, cx| s.choose(library, i, w, cx))
                     .aria_selected(active)
                     .w_full()
-                    .h(px(40.))
+                    .h(px(item_height as f32))
                     .px(px(10.))
                     .gap(px(10.))
                     .when(rank == cursor, |d| d.bg(rgb(t.raised)))
@@ -1021,7 +1028,7 @@ impl Studio {
         // Keep five mouse profiles and the actions below them visible at 680 px.
         let wheel = settings.then(|| self.mouse_settings_button(mouse_settings::Group::Wheel, cx)).flatten();
         let power = settings.then(|| self.mouse_settings_button(mouse_settings::Group::Power, cx)).flatten();
-        let spacing = match (wheel.is_some() || power.is_some(), library.count(s)) {
+        let spacing = match (wheel.is_some() || power.is_some() || brightness.is_some(), library.count(s)) {
             (true, 5..) => 2.,
             (true, 4) => 5.,
             (true, 3) => 8.,
@@ -1071,6 +1078,7 @@ impl Studio {
                 .when_some(self.polling_button(cx), |d, b| d.child(b))
                 .when_some(wheel, |d, b| d.child(b))
                 .when_some(power, |d, b| d.child(b))
+                .when_some(brightness, |d, b| d.child(b))
                 .when(library.count(s) > 0, |d| d.child(line(t)))
             })
             .when(library.count(s) > 0, |d| {
@@ -1142,7 +1150,7 @@ impl Studio {
                         ),
                 )
             })
-            .when(settings, |d| d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))))
+            .when(show_immediate, |d| d.child(text("Application immédiate sur l’appareil.", 12., t.dim).px(px(5.))))
             .when(settings && s.unit().kind == Device::TartarusV2, |d| {
                 d.child(self.disposition("settings-keymaps", cx))
             })

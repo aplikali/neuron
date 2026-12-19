@@ -566,6 +566,25 @@ write and reads the rate back. If confirmation fails, refresh with ⌘R before
 trying again. The displayed value is the configured rate, not a measurement
 of USB traffic. No profile switch or DPI write is involved.
 
+### Naga V3 Pro brightness
+
+On an identified Naga V3 Pro HyperSpeed receiver (`1532:00e8`), open
+**Réglages → Éclairage** and click **Lire la luminosité**. The wheel and logo
+each show a raw byte in decimal and hexadecimal. Neuron checks the fitted plate
+during the read and only queries its lighting if it detects the 12-button plate.
+The plate preview in the editor has no effect on this check.
+
+This is a read-only snapshot. **Relire** requests new values. Scans never request
+brightness. Each query is sent once. While the receiver is busy or returning
+an earlier reply, Neuron reads up to 20 responses at 12 ms intervals. A timeout
+ends the inspection. If the mouse is asleep, wake it yourself and refresh with ⌘R.
+The [receiver observations](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/README.md#lighting)
+and [readback examples](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L337-L352)
+come from OpenSnek. Neuron still needs verification on hardware.
+
+To try the simulation, run with `--collection`, press **⌘D**, search for **Naga**,
+then choose **Réglages → Éclairage → Simuler la lecture**.
+
 ### Mouse wheel and power
 
 On an identified Basilisk V3 Pro or Naga V3 Pro connected over USB or HyperSpeed,
@@ -1075,4 +1094,5 @@ real window with a temporary catalogue and no input or device access. Add `--dia
 check for a 15-second hidden-window interval for CPU and memory sampling. The last command opens a native
 window, captures GPUI scenes at two widths without macOS window decorations, then exits.
 Use `--keyboard-views` with the last command to capture the Air75 V2 diagram, VIA editor and French ISO diagram.
+Use `--brightness-views` with the last command to capture the Naga settings, read action and simulated result.
 The snapshots and tests use simulated readings only. The normal build omits the capture routine.
