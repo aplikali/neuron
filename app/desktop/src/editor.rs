@@ -676,7 +676,11 @@ impl Studio {
                         Some(Op::Sensitivity(draft)) => Some(&mut draft.axes),
                         _ => None,
                     }))
-                    .child(text("De 100 à 30 000 DPI, par pas de 50.", 12., t.dim));
+                    .child(hardware::dpi_hint(
+                        t,
+                        draft.axes.invalid_axes(None, cx).unwrap_or_default(),
+                        "La souris peut indiquer d’autres valeurs.",
+                    ));
                 ("Appliquer", "Ce réglage est temporaire. Un changement de palier ou de profil, ou la fin d’un maintien des DPI, peut rétablir la valeur enregistrée.".into())
             }
             Applications(draft) => {

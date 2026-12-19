@@ -3577,12 +3577,14 @@ fn direct_dpi_changes_current_sensitivity_without_editing_demo_presets(cx: &mut 
         for invalid in ["50", "2451", "30050", "2400x"] {
             w.press("cmd-a", cx);
             w.input(invalid, cx);
+            assert_eq!(w.find("dpi-error").label(), Some("À corriger · X et Y"));
             w.press("enter", cx);
             w.click("confirm-op", cx);
             assert!(view.read(cx).modal.is_some());
         }
         w.press("cmd-a", cx);
         w.input("2 400", cx);
+        assert!(w.try_find("dpi-error").is_none());
         w.press("enter", cx);
         assert!(view.read(cx).modal.is_none());
         let s = &view.read(cx).session;
@@ -3604,6 +3606,32 @@ fn direct_dpi_changes_current_sensitivity_without_editing_demo_presets(cx: &mut 
         w.click(("option", 1usize), cx);
         let r = view.read(cx).session.unit().reading.as_ref().unwrap();
         assert_eq!((r.active, r.dpi), (Some(2), Some(1600)));
+    });
+}
+
+#[gpui_kit::test]
+fn direct_dpi_keeps_atypical_readings_but_requires_both_axes_for_a_change(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            let r = studio.session.units[0].reading.as_mut().unwrap();
+            r.live_dpi_y = Some(35_000);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Y"));
+        assert_eq!(w.find(("dpi-stage", 3usize)).label(), Some("Palier 3 actif · 1600 DPI"));
+        w.input("2400", cx);
+        w.click("confirm-op", cx);
+        let Some(super::editor::Op::Sensitivity(draft)) = &view.read(cx).modal else { panic!() };
+        assert_eq!(draft.axes.values(cx), Some((2400, 35_000)));
+        assert_eq!(view.read(cx).session.unit().reading.as_ref().unwrap().dpi, Some(1600));
+        w.click("dpi-axes", cx);
+        assert!(w.try_find("dpi-error").is_none());
+        w.click("dpi-axes", cx);
+        w.input("abc", cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Y"));
     });
 }
 
@@ -8223,6 +8251,51 @@ fn saved_dpi_presets_review_is_separate_from_live_dpi(cx: &mut TestAppContext) {
         let slots = &s.native_profiles().unwrap().slots;
         assert_eq!(slots[0].demo_presets.as_ref().unwrap().axes().next(), Some((400, 450)));
         assert!(slots[1].demo_presets.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn saved_dpi_allows_an_atypical_value_only_on_its_original_axis(cx: &mut TestAppContext) {
+    use neuron_devices::razer::presets::Presets;
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            let r = studio.session.units[0].reading.as_mut().unwrap();
+            // Stage 1 has X = 425 and Y = 400.
+            r.razer.as_mut().unwrap().slots[0].demo_presets =
+                Some(Presets::parse(1, &[1, 1, 1, 1, 1, 169, 1, 144, 0, 0]).unwrap());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("dpi-presets", cx);
+        assert!(w.find("dpi-saved").label().unwrap().ends_with("425 × 400 DPI"));
+        assert!(w.try_find("dpi-error").is_none());
+        w.click("confirm-op", cx);
+        assert!(w.try_find("write-presets").is_none());
+        w.click(("preset-axes", 0usize), cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 1 (Y)"));
+        w.click("confirm-op", cx);
+        assert!(w.try_find("write-presets").is_none());
+        w.click(("preset-axes", 0usize), cx);
+        w.input("450", cx);
+        assert!(w.try_find("dpi-error").is_none());
+        w.click(("dpi-count", 5usize), cx);
+        w.click(("preset-axes", 4usize), cx);
+        w.click(("preset-axes", 4usize), cx);
+        w.input("425", cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 5 (X et Y)"));
+        w.click(("preset-axes", 4usize), cx);
+        w.input("30 000", cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 5 (X)"));
+        w.click(("preset-axes", 3usize), cx);
+        w.input("abc", cx);
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Palier 4 (Y), Palier 5 (X)"));
+        assert!(w.find("confirm-op").bounds().bottom() <= px(620.));
+        w.click(("dpi-count", 1usize), cx);
+        assert!(w.try_find("dpi-error").is_none());
+        w.click("confirm-op", cx);
+        assert!(w.find("dpi-proposed").label().unwrap().ends_with("425 × 450 DPI"));
+        assert!(w.find("write-presets").visible());
     });
 }
 

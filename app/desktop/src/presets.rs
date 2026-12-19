@@ -241,6 +241,7 @@ impl Studio {
         }
         let review = d.review.is_some();
         let mut list = col().gap(px(4.));
+        let mut invalid = Vec::new();
         if let Some(edit) = &d.review {
             panel = panel.child(bold("Vérifier les modifications", 15., t.text));
             let (before, after) = (edit.before(), edit.after());
@@ -288,14 +289,18 @@ impl Studio {
                 .child(line(t));
             for (i, f) in d.fields.iter().take(count).enumerate() {
                 let old = d.before.axes().nth(i);
+                if let Some(axes) = f.invalid_axes(old, cx) {
+                    invalid.push(format!("Palier {} ({axes})", i + 1));
+                }
                 let changed = old != f.values(cx) || old.is_none();
+                let axes = if f.y.is_some() { "X" } else { "X et Y" };
                 let mut row = row()
                     .h(px(40.))
                     .gap(px(8.))
                     .child(bold(format!("Palier {}", i + 1), 13., if changed { t.text } else { t.sub }).w(px(58.)))
                     .child(text(old.map_or("Ajout".into(), label), 12., t.sub).w(px(93.)))
-                    .child(text(if f.y.is_some() { "X" } else { "X et Y" }, 12., t.sub))
-                    .child(div().w(px(77.)).child(Input::new(&f.x).aria_label(format!("Palier {} DPI X", i + 1))));
+                    .child(text(axes, 12., t.sub))
+                    .child(div().w(px(77.)).child(Input::new(&f.x).aria_label(format!("Palier {} DPI {axes}", i + 1))));
                 if let Some(y) = &f.y {
                     row = row
                         .child(text("Y", 12., t.sub))
@@ -324,11 +329,19 @@ impl Studio {
         }
         let valid = d.edit(cx).is_some();
         let hint = if review && self.live.is_none() {
-            "Démo · Modifications simulées uniquement."
+            text("Démo · Modifications simulées uniquement.", 13., t.sub)
         } else if review {
-            "Neuron sauvegardera les paliers avant l’écriture et les relira ensuite. Le profil actif ne changera pas."
+            text(
+                "Neuron sauvegardera les paliers avant l’écriture et les relira ensuite. Le profil actif ne changera pas.",
+                13.,
+                t.sub,
+            )
         } else {
-            "De 100 à 30 000 DPI par pas de 50. Les valeurs séparées indiquent X × Y."
+            hardware::dpi_hint(
+                t,
+                &invalid.join(", "),
+                "X × Y · Même hors limites, chaque axe peut garder sa valeur enregistrée.",
+            )
         };
         let cancel = if review { "Retour" } else { "Annuler" };
         let apply = if !review {
@@ -338,7 +351,7 @@ impl Studio {
         } else {
             "Écrire sur la souris"
         };
-        panel.child(list).child(text(hint, 13., t.sub)).child(line(t)).child(
+        panel.child(list).child(hint).child(line(t)).child(
             row()
                 .justify_end()
                 .gap(px(8.))
