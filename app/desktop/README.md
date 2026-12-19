@@ -597,6 +597,18 @@ unrecognized entries visible for review. **Tout** includes matching assignments.
 The comparison excludes unsaved drafts and live sensitivity. It never activates
 a profile or edits the mouse. Close and reopen it to read the profiles again.
 
+In the native mouse editor, check individual Standard or Hypershift differences,
+then choose **Ajouter au brouillon**. The arrow shows the source (right) and
+destination (left). Changing the source clears the selection. Switching between
+**Différences** and **Tout** keeps it. One undo removes the batch and leaves
+earlier edits in place. Saving still requires the normal review and confirmation.
+
+Rows without a checkbox stay read-only. This includes DPI stages, unsupported
+actions, existing edits at the same position, the primary Standard button,
+left-click assignments and existing Hypershift access. Hover over a changed
+button for details. The entire batch is rejected if a selected value no longer
+matches the displayed profile.
+
 ### Saved DPI stages
 
 On an identified Basilisk V3 Pro or Naga V3 Pro over USB or HyperSpeed, use
