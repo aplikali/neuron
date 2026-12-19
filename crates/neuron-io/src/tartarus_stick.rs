@@ -10,7 +10,7 @@ use serde_json::json;
 
 const STALE: &str = "Le pavé ou ses réglages ont changé. Actualise avec ⌘R.";
 
-fn open(api: &HidApi, device: &str, unit: &str) -> Result<(RazerControl, u8, Vec<u8>), String> {
+pub(super) fn open(api: &HidApi, device: &str, unit: &str) -> Result<(RazerControl, u8, Vec<u8>), String> {
     let Some(("1532:02eb", Some(port))) = units::split_address(device) else { return Err(STALE.into()) };
     let (control, firmware) =
         RazerControl::open(api, razer::VENDOR_ID, razer::pid::TARTARUS_V2_PRO, Some(port)).map_err(onboard::text)?;

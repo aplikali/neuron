@@ -118,6 +118,7 @@ struct Studio {
     zoom: i32,
     hovered: Option<usize>,
     popup: Option<Point<Pixels>>,
+    key_points: Option<inspector::points::Reading>,
     action_search: Entity<InputState>,
     action_cursor: Option<(SharedString, usize)>,
     before_test: bool,
@@ -229,6 +230,7 @@ impl Studio {
             zoom: 100,
             hovered: None,
             popup: None,
+            key_points: None,
             action_search,
             action_cursor: None,
             before_test: false,
@@ -759,9 +761,11 @@ fn main() {
         };
         let collection = std::env::args_os().skip(1).any(|arg| arg == "--collection");
         let show_defy = std::env::args_os().skip(1).any(|arg| arg == "--defy");
+        let show_demo = std::env::args_os().skip(1).any(|arg| arg == "--demo");
         let demo = collection
             || show_defy
-            || std::env::args_os().skip(1).any(|arg| arg == "--demo" || arg == "--check-menu")
+            || show_demo
+            || std::env::args_os().skip(1).any(|arg| arg == "--check-menu")
             || cfg!(feature = "snapshots") && std::env::var_os("NEURON_SNAPSHOTS").is_some();
         gpui_kit::open_window(options, cx, move |w, cx| {
             cx.new(|cx| {
@@ -781,6 +785,8 @@ fn main() {
                 }
                 if collection {
                     studio.session.expand_demo();
+                } else if show_demo {
+                    studio.session.units.push(demo::tartarus());
                 }
                 if show_defy {
                     studio.session.select_slot(1);

@@ -111,6 +111,7 @@ impl Studio {
     }
 
     pub(crate) fn close_inspector(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.key_points = None;
         self.popup = None;
         w.focus(&self.focus, cx);
         cx.notify();

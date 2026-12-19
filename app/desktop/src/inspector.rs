@@ -1,5 +1,6 @@
 mod device;
 mod menu;
+pub(super) mod points;
 mod script;
 mod tartarus;
 use super::*;
@@ -624,6 +625,7 @@ impl Studio {
     }
 
     fn focus_actions(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.key_points = None;
         self.action_cursor = None;
         if self.can_inspect() {
             self.action_search.update(cx, |field, cx| {
@@ -681,7 +683,7 @@ impl Studio {
                 .when(selected, |d| d.child(icon("check", 13., t.accent))),
             );
         }
-        Some(rows)
+        Some(rows.children(self.key_points_panel(cx)))
     }
 
     fn inspector_summary(&self, resolved: Option<(usize, &Binding)>, cx: &Context<Self>) -> Div {
