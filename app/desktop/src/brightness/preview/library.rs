@@ -16,6 +16,12 @@ impl Model {
         if naga == self.naga { visible.min(self.zones.len()) } else { 2 }
     }
 
+    fn replacement(&self, naga: bool, fields: &[Field], cx: &App) -> Option<Vec<Light>> {
+        let n = self.shared(naga, fields.len());
+        let zones = fields[..n].iter().map(|f| f.value(cx)).collect::<Option<Vec<_>>>()?;
+        (self.zones[..n] != zones).then_some(zones)
+    }
+
     fn duplicate(&self, models: &[Self]) -> Self {
         for i in 2..=LIMIT + 1 {
             let suffix = format!(" ({i})");
@@ -30,11 +36,15 @@ impl Model {
 }
 
 fn check_name(models: &[Model], name: &str) -> Result<(), &'static str> {
+    validate_name(models, name, None)
+}
+
+fn validate_name(models: &[Model], name: &str, editing: Option<usize>) -> Result<(), &'static str> {
     if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) || name.chars().count() > MAX_NAME {
         return Err("Choisis un nom de 1 à 40 caractères.");
     }
     let folded = name.to_lowercase();
-    if models.iter().any(|m| m.name.to_lowercase() == folded) {
+    if models.iter().enumerate().any(|(i, m)| Some(i) != editing && m.name.to_lowercase() == folded) {
         return Err("Ce nom est déjà utilisé.");
     }
     Ok(())
@@ -89,6 +99,7 @@ struct Panel {
     name: Entity<InputState>,
     models: Option<Vec<Model>>,
     confirm: Option<(Action, usize)>,
+    rename: Option<Entity<InputState>>,
     scroll: ScrollHandle,
 }
 
@@ -96,10 +107,21 @@ struct Panel {
 enum Action {
     Back,
     Save,
+    Rename(usize),
+    Update(usize),
     Duplicate(usize),
     Delete(usize),
     Load(usize),
     Cancel,
+}
+
+impl Action {
+    fn confirms_row(self, index: usize) -> bool {
+        match self {
+            Self::Delete(i) | Self::Load(i) | Self::Rename(i) | Self::Update(i) => i == index,
+            _ => false,
+        }
+    }
 }
 
 impl Library {
@@ -123,7 +145,7 @@ impl Studio {
             cx.new(|cx| InputState::new(w, cx).placeholder("Nom du nouveau modèle").validate(|s, _| s.len() <= 256));
         cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let models = self.preferences.lighting_models().as_deref().and_then(decode);
-        self.lighting.1.panel = Some(Panel { name, models, confirm: None, scroll: ScrollHandle::new() });
+        self.lighting.1.panel = Some(Panel { name, models, confirm: None, rename: None, scroll: ScrollHandle::new() });
         self.lighting.1.revision += 1;
         w.focus(&self.focus, cx);
         cx.notify();
@@ -155,6 +177,8 @@ impl Studio {
         let Some(panel) = &mut self.lighting.1.panel else { return };
         if action == Action::Cancel {
             panel.confirm = None;
+            panel.rename = None;
+            w.focus(&self.focus, cx);
             return;
         }
         let Some(models) = &panel.models else { return };
@@ -170,6 +194,35 @@ impl Studio {
                 }
                 let Some(zones) = fields.iter().map(|f| f.value(cx)).collect::<Option<_>>() else { return };
                 next.insert(0, Model { name, naga, zones });
+            }
+            Action::Rename(i) if i < models.len() => {
+                if panel.confirm != Some((action, visible)) {
+                    let field = cx.new(|cx| {
+                        InputState::new(w, cx).default_value(models[i].name.clone()).validate(|s, _| s.len() <= 256)
+                    });
+                    cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+                    field.update(cx, |f, cx| {
+                        f.focus(w, cx);
+                        f.select_all(w, cx);
+                    });
+                    panel.rename = Some(field);
+                    panel.confirm = Some((action, visible));
+                    return;
+                }
+                let Some(field) = &panel.rename else { return };
+                let name = field.read(cx).value().trim().to_owned();
+                if name == models[i].name || validate_name(models, &name, Some(i)).is_err() {
+                    return;
+                }
+                next[i].name = name;
+            }
+            Action::Update(i) if i < models.len() => {
+                let Some(zones) = models[i].replacement(naga, fields, cx) else { return };
+                if panel.confirm != Some((action, visible)) {
+                    panel.confirm = Some((action, visible));
+                    return;
+                }
+                next[i].zones[..zones.len()].copy_from_slice(&zones);
             }
             Action::Duplicate(i) if models.len() < LIMIT => {
                 let Some(model) = models.get(i) else { return };
@@ -203,6 +256,7 @@ impl Studio {
             _ => return,
         }
         panel.confirm = None;
+        panel.rename = None;
         if !self.preferences.save_lighting_models(&encode(models), encode(&next)) {
             panel.models = None;
             return;
@@ -312,23 +366,51 @@ impl Studio {
                 _ => "Molette et logo",
             };
             let mut item = row().gap(px(8.)).h(px(52.)).px(px(10.)).rounded(px(8.)).flex_shrink_0().bg(rgb(t.raised));
-            if let Some((pending, _)) = panel
-                .confirm
-                .filter(|(a, count)| *count == visible && matches!(a, Action::Delete(j) | Action::Load(j) if *j == i))
-            {
-                let (message, label) = if matches!(pending, Action::Delete(_)) {
-                    ("Supprimer ce modèle ?", "Supprimer")
+            let replacement = model.replacement(naga, &design.fields[..visible], cx);
+            if let Some((pending, _)) = panel.confirm.filter(|(a, count)| *count == visible && a.confirms_row(i)) {
+                let mut enabled = true;
+                let label;
+                if let (Action::Rename(_), Some(field)) = (pending, &panel.rename) {
+                    let value = field.read(cx).value();
+                    let name = value.trim();
+                    let error = validate_name(models, name, Some(i)).err();
+                    enabled = error.is_none() && name != model.name;
+                    item = item.h(px(78.)).child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .id("light-rename-field")
+                                    .test_support()
+                                    .child(Input::new(field).aria_label("Nouveau nom du modèle")),
+                            )
+                            .child(text(error.unwrap_or("Le contenu du modèle reste inchangé."), 12., t.sub)),
+                    );
+                    label = "Renommer";
                 } else {
-                    ("Remplacer les modifications du brouillon ?", "Remplacer")
-                };
-                item = item
-                    .child(
+                    let (message, button) = match pending {
+                        Action::Delete(_) => ("Supprimer ce modèle ?".to_owned(), "Supprimer"),
+                        Action::Update(_) => (format!("Remplacer par l’aperçu · {zones}"), "Mettre à jour"),
+                        _ => ("Remplacer les modifications du brouillon ?".to_owned(), "Remplacer"),
+                    };
+                    label = button;
+                    item = item.child(
                         col()
                             .flex_1()
                             .min_w_0()
                             .child(bold(model.name.clone(), 13., t.text).truncate())
                             .child(text(message, 12., t.sub)),
-                    )
+                    );
+                    if let Action::Update(_) = pending {
+                        enabled = replacement.is_some();
+                        for light in replacement.as_deref().unwrap_or_default() {
+                            item = item.child(zone_dot(Some(*light), 13., t));
+                        }
+                    }
+                }
+                item = item
                     .child(
                         button_with_click("light-library-cancel", "Annuler", cx, act(Action::Cancel))
                             .h(px(32.))
@@ -340,6 +422,7 @@ impl Studio {
                             .h(px(32.))
                             .px(px(10.))
                             .bg(rgb(t.text))
+                            .when(!enabled, |d| d.opacity(0.42).cursor_default())
                             .child(bold(label, 13., t.bg)),
                     );
             } else {
@@ -366,6 +449,32 @@ impl Studio {
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .child(bold("Charger", 13., t.text)),
                 );
+                item = item.child(
+                    button_with_click(
+                        ("light-library-rename", i),
+                        format!("Renommer · {}", model.name),
+                        cx,
+                        act(Action::Rename(i)),
+                    )
+                    .size(px(32.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(move |w, cx| Tooltip::new("Renommer").build(w, cx))
+                    .child(icon("pen-line", 15., t.sub)),
+                );
+                if replacement.is_some() {
+                    item = item.child(
+                        button_with_click(
+                            ("light-library-update", i),
+                            format!("Mettre à jour depuis l’aperçu · {}", model.name),
+                            cx,
+                            act(Action::Update(i)),
+                        )
+                        .size(px(32.))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .tooltip(move |w, cx| Tooltip::new("Mettre à jour depuis l’aperçu").build(w, cx))
+                        .child(icon("refresh-cw", 15., t.sub)),
+                    );
+                }
                 if models.len() < LIMIT {
                     item = item.child(
                         button_with_click(
@@ -465,6 +574,8 @@ mod tests {
         for _ in 1..LIMIT {
             all.push(model.duplicate(&all));
         }
+        assert!(super::validate_name(&all, "Matin", Some(0)).is_ok());
+        assert!(super::validate_name(&all, &all[1].name, Some(0)).is_err());
         let encoded = encode(&all);
         assert!(encoded.len() <= 8192);
         assert_eq!(decode(&encoded).unwrap(), all);
