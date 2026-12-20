@@ -28,6 +28,12 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MousePreview {
+    profile: Option<u8>,
+    layer: usize,
+}
+
 pub struct Reading {
     pub urls: api_urls::Catalog,
     pub stats: Vec<String>,
@@ -40,6 +46,7 @@ pub struct Reading {
     pub via_usb: bool,
     pub via: standard_keyboard::via::Preview,
     pub razer: Option<razer::Profiles>,
+    deferred_mouse_preview: Option<MousePreview>,
     pub supports_stick_edit: bool,
     pub keymaps: Option<neuron_devices::razer::tartarus::Keymaps>,
     pub active: Option<u8>,
@@ -59,6 +66,34 @@ pub struct Reading {
     pub stage: Option<u8>,
     pub layers: Vec<(String, Vec<Control>)>,
     pub base: Vec<Control>,
+}
+
+impl Reading {
+    fn restore_razer(&mut self, old: Self, layer: usize) -> usize {
+        let same = self.address == old.address;
+        let preview = old.deferred_mouse_preview.unwrap_or_else(|| MousePreview {
+            profile: old.razer.as_ref().and_then(razer::Profiles::explicit_profile),
+            layer,
+        });
+        if let Some(profiles) = &mut self.razer {
+            profiles.restore_selection(preview.profile);
+            if same
+                && old.status == State::Ready
+                && self.keymaps.as_ref().map(|m| m.active) == old.keymaps.as_ref().map(|m| m.active)
+                && let Some(previous) = old.razer
+            {
+                profiles.restore_inactive(previous, self.naga_plate_buttons == old.naga_plate_buttons);
+            }
+        } else if same && self.status == State::Sleeping && old.razer.is_some() {
+            // A sleeping receiver cannot list its slots. Keep the last reading until it wakes.
+            self.razer = old.razer;
+        } else if self.mouse {
+            // A partial scan may identify the mouse before it can list slots.
+            // Remember only navigation, never mappings or outstanding reads.
+            self.deferred_mouse_preview = Some(preview);
+        }
+        preview.layer
+    }
 }
 
 pub(super) fn signal_name(signal: Signal) -> String {
@@ -323,6 +358,7 @@ pub(super) fn read_unit(
         via: standard_keyboard::via::Preview::new(device.via_connection),
         via_usb: device.keyboard_transport == Some(KeyboardTransport::Usb) && device.id == neuron_devices::via::AIR75,
         razer,
+        deferred_mouse_preview: None,
         keymaps: device.keymaps,
         active: device.onboard.as_ref().map(|o| o.active).or_else(|| device.active_layer.map(|i| i as u8 + 1)),
         codes: device.layer_codes,
@@ -489,24 +525,16 @@ impl Live {
                 {
                     read.via = previous.via.clone();
                 }
-                if let Some(old_read) = old.reading
-                    && let Some(previous) = old_read.razer
+                let layer = if let Some(previous) = old.reading
                     && old.id == new.id
                 {
-                    let same = read.address == old_read.address;
-                    if let Some(profiles) = &mut read.razer {
-                        let same_map =
-                            read.keymaps.as_ref().map(|m| m.active) == old_read.keymaps.as_ref().map(|m| m.active);
-                        profiles.restore(previous, same && same_map && old_read.status == State::Ready);
-                    } else if same && read.status == State::Sleeping {
-                        // A sleeping receiver cannot list its slots. Retain the last
-                        // preview but do not attempt a read until the next live scan.
-                        read.razer = Some(previous);
-                    }
-                }
+                    read.restore_razer(previous, old.native_layer)
+                } else {
+                    old.native_layer
+                };
                 new.last_key = old.last_key.min(read.base.len().saturating_sub(1));
-                if old.native_layer < read.layers().len() {
-                    new.native_layer = old.native_layer;
+                if layer < read.layers().len() {
+                    new.native_layer = layer;
                 }
             } else if let Some(mut reading) = old.reading {
                 // Keep the last reading clearly marked until this unit returns.
@@ -1032,7 +1060,9 @@ impl Studio {
                 .child(bold("Réglages macOS", 13., t.text)),
             );
         }
-        if s.native_profiles().is_some_and(|p| matches!(p.shown().state, razer::Load::Failed(_))) {
+        if r.status == State::Ready
+            && s.native_profiles().is_some_and(|p| matches!(p.shown().state, razer::Load::Failed(_)))
+        {
             pane = pane.child(
                 button("retry-native", "Actualiser le profil", cx, |s, _, cx| {
                     s.popup = None;

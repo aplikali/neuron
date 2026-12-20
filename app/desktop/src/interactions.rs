@@ -1812,6 +1812,214 @@ fn stale_native_replies_and_deleted_slots_do_not_replace_the_current_preview(cx:
     });
 }
 
+#[track_caller]
+fn pending_preview(studio: &Studio) -> u64 {
+    let super::razer::Load::Pending(token) = studio.session.native_profiles().unwrap().shown().state else {
+        panic!("expected a profile read")
+    };
+    token
+}
+
+#[gpui_kit::test]
+fn mouse_reconnect_restores_the_usb_draft_after_a_partial_bluetooth_scan(cx: &mut TestAppContext) {
+    use super::{native::Value, snapshots::razer_buttons};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:A1111";
+        let mouse = |bluetooth: bool| {
+            let mut inv = reading(&[id]);
+            let d = &mut inv.devices[0];
+            d.connection = if bluetooth { "068e:00ac" } else { "1532:00aa" }.into();
+            d.bluetooth = bluetooth;
+            d.location = (!bluetooth).then_some(42);
+            if bluetooth {
+                d.onboard.as_mut().unwrap().profiles = vec![5, 1, 3];
+            }
+            inv
+        };
+        let apply = |inv, w: &mut Window, cx: &mut App| {
+            view.update(cx, |studio, cx| {
+                studio.apply_inventory(inv, cx);
+                cx.notify();
+            });
+            w.render_frame(cx);
+        };
+        view.update(cx, |studio, _| studio.prepare_live());
+        apply(mouse(false), w, cx);
+        w.click("native", cx);
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        w.click(("layer", 1usize), cx);
+        view.update(cx, |studio, cx| {
+            let token = pending_preview(studio);
+            let s = &mut studio.session;
+            s.finish_preview(&id.into(), 3, token, Ok(razer_buttons(3)));
+            s.select(s.controls().iter().position(|c| c.id.0 == "forward").unwrap());
+            s.stage(Value::Button(Action::Disabled));
+            assert_eq!(s.native_count(), 1);
+            cx.notify();
+        });
+        apply(mouse(false), w, cx);
+        let usb = pending_preview(view.read(cx));
+        apply(reading(&["razer:B2222"]), w, cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.unit().id.0, id);
+        assert!(s.native && !s.can_save_native());
+        w.click("native-drafts", cx);
+        w.click(("native-draft", 0usize), cx);
+        assert!(w.try_find(("show-native-change", 0usize)).is_none());
+        w.press("escape", cx);
+        w.press("escape", cx);
+
+        let mut partial = mouse(true);
+        partial.devices[0].onboard = None;
+        partial.devices[0].error = Some("Incomplete read".into());
+        apply(partial, w, cx);
+        assert!(view.read(cx).session.native_dirty());
+        assert!(w.try_find("native-profiles").is_none());
+        apply(mouse(true), w, cx);
+        assert_eq!(view.read(cx).session.native_number(), Some(3));
+        assert_eq!(w.find(("layer", 1usize)).selected(), Some(true));
+        let bluetooth = pending_preview(view.read(cx));
+        apply(mouse(false), w, cx);
+        view.update(cx, |studio, cx| {
+            let current = pending_preview(studio);
+            let s = &mut studio.session;
+            s.finish_preview(&id.into(), 3, usb, Ok(razer_buttons(1)));
+            s.finish_preview(&id.into(), 3, bluetooth, Err("late".into()));
+            assert!(s.controls().is_empty() && !s.can_save_native());
+            s.finish_preview(&id.into(), 3, current, Ok(razer_buttons(3)));
+            assert_eq!(s.control().id.0, "forward");
+            assert_eq!(s.native_change(s.selected), Some(&Value::Button(Action::Disabled)));
+            assert!(s.can_save_native() && !s.native_conflicts());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("cmd-z", cx);
+        let s = &view.read(cx).session;
+        assert_eq!(s.visible_label(s.selected), "→");
+        w.press("cmd-shift-z", cx);
+        assert_eq!(view.read(cx).session.native_count(), 1);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_reconnect_only_offers_retry_while_the_receiver_is_ready(cx: &mut TestAppContext) {
+    use super::{native::Value, snapshots::razer_buttons};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:A1111";
+        let scan = |active| {
+            let mut inv = reading(&[id]);
+            inv.devices[0].location = Some(42);
+            let onboard = inv.devices[0].onboard.as_mut().unwrap();
+            onboard.active = active;
+            onboard.buttons = razer_buttons(active);
+            inv
+        };
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.apply_inventory(scan(1), cx);
+            studio.session.native = true;
+            studio.session.stage(Value::Button(Action::Disabled));
+            studio.apply_inventory(scan(3), cx);
+            let token = pending_preview(studio);
+            studio.session.finish_preview(&id.into(), 1, token, Err("timeout".into()));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(w.find("retry-native").visible());
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.apply_inventory(reading(&[]), cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).popup.is_some());
+        assert!(w.try_find("retry-native").is_none());
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.apply_inventory(scan(3), cx);
+            let token = pending_preview(studio);
+            let s = &mut studio.session;
+            assert!(s.controls().is_empty() && !s.can_save_native());
+            s.finish_preview(&id.into(), 1, token, Ok(razer_buttons(1)));
+            assert_eq!(s.native_number(), Some(1));
+            assert_eq!(s.native_count(), 1);
+            assert!(s.can_save_native());
+            assert!(studio.live.as_ref().unwrap().test_command.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn mouse_reconnect_naga_plate_swap_rejects_late_preview_and_keeps_the_edited_button(cx: &mut TestAppContext) {
+    use super::{Device, demo, native::Value};
+    use neuron_devices::razer::mapping::Action;
+    with_studio(cx, 1060., 680., |view, w, cx| {
+        let id = "razer:N3333";
+        let refresh = |plate, w: &mut Window, cx: &mut App| {
+            view.update(cx, |studio, cx| {
+                let mut inv = reading(&["1532:00e8"]);
+                let d = &mut inv.devices[0];
+                d.id = id.into();
+                d.serial = Some("N3333".into());
+                d.location = Some(42);
+                d.naga_plate_buttons = Some(plate);
+                studio.apply_inventory(inv, cx);
+                cx.notify();
+            });
+            w.render_frame(cx);
+        };
+        view.update(cx, |studio, _| studio.prepare_live());
+        refresh(6, w, cx);
+        w.click("native", cx);
+        w.click(("plate", 6usize), cx);
+        w.press("right", cx);
+        w.click(("layer", 1usize), cx);
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        let edit = Value::Button(Action::DpiClutch { x: 1200, y: 2400 });
+        view.update(cx, |studio, cx| {
+            let token = pending_preview(studio);
+            studio.session.finish_preview(&id.into(), 2, token, Ok(demo::model_buttons(Device::Naga)));
+            assert_eq!(studio.session.control().id.0, "plate6_2");
+            studio.session.stage(edit.clone());
+            cx.notify();
+        });
+        refresh(6, w, cx);
+        let old = pending_preview(view.read(cx));
+        refresh(6, w, cx);
+        assert_eq!(pending_preview(view.read(cx)), old);
+        refresh(12, w, cx);
+        assert_eq!(w.find(("plate", 6usize)).selected(), Some(true));
+        assert!(!view.read(cx).session.can_save_native());
+        view.update(cx, |studio, cx| {
+            let current = pending_preview(studio);
+            studio.session.finish_preview(&id.into(), 2, old, Err("late".into()));
+            assert_eq!(pending_preview(studio), current);
+            let s = &mut studio.session;
+            s.finish_preview(&id.into(), 2, current, Ok(demo::model_buttons(Device::Naga)));
+            assert_eq!(s.native_number(), Some(2));
+            assert_eq!(s.active_layer(), 1);
+            assert_eq!(s.control().id.0, "plate6_2");
+            assert_eq!(s.native_change(s.selected), Some(&edit));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(("plate", 6usize)).selected(), Some(true));
+        let fitted = w.find(("plate", 12usize));
+        assert_eq!(fitted.selected(), Some(false));
+        assert!(fitted.label().unwrap().starts_with("Plaque installée"));
+        assert!(fitted.bounds().right() <= w.find("minus").bounds().left());
+        assert!(w.find("manage-native").bounds().right() <= w.viewport_size().width);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn tartarus_diagonals_edit_test_and_restore_the_two_adjacent_actions(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
