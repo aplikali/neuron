@@ -24,6 +24,10 @@ impl Default for Filters {
 }
 
 impl Filters {
+    pub(super) fn scoped(self) -> bool {
+        self.category != Category::All || self.area != Area::All
+    }
+
     pub(super) fn includes(self, row: &Entry) -> bool {
         let category = match row.at {
             None => Category::Dpi,
@@ -289,7 +293,7 @@ mod tests {
             w.click("check-visible", cx);
             assert_eq!(w.find("comparison-count").label(), Some("2 cochés (dont 1 masqué)"));
             w.click(("compare-category", 3usize), cx);
-            assert_eq!(w.find("comparison-summary").label(), Some("Aucune différence confirmée"));
+            assert_eq!(w.find("comparison-summary").label(), Some("Aucune différence confirmée pour ces filtres"));
             assert!(w.try_find("check-visible").is_none());
             assert!(w.try_find(("comparison-row", 8usize)).is_none());
             assert_eq!(w.find("comparison-count").label(), Some("2 cochés (dont 2 masqués)"));

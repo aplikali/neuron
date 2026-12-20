@@ -442,12 +442,15 @@ impl Studio {
         if group.is_empty() {
             let empty = if data.filters.all {
                 "Aucune ligne pour ces filtres."
+            } else if !data.filters.scoped() {
+                "Aucune différence entre les affectations et les paliers lus."
             } else {
                 "Aucune différence pour ces filtres."
             };
             list = list.child(text(empty, 14., t.sub).py(px(24.)).text_center());
         }
         let mut summary = match count {
+            0 if data.filters.scoped() => "Aucune différence confirmée pour ces filtres".to_owned(),
             0 => "Aucune différence confirmée".to_owned(),
             1 => "1 différence".to_owned(),
             n => format!("{n} différences"),

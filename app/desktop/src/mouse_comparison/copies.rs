@@ -338,6 +338,9 @@ mod tests {
             assert_eq!(w.find(("comparison-row", 8usize)).checked(), Some(true));
             w.click(("compare-category", 3usize), cx);
             assert_eq!(w.find("comparison-count").label(), Some("1 coché (dont 1 masqué)"));
+            let add = w.find("stage-comparison").bounds();
+            assert!(w.find("clear-comparison").bounds().right() < add.left());
+            assert!(add.right() <= gpui_kit::px(980.) && add.bottom() <= gpui_kit::px(620.));
             assert!(w.try_find("copy-dpi").is_none());
             assert!(w.try_find("check-visible").is_none());
             w.click("clear-comparison", cx);
