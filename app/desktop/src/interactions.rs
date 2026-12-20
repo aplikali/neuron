@@ -8722,6 +8722,12 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         assert_eq!(w.find("read-brightness").label(), Some("Lire la luminosité"));
         w.click("read-brightness", cx);
         assert!(w.try_find("read-brightness").is_none());
+        w.click("lighting-preview", cx);
+        assert!(matches!(
+            view.read(cx).modal,
+            Some(super::editor::Op::Brightness(_, super::brightness::State::Loading(_)))
+        ));
+        assert!(w.try_find("light-save").is_none());
         let first = token(cx);
         w.press("escape", cx);
         w.click("device-settings", cx);

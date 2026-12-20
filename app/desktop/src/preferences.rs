@@ -41,7 +41,7 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
-    fn load(defaults: Retained<NSUserDefaults>) -> Self {
+    pub(super) fn load(defaults: Retained<NSUserDefaults>) -> Self {
         let get = |setting: Setting| defaults.boolForKey(&NSString::from_str(setting.key()));
         Self {
             light: get(Appearance),
@@ -87,7 +87,7 @@ impl Preferences {
         }
     }
 
-    // The local lighting editor never opens defaults in tests or demo mode.
+    // Use only the injected domain. Demo mode keeps lighting designs in memory.
     pub(super) fn light_zone(&self, key: &str) -> Option<isize> {
         self.defaults.as_ref().map(|d| d.integerForKey(&NSString::from_str(key)))
     }

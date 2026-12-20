@@ -58,6 +58,7 @@ fn lighting_preview_validates_saves_and_restores_without_changing_the_reading(cx
         w.click("mouse-lighting", cx);
         w.click("read-colors", cx);
         w.click("lighting-preview", cx);
+        assert_eq!(w.find("light-context").label(), Some("Simulation · La souris reste inchangée"));
         assert!(w.find("light-save").bounds().bottom() <= w.viewport_size().height);
         assert!(w.try_find("read-colors").is_none());
         w.click(("light-hit", 1usize), cx);
@@ -131,16 +132,19 @@ fn lighting_preview_keeps_hidden_naga_plate_and_other_mice_separate(cx: &mut Tes
             assert_eq!(side.saved.unwrap().color, SWATCHES[2]);
             assert_eq!(side.value(cx).unwrap().color, SWATCHES[5]);
         }
-        w.click("lighting-read", cx);
-        view.update(cx, |studio, cx| {
-            let Some(Op::Brightness(_, state)) = &mut studio.modal else { panic!() };
-            *state = State::Ready(MouseLighting::Naga { wheel: 42, logo: 43, plate12: None });
-            cx.notify();
-        });
-        w.render_frame(cx);
-        w.click("lighting-preview", cx);
-        assert!(w.try_find(("light-zone", 2usize)).is_none());
-        assert_eq!(design(&view, cx).fields[2].value(cx).unwrap().color, SWATCHES[5]);
+        for (inventory, plate12) in [(12, None), (6, Some(127))] {
+            w.click("lighting-read", cx);
+            view.update(cx, |studio, cx| {
+                studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(inventory);
+                let Some(Op::Brightness(_, state)) = &mut studio.modal else { panic!() };
+                *state = State::Ready(MouseLighting::Naga { wheel: 42, logo: 43, plate12 });
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.click("lighting-preview", cx);
+            assert_eq!(w.try_find(("light-zone", 2usize)).is_some(), plate12.is_some());
+            assert_eq!(design(&view, cx).fields[2].value(cx).unwrap().color, SWATCHES[5]);
+        }
         w.press("escape", cx);
         w.click(("unit", 0usize), cx);
         open(w, cx);
@@ -167,6 +171,7 @@ fn lighting_preview_never_queues_commands_or_accepts_a_stale_target(cx: &mut Tes
         w.render_frame(cx);
         let before = view.read(cx).live.as_ref().unwrap().preview_token;
         open(w, cx);
+        assert_eq!(w.find("light-context").label(), Some("Aperçu local · La souris reste inchangée"));
         w.click(("light-swatch", 7usize), cx);
         w.click("light-save", cx);
         w.press("enter", cx);
@@ -186,4 +191,56 @@ fn lighting_preview_never_queues_commands_or_accepts_a_stale_target(cx: &mut Tes
         assert!(w.try_find("light-save").is_none());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_preview_reloads_only_valid_zones_from_an_isolated_domain(cx: &mut TestAppContext) {
+    use crate::preferences::Preferences;
+    use objc2::AnyThread;
+    use objc2_foundation::{NSString, NSUserDefaults};
+
+    let suite = NSString::from_str(&format!("com.aplikali.neuron.test.lighting.{}", std::process::id()));
+    let load = || NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&suite)).unwrap();
+    let defaults = load();
+    defaults.removePersistentDomainForName(&suite);
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            let mut inv = snapshots::reading(&["razer:B2222"]);
+            let d = &mut inv.devices[0];
+            d.location = Some(42);
+            d.vendor_id = 0x1532;
+            d.product_id = 0x00ab;
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.preferences = Preferences::load(load());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-swatch", 6usize), cx);
+        w.click("light-save", cx);
+        w.press("escape", cx);
+        let expected = Light { color: SWATCHES[6], ..Field::sample() };
+        assert_eq!(
+            defaults.integerForKey(&NSString::from_str("LightingPreview.Basilisk.razer:B2222.0")),
+            expected.encode()
+        );
+        defaults.removeObjectForKey(&NSString::from_str("LightingPreview.Basilisk.razer:B2222.1"));
+        defaults.setInteger_forKey(-1, &NSString::from_str("LightingPreview.Basilisk.razer:B2222.2"));
+        view.update(cx, |studio, cx| {
+            studio.lighting = Default::default();
+            studio.preferences = Preferences::load(load());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        let fields = &design(&view, cx).fields;
+        assert_eq!(fields[0].saved, Some(expected));
+        assert_eq!(fields[0].value(cx), Some(expected));
+        assert!(fields[1..].iter().all(|f| f.saved.is_none() && f.value(cx) == Some(Field::sample())));
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+    })
+    .unwrap();
+    defaults.removePersistentDomainForName(&suite);
 }

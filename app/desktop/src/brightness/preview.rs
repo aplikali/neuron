@@ -237,7 +237,9 @@ impl Studio {
         if self.brightness_target().as_ref() != Some(target) {
             return text("La souris a changé. Rouvre l’aperçu pour retrouver ton brouillon.", 13., t.sub);
         }
-        let design = &self.lighting.0[&key(target)];
+        let Some(design) = self.lighting.0.get(&key(target)) else {
+            return text("Aperçu indisponible. Rouvre les réglages de la souris.", 13., t.sub);
+        };
         let naga = target.active.is_none();
         let count = self.zone_count();
         let fields = &design.fields[..count];
@@ -406,11 +408,10 @@ impl Studio {
                     .child(icon("copy", 14., t.sub))
                     .child(bold("Copier sur toutes les zones", 13., t.text)),
             );
-        let note = if naga && count == 2 {
-            "Simulation · Plaque à 12 boutons non détectée"
-        } else {
-            "Simulation · La souris reste inchangée"
-        };
+        let mode = if self.live.is_none() { "Simulation" } else { "Aperçu local" };
+        let detail =
+            if naga && count == 2 { "Plaque à 12 boutons non détectée" } else { "La souris reste inchangée" };
+        let note = format!("{mode} · {detail}");
         let save_design = edit(Change::Save);
         let restore_design = edit(Change::Restore);
         let footer = row()
@@ -452,7 +453,7 @@ impl Studio {
                     .gap(px(12.))
                     .child(bold(self.session.unit().name.clone(), 14., t.text).truncate())
                     .child(gap())
-                    .child(text(note, 13., t.sub)),
+                    .child(text(note.clone(), 13., t.sub).id("light-context").test_support().aria_label(note)),
             )
             .child(row().gap(px(26.)).child(scene).child(controls))
             .child(line(t))
