@@ -189,8 +189,12 @@ impl Studio {
     pub(crate) fn confirm_model_name(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(Op::LightingPreview(target, _)) = self.modal.as_ref() else { return false };
         let Some(panel) = &self.lighting.1.panel else { return false };
-        let Some((action @ Action::Rename(_), visible)) = panel.confirm else { return false };
-        if !panel.rename.as_ref().is_some_and(|field| field.focus_handle(cx).is_focused(w)) {
+        let (action, visible, field) = match (&panel.transfer, panel.confirm, &panel.rename) {
+            (Transfer::Review(_, field), _, _) => (Action::Accept, self.zone_count(), field),
+            (_, Some((action @ Action::Rename(_), visible)), Some(field)) => (action, visible, field),
+            _ => return false,
+        };
+        if !field.focus_handle(cx).is_focused(w) {
             return false;
         }
         self.library_action(&target.clone(), visible, self.lighting.1.revision, action, w, cx);
@@ -493,17 +497,17 @@ impl Studio {
                     .when(!enabled, |d| d.opacity(0.42).cursor_default())
                     .child(bold("Enregistrer l’aperçu", 13., t.bg)),
             );
-        page = page
-            .child(form)
-            .child(text(
-                match panel.transfer {
-                    Transfer::Message(message) => message,
-                    _ => problem.unwrap_or("Charger un modèle modifie uniquement le brouillon des zones indiquées."),
-                },
-                12.,
-                t.sub,
-            ))
-            .child(line(t));
+        page = page.child(form);
+        if let Transfer::Message(message) = panel.transfer {
+            page = page.child(text(message, 12., t.sub));
+        } else if problem.is_none() {
+            page =
+                page.child(text("Charger un modèle modifie uniquement le brouillon des zones indiquées.", 12., t.sub));
+        }
+        if let Some(problem) = problem {
+            page = page.child(text(problem, 12., t.sub));
+        }
+        page = page.child(line(t));
         if models.is_empty() {
             return page.child(
                 col()

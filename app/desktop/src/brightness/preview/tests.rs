@@ -584,7 +584,7 @@ fn lighting_library_file_round_trip_rechecks_the_panel_after_each_prompt(cx: &mu
     cx.run_until_parked();
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
-        w.click("light-import-accept", cx);
+        w.press("enter", cx);
         assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Nuit (2)"));
         w.click(("light-library-export", 0usize), cx);
         w.click("light-library-back", cx);

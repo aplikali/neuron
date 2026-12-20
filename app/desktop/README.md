@@ -615,10 +615,12 @@ Neither action changes the draft or the saved per-mouse defaults.
 zone, to a new file. Pick an unused name ending in `.json`. Files contain
 the design name, mouse family, zone names, colors, effects, on/off states and
 brightness levels. They contain no device ID or profile data. To share a
-design, choose a name you are comfortable sharing.
+design, choose a name you are comfortable sharing. If an export is interrupted,
+the new file may be incomplete. Choose a fresh name when retrying.
 
 **Importer un JSON…** previews a single design before adding it. A duplicate
-name gets a suggested suffix. Choose **Ajouter aux modèles** to confirm.
+name gets a suggested suffix. Choose **Ajouter aux modèles** or press Enter
+in the name field to confirm. Escape returns to the list without adding it.
 Import does not load the design or replace existing work. Only regular JSON
 files up to 8 KiB are accepted. The offline demo simulates both operations
 in memory.

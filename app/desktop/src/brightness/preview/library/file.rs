@@ -64,6 +64,7 @@ fn decode(bytes: &[u8]) -> Option<Model> {
     if bytes.len() as u64 > MAX_BYTES {
         return None;
     }
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let doc: Document = serde_json::from_slice(bytes).ok()?;
     // Derived struct deserializers also accept positional arrays. Require named objects.
     if doc.version != 1
@@ -125,13 +126,15 @@ pub(super) fn read(path: &Path) -> Result<Model, &'static str> {
 pub(super) fn export(path: &Path, model: &Model) -> Result<(), &'static str> {
     check_path(path)?;
     let bytes = encode(model)?;
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or(WRITE)?).map_err(|_| WRITE)?;
-    file.write_all(&bytes).and_then(|_| file.as_file().sync_all()).map_err(|_| WRITE)?;
-    file.persist_noclobber(path).map_err(|e| match e.error.kind() {
-        std::io::ErrorKind::AlreadyExists => "Ce fichier existe déjà. Choisis un autre nom.",
+    // Exclusive creation also works on volumes without hard links. Never unlink
+    // by name on failure, since another file may have taken its place.
+    let mut file = std::fs::File::create_new(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AlreadyExists => "Neuron ne remplace jamais un fichier existant. Choisis un autre nom.",
         _ => WRITE,
     })?;
-    Ok(())
+    file.write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Export interrompu. Le fichier créé peut être incomplet.")
 }
 
 #[cfg(test)]
@@ -145,6 +148,8 @@ mod tests {
         let mut model = super::super::tests::sample();
         export(&path, &model).unwrap();
         assert_eq!(read(&path), Ok(model.clone()));
+        let with_bom = [b"\xEF\xBB\xBF".as_slice(), &std::fs::read(&path).unwrap()].concat();
+        assert_eq!(decode(&with_bom), Some(model.clone()));
         model.name = "Autre".to_owned();
         assert!(export(&path, &model).is_err());
         assert_ne!(read(&path).unwrap().name, model.name);

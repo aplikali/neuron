@@ -14,14 +14,17 @@ pub(super) enum Transfer {
 
 impl Studio {
     fn transfer_panel(&mut self, token: u64, target: &LightingTarget) -> Option<&mut Panel> {
-        if self.lighting.1.revision != token
-            || !matches!(&self.modal, Some(Op::LightingPreview(t, _)) if t == target)
-            || self.brightness_target().as_ref() != Some(target)
-        {
+        if self.lighting.1.revision != token {
             return None;
         }
+        let current = matches!(&self.modal, Some(Op::LightingPreview(t, _)) if t == target)
+            && self.brightness_target().as_ref() == Some(target);
         let panel = self.lighting.1.panel.as_mut()?;
         if !matches!(panel.transfer, Transfer::Waiting) {
+            return None;
+        }
+        if !current {
+            panel.transfer = Transfer::Idle;
             return None;
         }
         if self.preferences.lighting_models() != Some(encode(panel.models.as_ref()?)) {
@@ -123,6 +126,10 @@ impl Panel {
             model = model.duplicate(models);
         }
         let field = Studio::editor_field(&model.name, w, cx);
+        field.update(cx, |f, cx| {
+            f.focus(w, cx);
+            f.select_all(w, cx);
+        });
         self.transfer = Transfer::Review(model, field);
     }
 }
