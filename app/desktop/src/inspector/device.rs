@@ -63,7 +63,7 @@ impl Studio {
                 Some(Command::DpiHold { dpi }) => dpi,
                 _ => 400,
             };
-            p.dpi = Some(Self::dpi_field(initial, w, cx));
+            p.dpi = Some(Self::editor_field(initial, w, cx));
         }
     }
 

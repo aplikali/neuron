@@ -283,7 +283,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn dpi_field(initial: impl ToString, w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    pub(super) fn editor_field(initial: impl ToString, w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let field = cx.new(|cx| InputState::new(w, cx).default_value(initial.to_string()));
         cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         field

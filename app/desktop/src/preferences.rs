@@ -87,6 +87,17 @@ impl Preferences {
         }
     }
 
+    // The local lighting editor never opens defaults in tests or demo mode.
+    pub(super) fn light_zone(&self, key: &str) -> Option<isize> {
+        self.defaults.as_ref().map(|d| d.integerForKey(&NSString::from_str(key)))
+    }
+
+    pub(super) fn save_light_zone(&self, key: &str, value: isize) {
+        if let Some(defaults) = &self.defaults {
+            defaults.setInteger_forKey(value, &NSString::from_str(key));
+        }
+    }
+
     fn toggle(&mut self, setting: Setting) {
         let value = match setting {
             Appearance => &mut self.light,

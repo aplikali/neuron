@@ -13,9 +13,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-lighting",
             "basilisk-brightness",
             "basilisk-colors",
+            "basilisk-preview",
             "naga-settings",
             "naga-lighting",
             "naga-brightness",
+            "naga-preview",
             "mouse",
             "mouse-comparison",
             "mouse-copy",
@@ -232,6 +234,13 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if name == "basilisk-colors" {
                         w.click("read-colors", cx);
                     }
+                    if matches!(name, "basilisk-preview" | "naga-preview") {
+                        w.click("lighting-preview", cx);
+                        w.click(("light-zone", 1usize), cx);
+                        w.click(("light-swatch", 6usize), cx);
+                        w.click(("light-zone", 2usize), cx);
+                        w.click(("light-swatch", 8usize), cx);
+                    }
                     if name == "air75-guide-return" {
                         w.click(("keyboard-guide", 0usize), cx);
                         w.click(("keyboard-key", 0x04usize), cx);
@@ -375,8 +384,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.select_native_profile(1, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
-                    "basilisk-settings" | "basilisk-lighting" | "basilisk-brightness" => {}
-                    "basilisk-colors" => {
+                    "basilisk-settings" | "basilisk-lighting" | "basilisk-brightness" | "basilisk-colors" => {}
+                    "basilisk-preview" => {
                         studio.close_op(w, cx);
                         studio.session.native = false;
                         let s = &mut studio.session;
@@ -387,8 +396,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         s.select_slot(slot);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
-                    "naga-settings" | "naga-lighting" => {}
-                    "naga-brightness" => cx.quit(),
+                    "naga-settings" | "naga-lighting" | "naga-brightness" => {}
+                    "naga-preview" => cx.quit(),
                     "mouse" => {
                         studio.session.native = true;
                         studio.compare_mouse(2, w, cx);
@@ -1027,7 +1036,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.notify();
             })
             .unwrap();
-            if name == "naga-brightness" {
+            if name == "naga-preview" {
                 break;
             }
         }
