@@ -615,3 +615,108 @@ fn lighting_library_file_round_trip_rechecks_the_panel_after_each_prompt(cx: &mu
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn lighting_presets_preview_and_cancel_preserve_incomplete_edits_and_saved_models(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        open(w, cx);
+        w.click("light-hex", cx);
+        w.press("cmd-a", cx);
+        w.input("#ABC", cx);
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Nuit", cx);
+        w.click("lighting-builtins", cx);
+        assert!(w.find(("light-preset", 5usize)).bounds().bottom() <= w.viewport_size().height);
+        w.click(("light-preset", 1usize), cx);
+        w.click("preset-full", cx);
+        assert!(w.find("preset-use").bounds().bottom() <= w.viewport_size().height);
+        w.press("escape", cx);
+        assert_eq!(design(&view, cx).fields[0].hex.read(cx).value().as_ref(), "#ABC");
+        w.click("lighting-saved", cx);
+        assert!(w.find("light-library-name").visible());
+        w.click("lighting-builtins", cx);
+        w.click(("light-preset", 1usize), cx);
+        w.click("preset-full", cx);
+        w.click("preset-use", cx);
+        let fields = &design(&view, cx).fields;
+        assert!(
+            fields
+                .iter()
+                .all(|f| f.saved.is_none() && f.motion == Motion::Breathing && f.percent(cx) == 90 && f.enabled)
+        );
+        assert_eq!(fields[2].value(cx).unwrap().color, 0xe43450);
+        assert_eq!(view.read(cx).preferences.lighting_models().as_deref(), Some(""));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_presets_palette_keeps_effects_brightness_power_and_reading(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        w.click("device-settings", cx);
+        w.click("mouse-lighting", cx);
+        w.click("read-colors", cx);
+        let original = view.read(cx).modal.clone();
+        w.click("lighting-preview", cx);
+        w.click(("light-motion", 2usize), cx);
+        w.click(("light-zone", 1usize), cx);
+        w.click("light-toggle", cx);
+        w.click("light-slider", cx);
+        w.click("light-save", cx);
+        let before = design(&view, cx).fields.each_ref().map(|f| f.saved.unwrap());
+        w.click("light-library", cx);
+        w.click("lighting-builtins", cx);
+        w.click(("light-preset", 0usize), cx);
+        assert_eq!(w.find("preset-full").selected(), Some(true));
+        w.click("preset-colors", cx);
+        assert_eq!(w.find("preset-colors").selected(), Some(true));
+        w.click("preset-use", cx);
+        for (i, color) in [0x93f6ff, 0x548bff, 0xb9acff].into_iter().enumerate() {
+            let f = &design(&view, cx).fields[i];
+            assert_eq!(f.saved, Some(before[i]));
+            assert_eq!(f.value(cx), Some(Light { color, ..before[i] }));
+        }
+        w.click("lighting-read", cx);
+        assert!(view.read(cx).modal == original);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_presets_recheck_visibility_and_leave_hidden_plate_intact(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click(("light-swatch", 2usize), cx);
+        let side = design(&view, cx).fields[2].value(cx);
+        w.click("light-library", cx);
+        w.click("lighting-builtins", cx);
+        w.click(("light-preset", 2usize), cx);
+        w.click("preset-full", cx);
+        view.update(cx, |studio, cx| {
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(6);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("preset-use").is_none());
+        w.click("lighting-saved", cx);
+        assert!(w.find("light-library-name").visible());
+        w.click("lighting-builtins", cx);
+        w.click(("light-preset", 2usize), cx);
+        w.click("preset-full", cx);
+        w.click("preset-use", cx);
+        assert_eq!(design(&view, cx).fields[2].value(cx), side);
+        assert_eq!(design(&view, cx).fields[1].value(cx).unwrap().color, 0x1ad9bf);
+    })
+    .unwrap();
+}
