@@ -1,5 +1,8 @@
 //! Named designs live on this Mac. Only the wheel and logo transfer between mouse families.
+mod file;
+mod transfer;
 use super::*;
+use transfer::Transfer;
 
 const LIMIT: usize = 32;
 const MAX_NAME: usize = 40;
@@ -100,6 +103,7 @@ struct Panel {
     models: Option<Vec<Model>>,
     confirm: Option<(Action, usize)>,
     rename: Option<Entity<InputState>>,
+    transfer: Transfer,
     scroll: ScrollHandle,
 }
 
@@ -109,6 +113,9 @@ enum Action {
     Save,
     Rename(usize),
     Update(usize),
+    Import,
+    Accept,
+    Export(usize),
     Duplicate(usize),
     Delete(usize),
     Load(usize),
@@ -155,7 +162,14 @@ impl Studio {
             cx.new(|cx| InputState::new(w, cx).placeholder("Nom du nouveau modèle").validate(|s, _| s.len() <= 256));
         cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let models = self.preferences.lighting_models().as_deref().and_then(decode);
-        self.lighting.1.panel = Some(Panel { name, models, confirm: None, rename: None, scroll: ScrollHandle::new() });
+        self.lighting.1.panel = Some(Panel {
+            name,
+            models,
+            confirm: None,
+            rename: None,
+            transfer: Transfer::Idle,
+            scroll: ScrollHandle::new(),
+        });
         self.lighting.1.revision += 1;
         w.focus(&self.focus, cx);
         cx.notify();
@@ -198,17 +212,40 @@ impl Studio {
         }
         let Some(panel) = &mut self.lighting.1.panel else { return };
         if action == Action::Cancel {
+            panel.transfer = Transfer::Idle;
             panel.confirm = None;
             panel.rename = None;
             w.focus(&self.focus, cx);
             return;
         }
         let Some(models) = &panel.models else { return };
+        if matches!(action, Action::Import | Action::Export(_)) {
+            let model = match action {
+                Action::Export(i) => {
+                    let Some(model) = models.get(i) else { return };
+                    Some(model.clone())
+                }
+                Action::Import if models.len() < LIMIT => None,
+                _ => return,
+            };
+            panel.confirm = None;
+            panel.transfer = Transfer::Waiting;
+            self.choose_model_file(target.clone(), model, w, cx);
+            return;
+        }
         let Some(design) = self.lighting.0.get_mut(&key(target)) else { return };
         let naga = target.active.is_none();
         let fields = &mut design.fields[..visible];
         let mut next = models.clone();
         match action {
+            Action::Accept if models.len() < LIMIT => {
+                let Transfer::Review(model, field) = &panel.transfer else { return };
+                let name = field.read(cx).value().trim().to_owned();
+                if check_name(models, &name).is_err() {
+                    return;
+                }
+                next.insert(0, Model { name, ..model.clone() });
+            }
             Action::Save if models.len() < LIMIT => {
                 let name = panel.name.read(cx).value().trim().to_owned();
                 if check_name(models, &name).is_err() {
@@ -283,8 +320,9 @@ impl Studio {
             panel.models = None;
             return;
         }
+        panel.transfer = Transfer::Idle;
         panel.models = Some(next);
-        if matches!(action, Action::Save | Action::Duplicate(_)) {
+        if matches!(action, Action::Save | Action::Accept | Action::Duplicate(_)) {
             panel.scroll.set_offset(Default::default());
         }
         if action == Action::Save {
@@ -322,12 +360,95 @@ impl Studio {
                 )
                 .child(bold("Mes modèles", 15., t.text))
                 .child(gap())
-                .child(text(scope, 12., t.sub)),
+                .child(text(scope, 12., t.sub))
+                .when(
+                    panel.models.as_ref().is_some_and(|m| m.len() < LIMIT)
+                        && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_)),
+                    |d| {
+                        let label = if self.live.is_none() { "Simuler l’import" } else { "Importer un JSON…" };
+                        d.child(
+                            button_with_click("light-library-import", label, cx, act(Action::Import))
+                                .h(px(32.))
+                                .px(px(10.))
+                                .bg(rgb(t.raised))
+                                .hover(move |d| d.bg(rgb(t.hover)))
+                                .child(icon("upload", 14., t.sub))
+                                .child(bold(label, 13., t.text)),
+                        )
+                    },
+                ),
         );
         let Some(models) = &panel.models else {
             let error = "Bibliothèque modifiée ou illisible. Rouvre les modèles pour réessayer.";
             return page.child(text(error, 13., t.sub).id("light-library-error").test_support().aria_label(error));
         };
+        match &panel.transfer {
+            Transfer::Waiting => return page.child(text("Échange du fichier en cours…", 13., t.sub)),
+            Transfer::Review(model, field) => {
+                let name = field.read(cx).value();
+                let error = check_name(models, name.trim()).err();
+                let family = if model.naga { "Naga" } else { "Basilisk" };
+                let mut preview =
+                    col().gap(px(10.)).child(bold(format!("Importer un modèle · {family}"), 15., t.text)).child(
+                        div()
+                            .id("light-import-name")
+                            .test_support()
+                            .child(Input::new(field).aria_label("Nom du modèle importé")),
+                    );
+                for (i, light) in model.zones.iter().enumerate() {
+                    let zone = ["Molette", "Logo", if model.naga { "Plaque 12" } else { "Contour du socle" }][i];
+                    let motion = match light.motion {
+                        Motion::Fixed => "Fixe",
+                        Motion::Breathing => "Respiration",
+                        Motion::Spectrum => "Spectre",
+                    };
+                    let status = if light.enabled { "" } else { " · Éteint" };
+                    let info = format!("{motion} · #{:06X} · {} %{status}", light.color, light.level);
+                    preview = preview.child(
+                        row()
+                            .gap(px(10.))
+                            .h(px(34.))
+                            .child(zone_dot(Some(*light), 15., t))
+                            .child(bold(zone, 13., t.text))
+                            .child(gap())
+                            .child(text(info, 13., t.sub)),
+                    );
+                }
+                return page
+                    .child(preview)
+                    .child(text(
+                        error.unwrap_or("Ajouter ce modèle conserve l’aperçu et les modèles existants."),
+                        13.,
+                        t.sub,
+                    ))
+                    .child(line(t))
+                    .child(
+                        row()
+                            .gap(px(12.))
+                            .child(gap())
+                            .child(
+                                button_with_click("light-import-cancel", "Annuler", cx, act(Action::Cancel))
+                                    .h(px(34.))
+                                    .px(px(12.))
+                                    .child(bold("Annuler", 13., t.sub)),
+                            )
+                            .child(
+                                button_with_click(
+                                    "light-import-accept",
+                                    "Ajouter aux modèles",
+                                    cx,
+                                    act(Action::Accept),
+                                )
+                                .h(px(34.))
+                                .px(px(12.))
+                                .bg(rgb(t.text))
+                                .when(error.is_some(), |d| d.opacity(0.42).cursor_default())
+                                .child(bold("Ajouter aux modèles", 13., t.bg)),
+                            ),
+                    );
+            }
+            _ => {}
+        }
         let Some(design) = self.lighting.0.get(&key(target)) else { return page };
         let name = panel.name.read(cx).value();
         let problem = if models.len() >= LIMIT {
@@ -361,7 +482,10 @@ impl Studio {
         page = page
             .child(form)
             .child(text(
-                problem.unwrap_or("Charger un modèle modifie uniquement le brouillon des zones indiquées."),
+                match panel.transfer {
+                    Transfer::Message(message) => message,
+                    _ => problem.unwrap_or("Charger un modèle modifie uniquement le brouillon des zones indiquées."),
+                },
                 12.,
                 t.sub,
             ))
@@ -497,6 +621,19 @@ impl Studio {
                         .child(icon("refresh-cw", 15., t.sub)),
                     );
                 }
+                let label = if self.live.is_none() { "Simuler l’export" } else { "Exporter en JSON…" };
+                item = item.child(
+                    button_with_click(
+                        ("light-library-export", i),
+                        format!("{label} · {}", model.name),
+                        cx,
+                        act(Action::Export(i)),
+                    )
+                    .size(px(32.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                    .child(icon("download", 15., t.sub)),
+                );
                 if models.len() < LIMIT {
                     item = item.child(
                         button_with_click(
@@ -537,7 +674,7 @@ mod tests {
     use objc2::AnyThread;
     use objc2_foundation::{NSString, NSUserDefaults};
 
-    fn sample() -> Model {
+    pub(super) fn sample() -> Model {
         Model {
             name: "Crépuscule ✨".into(),
             naga: true,

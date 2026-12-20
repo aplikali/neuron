@@ -516,3 +516,31 @@ fn lighting_library_update_preserves_hidden_plate_and_rejects_stale_confirmation
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn lighting_library_file_demo_previews_import_without_overwriting_or_loading(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        open(w, cx);
+        w.click(("light-swatch", 3usize), cx);
+        let before = design(&view, cx).fields.each_ref().map(|f| f.value(cx));
+        w.click("light-library", cx);
+        w.click("light-library-import", cx);
+        assert!(w.find("light-import-accept").bounds().bottom() <= gpui_kit::px(620.));
+        w.click("light-import-cancel", cx);
+        assert_eq!(view.read(cx).preferences.lighting_models().as_deref(), Some(""));
+        w.click("light-library-import", cx);
+        w.click("light-import-accept", cx);
+        assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Aurore"));
+        let one = view.read(cx).preferences.lighting_models();
+        w.click(("light-library-export", 0usize), cx);
+        assert_eq!(view.read(cx).preferences.lighting_models(), one);
+        w.click("light-library-import", cx);
+        w.click("light-import-accept", cx);
+        assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Aurore (2)"));
+        assert_eq!(w.find(("light-library-load", 1usize)).label(), Some("Charger · Aurore"));
+        w.click("light-library-back", cx);
+        assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx)), before);
+    })
+    .unwrap();
+}
