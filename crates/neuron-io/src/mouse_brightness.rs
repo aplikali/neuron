@@ -12,6 +12,7 @@ use neuron_devices::razer::{
 use std::time::Duration;
 
 pub(crate) const STALE: &str = "Vérifie la connexion de la souris et actualise avec ⌘R.";
+const NAGA_EFFECT_FAILED: &str = "Impossible de confirmer l’effet sur ce récepteur. Aucune couleur n’est affichée.";
 const UNRECOGNIZED_EFFECT: &str = "Réponse d’éclairage non reconnue. Aucune couleur n’est affichée.";
 const FAILED: &str = "Lecture impossible. Vérifie que la souris est connectée et réveillée.";
 
@@ -31,6 +32,7 @@ pub enum LightingRead {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseLighting {
+    NagaColors { wheel: Effect, logo: Effect, plate12: Option<Effect> },
     BasiliskColors { wheel: Effect, logo: Effect, underglow: Effect },
     Naga { wheel: u8, logo: u8, plate12: Option<u8> },
     Basilisk { wheel: u8, logo: u8, underglow: u8 },
@@ -59,7 +61,7 @@ impl LightingTarget {
     pub fn allows(&self, kind: LightingRead) -> bool {
         match kind {
             LightingRead::Brightness => self.supported(),
-            LightingRead::StaticColors => matches!(self.route(), Some((BASILISK_V3_PRO_WIRELESS, _))),
+            LightingRead::StaticColors => matches!(self.route(), Some((BASILISK_V3_PRO_WIRELESS | NAGA_V3_PRO, _))),
         }
     }
 
@@ -123,7 +125,7 @@ impl LightingTarget {
         kind: LightingRead,
         mut exchange: impl FnMut(Query) -> Option<Reply>,
     ) -> Result<MouseLighting, String> {
-        use Query::{Brightness, Plate, Serial};
+        use Query::Serial;
         if !self.allows(kind) {
             return Err(STALE.into());
         }
@@ -132,7 +134,9 @@ impl LightingTarget {
         } else {
             "Lecture impossible. Vérifie que la souris est réveillée et à portée du récepteur."
         };
-        let mut read = |q: Query| exchange(q).ok_or(error);
+        // An unexpected selector is indistinguishable from a missing response here.
+        let mut read =
+            |q: Query| exchange(q).ok_or(if matches!(q, Query::NagaEffect(_)) { NAGA_EFFECT_FAILED } else { error });
         let verify = |r: &Reply| {
             let serial = decode::serial(r);
             let payload = r.payload().ok_or(STALE)?;
@@ -174,27 +178,46 @@ impl LightingTarget {
             verify(&read(Serial)?)?;
             return Ok(result);
         }
-        let wheel = read(Brightness(Zone::Wheel))?.args[2];
-        let logo = read(Brightness(Zone::Logo))?.args[2];
-        // The user can swap plates without reconnecting the receiver.
-        let plate12 = if decode::naga_plate_buttons(&read(Plate)?) == Some(12) {
-            let byte = read(Brightness(Zone::Plate12))?.args[2];
-            if decode::naga_plate_buttons(&read(Plate)?) != Some(12) {
-                return Err("La plaque a changé. Relis la luminosité.".into());
+        let result = match kind {
+            LightingRead::Brightness => {
+                let (wheel, logo, plate12) = naga_zones(&mut read, Query::Brightness, |_, r| Some(r.args[2]))?;
+                MouseLighting::Naga { wheel, logo, plate12 }
             }
-            Some(byte)
-        } else {
-            None
+            LightingRead::StaticColors => {
+                let (wheel, logo, plate12) = naga_zones(&mut read, Query::NagaEffect, Zone::effect)?;
+                MouseLighting::NagaColors { wheel, logo, plate12 }
+            }
         };
         verify(&read(Serial)?)?;
-        Ok(MouseLighting::Naga { wheel, logo, plate12 })
+        Ok(result)
     }
+}
+
+// The plate can change without reconnecting the receiver. Both kinds of
+// inspection check it immediately before and after querying the side zone.
+fn naga_zones<T>(
+    read: &mut impl FnMut(Query) -> Result<Reply, &'static str>,
+    query: fn(Zone) -> Query,
+    value: fn(Zone, &Reply) -> Option<T>,
+) -> Result<(T, T, Option<T>), &'static str> {
+    let wheel = value(Zone::Wheel, &read(query(Zone::Wheel))?).ok_or(UNRECOGNIZED_EFFECT)?;
+    let logo = value(Zone::Logo, &read(query(Zone::Logo))?).ok_or(UNRECOGNIZED_EFFECT)?;
+    let plate12 = if decode::naga_plate_buttons(&read(Query::Plate)?) == Some(12) {
+        let side = value(Zone::Plate12, &read(query(Zone::Plate12))?).ok_or(UNRECOGNIZED_EFFECT)?;
+        if decode::naga_plate_buttons(&read(Query::Plate)?) != Some(12) {
+            return Err("La plaque a changé. Relis l’éclairage.");
+        }
+        Some(side)
+    } else {
+        None
+    };
+    Ok((wheel, logo, plate12))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Query::{ActiveProfile, Basilisk, Brightness, Plate, Serial};
+    use Query::{ActiveProfile, Basilisk, Brightness, NagaEffect, Plate, Serial};
     use Zone::{Logo, Plate12, Wheel};
     use neuron_devices::razer::report::checksum;
 
@@ -213,6 +236,14 @@ mod tests {
             Brightness(Wheel) => r[10] = 0,
             Brightness(Logo) => r[10] = 0x55,
             Brightness(Plate12) => r[10] = 0xff,
+            NagaEffect(zone) => {
+                r[8] = 0;
+                match zone {
+                    Wheel => r[10..17].copy_from_slice(&[1, 0, 0, 1, 255, 0, 0]),
+                    Logo => r[10] = 3,
+                    Plate12 => r[10..17].copy_from_slice(&[1, 0, 0, 1, 0, 0, 255]),
+                }
+            }
         }
         r[88] = checksum(&r);
         r
@@ -322,7 +353,8 @@ mod tests {
         let t = LightingTarget { unit: "razer:TEST123".into(), address: "1532:00ab@0000002a".into(), active: Some(3) };
         let colors = LightingRead::StaticColors;
         for other in [
-            target(),
+            LightingTarget { active: Some(3), ..target() },
+            LightingTarget { address: "1532:00e7@0000002a".into(), ..target() },
             LightingTarget { address: "1532:00aa@0000002a".into(), ..t.clone() },
             LightingTarget { active: None, ..t.clone() },
         ] {
@@ -461,35 +493,98 @@ mod tests {
 
     #[test]
     fn reject_swaps_and_incomplete_reads_without_retries() {
-        for index in 0..7 {
-            for fault in ["missing", "timeout", "transaction", "size", "wrong"] {
-                let mut n = 0;
-                let result = target().inspect(LightingRead::Brightness, |q| {
-                    let mut r = reply(q, 3);
-                    n += 1;
-                    if n == index + 1 {
-                        match fault {
-                            "missing" => return None,
-                            "timeout" => r[0] = 4,
-                            "transaction" => r[1] = 0,
-                            "size" => r[5] -= 1,
-                            "wrong" => match q {
-                                Serial if index == 0 => r[8] = b'Z',
-                                Serial => r[16] = b'Z',
-                                Plate if index == 3 => r[7] = 0x82,
-                                Plate => r[8] = 4,
-                                Brightness(_) => r[9] = 2,
-                                ActiveProfile | Basilisk { .. } | Query::ActiveEffect(_) => unreachable!(),
-                            },
-                            _ => unreachable!(),
+        for kind in [LightingRead::Brightness, LightingRead::StaticColors] {
+            for index in 0..7 {
+                for fault in ["missing", "timeout", "transaction", "size", "wrong"] {
+                    let mut n = 0;
+                    let result = target().inspect(kind, |q| {
+                        let mut r = reply(q, 3);
+                        n += 1;
+                        if n == index + 1 {
+                            match fault {
+                                "missing" => return None,
+                                "timeout" => r[0] = 4,
+                                "transaction" => r[1] = 0,
+                                "size" => r[5] -= 1,
+                                "wrong" => match q {
+                                    Serial if index == 0 => r[8] = b'Z',
+                                    Serial => r[16] = b'Z',
+                                    Plate if index == 3 => r[7] = 0x82,
+                                    Plate => r[8] = 4,
+                                    Brightness(_) | NagaEffect(_) => r[9] = 2,
+                                    ActiveProfile | Basilisk { .. } | Query::ActiveEffect(_) => unreachable!(),
+                                },
+                                _ => unreachable!(),
+                            }
+                            r[88] = checksum(&r);
                         }
-                        r[88] = checksum(&r);
-                    }
-                    q.answer([r])
-                });
-                assert!(result.is_err());
-                assert_eq!(n, index + 1);
+                        q.answer([r])
+                    });
+                    assert!(result.is_err());
+                    assert_eq!(n, index + 1);
+                }
             }
+        }
+    }
+
+    #[test]
+    fn naga_colors_only_query_a_confirmed_plate_and_never_resend() {
+        for plate in [0, 1, 2, 3, 4, 0xff] {
+            let mut seen = vec![];
+            let result = target()
+                .inspect(LightingRead::StaticColors, |q| {
+                    seen.push(q);
+                    let mut busy = q.report();
+                    busy[0] = 1;
+                    q.answer([busy, reply(q, plate)])
+                })
+                .unwrap();
+            let mut expected = vec![Serial, NagaEffect(Wheel), NagaEffect(Logo), Plate];
+            if plate == 3 {
+                expected.extend([NagaEffect(Plate12), Plate]);
+            }
+            expected.push(Serial);
+            assert_eq!(seen, expected);
+            assert_eq!(
+                result,
+                MouseLighting::NagaColors {
+                    wheel: Effect::Static([255, 0, 0]),
+                    logo: Effect::Spectrum,
+                    plate12: (plate == 3).then_some(Effect::Static([0, 0, 255])),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn naga_colors_do_not_diagnose_range_on_a_different_selector() {
+        let result = target().inspect(LightingRead::StaticColors, |q| {
+            let mut r = reply(q, 3);
+            if q == NagaEffect(Wheel) {
+                r[8] = 1;
+                r[88] = checksum(&r);
+            }
+            q.answer([r])
+        });
+        assert_eq!(result.unwrap_err(), NAGA_EFFECT_FAILED);
+    }
+
+    #[test]
+    fn naga_colors_stop_on_a_malformed_static_reply() {
+        for (zone, count) in [(Wheel, 2), (Logo, 3), (Plate12, 5)] {
+            let mut n = 0;
+            let result = target().inspect(LightingRead::StaticColors, |q| {
+                n += 1;
+                let mut r = reply(q, 3);
+                if q == NagaEffect(zone) {
+                    r[10] = 1;
+                    r[13] = 0;
+                    r[88] = checksum(&r);
+                }
+                q.answer([r])
+            });
+            assert_eq!(result.unwrap_err(), UNRECOGNIZED_EFFECT);
+            assert_eq!(n, count);
         }
     }
 }

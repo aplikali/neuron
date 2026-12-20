@@ -194,6 +194,7 @@ impl Studio {
         cx.notify();
     }
     pub fn close_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.lighting.close_library();
         match self.modal.take() {
             Some(DiscardNative { from_list: true, .. }) if self.session.native_dirty() => {
                 return self.open_op(NativeDrafts, w, cx);

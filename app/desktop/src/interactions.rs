@@ -8534,7 +8534,7 @@ fn basilisk_brightness_uses_the_active_slot_even_during_preview(cx: &mut TestApp
         assert!(w.try_find("color-logo").is_none());
         w.click("read-colors", cx);
         assert!(w.try_find("brightness-wheel").is_none());
-        assert_eq!(w.find("read-colors").label(), Some("Simuler les couleurs"));
+        assert_eq!(w.find("read-colors").label(), Some("Simuler les effets"));
         assert_eq!(w.find("color-wheel").label(), Some("Molette · #27C398"));
         assert_eq!(w.find("color-logo").label(), Some("Logo · #FF860B"));
         assert_eq!(w.find("color-base").label(), Some("Contour du socle · Autre effet"));
@@ -8624,7 +8624,7 @@ fn basilisk_brightness_discards_a_reply_after_a_profile_switch(cx: &mut TestAppC
         });
         w.render_frame(cx);
         assert_eq!(w.find("brightness-context").label(), Some("Profil 3 · actif lors de la lecture · Lecture seule"));
-        assert_eq!(w.find("read-colors").label(), Some("Relire les couleurs fixes"));
+        assert_eq!(w.find("read-colors").label(), Some("Relire les effets"));
         assert_eq!(w.find("color-logo").label(), Some("Logo · Autre effet"));
         assert_eq!(w.find("color-wheel").label(), Some("Molette · #000000"));
         assert_eq!(w.find("color-base").label(), Some("Contour du socle · #0001FF"));
@@ -8654,8 +8654,8 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
-        assert!(w.try_find("read-colors").is_none());
-        assert_eq!(w.find("read-brightness").label(), Some("Simuler la lecture"));
+        assert_eq!(w.find("read-colors").label(), Some("Simuler les effets"));
+        assert_eq!(w.find("read-brightness").label(), Some("Simuler la luminosité"));
         assert!(w.try_find("brightness-wheel").is_none());
         w.click("read-brightness", cx);
         assert_eq!(w.find("brightness-wheel").label(), Some("Molette · 85 · 0x55"));
@@ -8811,9 +8811,35 @@ fn naga_brightness_needs_no_profile_and_blocks_conflicting_operations(cx: &mut T
             studio.finish_brightness(token, Err("Lecture impossible.".into()), cx);
         });
         w.render_frame(cx);
-        assert_eq!(w.find("read-brightness").label(), Some("Réessayer"));
+        assert_eq!(w.find("read-brightness").label(), Some("Lire la luminosité"));
+        assert_eq!(w.find("read-colors").label(), Some("Lire les effets"));
         assert!(w.try_find("brightness-wheel").is_none());
-        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        w.click("read-colors", cx);
+        let token = view.read(cx).live.as_ref().unwrap().preview_token;
+        view.update(cx, |studio, cx| {
+            use neuron_devices::razer::brightness::Effect::{Static, Wave};
+            studio.finish_brightness(
+                token,
+                Ok(neuron_io::MouseLighting::NagaColors {
+                    wheel: Static([0, 0, 1]),
+                    logo: Wave,
+                    plate12: Some(Static([100, 110, 120])),
+                }),
+                cx,
+            );
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find("color-logo").label(), Some("Logo · Vague"));
+        assert!(w.find("brightness-context").label().unwrap().contains("expérimentale"));
+        w.click("import-colors", cx);
+        assert!(w.find("brightness-context").label().unwrap().contains("peuvent différer"));
+        assert!(w.find("confirm-import").bounds().bottom() <= w.viewport_size().height);
+        w.click("confirm-import", cx);
+        assert!(w.find(("light-zone", 2usize)).visible());
+        let live = view.read(cx).live.as_ref().unwrap();
+        assert_eq!(live.preview_token, token);
+        assert_eq!(live.test_scans, 0);
+        assert!(live.test_command.is_none());
     });
 }
 

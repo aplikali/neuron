@@ -1,6 +1,6 @@
 use super::{
-    App, Change, Design, Entity, Field, Light, LightingTarget, MouseLighting, Op, SWATCHES, State, Studio, Window,
-    interactions, key, parse_hex, snapshots,
+    App, Change, Design, Entity, Field, Light, LightingTarget, Motion, MouseLighting, Op, SWATCHES, State, Studio,
+    Window, interactions, key, parse_hex, snapshots,
 };
 use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
 
@@ -15,12 +15,12 @@ fn lighting_preview_values_are_strict_and_round_trip() {
     for color in [0, 0x123456, 0xffffff] {
         for level in 0..=100 {
             for enabled in [false, true] {
-                let light = Light { color, level, enabled };
+                let light = Light { motion: Motion::Fixed, color, level, enabled };
                 assert_eq!(Light::decode(light.encode()), Some(light));
                 if !enabled || level == 0 {
-                    assert_eq!(light.ink(), 0);
+                    assert_eq!(light.ink(0.), 0);
                 } else if level == 100 {
-                    assert_eq!(light.ink(), color);
+                    assert_eq!(light.ink(0.), color);
                 }
             }
         }
@@ -243,4 +243,184 @@ fn lighting_preview_reloads_only_valid_zones_from_an_isolated_domain(cx: &mut Te
     })
     .unwrap();
     defaults.removePersistentDomainForName(&suite);
+}
+
+#[test]
+fn lighting_preview_animation_preserves_fixed_designs_and_scales_brightness() {
+    let light = Light { level: 100, enabled: true, motion: Motion::Fixed, color: 0xff0080 };
+    assert_eq!(Light::decode(0x1e4ff0080), Some(light));
+    let pulse = Light { motion: Motion::Breathing, ..light };
+    let spectrum = Light { motion: Motion::Spectrum, ..light };
+    for l in [light, pulse, spectrum] {
+        assert_eq!(Light::decode(l.encode()), Some(l));
+        assert_eq!(l.ink(0.), l.ink(1.));
+        assert_eq!(Light { enabled: false, ..l }.ink(0.25), 0);
+        assert_eq!(Light { level: 0, ..l }.ink(0.25), 0);
+    }
+    assert_eq!(pulse.ink(0.), light.color);
+    assert!(pulse.ink(0.25) < pulse.ink(0.));
+    assert_eq!(spectrum.ink(0.), 0xff0000);
+    assert_ne!(spectrum.ink(0.), spectrum.ink(0.5));
+}
+
+#[gpui_kit::test]
+fn lighting_preview_import_confirms_only_fixed_zones_and_preserves_a_hidden_plate(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-motion", 1usize), cx);
+        w.click(("light-swatch", 2usize), cx);
+        w.click("light-copy", cx);
+        w.click(("light-zone", 1usize), cx);
+        w.click("light-toggle", cx);
+        w.click("light-slider", cx);
+        let before = design(&view, cx).fields.each_ref().map(|f| f.value(cx).unwrap());
+        w.click("lighting-read", cx);
+        view.update(cx, |studio, cx| {
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(6);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("read-colors", cx);
+        assert_eq!(w.find("color-wheel").label(), Some("Molette · Spectre"));
+        assert_eq!(w.find("color-plate").label(), Some("Plaque latérale · 12 boutons · Non lue"));
+        w.click("import-colors", cx);
+        w.click("cancel-import", cx);
+        assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx).unwrap()), before);
+        w.click("import-colors", cx);
+        w.click("confirm-import", cx);
+        assert!(w.try_find(("light-zone", 2usize)).is_none());
+        let fields = &design(&view, cx).fields;
+        assert_eq!(fields[0].value(cx), Some(before[0]));
+        assert_eq!(fields[1].value(cx), Some(Light { motion: Motion::Fixed, color: 0x548bff, ..before[1] }));
+        assert_eq!(fields[2].value(cx), Some(before[2]));
+        assert!(fields.iter().all(|f| f.saved.is_none()));
+        w.click("lighting-read", cx);
+        assert_eq!(w.find("color-logo").label(), Some("Logo · #548BFF"));
+        view.update(cx, |studio, cx| {
+            use neuron_devices::razer::brightness::Effect;
+            let Some(Op::Brightness(_, state)) = &mut studio.modal else { panic!() };
+            *state = State::Ready(MouseLighting::NagaColors {
+                wheel: Effect::Off,
+                logo: Effect::Other,
+                plate12: Some(Effect::Breathing),
+            });
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find("color-logo").label(), Some("Logo · Autre effet"));
+        assert!(w.try_find("import-colors").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_preview_named_designs_copy_only_matching_zones_and_protect_drafts(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-motion", 2usize), cx);
+        assert!(w.find("light-copy").bounds().right() <= w.find("light-save").bounds().right() + gpui_kit::px(1.));
+        w.click(("light-zone", 1usize), cx);
+        w.click(("light-motion", 1usize), cx);
+        w.click(("light-swatch", 0usize), cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click(("light-swatch", 2usize), cx);
+        let source = design(&view, cx).fields.each_ref().map(|f| f.value(cx));
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Crépuscule", cx);
+        w.click("light-library-save", cx);
+        assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Crépuscule"));
+        w.click(("light-library-duplicate", 0usize), cx);
+        assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Crépuscule (2)"));
+        w.click(("light-library-delete", 0usize), cx);
+        w.click("light-library-cancel", cx);
+        assert!(w.find(("light-library-load", 1usize)).visible());
+        w.click(("light-library-delete", 0usize), cx);
+        w.click("light-library-confirm", cx);
+        assert!(w.try_find(("light-library-load", 1usize)).is_none());
+        w.press("escape", cx);
+        assert!(w.find("light-library").visible());
+        assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx)), source);
+        w.press("escape", cx);
+        w.click(("unit", 2usize), cx);
+        open(w, cx);
+        w.click(("light-swatch", 3usize), cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click(("light-swatch", 7usize), cx);
+        let original = design(&view, cx).fields.each_ref().map(|f| f.value(cx));
+        w.click("light-library", cx);
+        w.click(("light-library-load", 0usize), cx);
+        w.click("light-library-cancel", cx);
+        assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx)), original);
+        w.click(("light-library-load", 0usize), cx);
+        w.click("light-library-confirm", cx);
+        assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx)), [source[0], source[1], original[2]]);
+        assert!(design(&view, cx).fields.iter().all(|f| f.saved.is_none()));
+        w.click(("light-zone", 0usize), cx);
+        assert_eq!(w.find(("light-motion", 2usize)).selected(), Some(true));
+        w.click("light-save", cx);
+        w.click(("light-motion", 0usize), cx);
+        w.click("light-restore", cx);
+        assert_eq!(w.find(("light-motion", 2usize)).selected(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_library_preserves_a_new_plate_and_rejects_stale_saves(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(6);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-swatch", 2usize), cx);
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Deux zones", cx);
+        w.click("light-library-save", cx);
+        w.click("light-library-back", cx);
+        w.click("light-restore", cx);
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(12);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click(("light-swatch", 3usize), cx);
+        w.click("light-library", cx);
+        w.click(("light-library-load", 0usize), cx);
+        let fields = &design(&view, cx).fields;
+        assert_eq!(fields[0].value(cx).unwrap().color, SWATCHES[2]);
+        assert_eq!(fields[2].value(cx).unwrap().color, SWATCHES[3]);
+        w.click("light-library", cx);
+        view.update(cx, |studio, _| {
+            let prefs = &mut studio.preferences;
+            let stored = prefs.lighting_models().unwrap();
+            assert!(prefs.save_lighting_models(&stored, String::new()));
+        });
+        w.click(("light-library-duplicate", 0usize), cx);
+        assert!(w.find("light-library-error").visible());
+        assert_eq!(view.read(cx).preferences.lighting_models().as_deref(), Some(""));
+    })
+    .unwrap();
 }
