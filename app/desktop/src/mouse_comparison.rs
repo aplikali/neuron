@@ -2,10 +2,13 @@
 //! Buttons go to a native draft. DPI stages use their own review and confirmation.
 mod copies;
 mod dpi;
+mod filters;
 use super::*;
 pub(super) use copies::Copies;
 use editor::Op;
+use filters::Filters;
 use gpui_kit::base::TestSupportExt;
+use naga::Area;
 use neuron_devices::razer::{mapping::Action, presets::Presets};
 use neuron_io::PresetTarget;
 use neuron_runtime::ButtonActions;
@@ -22,7 +25,7 @@ pub(super) struct Comparison {
     targets: [PresetTarget; 2],
     token: u64,
     result: Option<Result<[Saved; 2], String>>,
-    all: bool,
+    filters: Filters,
     snapshot: Option<String>,
     selected: BTreeSet<native::Location>,
 }
@@ -30,13 +33,14 @@ pub(super) struct Comparison {
 const STALE: &str = "La souris ou les profils ont changé. Ferme cette fenêtre et actualise avec ⌘R.";
 
 struct Button {
-    area: u8,
+    area: Area,
     name: String,
 }
 
 struct Entry {
     at: Option<native::Location>,
     group: &'static str,
+    area: Area,
     name: String,
     values: [String; 2],
     different: bool,
@@ -48,6 +52,7 @@ fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
     let mut rows = vec![Entry {
         at: None,
         group: "Sensibilité",
+        area: Area::All,
         name: "Palier sélectionné".into(),
         values: [a, b].map(|p| format!("Palier {}", p.dpi.selected())),
         different: a.dpi.selected() != b.dpi.selected(),
@@ -58,6 +63,7 @@ fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
         rows.push(Entry {
             at: None,
             group: "Sensibilité",
+            area: Area::All,
             name: format!("Palier {} · DPI", i + 1),
             different: values[0] != values[1],
             incomplete: false,
@@ -66,16 +72,21 @@ fn entries(pair: &[Saved; 2], names: &BTreeMap<u8, Button>) -> Vec<Entry> {
     }
     let buttons: BTreeSet<_> = pair.iter().flat_map(|p| p.buttons.iter().map(|b| b.button)).collect();
     let mut buttons: Vec<_> = buttons.into_iter().collect();
-    buttons.sort_by_key(|id| names.get(id).map_or(u8::MAX, |b| b.area));
+    buttons.sort_by_key(|id| {
+        let area = names.get(id).map(|b| b.area);
+        (area.is_none(), area)
+    });
     for (layer, group) in ["Standard", "Hypershift"].into_iter().enumerate() {
         for &id in &buttons {
             let at = (layer, usize::from(id));
             let actions = [a, b].map(|p| native::action_at(&p.buttons, at));
             let incomplete = actions.iter().any(|a| matches!(a, Err(_) | Ok(Action::Unknown { .. })));
+            let button = names.get(&id);
             rows.push(Entry {
                 at: Some(at),
                 group,
-                name: names.get(&id).map(|b| b.name.clone()).unwrap_or_else(|| format!("Bouton 0x{id:02X}")),
+                area: button.map_or(Area::All, |b| b.area),
+                name: button.map(|b| b.name.clone()).unwrap_or_else(|| format!("Bouton 0x{id:02X}")),
                 different: !incomplete && actions[0] != actions[1],
                 incomplete,
                 values: actions.map(|a| a.map_or_else(String::from, |a| native::Value::Button(a.clone()).detail())),
@@ -163,13 +174,16 @@ impl Studio {
         if !self.comparison_current(&targets, false) {
             return self.open_op(Op::Error(STALE.into()), w, cx);
         }
-        let all = matches!(&self.modal, Some(Op::CompareMouse(d)) if d.all);
+        let filters = match &self.modal {
+            Some(Op::CompareMouse(d)) => d.filters,
+            _ => Filters::default(),
+        };
         self.dialog_scroll = ScrollHandle::new();
         let mut data = Comparison {
             targets: targets.clone(),
             token: 0,
             result: None,
-            all,
+            filters,
             snapshot: None,
             selected: BTreeSet::new(),
         };
@@ -276,21 +290,7 @@ impl Studio {
                 .child(bold(n.to_string(), 13., t.segment_ink(on))),
             );
         }
-        let mut filters = segments(t);
-        for (all, label) in [(false, "Différences"), (true, "Tout")] {
-            let on = data.all == all;
-            filters = filters.child(
-                segment(t, on, ("compare-filter", all as usize), label, cx, move |s, _, _| {
-                    if let Some(Op::CompareMouse(d)) = &mut s.modal {
-                        d.all = all;
-                        s.dialog_scroll = ScrollHandle::new();
-                    }
-                })
-                .px(px(12.))
-                .child(bold(label, 12., t.segment_ink(on))),
-            );
-        }
-        let panel = col().gap(px(12.)).child(
+        let panel = col().gap(px(8.)).child(
             row()
                 .gap(px(10.))
                 .child(if let Some(stamp) = &data.snapshot {
@@ -302,7 +302,7 @@ impl Studio {
                         .child(slots)
                 })
                 .child(gap())
-                .child(filters),
+                .child(data.filters.differences(t, cx)),
         );
         let pair = match &data.result {
             None => return panel.child(text("Lecture des deux profils sur la souris…", 14., t.sub)),
@@ -327,21 +327,20 @@ impl Studio {
             .filter_map(|c| {
                 let number = p.buttons.get(&c.id)?;
                 let button = if s.unit().kind == Device::Naga {
-                    let area = match c.naga_position().0 {
-                        naga::Area::Plate(n) => n,
-                        _ => 0,
-                    };
-                    Button { area, name: c.naga_title() }
+                    Button { area: c.naga_position().0, name: c.naga_title() }
                 } else {
-                    Button { area: 0, name: c.name.clone() }
+                    Button { area: Area::All, name: c.name.clone() }
                 };
                 Some((*number, button))
             })
             .collect();
-        let rows = entries(pair, &names);
-        let count = rows.iter().filter(|r| r.different).count();
-        let missing = rows.iter().filter(|r| r.incomplete).count();
-        let copying = s.native && !self.is_saving() && !s.native_conflicts();
+        let panel = panel.child(data.filters.categories(s.unit().kind == Device::Naga, t, cx));
+        let copying = self.can_select_buttons();
+        let expected = Rc::new(data.clone());
+        let mut visible = Vec::new();
+        let mut count = 0;
+        let mut missing = 0;
+        let mut hidden = data.selected.len();
         let mut header = row()
             .px(px(10.))
             .gap(px(10.))
@@ -367,13 +366,15 @@ impl Studio {
             .id("mouse-compare-list")
             .overflow_y_scroll()
             .track_scroll(&self.dialog_scroll)
-            .max_h(px(310.))
+            .max_h(px(276.))
             .gap(px(3.));
         let mut group = "";
-        for (i, r) in rows.iter().enumerate() {
-            if !data.all && !r.different && !r.incomplete {
+        for (i, r) in entries(pair, &names).into_iter().enumerate() {
+            if !data.filters.includes(&r) {
                 continue;
             }
+            count += usize::from(r.different);
+            missing += usize::from(r.incomplete);
             if group != r.group {
                 group = r.group;
                 list = list.child(if r.at.is_none() {
@@ -394,11 +395,10 @@ impl Studio {
                 true
             });
             let checked = location.is_some_and(|at| data.selected.contains(&at));
-            let token = data.token;
-            let source = right.profile;
-            let snapshot = data.snapshot.clone();
+            hidden -= usize::from(checked);
             let mut name = row().w(px(208.)).gap(px(8.));
-            if location.is_some() {
+            if let Some(at) = location {
+                visible.push(at);
                 name = name.child(
                     div()
                         .size(px(16.))
@@ -420,21 +420,14 @@ impl Studio {
                 .rounded(px(7.))
                 .when(r.different, |d| d.bg(rgb(t.raised)))
                 .when_some(location, |d, at| {
+                    let expected = expected.clone();
                     d.role(Role::CheckBox)
                         .aria_toggled(if checked { accesskit::Toggled::True } else { accesskit::Toggled::False })
                         .cursor_pointer()
                         .hover(move |d| d.bg(rgb(t.hover)))
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(Op::CompareMouse(data)) = &mut s.modal
-                                && data.token == token
-                                && data.targets[1].profile == source
-                                && data.snapshot == snapshot
-                            {
-                                if !data.selected.remove(&at) {
-                                    data.selected.insert(at);
-                                }
-                                cx.notify();
-                            }
+                            s.check_buttons(&expected, &[at], !checked);
+                            cx.notify();
                         }))
                 })
                 .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
@@ -447,13 +440,17 @@ impl Studio {
             list = list.child(item);
         }
         if group.is_empty() {
-            list = list.child(
-                text("Aucune différence entre les affectations et les paliers lus.", 14., t.sub)
-                    .py(px(24.))
-                    .text_center(),
-            );
+            let empty = if data.filters.all {
+                "Aucune ligne pour ces filtres."
+            } else if !data.filters.scoped() {
+                "Aucune différence entre les affectations et les paliers lus."
+            } else {
+                "Aucune différence pour ces filtres."
+            };
+            list = list.child(text(empty, 14., t.sub).py(px(24.)).text_center());
         }
         let mut summary = match count {
+            0 if data.filters.scoped() => "Aucune différence confirmée pour ces filtres".to_owned(),
             0 => "Aucune différence confirmée".to_owned(),
             1 => "1 différence".to_owned(),
             n => format!("{n} différences"),
@@ -461,10 +458,14 @@ impl Studio {
         if missing > 0 {
             summary.push_str(&format!(" · {missing} à vérifier"));
         }
-        let mut footer = row().h(px(34.)).gap(px(10.)).child(bold(summary, 13., t.text)).child(gap());
+        let actions = self.comparison_actions(&expected, &visible, summary, cx);
+        let mut footer = row().h(px(34.)).gap(px(10.));
         let n = data.selected.len();
+        if n > 0 {
+            footer = footer.child(self.selection_count(&expected, hidden, cx));
+        }
+        footer = footer.child(gap());
         if n > 0 && copying && data.selected.iter().all(|&at| s.can_copy_mouse_button(pair, at).is_ok()) {
-            let expected = data.clone();
             let label = format!("Ajouter au brouillon ({n})");
             footer = footer.child(text(data.direction(), 13., t.sub)).child(
                 button("stage-comparison", label.clone(), cx, move |s, w, cx| {
@@ -480,10 +481,7 @@ impl Studio {
                 "Pour copier des boutons ou des paliers, ouvre l’éditeur de la souris."
             } else if n > 0 || !copying {
                 "Vérifie le profil et son brouillon avant de copier."
-            } else if rows
-                .iter()
-                .any(|r| r.different && r.at.is_some_and(|at| s.can_copy_mouse_button(pair, at).is_ok()))
-            {
+            } else if !visible.is_empty() {
                 if data.snapshot.is_some() {
                     "Coche les boutons à reprendre depuis la copie locale."
                 } else {
@@ -494,13 +492,13 @@ impl Studio {
             };
             footer = footer.child(text(hint, 12., t.sub));
         }
-        panel.child(line(t)).child(header).child(list).child(line(t)).child(footer)
+        panel.child(line(t)).child(header).child(list).child(line(t)).child(actions).child(footer)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, BTreeMap, Button, ButtonActions, Saved, demo, entries};
+    use super::{Action, Area, BTreeMap, Button, ButtonActions, Saved, demo, entries};
 
     #[test]
     fn groups_physical_areas_and_flags_duplicate_records() {
@@ -508,8 +506,8 @@ mod tests {
         let a = Saved { buttons: vec![button(4), button(4), button(106)], dpi: demo::presets(1) };
         let b = Saved { buttons: vec![button(106)], dpi: demo::presets(2) };
         let names = BTreeMap::from([
-            (4, Button { area: 2, name: "Plate".into() }),
-            (106, Button { area: 0, name: "Top".into() }),
+            (4, Button { area: Area::Plate(2), name: "Plate".into() }),
+            (106, Button { area: Area::Top, name: "Top".into() }),
         ]);
         let rows = entries(&[a, b], &names);
         let mut standard = rows.iter().filter(|r| r.group == "Standard");

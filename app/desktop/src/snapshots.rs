@@ -185,6 +185,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "generic-tkl",
             "generic-tkl-iso",
         ];
+        let comparison = std::env::args_os().any(|a| a == "--comparison-views");
         let focused = std::env::args_os().any(|a| a == "--device-views");
         let keyboards = std::env::args_os().any(|a| a == "--keyboard-views");
         let start = if std::env::args_os().any(|a| a == "--brightness-views") {
@@ -437,10 +438,21 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "naga-models" | "naga-rename-model" => {}
                     "naga-update-model" => cx.quit(),
                     "mouse" => {
+                        if comparison {
+                            w.resize(size(px(980.), px(620.)));
+                        }
                         studio.session.native = true;
                         studio.compare_mouse(2, w, cx);
                     }
                     "mouse-comparison" => (),
+                    "mouse-copy" if comparison => {
+                        studio.close_op(w, cx);
+                        let s = &mut studio.session;
+                        let naga = s.units.iter().position(|u| u.kind == Device::Naga).unwrap();
+                        s.select_slot(naga);
+                        s.native = true;
+                        studio.compare_mouse(2, w, cx);
+                    }
                     "mouse-copy" => {
                         studio.close_op(w, cx);
                         studio.session.native = false;
@@ -1075,6 +1087,19 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             })
             .unwrap();
             if name == "naga-update-model" {
+                break;
+            }
+            if comparison && name == "mouse-copy" {
+                cx.update(|w, cx| {
+                    w.render_frame(cx);
+                    w.click(("compare-filter", 1usize), cx);
+                    w.click(("compare-category", 2usize), cx);
+                    w.click(("compare-area", 3usize), cx);
+                    w.render_frame(cx);
+                    w.render_to_image().unwrap().save(dir.join("naga-comparison.png")).unwrap();
+                    cx.quit();
+                })
+                .unwrap();
                 break;
             }
         }

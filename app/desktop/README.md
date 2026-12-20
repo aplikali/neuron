@@ -729,11 +729,24 @@ unrecognized entries visible for review. **Tout** includes matching assignments.
 The comparison excludes unsaved drafts and live sensitivity. It never activates
 a profile or edits the mouse. Close and reopen it to read the profiles again.
 
-In the native mouse editor, check individual Standard or Hypershift differences,
-then choose **Ajouter au brouillon**. The arrow shows the source (right) and
-destination (left). Changing the source clears the selection. Switching between
-**Différences** and **Tout** keeps it. One undo removes the batch and leaves
-earlier edits in place. Saving still requires the normal review and confirmation.
+Both profile and local copy comparisons let you narrow the list to **Standard**,
+**Hypershift** or **DPI**. Choose **Ensemble** to clear this filter. On the
+Naga, choose **Dessus**, **Plaque 2**, **Plaque 6** or **Plaque 12** to see
+buttons in that area, regardless of which plate is attached. Choose **Tous**
+or switch to **DPI** to clear the area filter. The counts of differences and
+entries to review follow the filters.
+
+In the native mouse editor, check individual differences or use
+**Cocher les visibles** and **Décocher les visibles**. These commands affect
+only eligible buttons in the filtered list, including rows you need to scroll
+to see. Changing filters keeps your selection. The footer shows how many
+checked buttons are hidden and offers **Tout décocher** to clear the entire
+selection.
+
+**Ajouter au brouillon** includes all checked buttons, even hidden ones.
+The arrow shows the source (right) and destination (left). Changing the source
+clears the selection. One undo removes the batch and leaves earlier edits in
+place. Saving still requires the normal review and confirmation.
 
 Button rows without a checkbox stay read-only. This includes unsupported
 actions, existing edits at the same position, the primary Standard button,
