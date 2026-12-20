@@ -611,6 +611,13 @@ A two-zone design stays a two-zone design even when a 12-button plate is present
 Press Enter to confirm a rename or Escape to cancel the current edit.
 Neither action changes the draft or the saved per-mouse defaults.
 
+In **Modèles → Prédéfinis**, choose a design and review its visible zones.
+**Palette** only replaces the colors. A spectrum effect keeps cycling and
+uses the new color when switched back to fixed or breathing mode.
+**Modèle complet** also turns the zones on and sets their effect and brightness.
+**Utiliser dans l’aperçu** changes the local draft only. Hidden plate zones
+stay untouched. The six built-ins take no space in the saved library.
+
 **Exporter en JSON…** saves the entire selected model, including any hidden
 zone, to a new file. Pick an unused name ending in `.json`. Files contain
 the design name, mouse family, zone names, colors, effects, on/off states and

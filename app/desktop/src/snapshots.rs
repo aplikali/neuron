@@ -22,6 +22,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "naga-preview",
             "naga-spectrum",
             "naga-models",
+            "naga-presets",
+            "naga-palette",
             "naga-import-model",
             "naga-rename-model",
             "naga-update-model",
@@ -264,7 +266,15 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.input("Crépuscule", cx);
                         w.click("light-library-save", cx);
                     }
+                    if name == "naga-presets" {
+                        w.click("lighting-builtins", cx);
+                    }
+                    if name == "naga-palette" {
+                        w.click(("light-preset", 1usize), cx);
+                    }
                     if name == "naga-import-model" {
+                        w.click("preset-cancel", cx);
+                        w.click("lighting-saved", cx);
                         w.click("light-library-import", cx);
                     }
                     if name == "naga-rename-model" {
@@ -440,7 +450,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     "naga-settings" | "naga-lighting" | "naga-brightness" | "naga-colors" | "naga-preview"
                     | "naga-spectrum" => {}
-                    "naga-models" | "naga-import-model" | "naga-rename-model" => {}
+                    "naga-models" | "naga-presets" | "naga-palette" | "naga-import-model" | "naga-rename-model" => {}
                     "naga-update-model" => cx.quit(),
                     "mouse" => {
                         if comparison {

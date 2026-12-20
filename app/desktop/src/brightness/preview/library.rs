@@ -1,5 +1,6 @@
 //! Named designs live on this Mac. Only the wheel and logo transfer between mouse families.
 mod file;
+mod presets;
 mod transfer;
 use super::*;
 use transfer::Transfer;
@@ -99,6 +100,7 @@ pub(crate) struct Library {
 }
 
 struct Panel {
+    builtins: bool,
     name: Entity<InputState>,
     models: Option<Vec<Model>>,
     confirm: Option<(Action, usize)>,
@@ -109,6 +111,9 @@ struct Panel {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
+    Browse(bool),
+    Preset(usize, presets::Mode),
+    UsePreset(usize, presets::Mode),
     Back,
     Save,
     Rename(usize),
@@ -174,6 +179,7 @@ impl Studio {
         .detach();
         let models = self.preferences.lighting_models().as_deref().and_then(decode);
         self.lighting.1.panel = Some(Panel {
+            builtins: false,
             name,
             models,
             confirm: None,
@@ -231,6 +237,26 @@ impl Studio {
             panel.confirm = None;
             panel.rename = None;
             w.focus(&self.focus, cx);
+            return;
+        }
+        if let Action::Browse(builtins) = action {
+            if panel.confirm.is_none() && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_)) {
+                panel.builtins = builtins;
+                w.focus(&self.focus, cx);
+            }
+            return;
+        }
+        if panel.builtins {
+            match action {
+                Action::Preset(..) => panel.confirm = Some((action, visible)),
+                Action::UsePreset(i, mode) if panel.confirm == Some((Action::Preset(i, mode), visible)) => {
+                    let Some(design) = self.lighting.0.get_mut(&key(target)) else { return };
+                    presets::apply(i, mode, &mut design.fields[..visible], w, cx);
+                    self.lighting.1.close();
+                    w.focus(&self.focus, cx);
+                }
+                _ => {}
+            }
             return;
         }
         let Some(models) = &panel.models else { return };
@@ -362,6 +388,18 @@ impl Studio {
             }
         };
         let scope = if self.live.is_none() { "Simulation · Cette session" } else { "Sur ce Mac" };
+        let browsing = panel.confirm.is_none() && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_));
+        let mut tabs = segments(t);
+        for (builtins, label, id) in
+            [(false, "Mes modèles", "lighting-saved"), (true, "Prédéfinis", "lighting-builtins")]
+        {
+            let selected = panel.builtins == builtins;
+            tabs = tabs.child(
+                segment_with_click(t, selected, browsing, id, label, cx, act(Action::Browse(builtins)))
+                    .px(px(10.))
+                    .child(bold(label, 13., t.segment_ink(selected))),
+            );
+        }
         let mut page = col().gap(px(12.)).child(
             row()
                 .gap(px(12.))
@@ -374,28 +412,26 @@ impl Studio {
                         .child(icon("chevron-left", 14., t.sub))
                         .child(bold("Retour", 13., t.text)),
                 )
-                .child(bold("Mes modèles", 15., t.text))
+                .child(tabs)
                 .child(gap())
                 .child(text(scope, 12., t.sub))
-                .when(
-                    panel.models.as_ref().is_some_and(|m| m.len() < LIMIT)
-                        && panel.confirm.is_none()
-                        && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_)),
-                    |d| {
-                        let label = if self.live.is_none() { "Simuler l’import" } else { "Importer un JSON…" };
-                        d.child(
-                            button_with_click("light-library-import", label, cx, act(Action::Import))
-                                .gap(px(8.))
-                                .h(px(32.))
-                                .px(px(10.))
-                                .bg(rgb(t.raised))
-                                .hover(move |d| d.bg(rgb(t.hover)))
-                                .child(icon("upload", 14., t.sub))
-                                .child(bold(label, 13., t.text)),
-                        )
-                    },
-                ),
+                .when(!panel.builtins && browsing && panel.models.as_ref().is_some_and(|m| m.len() < LIMIT), |d| {
+                    let label = if self.live.is_none() { "Simuler l’import" } else { "Importer un JSON…" };
+                    d.child(
+                        button_with_click("light-library-import", label, cx, act(Action::Import))
+                            .gap(px(8.))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .bg(rgb(t.raised))
+                            .hover(move |d| d.bg(rgb(t.hover)))
+                            .child(icon("upload", 14., t.sub))
+                            .child(bold(label, 13., t.text)),
+                    )
+                }),
         );
+        if panel.builtins {
+            return self.lighting_presets(page, target, cx, act);
+        }
         let Some(models) = &panel.models else {
             let error = "Bibliothèque modifiée ou illisible. Rouvre les modèles pour réessayer.";
             return page.child(text(error, 13., t.sub).id("light-library-error").test_support().aria_label(error));
@@ -406,32 +442,14 @@ impl Studio {
                 let name = field.read(cx).value();
                 let error = check_name(models, name.trim()).err();
                 let family = if model.naga { "Naga" } else { "Basilisk" };
-                let mut preview =
+                let preview =
                     col().gap(px(10.)).child(bold(format!("Importer un modèle · {family}"), 15., t.text)).child(
                         div()
                             .id("light-import-name")
                             .test_support()
                             .child(Input::new(field).aria_label("Nom du modèle importé")),
                     );
-                for (i, light) in model.zones.iter().enumerate() {
-                    let zone = ["Molette", "Logo", if model.naga { "Plaque 12" } else { "Contour du socle" }][i];
-                    let motion = match light.motion {
-                        Motion::Fixed => "Fixe",
-                        Motion::Breathing => "Respiration",
-                        Motion::Spectrum => "Spectre",
-                    };
-                    let status = if light.enabled { "" } else { " · Éteint" };
-                    let info = format!("{motion} · #{:06X} · {} %{status}", light.color, light.level);
-                    preview = preview.child(
-                        row()
-                            .gap(px(10.))
-                            .h(px(34.))
-                            .child(zone_dot(Some(*light), 15., t))
-                            .child(bold(zone, 13., t.text))
-                            .child(gap())
-                            .child(text(info, 13., t.sub)),
-                    );
-                }
+                let preview = presets::details(preview, &model.zones, model.naga, t);
                 return page
                     .child(preview)
                     .child(text(
