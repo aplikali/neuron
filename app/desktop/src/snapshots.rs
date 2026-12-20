@@ -22,6 +22,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "naga-preview",
             "naga-spectrum",
             "naga-models",
+            "naga-rename-model",
+            "naga-update-model",
             "mouse",
             "mouse-comparison",
             "mouse-copy",
@@ -260,6 +262,17 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.input("Crépuscule", cx);
                         w.click("light-library-save", cx);
                     }
+                    if name == "naga-rename-model" {
+                        w.click(("light-library-rename", 0usize), cx);
+                    }
+                    if name == "naga-update-model" {
+                        w.click("light-library-cancel", cx);
+                        w.click("light-library-back", cx);
+                        w.click(("light-motion", 0usize), cx);
+                        w.click(("light-swatch", 1usize), cx);
+                        w.click("light-library", cx);
+                        w.click(("light-library-update", 0usize), cx);
+                    }
                     if name == "air75-guide-return" {
                         w.click(("keyboard-guide", 0usize), cx);
                         w.click(("keyboard-key", 0x04usize), cx);
@@ -421,7 +434,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     "naga-settings" | "naga-lighting" | "naga-brightness" | "naga-colors" | "naga-preview"
                     | "naga-spectrum" => {}
-                    "naga-models" => cx.quit(),
+                    "naga-models" | "naga-rename-model" => {}
+                    "naga-update-model" => cx.quit(),
                     "mouse" => {
                         studio.session.native = true;
                         studio.compare_mouse(2, w, cx);
@@ -1060,7 +1074,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.notify();
             })
             .unwrap();
-            if name == "naga-models" {
+            if name == "naga-update-model" {
                 break;
             }
         }

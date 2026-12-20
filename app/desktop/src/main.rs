@@ -342,11 +342,15 @@ impl Studio {
             }
         } else if let Some(op) = &self.modal {
             if key.key == "escape" {
-                if matches!(op, editor::Op::LightingPreview(..)) && self.lighting.close_library() {
+                if matches!(op, editor::Op::LightingPreview(..)) && (ev.is_held || self.lighting.escape_library()) {
                     w.focus(&self.focus, cx);
                     cx.notify();
-                } else if !ev.is_held || !matches!(op, editor::Op::LightingPreview(..)) {
+                } else {
                     self.close_op(w, cx);
+                }
+            } else if matches!(op, editor::Op::LightingPreview(..)) && key.key == "enter" {
+                if ev.is_held || key.modifiers != Modifiers::default() || !self.confirm_model_name(w, cx) {
+                    return;
                 }
             } else if *op == editor::Op::TartarusKeymaps && key.modifiers.platform && key.key == "r" {
                 if !ev.is_held {

@@ -424,3 +424,95 @@ fn lighting_library_preserves_a_new_plate_and_rejects_stale_saves(cx: &mut TestA
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn lighting_library_renames_in_place_and_keeps_the_new_design_input(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        open(w, cx);
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Aube", cx);
+        w.click("light-library-save", cx);
+        w.click(("light-library-duplicate", 0usize), cx);
+        w.click("light-library-name", cx);
+        w.input("Crépuscule", cx);
+        let before = view.read(cx).preferences.lighting_models().unwrap();
+        w.click(("light-library-rename", 0usize), cx);
+        w.input("AUBE", cx);
+        w.click("light-library-confirm", cx);
+        assert!(w.find("light-rename-field").visible());
+        assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
+        w.press("escape", cx);
+        assert!(w.try_find("light-rename-field").is_none());
+        w.click(("light-library-rename", 1usize), cx);
+        w.input("AUBE", cx);
+        w.press("enter", cx);
+        assert_eq!(w.find(("light-library-load", 1usize)).label(), Some("Charger · AUBE"));
+        assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before.replace("Aube\t", "AUBE\t"));
+        w.click("light-library-save", cx);
+        assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Crépuscule"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_library_update_preserves_hidden_plate_and_rejects_stale_confirmation(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click(("light-swatch", 2usize), cx);
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Nuit", cx);
+        w.click("light-library-save", cx);
+        assert!(w.try_find(("light-library-update", 0usize)).is_none());
+        let before = view.read(cx).preferences.lighting_models().unwrap();
+        w.click("light-library-back", cx);
+        w.click("light-restore", cx);
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(6);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-zone", 0usize), cx);
+        w.click(("light-swatch", 3usize), cx);
+        w.click(("light-motion", 1usize), cx);
+        w.click("light-library", cx);
+        w.click(("light-library-update", 0usize), cx);
+        w.click("light-library-cancel", cx);
+        assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
+        w.click(("light-library-update", 0usize), cx);
+        w.click("light-library-confirm", cx);
+        let after = view.read(cx).preferences.lighting_models().unwrap();
+        let fields = &design(&view, cx).fields;
+        assert!(fields.iter().all(|f| f.saved.is_none()));
+        assert_eq!(
+            after,
+            before.replacen(
+                &Field::sample().encode().to_string(),
+                &fields[0].value(cx).unwrap().encode().to_string(),
+                1
+            )
+        );
+        assert!(w.try_find(("light-library-update", 0usize)).is_none());
+        w.click("light-library-back", cx);
+        w.click("light-toggle", cx);
+        w.click("light-library", cx);
+        w.click(("light-library-update", 0usize), cx);
+        view.update(cx, |studio, _| assert!(studio.preferences.save_lighting_models(&after, before.clone())));
+        w.click("light-library-confirm", cx);
+        assert!(w.find("light-library-error").visible());
+        assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
+    })
+    .unwrap();
+}

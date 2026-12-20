@@ -602,6 +602,15 @@ listed zones into the draft and asks before replacing unsaved edits. Both mice
 share the wheel and logo. The base strip and 12-button plate never transfer to
 each other. Deleting a copy requires confirmation and leaves the draft intact.
 
+Use **Renommer** to change a name, even in a full library. To edit a design,
+load it, adjust the local preview, then return to **Modèles**. Choose **Mettre
+à jour depuis l’aperçu** on the desired row and confirm the listed zones.
+This option appears only when the shared zones are valid and differ. A hidden
+plate or a zone specific to the other mouse keeps its original settings.
+A two-zone design stays a two-zone design even when a 12-button plate is present.
+Press Enter to confirm a rename or Escape to cancel the current edit.
+Neither action changes the draft or the saved per-mouse defaults.
+
 To start from a receiver reading, choose **Lecture → Lire les effets**.
 **Reprendre les couleurs fixes…** appears only for confirmed static colors.
 Review the affected zones and select **Importer dans l’aperçu** to set those
