@@ -3,7 +3,7 @@
 use super::*;
 use std::fmt::Write;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Area {
     All,
     Top,
@@ -11,7 +11,7 @@ pub(super) enum Area {
 }
 
 impl Area {
-    fn label(self) -> String {
+    pub(super) fn label(self) -> String {
         match self {
             Self::All => "Tous".into(),
             Self::Top => "Dessus".into(),

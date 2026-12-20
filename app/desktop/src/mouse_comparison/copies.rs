@@ -197,7 +197,7 @@ impl Studio {
             targets: [target.clone(), target],
             token: data.token,
             result: Some(Ok([history.current.clone(), local])),
-            all: false,
+            filters: Filters::default(),
             snapshot: Some(copy.timestamp.clone()),
             selected: BTreeSet::new(),
         };
@@ -332,8 +332,18 @@ mod tests {
             w.click(("compare-copy", 0usize), cx);
             assert!(w.try_find(("compare-slot", 1usize)).is_none());
             assert_eq!(w.find("copy-dpi").label(), Some("Reprendre les paliers · Copie locale → Profil 2"));
-            w.click(("comparison-row", 8usize), cx);
+            w.click(("compare-category", 1usize), cx);
             assert!(w.try_find("copy-dpi").is_none());
+            w.click("check-visible", cx);
+            assert_eq!(w.find(("comparison-row", 8usize)).checked(), Some(true));
+            w.click(("compare-category", 3usize), cx);
+            assert_eq!(w.find("comparison-count").label(), Some("1 coché (dont 1 masqué)"));
+            assert!(w.try_find("copy-dpi").is_none());
+            assert!(w.try_find("check-visible").is_none());
+            w.click("clear-comparison", cx);
+            assert!(w.find("copy-dpi").visible());
+            w.click(("compare-category", 0usize), cx);
+            w.click("check-visible", cx);
             w.click("stage-comparison", cx);
             view.update(cx, |studio, cx| {
                 let s = &mut studio.session;
