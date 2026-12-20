@@ -134,10 +134,11 @@ impl Action {
 impl Library {
     pub(crate) fn cancel_edit(&mut self) -> bool {
         let Some(panel) = &mut self.panel else { return false };
-        if panel.confirm.take().is_none() {
+        if panel.confirm.take().is_none() && !matches!(panel.transfer, Transfer::Review(..)) {
             return false;
         }
         panel.rename = None;
+        panel.transfer = Transfer::Idle;
         self.revision += 1;
         true
     }
@@ -160,7 +161,17 @@ impl Studio {
         }
         let name =
             cx.new(|cx| InputState::new(w, cx).placeholder("Nom du nouveau modèle").validate(|s, _| s.len() <= 256));
-        cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        cx.subscribe(&name, |studio, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(panel) = &mut studio.lighting.1.panel
+                && panel.name == field
+                && matches!(panel.transfer, Transfer::Message(_))
+            {
+                panel.transfer = Transfer::Idle;
+            }
+            cx.notify();
+        })
+        .detach();
         let models = self.preferences.lighting_models().as_deref().and_then(decode);
         self.lighting.1.panel = Some(Panel {
             name,
@@ -229,6 +240,7 @@ impl Studio {
                 _ => return,
             };
             panel.confirm = None;
+            panel.rename = None;
             panel.transfer = Transfer::Waiting;
             self.choose_model_file(target.clone(), model, w, cx);
             return;
@@ -363,11 +375,13 @@ impl Studio {
                 .child(text(scope, 12., t.sub))
                 .when(
                     panel.models.as_ref().is_some_and(|m| m.len() < LIMIT)
+                        && panel.confirm.is_none()
                         && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_)),
                     |d| {
                         let label = if self.live.is_none() { "Simuler l’import" } else { "Importer un JSON…" };
                         d.child(
                             button_with_click("light-library-import", label, cx, act(Action::Import))
+                                .gap(px(8.))
                                 .h(px(32.))
                                 .px(px(10.))
                                 .bg(rgb(t.raised))

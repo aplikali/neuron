@@ -527,7 +527,8 @@ fn lighting_library_file_demo_previews_import_without_overwriting_or_loading(cx:
         w.click("light-library", cx);
         w.click("light-library-import", cx);
         assert!(w.find("light-import-accept").bounds().bottom() <= gpui_kit::px(620.));
-        w.click("light-import-cancel", cx);
+        w.press("escape", cx);
+        assert!(w.find("light-library-import").visible());
         assert_eq!(view.read(cx).preferences.lighting_models().as_deref(), Some(""));
         w.click("light-library-import", cx);
         w.click("light-import-accept", cx);
@@ -541,6 +542,76 @@ fn lighting_library_file_demo_previews_import_without_overwriting_or_loading(cx:
         assert_eq!(w.find(("light-library-load", 1usize)).label(), Some("Charger · Aurore"));
         w.click("light-library-back", cx);
         assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx)), before);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_library_file_round_trip_rechecks_the_panel_after_each_prompt(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.json");
+    let stale = dir.path().join("stale.json");
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            let mut inv = snapshots::reading(&["razer:B2222"]);
+            let d = &mut inv.devices[0];
+            d.location = Some(42);
+            d.vendor_id = 0x1532;
+            d.product_id = 0x00ab;
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Nuit", cx);
+        w.click("light-library-save", cx);
+        w.click(("light-library-export", 0usize), cx);
+    })
+    .unwrap();
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    cx.run_until_parked();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("B2222"));
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("light-library-import", cx);
+    })
+    .unwrap();
+    cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("light-import-accept", cx);
+        assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Nuit (2)"));
+        w.click(("light-library-export", 0usize), cx);
+        w.click("light-library-back", cx);
+        w.click("light-library", cx);
+    })
+    .unwrap();
+    cx.simulate_new_path_selection(|_| Some(stale.clone()));
+    cx.run_until_parked();
+    assert!(!stale.exists());
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("light-library-import", cx);
+        view.update(cx, |studio, _| {
+            let models = studio.preferences.lighting_models().unwrap();
+            assert!(studio.preferences.save_lighting_models(&models, String::new()));
+        });
+    })
+    .unwrap();
+    cx.simulate_path_prompt_response(|_| Some(vec![path]));
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("light-library-error").visible());
+        assert!(w.try_find("light-import-accept").is_none());
+        let live = view.read(cx).live.as_ref().unwrap();
+        assert!(live.test_command.is_none());
+        assert_eq!(live.test_scans, 0);
     })
     .unwrap();
 }
