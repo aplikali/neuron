@@ -125,6 +125,16 @@ impl Action {
 }
 
 impl Library {
+    pub(crate) fn cancel_edit(&mut self) -> bool {
+        let Some(panel) = &mut self.panel else { return false };
+        if panel.confirm.take().is_none() {
+            return false;
+        }
+        panel.rename = None;
+        self.revision += 1;
+        true
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.panel.is_some()
     }
@@ -149,6 +159,18 @@ impl Studio {
         self.lighting.1.revision += 1;
         w.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    pub(crate) fn confirm_model_name(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Op::LightingPreview(target, _)) = self.modal.as_ref() else { return false };
+        let Some(panel) = &self.lighting.1.panel else { return false };
+        let Some((action @ Action::Rename(_), visible)) = panel.confirm else { return false };
+        if !panel.rename.as_ref().is_some_and(|field| field.focus_handle(cx).is_focused(w)) {
+            return false;
+        }
+        self.library_action(&target.clone(), visible, self.lighting.1.revision, action, w, cx);
+        cx.notify();
+        true
     }
 
     fn library_action(

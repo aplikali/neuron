@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 pub(crate) struct Designs(BTreeMap<String, Design>, library::Library);
 
 impl Designs {
+    pub(crate) fn escape_library(&mut self) -> bool {
+        self.1.cancel_edit() || self.close_library()
+    }
+
     pub(crate) fn close_library(&mut self) -> bool {
         let open = self.1.is_open();
         if open {

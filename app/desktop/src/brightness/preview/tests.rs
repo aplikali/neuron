@@ -443,10 +443,11 @@ fn lighting_library_renames_in_place_and_keeps_the_new_design_input(cx: &mut Tes
         w.click("light-library-confirm", cx);
         assert!(w.find("light-rename-field").visible());
         assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
-        w.click("light-library-cancel", cx);
+        w.press("escape", cx);
+        assert!(w.try_find("light-rename-field").is_none());
         w.click(("light-library-rename", 1usize), cx);
         w.input("AUBE", cx);
-        w.click("light-library-confirm", cx);
+        w.press("enter", cx);
         assert_eq!(w.find(("light-library-load", 1usize)).label(), Some("Charger · AUBE"));
         assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before.replace("Aube\t", "AUBE\t"));
         w.click("light-library-save", cx);
