@@ -91,6 +91,7 @@ impl Record {
     fn snapshot(
         self,
         timestamp: String,
+        stamp_id: &str,
         target: &PresetTarget,
         expected: &BTreeSet<u8>,
         name: &str,
@@ -128,7 +129,13 @@ impl Record {
             table.extend([0, 0]);
         }
         let dpi = Presets::parse(target.profile, &table)?;
-        Some(MouseSnapshot { connection: units::connection(&self.target.address).to_owned(), timestamp, buttons, dpi })
+        Some(MouseSnapshot {
+            stamp_id: stamp_id.to_owned(),
+            connection: units::connection(&self.target.address).to_owned(),
+            timestamp,
+            buttons,
+            dpi,
+        })
     }
 }
 
@@ -171,14 +178,14 @@ impl Config {
     pub fn mouse_snapshots(&self, target: &PresetTarget, buttons: &[ButtonActions]) -> io::Result<Vec<MouseSnapshot>> {
         let expected = ids(target, buttons)?;
         let prefixes: Vec<_> = target.connections().iter().map(|id| prefix(id, target.profile)).collect();
-        self.backup_records(&prefixes, MAX_BYTES, |bytes, name, timestamp| {
+        self.backup_records(&prefixes, MAX_BYTES, |bytes, name, timestamp, stamp_id| {
             let record: Record = serde_json::from_slice(bytes).ok()?;
             // Action also accepts unrecognised fields, and Serde can decode
             // structs from arrays. Require the exact JSON shapes we write.
             if serde_json::to_value(&record).ok()? != serde_json::from_slice::<serde_json::Value>(bytes).ok()? {
                 return None;
             }
-            record.snapshot(timestamp, target, &expected, name)
+            record.snapshot(timestamp, stamp_id, target, &expected, name)
         })
     }
 }
@@ -417,5 +424,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].timestamp, "2026-12-03 · 22:59:53 UTC · № 5");
         assert!(rows[1].timestamp.ends_with("№ 4"));
+        assert_eq!(rows[0].stamp_id, "2026-12-03-225953-5");
+        assert_eq!(rows[1].stamp_id, "2026-12-03-225953-4");
     }
 }

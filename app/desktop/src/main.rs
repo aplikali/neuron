@@ -340,10 +340,15 @@ impl Studio {
             if (key.key == "w" && self.close_window(w, cx)) || (key.key == "q" && self.allow_close(w, cx)) {
                 cx.quit();
             }
-        } else if matches!(self.modal, Some(editor::Op::MouseCopies(_)))
+        } else if let Some(field) = self.copy_name_field()
             && matches!(key.key.as_str(), "escape" | "enter")
-            && (ev.is_held || key.modifiers != Modifiers::default() || self.copy_editor_key(key.key == "enter", w, cx))
         {
+            if field.read(cx).is_composing() || key.modifiers != Modifiers::default() {
+                return;
+            }
+            if !ev.is_held {
+                self.copy_editor_key(key.key == "enter", w, cx);
+            }
             w.prevent_default();
             cx.stop_propagation();
         } else if let Some(op) = &self.modal {

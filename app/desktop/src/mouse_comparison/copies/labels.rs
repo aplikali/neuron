@@ -36,7 +36,7 @@ impl Tag {
 fn id(target: &PresetTarget, copy: &MouseSnapshot) -> String {
     // The original connection and UTC stamp (including collision suffix) identify
     // a file even if the same mouse is now on a different port or transport.
-    format!("{}.{}.{}.{}", target.unit, target.profile, copy.connection, copy.timestamp)
+    format!("{}.{}.{}.{}", target.unit, target.profile, copy.connection, copy.stamp_id)
 }
 
 fn stamp(copy: &MouseSnapshot) -> String {
@@ -98,6 +98,12 @@ impl Studio {
             pinned: before.pinned,
             stale: false,
         });
+    }
+
+    pub(crate) fn copy_name_field(&self) -> Option<&Entity<InputState>> {
+        let Some(Op::MouseCopies(data)) = &self.modal else { return None };
+        let State::Editing(edit) = &data.state else { return None };
+        Some(&edit.name)
     }
 
     pub(crate) fn copy_editor_key(&mut self, save: bool, w: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -174,6 +180,7 @@ impl Studio {
             .child(div().id("copy-name").test_support().child(Input::new(&edit.name).aria_label("Nom de la copie")))
             .child(text(info, 13., t.sub).id("copy-note").test_support().aria_label(info))
             .child(row().child(bold("Classement", 14., t.text)).child(gap()).child(order))
+            .child(text("Les copies épinglées passent en tête parmi les 32 dernières copies.", 13., t.sub))
             .child(line(t))
             .child(
                 row()
@@ -287,6 +294,11 @@ mod tests {
             }
             let saved = view.read(cx).demo_copies.clone();
             let (target, copy) = &saved[0];
+            let mut renamed = copy.clone();
+            renamed.timestamp = "Different display locale".into();
+            assert_eq!(id(target, copy), id(target, &renamed));
+            renamed.stamp_id.push_str("-2");
+            assert_ne!(id(target, copy), id(target, &renamed));
             let mut other = copy.clone();
             other.connection = "1532:00ab".into();
             let mut cable = copy.clone();
@@ -347,6 +359,13 @@ mod tests {
             assert!(w.find("copy-note").label().unwrap().contains("32"));
             w.press("escape", cx);
             w.click(("edit-copy", 0usize), cx);
+            use gpui_kit::EntityInputHandler;
+            let name = view.read(cx).copy_name_field().unwrap().clone();
+            name.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "é", None, w, cx));
+            assert!(name.read(cx).is_composing());
+            w.press("enter", cx);
+            assert!(w.find("copy-name").visible());
+            name.update(cx, |f, cx| f.unmark_text(w, cx));
             w.input("Test", cx);
             view.update(cx, |s, _| {
                 let (t, copy) = &s.demo_copies[0];

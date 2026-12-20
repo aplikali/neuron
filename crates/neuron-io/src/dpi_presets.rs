@@ -35,6 +35,8 @@ pub struct PresetBackup {
 pub struct MouseSnapshot {
     /// Original VID:PID, independent of the current port and transport.
     pub connection: String,
+    /// Validated UTC filename component including its optional collision suffix.
+    pub stamp_id: String,
     pub timestamp: String,
     pub buttons: Vec<ButtonActions>,
     /// Reconstructed from the stored selector and axes. Never use as an edit baseline.

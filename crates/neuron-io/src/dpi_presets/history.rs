@@ -102,7 +102,7 @@ impl Config {
             return Err(io::Error::other("Cible DPI invalide."));
         }
         let prefixes: Vec<_> = target.connections().iter().map(|id| backup_name(id, target.profile)).collect();
-        self.backup_records(&prefixes, MAX_BYTES, |bytes, prefix, timestamp| {
+        self.backup_records(&prefixes, MAX_BYTES, |bytes, prefix, timestamp, _| {
             let axes = serde_json::from_slice::<Record>(bytes).ok()?.compatible(prefix, target, before)?;
             Some(PresetBackup { timestamp, axes })
         })
@@ -128,7 +128,7 @@ impl Config {
         &self,
         prefixes: &[String],
         limit: u64,
-        decode: impl Fn(&[u8], &str, String) -> Option<T>,
+        decode: impl Fn(&[u8], &str, String, &str) -> Option<T>,
     ) -> io::Result<Vec<T>> {
         let Some(dir) = self.backup_dir(false)? else { return Ok(vec![]) };
         let mut files = vec![];
@@ -150,7 +150,8 @@ impl Config {
                 if n > 1 {
                     timestamp.push_str(&format!(" · № {n}"));
                 }
-                decode(&bytes, prefix, timestamp)
+                let stamp_id = name.strip_prefix(prefix.as_str())?.strip_prefix('-')?.strip_suffix(".txt")?;
+                decode(&bytes, prefix, timestamp, stamp_id)
             })
             .take(MAX_RESULTS)
             .collect())

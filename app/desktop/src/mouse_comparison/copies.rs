@@ -79,7 +79,8 @@ impl Studio {
         let saved = save.is_some();
         let current = if let Some(slot) = save {
             let item = MouseSnapshot {
-                connection: target.address.clone(),
+                connection: neuron_io::units::connection(&target.address).to_owned(),
+                stamp_id: format!("demo-{}", self.demo_copies.len() + 1),
                 timestamp: format!("Démo · Copie {}", self.demo_copies.len() + 1),
                 buttons: slot.buttons.clone(),
                 dpi: slot.dpi.clone(),
