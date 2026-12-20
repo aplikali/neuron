@@ -542,8 +542,11 @@ reported stages, even when a temporary value in the input fields differs from th
 It stays hidden for incomplete readings and fallback data from a stored profile.
 
 Choose **Séparer X et Y** to start both axes at the value you typed, then edit Y.
-Different values open in separate fields. **Lier à X** replaces Y with X in the form.
-Only **Appliquer** sends the change.
+Different values open in separate fields. **Lier Y à X** uses X for both axes.
+In the live, saved stage and DPI clutch editors, separating again restores your
+previous Y text while the linked field still contains the original X text.
+If the linked value differs, both axes start from that value. Closing the form
+discards the previous text. Only **Appliquer** sends a live change.
 Neuron checks the active profile, stage and sensitivity before applying and reads both axes
 back afterwards. Direct entry needs a readable live stage table and active profile.
 
