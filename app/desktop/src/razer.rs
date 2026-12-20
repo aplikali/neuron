@@ -94,24 +94,27 @@ impl Profiles {
         &self.slots[self.selected]
     }
 
-    pub fn restore(&mut self, old: Self, same_connection: bool) {
-        let shown = old.shown().number;
-        if old.explicit
+    pub(super) fn explicit_profile(&self) -> Option<u8> {
+        self.explicit.then(|| self.shown().number)
+    }
+
+    pub(super) fn restore_selection(&mut self, profile: Option<u8>) {
+        if let Some(shown) = profile
             && let Some(i) = self.slots.iter().position(|p| p.number == shown)
         {
             self.selected = i;
             self.explicit = true;
         }
-        if !same_connection {
-            return;
-        }
+    }
+
+    pub(super) fn restore_inactive(&mut self, old: Self, same_plate: bool) {
         for previous in old.slots {
             if let Some(slot) = self.slots.iter_mut().find(|p| p.number == previous.number && p.number != self.active) {
                 // Keep the last reading visible while the next selected slot is refreshed.
                 // A late reply can only populate its own device, slot and request.
                 slot.layers = previous.layers;
                 slot.mappings = previous.mappings;
-                if let Load::Pending(token) = previous.state {
+                if same_plate && let Load::Pending(token) = previous.state {
                     slot.state = Load::Pending(token);
                 }
             }
