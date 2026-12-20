@@ -569,10 +569,14 @@ of USB traffic. No profile switch or DPI write is involved.
 ### Local lighting previews
 
 Open **Réglages → Éclairage → Aperçu local** on either supported mouse below.
-Click a zone on the illustration or use the zone selector. Choose a swatch
-or type six hexadecimal digits with an optional leading `#`. Adjust brightness
-from 0 to 100%. **Éteindre** preserves the color and level for **Allumer**.
-**Copier sur toutes les zones** copies all three settings to the visible zones.
+Click a zone on the illustration or use the zone selector. **Fixe** shows a
+steady color and **Respiration** fades that color in and out. Choose a swatch
+or type six hexadecimal digits with an optional leading `#`. **Spectre** cycles
+through hues while retaining the previous color for the other modes. The
+animation uses a shared clock, respects reduced motion and stops when the
+preview closes. Adjust brightness from 0 to 100%. **Éteindre** preserves the
+settings for **Allumer**. **Copier sur toutes les zones** copies the selected
+zone's color, animation, brightness and on/off state to the visible zones.
 
 The illustration starts from an example or the last design saved on this Mac.
 The colors and percentages are schematic. The **Lecture** tab keeps its own
@@ -585,10 +589,27 @@ a preview never queries the mouse or changes its lighting.
   preferences, shared across onboard profiles. **Restaurer** returns the visible
   zones to their saved settings, using the example for any unsaved zone.
 - On the Naga, only a detected 12-button plate adds the third zone. An explicit
-  brightness reading in the dialog takes precedence over the last device scan.
+  brightness or effect reading in the dialog takes precedence over the last device scan.
   Previewing a different button layout has no effect. If the plate is hidden,
   its draft and saved settings are left untouched.
 - Run with `--collection` to try both mice. Simulated saves last only for the session.
+
+**Modèles** opens a shared library of up to 32 named designs on this Mac.
+Enter a unique name of up to 40 characters and choose **Enregistrer l’aperçu**.
+The library stores a copy of the visible zones separately from the mouse's
+saved design. You can duplicate or delete a copy. **Charger** restores the
+listed zones into the draft and asks before replacing unsaved edits. Both mice
+share the wheel and logo. The base strip and 12-button plate never transfer to
+each other. Deleting a copy requires confirmation and leaves the draft intact.
+
+To start from a receiver reading, choose **Lecture → Lire les effets**.
+**Reprendre les couleurs fixes…** appears only for confirmed static colors.
+Review the affected zones and select **Importer dans l’aperçu** to set those
+zones to **Fixe** with the reported colors. The draft keeps its brightness and
+on/off settings. Other zones and saved designs stay unchanged. Recognized
+[effect formats](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L572-L596)
+include off, breathing, spectrum, wave and reactive. **Autre effet** indicates
+an unrecognized format. Animated effects never contribute an inferred color.
 
 Before supporting writes, verify the storage bank and the effect and brightness
 readbacks for each model and connection. Reading the current Basilisk effect
@@ -597,7 +618,7 @@ can also change the available zones. Any future write needs a restorable backup
 of the original settings, a fresh identity and state check, explicit confirmation
 and verification of the result. A local design cannot serve as that backup.
 
-### Basilisk V3 Pro brightness
+### Basilisk V3 Pro brightness and effects
 
 On an identified Basilisk V3 Pro over cable (`1532:00aa`) or HyperSpeed
 (`1532:00ab`), open **Réglages → Éclairage → Lecture → Lire la luminosité**.
@@ -607,7 +628,7 @@ and active slot before and after the three reads. A change discards the result.
 The wheel, logo and base strip show raw stored brightness in decimal and hex.
 These bytes do not identify the current effect or the color of each LED.
 
-On the **HyperSpeed receiver only**, **Lire les couleurs fixes** takes a
+On the **HyperSpeed receiver only**, **Lire les effets** takes a
 separate reading of the effective lighting for those three zones. The
 [effect response](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L591-L596)
 does not echo the numbered bank, so Neuron requests only bank zero. A
@@ -623,7 +644,7 @@ OpenSnek documents the [profile banks and lighting zones](https://github.com/gh1
 and [cable observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-06-17-basilisk-v3-pro-perled/A1-baseline.txt).
 Neuron has only been tested in simulation. Use `--demo` and **Réglages → Éclairage** to try both readings.
 
-### Naga V3 Pro brightness
+### Naga V3 Pro brightness and effects
 
 On an identified Naga V3 Pro HyperSpeed receiver (`1532:00e8`), open
 **Réglages → Éclairage** and click **Lire la luminosité**. The wheel and logo
@@ -631,16 +652,20 @@ each show a raw byte in decimal and hexadecimal. Neuron checks the fitted plate
 during the read and only queries its lighting if it detects the 12-button plate.
 The plate preview in the editor has no effect on this check.
 
-This is a read-only snapshot. **Relire** requests new values. Scans never request
-brightness. Each query is sent once. While the receiver is busy or returning
-an earlier reply, Neuron reads up to 20 responses at 12 ms intervals. A timeout
-ends the inspection. If the mouse is asleep, wake it yourself and refresh with ⌘R.
-The [receiver observations](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/README.md#lighting)
-and [readback examples](https://github.com/gh123man/OpenSnek/blob/main/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L337-L352)
-come from OpenSnek. Neuron still needs verification on hardware.
+**Lire les effets** is a separate, read-only snapshot for the same zones. The
+[receiver reports](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L378-L384)
+show a zero in the first response byte. Only the
+[wired capture](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-18-naga-v3-pro-wired/reads.txt#L55-L82)
+records the request selector of one. This selector still needs verification on
+the receiver. No profile association is assumed. The wired Naga is unsupported.
+
+Scans never request brightness or effects. Each query is sent once. While the
+receiver is busy or returning an earlier reply, Neuron reads up to 20 responses
+at 12 ms intervals. A timeout ends the inspection. If the mouse is asleep, wake
+it and refresh with ⌘R. Both readings have only been tested in simulation in Neuron.
 
 To try the simulation, run with `--collection`, press **⌘D**, search for **Naga**,
-then choose **Réglages → Éclairage → Lecture → Simuler la lecture**.
+then choose **Réglages → Éclairage → Lecture → Simuler les effets**.
 
 ### Mouse wheel and power
 

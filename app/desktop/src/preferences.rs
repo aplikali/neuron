@@ -32,6 +32,7 @@ impl Setting {
 pub(super) struct Preferences {
     // The demo and snapshot runner never open the user's defaults.
     defaults: Option<Retained<NSUserDefaults>>,
+    demo_lighting_models: String,
     diagrams: std::collections::BTreeMap<String, bool>,
     tkl: std::collections::BTreeMap<String, bool>,
     pub light: bool,
@@ -48,6 +49,7 @@ impl Preferences {
             profiles: get(Profile),
             layers: get(Layer),
             defaults: Some(defaults),
+            demo_lighting_models: String::new(),
             diagrams: Default::default(),
             tkl: Default::default(),
             backup: None,
@@ -96,6 +98,31 @@ impl Preferences {
         if let Some(defaults) = &self.defaults {
             defaults.setInteger_forKey(value, &NSString::from_str(key));
         }
+    }
+
+    // A single, versioned value keeps model names and their zones together.
+    // Unknown or oversized values must never be treated as an empty collection.
+    pub(super) fn lighting_models(&self) -> Option<String> {
+        let Some(defaults) = &self.defaults else { return Some(self.demo_lighting_models.clone()) };
+        let Some(value) = defaults.objectForKey(&NSString::from_str("LightingModels.v1")) else {
+            return Some(String::new());
+        };
+        let value = value.downcast::<NSString>().ok()?;
+        (value.len() <= 8192).then(|| value.to_string())
+    }
+
+    pub(super) fn save_lighting_models(&mut self, before: &str, models: String) -> bool {
+        if models.len() > 8192 || self.lighting_models().as_deref() != Some(before) {
+            return false;
+        }
+        if let Some(defaults) = &self.defaults {
+            let value = NSString::from_str(&models);
+            // SAFETY: NSString is a supported property-list type for NSUserDefaults.
+            unsafe { defaults.setObject_forKey(Some(&value), &NSString::from_str("LightingModels.v1")) };
+        } else {
+            self.demo_lighting_models = models;
+        }
+        true
     }
 
     fn toggle(&mut self, setting: Setting) {

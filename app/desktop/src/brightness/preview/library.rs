@@ -1,0 +1,486 @@
+//! Named designs live on this Mac. Only the wheel and logo transfer between mouse families.
+use super::*;
+
+const LIMIT: usize = 32;
+const MAX_NAME: usize = 40;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Model {
+    name: String,
+    naga: bool,
+    zones: Vec<Light>,
+}
+
+impl Model {
+    fn shared(&self, naga: bool, visible: usize) -> usize {
+        if naga == self.naga { visible.min(self.zones.len()) } else { 2 }
+    }
+
+    fn duplicate(&self, models: &[Self]) -> Self {
+        for i in 2..=LIMIT + 1 {
+            let suffix = format!(" ({i})");
+            let stem: String = self.name.chars().take(MAX_NAME - suffix.len()).collect();
+            let name = format!("{}{suffix}", stem.trim_end());
+            if check_name(models, &name).is_ok() {
+                return Self { name, ..self.clone() };
+            }
+        }
+        unreachable!("more candidate names than existing models")
+    }
+}
+
+fn check_name(models: &[Model], name: &str) -> Result<(), &'static str> {
+    if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) || name.chars().count() > MAX_NAME {
+        return Err("Choisis un nom de 1 à 40 caractères.");
+    }
+    let folded = name.to_lowercase();
+    if models.iter().any(|m| m.name.to_lowercase() == folded) {
+        return Err("Ce nom est déjà utilisé.");
+    }
+    Ok(())
+}
+
+// Names cannot contain control characters, so tab and newline are unambiguous.
+// A malformed record blocks the whole edit to avoid rewriting a partial library.
+fn encode(models: &[Model]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for m in models {
+        out.push_str(&m.name);
+        out.push_str(if m.naga { "\tN" } else { "\tB" });
+        for zone in &m.zones {
+            write!(out, "\t{}", zone.encode()).unwrap();
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn decode(data: &str) -> Option<Vec<Model>> {
+    let mut models = Vec::new();
+    for line in data.split_terminator('\n') {
+        if models.len() >= LIMIT {
+            return None;
+        }
+        let mut fields = line.split('\t');
+        let name = fields.next()?;
+        check_name(&models, name).ok()?;
+        let naga = match fields.next()? {
+            "N" => true,
+            "B" => false,
+            _ => return None,
+        };
+        let zones: Vec<_> = fields.take(4).map(|s| Light::decode(s.parse().ok()?)).collect::<Option<_>>()?;
+        if !(zones.len() == 3 || (naga && zones.len() == 2)) {
+            return None;
+        }
+        models.push(Model { name: name.into(), naga, zones });
+    }
+    (encode(&models) == data).then_some(models)
+}
+
+#[derive(Default)]
+pub(crate) struct Library {
+    revision: u64,
+    panel: Option<Panel>,
+}
+
+struct Panel {
+    name: Entity<InputState>,
+    models: Option<Vec<Model>>,
+    confirm: Option<(Action, usize)>,
+    scroll: ScrollHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Back,
+    Save,
+    Duplicate(usize),
+    Delete(usize),
+    Load(usize),
+    Cancel,
+}
+
+impl Library {
+    pub(crate) fn is_open(&self) -> bool {
+        self.panel.is_some()
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.panel = None;
+        self.revision += 1;
+    }
+}
+
+impl Studio {
+    pub(crate) fn open_lighting_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Op::LightingPreview(target, _)) = &self.modal else { return };
+        if self.brightness_target().as_ref() != Some(target) || self.lighting.1.is_open() {
+            return;
+        }
+        let name =
+            cx.new(|cx| InputState::new(w, cx).placeholder("Nom du nouveau modèle").validate(|s, _| s.len() <= 256));
+        cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        let models = self.preferences.lighting_models().as_deref().and_then(decode);
+        self.lighting.1.panel = Some(Panel { name, models, confirm: None, scroll: ScrollHandle::new() });
+        self.lighting.1.revision += 1;
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn library_action(
+        &mut self,
+        target: &LightingTarget,
+        visible: usize,
+        revision: u64,
+        action: Action,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(&self.modal, Some(Op::LightingPreview(t, _)) if t == target)
+            || self.brightness_target().as_ref() != Some(target)
+            || self.zone_count() != visible
+            || !self.lighting.1.is_open()
+            || self.lighting.1.revision != revision
+        {
+            return;
+        }
+        self.lighting.1.revision += 1;
+        if action == Action::Back {
+            self.lighting.1.close();
+            w.focus(&self.focus, cx);
+            return;
+        }
+        let Some(panel) = &mut self.lighting.1.panel else { return };
+        if action == Action::Cancel {
+            panel.confirm = None;
+            return;
+        }
+        let Some(models) = &panel.models else { return };
+        let Some(design) = self.lighting.0.get_mut(&key(target)) else { return };
+        let naga = target.active.is_none();
+        let fields = &mut design.fields[..visible];
+        let mut next = models.clone();
+        match action {
+            Action::Save if models.len() < LIMIT => {
+                let name = panel.name.read(cx).value().trim().to_owned();
+                if check_name(models, &name).is_err() {
+                    return;
+                }
+                let Some(zones) = fields.iter().map(|f| f.value(cx)).collect::<Option<_>>() else { return };
+                next.insert(0, Model { name, naga, zones });
+            }
+            Action::Duplicate(i) if models.len() < LIMIT => {
+                let Some(model) = models.get(i) else { return };
+                next.insert(0, model.duplicate(models));
+            }
+            Action::Delete(i) if i < models.len() => {
+                if panel.confirm != Some((action, visible)) {
+                    panel.confirm = Some((action, visible));
+                    return;
+                }
+                next.remove(i);
+            }
+            Action::Load(i) => {
+                let Some(model) = models.get(i) else { return };
+                let n = model.shared(naga, visible);
+                let changed = fields[..n].iter().zip(&model.zones).any(|(field, &incoming)| {
+                    let current = field.value(cx);
+                    current != Some(incoming) && current != Some(field.saved.unwrap_or(Field::sample()))
+                });
+                if changed && panel.confirm != Some((action, visible)) {
+                    panel.confirm = Some((action, visible));
+                    return;
+                }
+                for (field, &value) in fields[..n].iter_mut().zip(&model.zones) {
+                    field.set(value, w, cx);
+                }
+                self.lighting.1.close();
+                w.focus(&self.focus, cx);
+                return;
+            }
+            _ => return,
+        }
+        panel.confirm = None;
+        if !self.preferences.save_lighting_models(&encode(models), encode(&next)) {
+            panel.models = None;
+            return;
+        }
+        panel.models = Some(next);
+        if matches!(action, Action::Save | Action::Duplicate(_)) {
+            panel.scroll.set_offset(Default::default());
+        }
+        if action == Action::Save {
+            panel.name.update(cx, |f, cx| f.set_value("", w, cx));
+        }
+        w.focus(&self.focus, cx);
+    }
+
+    pub(crate) fn lighting_library(&self, target: &LightingTarget, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let Some(panel) = &self.lighting.1.panel else { return div() };
+        let visible = self.zone_count();
+        let naga = target.active.is_none();
+        let revision = self.lighting.1.revision;
+        let act = |action| {
+            let target = target.clone();
+            move |s: &mut Studio, event: &ClickEvent, w: &mut Window, cx: &mut Context<Studio>| {
+                if event.click_count() == 1 {
+                    s.library_action(&target, visible, revision, action, w, cx);
+                }
+            }
+        };
+        let scope = if self.live.is_none() { "Simulation · Cette session" } else { "Sur ce Mac" };
+        let mut page = col().gap(px(12.)).child(
+            row()
+                .gap(px(12.))
+                .child(
+                    button_with_click("light-library-back", "Retour à l’aperçu", cx, act(Action::Back))
+                        .px(px(10.))
+                        .h(px(32.))
+                        .bg(rgb(t.raised))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(icon("chevron-left", 14., t.sub))
+                        .child(bold("Retour", 13., t.text)),
+                )
+                .child(bold("Mes modèles", 15., t.text))
+                .child(gap())
+                .child(text(scope, 12., t.sub)),
+        );
+        let Some(models) = &panel.models else {
+            return page.child(text(
+                "Bibliothèque modifiée ou illisible. Rouvre les modèles pour réessayer.",
+                13.,
+                t.sub,
+            ));
+        };
+        let Some(design) = self.lighting.0.get(&key(target)) else { return page };
+        let name = panel.name.read(cx).value();
+        let problem = if models.len() >= LIMIT {
+            Some("Limite de 32 modèles atteinte. Supprime un modèle pour en ajouter un autre.")
+        } else if design.fields[..visible].iter().any(|f| f.value(cx).is_none()) {
+            Some("Corrige les couleurs dans l’aperçu avant d’enregistrer un modèle.")
+        } else if name.is_empty() {
+            None
+        } else {
+            check_name(models, name.trim()).err()
+        };
+        let enabled = problem.is_none() && !name.trim().is_empty();
+        let form = row()
+            .gap(px(10.))
+            .child(
+                div()
+                    .id("light-library-name")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&panel.name).aria_label("Nom du nouveau modèle")),
+            )
+            .child(
+                button_with_click("light-library-save", "Enregistrer l’aperçu sous ce nom", cx, act(Action::Save))
+                    .px(px(12.))
+                    .h(px(34.))
+                    .bg(rgb(t.text))
+                    .when(!enabled, |d| d.opacity(0.42).cursor_default())
+                    .child(bold("Enregistrer l’aperçu", 13., t.bg)),
+            );
+        page = page
+            .child(form)
+            .child(text(
+                problem.unwrap_or("Charger un modèle modifie uniquement le brouillon des zones indiquées."),
+                12.,
+                t.sub,
+            ))
+            .child(line(t));
+        if models.is_empty() {
+            return page.child(
+                col()
+                    .h(px(232.))
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .child(bold("Aucun modèle enregistré", 14., t.text))
+                    .child(text("Donne un nom à l’aperçu pour le réutiliser sur tes souris.", 13., t.sub)),
+            );
+        }
+        let mut list =
+            col().id("light-library-models").h(px(232.)).overflow_y_scroll().track_scroll(&panel.scroll).gap(px(6.));
+        for (i, model) in models.iter().enumerate() {
+            let family = if model.naga { "Naga" } else { "Basilisk" };
+            let n = model.shared(naga, visible);
+            let zones = match (n, naga) {
+                (3, true) => "Molette, logo et plaque 12",
+                (3, false) => "Molette, logo et socle",
+                _ => "Molette et logo",
+            };
+            let mut item = row().gap(px(8.)).h(px(52.)).px(px(10.)).rounded(px(8.)).flex_shrink_0().bg(rgb(t.raised));
+            if let Some((pending, _)) = panel
+                .confirm
+                .filter(|(a, count)| *count == visible && matches!(a, Action::Delete(j) | Action::Load(j) if *j == i))
+            {
+                let (message, label) = if matches!(pending, Action::Delete(_)) {
+                    ("Supprimer ce modèle ?", "Supprimer")
+                } else {
+                    ("Remplacer les modifications du brouillon ?", "Remplacer")
+                };
+                item = item
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(bold(model.name.clone(), 13., t.text).truncate())
+                            .child(text(message, 12., t.sub)),
+                    )
+                    .child(
+                        button_with_click("light-library-cancel", "Annuler", cx, act(Action::Cancel))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .child(bold("Annuler", 13., t.sub)),
+                    )
+                    .child(
+                        button_with_click("light-library-confirm", label, cx, act(pending))
+                            .h(px(32.))
+                            .px(px(10.))
+                            .bg(rgb(t.text))
+                            .child(bold(label, 13., t.bg)),
+                    );
+            } else {
+                item = item.child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(bold(model.name.clone(), 13., t.text).truncate())
+                        .child(text(format!("{family} · {zones}"), 12., t.sub).truncate()),
+                );
+                for light in &model.zones[..n] {
+                    item = item.child(zone_dot(Some(*light), 13., t));
+                }
+                item = item.child(
+                    button_with_click(
+                        ("light-library-load", i),
+                        format!("Charger · {}", model.name),
+                        cx,
+                        act(Action::Load(i)),
+                    )
+                    .h(px(32.))
+                    .px(px(10.))
+                    .bg(rgb(t.panel))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .child(bold("Charger", 13., t.text)),
+                );
+                if models.len() < LIMIT {
+                    item = item.child(
+                        button_with_click(
+                            ("light-library-duplicate", i),
+                            format!("Dupliquer · {}", model.name),
+                            cx,
+                            act(Action::Duplicate(i)),
+                        )
+                        .size(px(32.))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .tooltip(move |w, cx| Tooltip::new("Dupliquer").build(w, cx))
+                        .child(icon("copy", 15., t.sub)),
+                    );
+                }
+                item = item.child(
+                    button_with_click(
+                        ("light-library-delete", i),
+                        format!("Supprimer · {}", model.name),
+                        cx,
+                        act(Action::Delete(i)),
+                    )
+                    .size(px(32.))
+                    .hover(move |d| d.bg(rgb(t.hover)))
+                    .tooltip(move |w, cx| Tooltip::new("Supprimer").build(w, cx))
+                    .child(icon("trash", 15., t.sub)),
+                );
+            }
+            list = list.child(item);
+        }
+        page.child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Field, LIMIT, Light, MAX_NAME, Model, Motion, check_name, decode, encode};
+    use crate::preferences::Preferences;
+    use objc2::AnyThread;
+    use objc2_foundation::{NSString, NSUserDefaults};
+
+    fn sample() -> Model {
+        Model {
+            name: "Crépuscule ✨".into(),
+            naga: true,
+            zones: vec![
+                Field::sample(),
+                Light { motion: Motion::Breathing, color: 0x123456, level: 23, ..Field::sample() },
+                Light { motion: Motion::Spectrum, enabled: false, ..Field::sample() },
+            ],
+        }
+    }
+
+    #[test]
+    fn lighting_library_round_trips_only_in_the_injected_domain() {
+        let suite = NSString::from_str(&format!("com.aplikali.neuron.test.models.{}", std::process::id()));
+        let load = || NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&suite)).unwrap();
+        let defaults = load();
+        defaults.removePersistentDomainForName(&suite);
+        let mut prefs = Preferences::load(load());
+        let mut demo = Preferences::default();
+        let encoded = encode(&[sample()]);
+        assert!(demo.save_lighting_models("", encoded.clone()));
+        assert_eq!(prefs.lighting_models().as_deref(), Some(""));
+        assert!(prefs.save_lighting_models("", encoded.clone()));
+        let mut fresh = Preferences::load(load());
+        let restored = fresh.lighting_models().unwrap();
+        assert_eq!(decode(&restored).unwrap(), [sample()]);
+        assert!(!prefs.save_lighting_models("", String::new()));
+        assert!(fresh.save_lighting_models(&restored, String::new()));
+        assert_eq!(Preferences::load(load()).lighting_models().as_deref(), Some(""));
+        assert_eq!(demo.lighting_models(), Some(encoded));
+        defaults.setInteger_forKey(0, &NSString::from_str("LightingModels.v1"));
+        assert_eq!(fresh.lighting_models(), None);
+        assert!(!fresh.save_lighting_models("", encode(&[sample()])));
+        defaults.removePersistentDomainForName(&suite);
+    }
+
+    #[test]
+    fn lighting_library_validates_names_and_the_entire_record_set() {
+        let mut model = sample();
+        for name in ["", "  ", " modèle", "a\tb", "a\nb", "CRÉPUSCULE ✨", &"a".repeat(MAX_NAME + 1)] {
+            assert!(check_name(std::slice::from_ref(&model), name).is_err());
+        }
+        let one = encode(std::slice::from_ref(&model));
+        assert!(decode(&one.repeat(2)).is_none());
+        assert!(decode(&(one.clone() + "malformed")).is_none());
+        assert!(decode(&one.replace("\tN", "\tX")).is_none());
+        assert!(decode(&one.replace(&Field::sample().encode().to_string(), "0")).is_none());
+        model.name = "🌘".repeat(MAX_NAME);
+        let mut all = vec![model.clone()];
+        for _ in 1..LIMIT {
+            all.push(model.duplicate(&all));
+        }
+        let encoded = encode(&all);
+        assert!(encoded.len() <= 8192);
+        assert_eq!(decode(&encoded).unwrap(), all);
+        assert!(decode(&(encoded + &one)).is_none());
+    }
+
+    #[test]
+    fn lighting_library_shares_only_the_intersection_of_compatible_zones() {
+        let mut model = sample();
+        assert_eq!(model.shared(true, 3), 3);
+        assert_eq!(model.shared(true, 2), 2);
+        assert_eq!(model.shared(false, 3), 2);
+        model.naga = false;
+        assert_eq!(model.shared(false, 3), 3);
+        assert_eq!(model.shared(true, 3), 2);
+        model.zones.pop();
+        assert!(decode(&encode(std::slice::from_ref(&model))).is_none());
+        model.naga = true;
+        assert_eq!(model.shared(true, 3), 2);
+        assert_eq!(decode(&encode(std::slice::from_ref(&model))).unwrap(), [model]);
+    }
+}

@@ -1,5 +1,6 @@
 //! Local designs only. The profile preview, device readings and hardware command
 //! queue are deliberately separate from this editor.
+mod library;
 use super::*;
 use gpui_kit::component::{
     input::Input,
@@ -8,10 +9,24 @@ use gpui_kit::component::{
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(crate) struct Designs(BTreeMap<String, Design>);
+pub(crate) struct Designs(BTreeMap<String, Design>, library::Library);
+
+impl Designs {
+    pub(crate) fn close_library(&mut self) {
+        self.1.close();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Motion {
+    Fixed,
+    Breathing,
+    Spectrum,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Light {
+    motion: Motion,
     color: u32,
     level: u8,
     enabled: bool,
@@ -19,26 +34,56 @@ struct Light {
 
 impl Light {
     // One preference per zone. The marker distinguishes black at 0% from
-    // an absent preference. Unknown versions and invalid levels are ignored.
+    // an absent preference. Preserve the original fixed-color encoding.
     fn encode(self) -> isize {
-        (1 << 32) | (isize::from(self.enabled) << 31) | ((self.level as isize) << 24) | self.color as isize
+        let marker = match self.motion {
+            Motion::Fixed => 1,
+            Motion::Breathing => 3,
+            Motion::Spectrum => 5,
+        };
+        (marker << 32) | (isize::from(self.enabled) << 31) | ((self.level as isize) << 24) | self.color as isize
     }
 
     fn decode(value: isize) -> Option<Self> {
         let level = ((value >> 24) & 127) as u8;
-        (value >> 32 == 1 && level <= 100).then_some(Self {
+        let motion = match value >> 32 {
+            1 => Motion::Fixed,
+            3 => Motion::Breathing,
+            5 => Motion::Spectrum,
+            _ => return None,
+        };
+        (level <= 100).then_some(Self {
+            motion,
             color: (value & 0xffffff) as u32,
             level,
             enabled: value & (1 << 31) != 0,
         })
     }
 
-    fn ink(self) -> u32 {
+    fn ink(self, phase: f32) -> u32 {
         if !self.enabled {
             return 0;
         }
-        let scaled = self.color.to_be_bytes().map(|c| ((c as u16 * self.level as u16 + 50) / 100) as u8);
-        u32::from_be_bytes(scaled)
+        // One spectrum cycle or two smooth breaths per loop. Phase zero
+        // also provides a steady preview when macOS reduces motion.
+        let (rgb, intensity) = match self.motion {
+            Motion::Fixed => (self.color, 1.),
+            Motion::Breathing => (self.color, 0.55 + 0.45 * (phase * 2. * std::f32::consts::TAU).cos()),
+            Motion::Spectrum => (u32::from(hsla(phase.fract(), 1., 0.5, 1.).to_rgb()) >> 8, 1.),
+        };
+        let level = intensity * self.level as f32 / 100.;
+        u32::from_be_bytes(rgb.to_be_bytes().map(|c| (c as f32 * level).round() as u8))
+    }
+}
+
+fn zone_dot(light: Option<Light>, size: f32, t: Palette) -> Div {
+    let dot = div().size(px(size)).rounded_full().border_1().border_color(rgb(t.dim));
+    match light {
+        Some(l) if l.enabled && l.motion != Motion::Fixed => {
+            let end = if l.motion == Motion::Spectrum { 0.56 } else { 0.25 };
+            dot.bg(linear_gradient(135., linear_color_stop(rgb(l.ink(0.)), 0.), linear_color_stop(rgb(l.ink(end)), 1.)))
+        }
+        _ => dot.bg(rgb(light.map_or(0, |l| l.ink(0.)))),
     }
 }
 
@@ -57,6 +102,7 @@ const SWATCHES: [u32; 18] = [
 ];
 
 struct Field {
+    motion: Motion,
     hex: Entity<InputState>,
     level: Entity<SliderState>,
     enabled: bool,
@@ -69,11 +115,11 @@ impl Field {
         let hex = Studio::editor_field(format!("#{:06X}", light.color), w, cx);
         let level = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(light.level as f32));
         cx.subscribe(&level, |_, _, _: &SliderEvent, cx| cx.notify()).detach();
-        Self { hex, level, enabled: light.enabled, saved }
+        Self { hex, level, motion: light.motion, enabled: light.enabled, saved }
     }
 
     fn sample() -> Light {
-        Light { color: SWATCHES[4], level: 80, enabled: true }
+        Light { motion: Motion::Fixed, color: SWATCHES[4], level: 80, enabled: true }
     }
 
     fn percent(&self, cx: &App) -> u8 {
@@ -82,7 +128,7 @@ impl Field {
 
     fn value(&self, cx: &App) -> Option<Light> {
         let color = parse_hex(&self.hex.read(cx).value())?;
-        Some(Light { color, level: self.percent(cx), enabled: self.enabled })
+        Some(Light { motion: self.motion, color, level: self.percent(cx), enabled: self.enabled })
     }
 
     fn paint(&self, color: u32, w: &mut Window, cx: &mut Context<Studio>) {
@@ -91,6 +137,7 @@ impl Field {
 
     fn set(&mut self, light: Light, w: &mut Window, cx: &mut Context<Studio>) {
         self.paint(light.color, w, cx);
+        self.motion = light.motion;
         self.enabled = light.enabled;
         self.level.update(cx, |s, cx| s.set_value(light.level as f32, w, cx));
     }
@@ -106,6 +153,7 @@ enum Change {
     Select(usize),
     Toggle,
     Paint(u32),
+    Animate(Motion),
     Copy,
     Restore,
     Save,
@@ -126,9 +174,13 @@ impl Studio {
         // Inventory refreshes are deferred until the dialog closes.
         let plate = match &self.modal {
             Some(
-                Op::Brightness(_, State::Ready(MouseLighting::Naga { plate12, .. }))
-                | Op::LightingPreview(_, State::Ready(MouseLighting::Naga { plate12, .. })),
-            ) => plate12.is_some(),
+                Op::Brightness(_, State::Ready(data) | State::Import(data))
+                | Op::LightingPreview(_, State::Ready(data)),
+            ) => match data {
+                MouseLighting::Naga { plate12, .. } => plate12.is_some(),
+                MouseLighting::NagaColors { plate12, .. } => plate12.is_some(),
+                _ => false,
+            },
             _ => unit.reading.as_ref().and_then(|r| r.naga_plate_buttons) == Some(12),
         };
         if plate { 3 } else { 2 }
@@ -141,32 +193,23 @@ impl Studio {
         for (id, label, local) in [("lighting-read", "Lecture", false), ("lighting-preview", "Aperçu local", true)] {
             let selected = preview == local;
             let target = target.clone();
-            let enabled = !matches!(state, State::Loading(_)) && self.brightness_target().as_ref() == Some(&target);
+            let enabled = !matches!(state, State::Loading(_) | State::Import(_))
+                && self.brightness_target().as_ref() == Some(&target);
             tabs = tabs.child(
                 segment_with_enabled(t, selected, enabled, id, label, cx, move |s, w, cx| {
                     if selected || s.brightness_target().as_ref() != Some(&target) {
                         return;
                     }
-                    match &s.modal {
+                    match s.modal.clone() {
                         Some(Op::Brightness(shown, state))
-                            if local && shown == &target && !matches!(state, State::Loading(_)) =>
+                            if local && shown == target && !matches!(state, State::Loading(_) | State::Import(_)) =>
                         {
-                            let k = key(shown);
-                            let n = s.zone_count();
-                            let design = s.lighting.0.entry(k.clone()).or_insert_with(|| Design {
-                                fields: std::array::from_fn(|i| {
-                                    let saved = s.preferences.light_zone(&format!("{k}.{i}")).and_then(Light::decode);
-                                    Field::new(saved, w, cx)
-                                }),
-                                selected: 0,
-                            });
-                            if design.selected >= n {
-                                design.selected = 0;
-                            }
-                            s.open_op(Op::LightingPreview(target.clone(), state.clone()), w, cx);
+                            s.prepare_design(&shown, w, cx);
+                            s.open_op(Op::LightingPreview(target.clone(), state), w, cx);
                         }
-                        Some(Op::LightingPreview(shown, state)) if !local && shown == &target => {
-                            s.open_op(Op::Brightness(target.clone(), state.clone()), w, cx);
+                        Some(Op::LightingPreview(shown, state)) if !local && shown == target => {
+                            s.lighting.close_library();
+                            s.open_op(Op::Brightness(target.clone(), state), w, cx);
                         }
                         _ => {}
                     }
@@ -176,6 +219,44 @@ impl Studio {
             );
         }
         tabs
+    }
+
+    fn prepare_design(&mut self, target: &LightingTarget, w: &mut Window, cx: &mut Context<Self>) {
+        self.lighting.close_library();
+        let k = key(target);
+        let n = self.zone_count();
+        let design = self.lighting.0.entry(k.clone()).or_insert_with(|| Design {
+            fields: std::array::from_fn(|i| {
+                let saved = self.preferences.light_zone(&format!("{k}.{i}")).and_then(Light::decode);
+                Field::new(saved, w, cx)
+            }),
+            selected: 0,
+        });
+        if design.selected >= n {
+            design.selected = 0;
+        }
+    }
+
+    pub(super) fn import_fixed(
+        &mut self,
+        target: &LightingTarget,
+        data: MouseLighting,
+        fixed: [Option<u32>; 3],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_design(target, w, cx);
+        let count = self.zone_count();
+        let Some(design) = self.lighting.0.get_mut(&key(target)) else { return };
+        let Some(first) = fixed[..count].iter().position(Option::is_some) else { return };
+        design.selected = first;
+        for (f, color) in design.fields[..count].iter_mut().zip(fixed) {
+            if let Some(color) = color {
+                f.motion = Motion::Fixed;
+                f.paint(color, w, cx);
+            }
+        }
+        self.open_op(Op::LightingPreview(target.clone(), State::Ready(data)), w, cx);
     }
 
     fn edit_lighting(
@@ -189,6 +270,7 @@ impl Studio {
     ) {
         if !matches!(&self.modal, Some(Op::LightingPreview(t, _)) if t == expected)
             || self.brightness_target().as_ref() != Some(expected)
+            || self.lighting.1.is_open()
             || self.zone_count() != count
         {
             return;
@@ -203,6 +285,7 @@ impl Studio {
             Change::Select(i) if i < count => design.selected = i,
             Change::Select(_) => return,
             Change::Toggle => fields[index].enabled = !fields[index].enabled,
+            Change::Animate(motion) => fields[index].motion = motion,
             Change::Paint(color) => fields[index].paint(color, w, cx),
             Change::Copy => {
                 let Some(light) = fields[index].value(cx) else { return };
@@ -237,6 +320,9 @@ impl Studio {
         if self.brightness_target().as_ref() != Some(target) {
             return text("La souris a changé. Rouvre l’aperçu pour retrouver ton brouillon.", 13., t.sub);
         }
+        if self.lighting.1.is_open() {
+            return self.lighting_library(target, cx);
+        }
         let Some(design) = self.lighting.0.get(&key(target)) else {
             return text("Aperçu indisponible. Rouvre les réglages de la souris.", 13., t.sub);
         };
@@ -255,14 +341,15 @@ impl Studio {
         };
         let mut zones = segments(t);
         let mut scene = div().relative().flex_shrink_0().w(px(272.)).h(px(322.)).rounded(px(12.)).bg(rgb(t.bg));
-        let ink = |i: usize| fields[i].value(cx).map_or(0, Light::ink);
+        let lights = design.fields.each_ref().map(|field| field.value(cx));
+        let ink = move |i: usize, phase: f32| lights[i].map_or(0, |light| light.ink(phase));
         if let Some(art) = &self.art {
             let plate = naga && count == 3;
             let scale = if plate { 0.6 } else { 0.69 };
             let x = if plate { 103. } else { (272. - 270. * scale) / 2. };
             let y = (322. - 440. * scale) / 2.;
             let image = if naga { &art.naga } else { &art.mouse };
-            let mut top = div()
+            let top = div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
@@ -273,31 +360,49 @@ impl Studio {
             let wheel = format!("M{} {}v76 M{} {}v76", wheel_x - 13., wheel_y - 38., wheel_x + 13., wheel_y - 38.);
             let logo =
                 format!("M{logo_x} 298l19 11v22l-19 11 -19 -11v-22Z M{logo_x} 320v22m0 -22l-19 -11m19 11l19 -11");
-            top = top.child(mask(&wheel, ink(0))).child(mask(&logo, ink(1)));
-            if !naga {
-                top = top.child(mask("M12 302Q16 317 55 371C96 430 177 462 229 383Q246 354 248 312", ink(2)));
-            }
             scene = scene.child(top);
             if plate {
-                let mut side = div()
-                    .absolute()
-                    .left(px(5.))
-                    .top(px(23.))
-                    .w(px(108.))
-                    .h(px(276.))
-                    .child(img(art.sides[2].image.clone()).absolute().inset_0().size_full());
-                for (i, (x, y, _)) in naga::TWELVE.iter().enumerate() {
-                    side = side.child(
-                        bold((i + 1).to_string(), 9., ink(2))
-                            .absolute()
-                            .left(px(x * 0.6 - 8.))
-                            .top(px(y * 0.6 - 7.))
-                            .w(px(16.))
-                            .text_center(),
-                    );
-                }
-                scene = scene.child(side);
+                scene = scene.child(
+                    img(art.sides[2].image.clone()).absolute().left(px(5.)).top(px(23.)).w(px(108.)).h(px(276.)),
+                );
             }
+            let render = move |overlay: Div, phase| {
+                let mut top = div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(270. * scale))
+                    .h(px(440. * scale))
+                    .child(mask(&wheel, ink(0, phase)))
+                    .child(mask(&logo, ink(1, phase)));
+                if !naga {
+                    top =
+                        top.child(mask("M12 302Q16 317 55 371C96 430 177 462 229 383Q246 354 248 312", ink(2, phase)));
+                }
+                let mut overlay = overlay.child(top);
+                if plate {
+                    for (i, (x, y, _)) in naga::TWELVE.iter().enumerate() {
+                        overlay = overlay.child(
+                            bold((i + 1).to_string(), 9., ink(2, phase))
+                                .absolute()
+                                .left(px(5. + x * 0.6 - 8.))
+                                .top(px(23. + y * 0.6 - 7.))
+                                .w(px(16.))
+                                .text_center(),
+                        );
+                    }
+                }
+                overlay
+            };
+            let overlay = div().absolute().inset_0().size_full();
+            let animating =
+                lights[..count].iter().flatten().any(|l| l.enabled && l.level != 0 && l.motion != Motion::Fixed);
+            scene = if animating {
+                let animation = Animation::new(std::time::Duration::from_secs(8)).repeat_synced().with_max_fps(24.);
+                scene.child(overlay.with_animation("lighting-animation", animation, render))
+            } else {
+                scene.child(render(overlay, 0.))
+            };
             let bottom = if plate { (56., 163., 84., 111.) } else { (x + 143. * scale, y + 402. * scale, 123., 43.) };
             for (i, (mx, my, width, height)) in [
                 (x + wheel_x * scale, y + wheel_y * scale, 36., 74. * scale + 14.),
@@ -326,8 +431,29 @@ impl Studio {
                 segment(t, i == index, ("light-zone", i), name, cx, edit(Change::Select(i)))
                     .flex_1()
                     .gap(px(7.))
-                    .child(div().size(px(11.)).rounded_full().border_1().border_color(rgb(t.dim)).bg(rgb(ink(i))))
+                    .child(zone_dot(lights[i], 11., t))
                     .child(bold(name, 13., t.segment_ink(i == index))),
+            );
+        }
+        let mut motions = segments(t);
+        for (i, (label, motion)) in
+            [("Fixe", Motion::Fixed), ("Respiration", Motion::Breathing), ("Spectre", Motion::Spectrum)]
+                .into_iter()
+                .enumerate()
+        {
+            let selected = field.motion == motion;
+            motions = motions.child(
+                segment_with_enabled(
+                    t,
+                    selected,
+                    value.is_some() || motion != Motion::Spectrum,
+                    ("light-motion", i),
+                    label,
+                    cx,
+                    edit(Change::Animate(motion)),
+                )
+                .flex_1()
+                .child(bold(label, 13., t.segment_ink(selected))),
             );
         }
         let mut palette = col().gap(px(7.));
@@ -362,20 +488,42 @@ impl Studio {
         let toggle = if field.enabled { "Éteindre" } else { "Allumer" };
         let restore = if saved { "Restaurer" } else { "Réinitialiser" };
         let save = if self.live.is_none() { "Simuler l’enregistrement" } else { "Enregistrer sur ce Mac" };
+        let colors = if field.motion == Motion::Spectrum {
+            let mut strip = row().w_full().h(px(24.)).rounded(px(6.)).overflow_hidden();
+            let hue = |step: usize| hsla(step as f32 / 6., 0.88, 0.62, 1.);
+            for step in 0..6 {
+                strip = strip.child(div().flex_1().h_full().bg(linear_gradient(
+                    90.,
+                    linear_color_stop(hue(step), 0.),
+                    linear_color_stop(hue(step + 1), 1.),
+                )));
+            }
+            col().h(px(113.)).justify_center().gap(px(10.)).child(strip).child(text(
+                "Les couleurs défilent en boucle. Repasse en mode fixe ou respiration pour retrouver ta couleur.",
+                13.,
+                t.sub,
+            ))
+        } else {
+            col()
+                .gap(px(8.))
+                .child(
+                    row().child(bold("Couleur", 14., t.text)).child(gap()).child(
+                        div()
+                            .w(px(120.))
+                            .id("light-hex")
+                            .test_support()
+                            .child(Input::new(&field.hex).aria_label("Couleur hexadécimale")),
+                    ),
+                )
+                .child(palette)
+        };
         let controls = col()
             .flex_1()
-            .gap(px(14.))
+            .min_w_0()
+            .gap(px(9.))
             .child(zones)
-            .child(
-                row().child(bold("Couleur fixe", 14., t.text)).child(gap()).child(
-                    div()
-                        .w(px(120.))
-                        .id("light-hex")
-                        .test_support()
-                        .child(Input::new(&field.hex).aria_label("Couleur hexadécimale")),
-                ),
-            )
-            .child(palette)
+            .child(motions)
+            .child(colors)
             .child(
                 row()
                     .gap(px(10.))
@@ -453,7 +601,16 @@ impl Studio {
                     .gap(px(12.))
                     .child(bold(self.session.unit().name.clone(), 14., t.text).truncate())
                     .child(gap())
-                    .child(text(note.clone(), 13., t.sub).id("light-context").test_support().aria_label(note)),
+                    .child(text(note.clone(), 13., t.sub).id("light-context").test_support().aria_label(note))
+                    .child(
+                        button("light-library", "Modèles", cx, Self::open_lighting_library)
+                            .h(px(30.))
+                            .px(px(11.))
+                            .bg(rgb(t.raised))
+                            .hover(move |d| d.bg(rgb(t.hover)))
+                            .child(icon("layers", 14., t.sub))
+                            .child(bold("Modèles", 13., t.text)),
+                    ),
             )
             .child(row().gap(px(26.)).child(scene).child(controls))
             .child(line(t))

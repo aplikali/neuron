@@ -13,11 +13,15 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-lighting",
             "basilisk-brightness",
             "basilisk-colors",
+            "basilisk-import",
             "basilisk-preview",
             "naga-settings",
             "naga-lighting",
             "naga-brightness",
+            "naga-colors",
             "naga-preview",
+            "naga-spectrum",
+            "naga-models",
             "mouse",
             "mouse-comparison",
             "mouse-copy",
@@ -231,15 +235,30 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if matches!(name, "naga-brightness" | "basilisk-brightness") {
                         w.click("read-brightness", cx);
                     }
-                    if name == "basilisk-colors" {
+                    if matches!(name, "basilisk-colors" | "naga-colors") {
                         w.click("read-colors", cx);
                     }
+                    if name == "basilisk-import" {
+                        w.click("import-colors", cx);
+                    }
                     if matches!(name, "basilisk-preview" | "naga-preview") {
-                        w.click("lighting-preview", cx);
-                        w.click(("light-zone", 1usize), cx);
-                        w.click(("light-swatch", 6usize), cx);
+                        if name == "naga-preview" {
+                            w.click("import-colors", cx);
+                        }
+                        w.click("confirm-import", cx);
                         w.click(("light-zone", 2usize), cx);
                         w.click(("light-swatch", 8usize), cx);
+                        w.click(("light-motion", 1usize), cx);
+                    }
+                    if name == "naga-spectrum" {
+                        w.click(("light-zone", 0usize), cx);
+                        w.click(("light-motion", 2usize), cx);
+                    }
+                    if name == "naga-models" {
+                        w.click("light-library", cx);
+                        w.click("light-library-name", cx);
+                        w.input("Crépuscule", cx);
+                        w.click("light-library-save", cx);
                     }
                     if name == "air75-guide-return" {
                         w.click(("keyboard-guide", 0usize), cx);
@@ -384,7 +403,11 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.select_native_profile(1, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
-                    "basilisk-settings" | "basilisk-lighting" | "basilisk-brightness" | "basilisk-colors" => {}
+                    "basilisk-settings"
+                    | "basilisk-lighting"
+                    | "basilisk-brightness"
+                    | "basilisk-colors"
+                    | "basilisk-import" => {}
                     "basilisk-preview" => {
                         studio.close_op(w, cx);
                         studio.session.native = false;
@@ -396,8 +419,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         s.select_slot(slot);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
-                    "naga-settings" | "naga-lighting" | "naga-brightness" => {}
-                    "naga-preview" => cx.quit(),
+                    "naga-settings" | "naga-lighting" | "naga-brightness" | "naga-colors" | "naga-preview"
+                    | "naga-spectrum" => {}
+                    "naga-models" => cx.quit(),
                     "mouse" => {
                         studio.session.native = true;
                         studio.compare_mouse(2, w, cx);
@@ -1036,7 +1060,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.notify();
             })
             .unwrap();
-            if name == "naga-preview" {
+            if name == "naga-models" {
                 break;
             }
         }

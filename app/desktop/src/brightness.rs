@@ -12,6 +12,7 @@ pub enum State {
     Unread,
     Loading(u64),
     Ready(MouseLighting),
+    Import(MouseLighting),
     Failed(String),
 }
 
@@ -69,7 +70,7 @@ impl Studio {
 
     fn color_read_available(&self, target: &LightingTarget) -> bool {
         target.allows(LightingRead::StaticColors)
-            || (self.live.is_none() && target.active.is_some() && target.address == model::MOUSE)
+            || (self.live.is_none() && target.address == self.session.unit().kind.id())
     }
 
     fn read_lighting(&mut self, target: &LightingTarget, kind: LightingRead, cx: &mut Context<Self>) {
@@ -79,11 +80,18 @@ impl Studio {
             return;
         }
         let Some(Op::Brightness(shown, state)) = &mut self.modal else { return };
-        if shown != target || matches!(state, State::Loading(_)) {
+        if shown != target || matches!(state, State::Loading(_) | State::Import(_)) {
             return;
         }
         let Some(live) = &mut self.live else {
-            *state = State::Ready(if kind == LightingRead::StaticColors {
+            let plate = self.session.unit().reading.as_ref().and_then(|r| r.naga_plate_buttons);
+            *state = State::Ready(if kind == LightingRead::StaticColors && target.active.is_none() {
+                MouseLighting::NagaColors {
+                    wheel: Effect::Spectrum,
+                    logo: Effect::Static([0x54, 0x8b, 0xff]),
+                    plate12: (plate == Some(12)).then_some(Effect::Static([0xfa, 0x68, 0xc4])),
+                }
+            } else if kind == LightingRead::StaticColors {
                 MouseLighting::BasiliskColors {
                     wheel: Effect::Static([0x27, 0xc3, 0x98]),
                     logo: Effect::Static([0xff, 0x86, 0x0b]),
@@ -92,7 +100,6 @@ impl Studio {
             } else if target.active.is_some() {
                 MouseLighting::Basilisk { wheel: 102, logo: 96, underglow: 84 }
             } else {
-                let plate = self.session.unit().reading.as_ref().and_then(|r| r.naga_plate_buttons);
                 MouseLighting::Naga { wheel: 85, logo: 64, plate12: (plate == Some(12)).then_some(128) }
             });
             return;
@@ -142,7 +149,7 @@ impl Studio {
         let demo = self.live.is_none();
         let colors = self.color_read_available(target);
         let context = match (target.active, demo) {
-            (Some(n), _) if matches!(state, State::Ready(_)) => {
+            (Some(n), _) if matches!(state, State::Ready(_) | State::Import(_)) => {
                 let mode = if demo { "Simulation" } else { "Lecture seule" };
                 format!("Profil {n} · actif lors de la lecture · {mode}")
             }
@@ -158,8 +165,10 @@ impl Studio {
         match state {
             State::Unread => {
                 panel = panel.child(text(
-                    if colors {
-                        "Lis la luminosité enregistrée ou les couleurs fixes de la molette, du logo et du contour du socle. Le profil en aperçu ne change pas la lecture."
+                    if colors && target.active.is_none() {
+                        "Lis la luminosité ou les effets de la molette et du logo. La lecture inclut la plaque à 12 boutons si elle est détectée."
+                    } else if colors {
+                        "Lis la luminosité enregistrée ou les effets de la molette, du logo et du contour du socle. Le profil en aperçu ne change pas la lecture."
                     } else if target.active.is_some() {
                         "Lis la luminosité enregistrée pour la molette, le logo et le contour du socle. Le profil en aperçu ne change pas cette lecture."
                     } else {
@@ -172,8 +181,52 @@ impl Studio {
             State::Failed(message) => {
                 panel = panel.child(text(message.clone(), 13., t.text));
             }
-            State::Ready(data) => {
+            State::Ready(data) | State::Import(data) => {
                 panel = lighting_result(panel.child(line(t)), *data, t);
+                if let Some(effects) = zone_effects(*data) {
+                    let fixed = effects.map(|effect| match effect {
+                        Some(Effect::Static([r, g, b])) => Some(u32::from_be_bytes([0, r, g, b])),
+                        _ => None,
+                    });
+                    if fixed.iter().any(Option::is_some) {
+                        let confirming = matches!(state, State::Import(_));
+                        let action = |id, label: &'static str, apply| {
+                            let target = target.clone();
+                            let original = state.clone();
+                            button_with_click(id, label, cx, move |s, e, w, cx| {
+                                if e.click_count() != 1 || !s.can_read_brightness(&target)
+                                    || !s.color_read_available(&target)
+                                    || !matches!(&s.modal, Some(Op::Brightness(shown, state)) if shown == &target && state == &original) {
+                                    return;
+                                }
+                                match original {
+                                    State::Ready(data) => s.open_op(Op::Brightness(target.clone(), State::Import(data)), w, cx),
+                                    State::Import(data) if apply => s.import_fixed(&target, data, fixed, w, cx),
+                                    State::Import(data) => s.open_op(Op::Brightness(target.clone(), State::Ready(data)), w, cx),
+                                    _ => {}
+                                }
+                            }).h(px(34.)).px(px(13.)).bg(rgb(if apply {t.text} else {t.raised}))
+                                .child(bold(label,13.,if apply {t.bg} else {t.text}))
+                        };
+                        if confirming {
+                            let names =
+                                ["Molette", "Logo", if target.active.is_none() { "Plaque 12" } else { "Socle" }];
+                            let zones = names
+                                .into_iter()
+                                .zip(fixed)
+                                .filter_map(|(name, color)| color.map(|_| name))
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            return panel.child(line(t))
+                                .child(bold(zones, 13., t.text))
+                                .child(text("Remplacer la couleur et l’effet de ces zones dans le brouillon ? La luminosité et l’état allumé ou éteint seront conservés.", 13., t.sub))
+                                .child(row().justify_end().gap(px(8.))
+                                    .child(action("cancel-import", "Annuler", false))
+                                    .child(action("confirm-import", "Importer dans l’aperçu", true)));
+                        }
+                        panel = panel.child(action("import-colors", "Reprendre les couleurs fixes…", false).w_full());
+                    }
+                }
             }
         };
         panel.child(self.lighting_actions(target, state, cx))
@@ -194,12 +247,12 @@ impl Studio {
         let buttons = if self.color_read_available(target) {
             let mut buttons = row().gap(px(8.));
             let (brightness, colors) = match state {
-                _ if self.live.is_none() => ("Simuler la luminosité", "Simuler les couleurs"),
-                State::Ready(MouseLighting::BasiliskColors { .. }) => {
-                    ("Lire la luminosité", "Relire les couleurs fixes")
+                _ if self.live.is_none() => ("Simuler la luminosité", "Simuler les effets"),
+                State::Ready(MouseLighting::BasiliskColors { .. } | MouseLighting::NagaColors { .. }) => {
+                    ("Lire la luminosité", "Relire les effets")
                 }
-                State::Ready(_) => ("Relire la luminosité", "Lire les couleurs fixes"),
-                _ => ("Lire la luminosité", "Lire les couleurs fixes"),
+                State::Ready(_) => ("Relire la luminosité", "Lire les effets"),
+                _ => ("Lire la luminosité", "Lire les effets"),
             };
             for (id, label, kind) in [
                 ("read-brightness", brightness, LightingRead::Brightness),
@@ -231,37 +284,53 @@ impl Studio {
     }
 }
 
+fn zone_effects(data: MouseLighting) -> Option<[Option<Effect>; 3]> {
+    match data {
+        MouseLighting::BasiliskColors { wheel, logo, underglow } => Some([Some(wheel), Some(logo), Some(underglow)]),
+        MouseLighting::NagaColors { wheel, logo, plate12 } => Some([Some(wheel), Some(logo), plate12]),
+        _ => None,
+    }
+}
+
 fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
     let (wheel, logo, extra) = match data {
-        MouseLighting::BasiliskColors { wheel, logo, underglow } => {
-            panel = panel.child(section("Couleurs fixes", t));
-            for (id, label, effect) in [
-                ("color-wheel", "Molette", wheel),
-                ("color-logo", "Logo", logo),
-                ("color-base", "Contour du socle", underglow),
-            ] {
+        MouseLighting::Naga { wheel, logo, plate12 } => {
+            (wheel, logo, ("brightness-plate", "Plaque latérale · 12 boutons", plate12))
+        }
+        MouseLighting::Basilisk { wheel, logo, underglow } => {
+            (wheel, logo, ("brightness-base", "Contour du socle", Some(underglow)))
+        }
+        MouseLighting::BasiliskColors { .. } | MouseLighting::NagaColors { .. } => {
+            let last = if matches!(data, MouseLighting::NagaColors { .. }) {
+                ("color-plate", "Plaque latérale · 12 boutons")
+            } else {
+                ("color-base", "Contour du socle")
+            };
+            panel = panel.child(section("Effets et couleurs fixes", t));
+            let labels = [("color-wheel", "Molette"), ("color-logo", "Logo"), last];
+            for ((id, label), effect) in labels.into_iter().zip(zone_effects(data).unwrap()) {
                 let mut entry = row().gap(px(8.)).child(text(label, 13., t.text)).child(gap());
                 let value = match effect {
-                    Effect::Static([r, g, b]) => {
+                    Some(Effect::Static([r, g, b])) => {
                         let color = u32::from_be_bytes([0, r, g, b]);
                         entry = entry.child(
                             div().size(px(16.)).rounded(px(4.)).border_1().border_color(rgb(t.dim)).bg(rgb(color)),
                         );
                         format!("#{color:06X}")
                     }
-                    Effect::Other => "Autre effet".to_owned(),
+                    Some(Effect::Off) => "Éteint".into(),
+                    Some(Effect::Breathing) => "Respiration".into(),
+                    Some(Effect::Spectrum) => "Spectre".into(),
+                    Some(Effect::Wave) => "Vague".into(),
+                    Some(Effect::Reactive) => "Réactif".into(),
+                    Some(Effect::Other) => "Autre effet".into(),
+                    None => "Non lue".into(),
                 };
                 panel = panel.child(
                     entry.id(id).test_support().aria_label(format!("{label} · {value}")).child(bold(value, 13., t.sub)),
                 );
             }
             return panel;
-        }
-        MouseLighting::Naga { wheel, logo, plate12 } => {
-            (wheel, logo, ("brightness-plate", "Plaque latérale · 12 boutons", plate12))
-        }
-        MouseLighting::Basilisk { wheel, logo, underglow } => {
-            (wheel, logo, ("brightness-base", "Contour du socle", Some(underglow)))
         }
     };
     let title = if matches!(data, MouseLighting::Basilisk { .. }) {
