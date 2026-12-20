@@ -1871,6 +1871,16 @@ fn mouse_reconnect_restores_the_usb_draft_after_a_partial_bluetooth_scan(cx: &mu
         w.press("escape", cx);
         w.press("escape", cx);
 
+        // A failed DPI query can also leave the runtime type unknown on USB.
+        let mut incomplete = mouse(false);
+        incomplete.devices[0].kind = None;
+        incomplete.devices[0].dpi = None;
+        incomplete.devices[0].onboard = None;
+        incomplete.devices[0].error = Some("Incomplete USB read".into());
+        apply(incomplete, w, cx);
+        assert!(view.read(cx).session.native_dirty());
+        assert!(!view.read(cx).session.can_save_native());
+
         let mut partial = mouse(true);
         partial.devices[0].onboard = None;
         partial.devices[0].error = Some("Incomplete read".into());

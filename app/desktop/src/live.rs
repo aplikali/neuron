@@ -69,7 +69,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    fn restore_razer(&mut self, old: Self, layer: usize) -> usize {
+    fn restore_razer(&mut self, old: Self, layer: usize, kind: Device) -> usize {
         let same = self.address == old.address;
         let preview = old.deferred_mouse_preview.unwrap_or_else(|| MousePreview {
             profile: old.razer.as_ref().and_then(razer::Profiles::explicit_profile),
@@ -87,8 +87,8 @@ impl Reading {
         } else if same && self.status == State::Sleeping && old.razer.is_some() {
             // A sleeping receiver cannot list its slots. Keep the last reading until it wakes.
             self.razer = old.razer;
-        } else if self.mouse {
-            // A partial scan may identify the mouse before it can list slots.
+        } else if kind.is_mouse() {
+            // The connection can identify a mouse even when DPI and slot reads fail.
             // Remember only navigation, never mappings or outstanding reads.
             self.deferred_mouse_preview = Some(preview);
         }
@@ -528,7 +528,7 @@ impl Live {
                 let layer = if let Some(previous) = old.reading
                     && old.id == new.id
                 {
-                    read.restore_razer(previous, old.native_layer)
+                    read.restore_razer(previous, old.native_layer, new.kind)
                 } else {
                     old.native_layer
                 };
