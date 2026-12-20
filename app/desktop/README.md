@@ -598,7 +598,7 @@ After a successful reading, **Comparer** shows the last result alongside the
 local draft for each zone. Reading effects compares fixed RGB values or
 animation types. It cannot verify animation colors, timing or brightness.
 A brightness reading shows raw device bytes next to schematic percentages,
-without assuming a conversion. Naga readings remain experimental. A plate
+without assuming a conversion. Naga effect readings remain experimental. A plate
 missing from the reading never exposes a hidden draft. Switch back to
 **Aperçu local** to edit or **Lecture** to request a new reading.
 Comparing never makes another request or applies the design.

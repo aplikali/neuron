@@ -6,9 +6,6 @@ fn effect_delta(effect: Effect, desired: Light) -> &'static str {
     if effect == Effect::Other {
         return "Non comparable";
     }
-    if !desired.enabled {
-        return if effect == Effect::Off { "Éteint des deux côtés" } else { "État différent" };
-    }
     match (effect, desired.motion) {
         (Effect::Static([r, g, b]), Motion::Fixed) => {
             if u32::from_be_bytes([0, r, g, b]) == desired.color {
@@ -24,9 +21,6 @@ fn effect_delta(effect: Effect, desired: Light) -> &'static str {
 }
 
 fn local_label(light: Light) -> String {
-    if !light.enabled {
-        return "Éteint".into();
-    }
     match light.motion {
         Motion::Fixed => format!("#{:06X}", light.color),
         Motion::Breathing => format!("Respiration · #{:06X}", light.color),
@@ -41,13 +35,19 @@ fn sample(label: String, color: Option<u32>, t: Palette) -> Div {
         .when_some(color, |d, c| {
             d.child(div().size(px(15.)).rounded(px(4.)).border_1().border_color(rgb(t.dim)).bg(rgb(c)))
         })
-        .child(bold(label, 13., t.text))
+        .child(bold(label, 13., t.text).truncate())
 }
 
 impl Studio {
     pub(crate) fn lighting_comparison(&self, target: &LightingTarget, data: MouseLighting, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let naga = matches!(data, MouseLighting::Naga { .. } | MouseLighting::NagaColors { .. });
+        if self.is_saving() {
+            return text("Enregistrement en cours…", 13., t.sub);
+        }
+        if self.inventory_pending() {
+            return text("Actualisation en attente. Ferme cette fenêtre pour la terminer.", 13., t.sub);
+        }
         let Some(design) = self
             .lighting
             .0
@@ -64,7 +64,8 @@ impl Studio {
         };
         let context = match target.active {
             Some(n) => format!("Profil {n} · actif lors de la lecture"),
-            None => "Naga · Lecture expérimentale à confirmer".into(),
+            None if effects.is_some() => "Naga · Lecture expérimentale à confirmer".into(),
+            None => "Naga · Récepteur HyperSpeed".into(),
         };
         let kind = if effects.is_some() { "Effets" } else { "Luminosité" };
         let mode = if self.live.is_none() { "Simulation" } else { "Dernière lecture" };
@@ -95,13 +96,21 @@ impl Studio {
                     Some(Effect::Static([r, g, b])) => Some(u32::from_be_bytes([0, r, g, b])),
                     _ => None,
                 };
-                let (local, desired, delta) = match (effect, field.value(cx)) {
-                    (Some(effect), Some(light)) => (
+                let (local, desired, delta) = if !field.enabled {
+                    let delta = match effect {
+                        None | Some(Effect::Other) => "Non comparable",
+                        Some(Effect::Off) => "Éteint des deux côtés",
+                        _ => "État différent",
+                    };
+                    ("Éteint".into(), None, delta)
+                } else if let Some(light) = field.value(cx) {
+                    (
                         local_label(light),
-                        (light.enabled && light.motion != Motion::Spectrum).then_some(light.color),
-                        effect_delta(effect, light),
-                    ),
-                    _ => ("À corriger".into(), None, "Non comparable"),
+                        (light.motion != Motion::Spectrum).then_some(light.color),
+                        effect.map_or("Non comparable", |e| effect_delta(e, light)),
+                    )
+                } else {
+                    ("À corriger".into(), None, "Non comparable")
                 };
                 (effect_label(effect), color, local, desired, delta)
             } else {
@@ -127,12 +136,12 @@ impl Studio {
             );
         }
         let note = if effects.is_some() {
-            "Seules les couleurs fixes sont comparées en RVB. Pour une animation, seul le type d’effet est comparé. La luminosité n’est pas évaluée."
+            "La comparaison porte sur les couleurs fixes en RVB ou le type d’animation. Elle exclut la luminosité."
         } else {
-            "La souris renvoie des octets bruts. Sans conversion vérifiée en pourcentage, aucun écart de luminosité ne peut être calculé."
+            "Sans conversion vérifiée des octets en pourcentage, impossible de calculer un écart de luminosité."
         };
         page = page.child(line(t)).child(text(note, 13., t.sub));
-        if naga {
+        if naga && effects.is_some() {
             page = page.child(text("Les valeurs lues peuvent différer de l’éclairage actuel de la Naga.", 13., t.sub));
         }
         page.child(text("Cette vue ne relit pas la souris et ne modifie aucun réglage.", 13., t.sub))

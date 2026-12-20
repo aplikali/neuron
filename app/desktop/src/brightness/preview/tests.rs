@@ -316,7 +316,11 @@ fn lighting_comparison_uses_the_explicit_plate_and_does_not_infer_rgb(cx: &mut T
         open(w, cx);
         w.click(("light-motion", 1usize), cx);
         w.click(("light-zone", 1usize), cx);
+        w.click("light-hex", cx);
+        w.press("cmd-a", cx);
+        w.input("#AB", cx);
         w.click("light-toggle", cx);
+        assert!(design(&view, cx).fields[1].value(cx).is_none());
         w.click("lighting-read", cx);
         view.update(cx, |studio, cx| {
             let Some(Op::Brightness(_, state)) = &mut studio.modal else { panic!() };
@@ -341,6 +345,10 @@ fn lighting_comparison_uses_the_explicit_plate_and_does_not_infer_rgb(cx: &mut T
         w.click("lighting-compare", cx);
         assert!(w.find(("comparison-light", 2usize)).label().unwrap().contains("#FA68C4"));
         assert!(w.find(("comparison-light", 2usize)).bounds().bottom() <= w.viewport_size().height);
+        w.click("lighting-read", cx);
+        w.click("read-brightness", cx);
+        w.click("lighting-compare", cx);
+        assert!(w.find("comparison-light-context").label().unwrap().contains("Récepteur HyperSpeed"));
     })
     .unwrap();
 }
