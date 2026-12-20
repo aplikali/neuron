@@ -24,6 +24,7 @@ pub enum Op {
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
     Brightness(neuron_io::LightingTarget, brightness::State),
+    LightingPreview(neuron_io::LightingTarget, brightness::State),
     Polling(neuron_io::PollingTarget, u16),
     MouseSetting(neuron_io::MouseEdit),
     Sensitivity(hardware::Sensitivity),
@@ -92,7 +93,7 @@ impl Op {
             CompareMouse(data) => data.title(),
             MouseCopies(_) => "Copies locales du profil",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
-            Brightness(..) => "Éclairage",
+            Brightness(..) | LightingPreview(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
             PresetsSaved(_) => "Paliers DPI vérifiés",
@@ -315,7 +316,7 @@ impl Studio {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
             RemoveBinding(entry) => self.remove_binding(&entry, cx),
-            ManageNative | NativeDrafts | CompareMouse(_) | Brightness(..) | MouseCopies(_) => (),
+            ManageNative | NativeDrafts | CompareMouse(_) | Brightness(..) | LightingPreview(..) | MouseCopies(_) => (),
             CreateNative => {
                 if s.can_create_slot() {
                     self.run(Cmd::Create, cx)
@@ -479,13 +480,14 @@ impl Studio {
                 t.text,
             )));
         };
-        panel = panel.child(row().child(bold(op.title(), 18., t.text)).child(gap()).child(tool(
-            "x",
-            "Fermer",
-            t,
-            cx,
-            Self::close_op,
-        )));
+        let mut title = row().gap(px(12.)).child(bold(op.title(), 18., t.text)).child(gap());
+        if let Brightness(target, state) | LightingPreview(target, state) = op {
+            title = title.child(self.lighting_tabs(target, state, cx));
+        }
+        panel = panel.child(title.child(tool("x", "Fermer", t, cx, Self::close_op)));
+        if let LightingPreview(target, _) = op {
+            return frame.child(panel.w(px(716.)).child(self.lighting_preview(target, cx)));
+        }
         if let MouseSetting(edit) = op {
             return frame.child(panel.w(px(680.)).child(self.mouse_panel(edit, cx)));
         }

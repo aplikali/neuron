@@ -158,7 +158,7 @@ const SIX: [(f32, f32, &str); 6] = [
 
 // The four strips lean across the shell, but their ends follow its curvature.
 // Each entry gives the legend centre and the face used for both paint and picking.
-const TWELVE: [(f32, f32, &str); 12] = [
+pub(super) const TWELVE: [(f32, f32, &str); 12] = [
     (42., 197., "M28 192Q28 189 31 188L53 182L56 207L33 212Q30 213 30 210Z"),
     (74., 189., "M57 181L87 174L90 199L60 206Z"),
     (107., 181., "M91 173L113 168Q116 167 117 170L123 187Q124 190 121 191L94 198Z"),

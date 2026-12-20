@@ -41,7 +41,7 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
-    fn load(defaults: Retained<NSUserDefaults>) -> Self {
+    pub(super) fn load(defaults: Retained<NSUserDefaults>) -> Self {
         let get = |setting: Setting| defaults.boolForKey(&NSString::from_str(setting.key()));
         Self {
             light: get(Appearance),
@@ -84,6 +84,17 @@ impl Preferences {
         self.tkl.insert(id.to_owned(), tkl);
         if let Some(defaults) = &self.defaults {
             defaults.setBool_forKey(tkl, &NSString::from_str(&format!("KeyboardTKL.{id}")));
+        }
+    }
+
+    // Use only the injected domain. Demo mode keeps lighting designs in memory.
+    pub(super) fn light_zone(&self, key: &str) -> Option<isize> {
+        self.defaults.as_ref().map(|d| d.integerForKey(&NSString::from_str(key)))
+    }
+
+    pub(super) fn save_light_zone(&self, key: &str, value: isize) {
+        if let Some(defaults) = &self.defaults {
+            defaults.setInteger_forKey(value, &NSString::from_str(key));
         }
     }
 

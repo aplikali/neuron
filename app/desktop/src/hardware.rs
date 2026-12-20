@@ -18,7 +18,7 @@ pub(super) struct DpiAxes {
 
 impl DpiAxes {
     pub fn new((x, y): (u16, u16), w: &mut Window, cx: &mut Context<Studio>) -> Self {
-        Self { x: Studio::dpi_field(x, w, cx), y: (x != y).then(|| Studio::dpi_field(y, w, cx)) }
+        Self { x: Studio::editor_field(x, w, cx), y: (x != y).then(|| Studio::editor_field(y, w, cx)) }
     }
 
     fn parsed(&self, cx: &App) -> (Option<u16>, Option<u16>) {
@@ -53,7 +53,7 @@ impl DpiAxes {
             &self.x
         } else {
             let draft = self.x.read(cx).value();
-            self.y.insert(Studio::dpi_field(draft, w, cx))
+            self.y.insert(Studio::editor_field(draft, w, cx))
         };
         field.update(cx, |f, cx| {
             f.focus(w, cx);

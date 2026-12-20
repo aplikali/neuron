@@ -566,10 +566,41 @@ write and reads the rate back. If confirmation fails, refresh with ⌘R before
 trying again. The displayed value is the configured rate, not a measurement
 of USB traffic. No profile switch or DPI write is involved.
 
+### Local lighting previews
+
+Open **Réglages → Éclairage → Aperçu local** on either supported mouse below.
+Click a zone on the illustration or use the zone selector. Choose a swatch
+or type six hexadecimal digits with an optional leading `#`. Adjust brightness
+from 0 to 100%. **Éteindre** preserves the color and level for **Allumer**.
+**Copier sur toutes les zones** copies all three settings to the visible zones.
+
+The illustration starts from an example or the last design saved on this Mac.
+The colors and percentages are schematic. The **Lecture** tab keeps its own
+last result while the dialog is open. Opening, editing, saving or restoring
+a preview never queries the mouse or changes its lighting.
+
+- Closing the dialog keeps an unsaved draft until Neuron quits.
+  **Réinitialiser** returns to the example before the first save.
+- **Enregistrer sur ce Mac** saves one design per identified mouse in local
+  preferences, shared across onboard profiles. **Restaurer** returns the visible
+  zones to their saved settings, using the example for any unsaved zone.
+- On the Naga, only a detected 12-button plate adds the third zone. An explicit
+  brightness reading in the dialog takes precedence over the last device scan.
+  Previewing a different button layout has no effect. If the plate is hidden,
+  its draft and saved settings are left untouched.
+- Run with `--collection` to try both mice. Simulated saves last only for the session.
+
+Before supporting writes, verify the storage bank and the effect and brightness
+readbacks for each model and connection. Reading the current Basilisk effect
+cannot establish the original contents of a numbered bank. A Naga plate change
+can also change the available zones. Any future write needs a restorable backup
+of the original settings, a fresh identity and state check, explicit confirmation
+and verification of the result. A local design cannot serve as that backup.
+
 ### Basilisk V3 Pro brightness
 
 On an identified Basilisk V3 Pro over cable (`1532:00aa`) or HyperSpeed
-(`1532:00ab`), open **Réglages → Éclairage → Lire la luminosité**.
+(`1532:00ab`), open **Réglages → Éclairage → Lecture → Lire la luminosité**.
 **Profil actif** identifies the numbered onboard slot being read, even
 when the editor previews a different slot. Neuron checks the serial number
 and active slot before and after the three reads. A change discards the result.
@@ -609,7 +640,7 @@ and [readback examples](https://github.com/gh123man/OpenSnek/blob/main/captures/
 come from OpenSnek. Neuron still needs verification on hardware.
 
 To try the simulation, run with `--collection`, press **⌘D**, search for **Naga**,
-then choose **Réglages → Éclairage → Simuler la lecture**.
+then choose **Réglages → Éclairage → Lecture → Simuler la lecture**.
 
 ### Mouse wheel and power
 
@@ -1160,5 +1191,5 @@ real window with a temporary catalogue and no input or device access. Add `--dia
 check for a 15-second hidden-window interval for CPU and memory sampling. The last command opens a native
 window, captures GPUI scenes at two widths without macOS window decorations, then exits.
 Use `--keyboard-views` with the last command to capture the Air75 V2 diagram, VIA editor and French ISO diagram.
-Use `--brightness-views` with the last command to capture the Basilisk and Naga settings and simulated lighting readings.
+Use `--brightness-views` with the last command to capture the Basilisk and Naga settings, simulated lighting readings and local previews.
 The snapshots and tests use simulated readings only. The normal build omits the capture routine.

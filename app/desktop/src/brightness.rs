@@ -1,9 +1,11 @@
-//! Lighting is a temporary inspection of the selected mouse, independent of slot previews.
+//! On-demand mouse readings and separate, local lighting designs.
+mod preview;
 use super::*;
 use editor::Op;
 use gpui_kit::base::TestSupportExt;
 use neuron_devices::razer::brightness::Effect;
 use neuron_io::{LightingRead, LightingTarget, MouseLighting};
+pub(super) use preview::Designs;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum State {
@@ -47,7 +49,7 @@ impl Studio {
         let target = self.brightness_target()?;
         let t = self.theme;
         Some(
-            button("mouse-lighting", "Éclairage · Lecture seule", cx, move |s, w, cx| {
+            button("mouse-lighting", "Éclairage · Lecture et aperçu local", cx, move |s, w, cx| {
                 if s.modal.is_none() && !s.is_saving() && s.brightness_target().as_ref() == Some(&target) {
                     s.open_op(Op::Brightness(target.clone(), State::Unread), w, cx);
                 }
@@ -60,7 +62,7 @@ impl Studio {
             .child(icon("sun", 15., t.sub))
             .child(bold("Éclairage", 13., t.text))
             .child(gap())
-            .child(text("Lecture seule", 12., t.sub))
+            .child(text("Lecture et aperçu", 12., t.sub))
             .child(icon("chevron-right", 14., t.dim)),
         )
     }
