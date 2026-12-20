@@ -12,6 +12,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-settings",
             "basilisk-lighting",
             "basilisk-brightness",
+            "basilisk-levels-review",
             "basilisk-colors",
             "basilisk-import",
             "basilisk-preview",
@@ -19,6 +20,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "naga-lighting",
             "naga-brightness",
             "naga-colors",
+            "naga-effects-review",
             "naga-preview",
             "naga-spectrum",
             "naga-models",
@@ -239,6 +241,12 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     if matches!(name, "naga-brightness" | "basilisk-brightness") {
                         w.click("read-brightness", cx);
                     }
+                    if matches!(name, "basilisk-levels-review" | "naga-effects-review") {
+                        w.click("lighting-compare", cx);
+                    }
+                    if matches!(name, "basilisk-colors" | "naga-preview") {
+                        w.click("lighting-read", cx);
+                    }
                     if matches!(name, "basilisk-colors" | "naga-colors") {
                         w.click("read-colors", cx);
                     }
@@ -422,6 +430,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.select_native_profile(1, cx);
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
+                    "basilisk-levels-review" | "naga-effects-review" => {}
                     "basilisk-settings"
                     | "basilisk-lighting"
                     | "basilisk-brightness"

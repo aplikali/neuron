@@ -25,6 +25,7 @@ pub enum Op {
     PresetsSaved(u8),
     Brightness(neuron_io::LightingTarget, brightness::State),
     LightingPreview(neuron_io::LightingTarget, brightness::State),
+    LightingComparison(neuron_io::LightingTarget, neuron_io::MouseLighting),
     Polling(neuron_io::PollingTarget, u16),
     MouseSetting(neuron_io::MouseEdit),
     Sensitivity(hardware::Sensitivity),
@@ -93,7 +94,7 @@ impl Op {
             CompareMouse(data) => data.title(),
             MouseCopies(_) => "Copies locales du profil",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
-            Brightness(..) | LightingPreview(..) => "Éclairage",
+            Brightness(..) | LightingPreview(..) | LightingComparison(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
             PresetsSaved(_) => "Paliers DPI vérifiés",
@@ -317,7 +318,13 @@ impl Studio {
             AddProfile | CopyProfile => live.docs.add(s, name, op == CopyProfile),
             DeleteProfile => self.persist(true, cx),
             RemoveBinding(entry) => self.remove_binding(&entry, cx),
-            ManageNative | NativeDrafts | CompareMouse(_) | Brightness(..) | LightingPreview(..) | MouseCopies(_) => (),
+            ManageNative
+            | NativeDrafts
+            | CompareMouse(_)
+            | Brightness(..)
+            | LightingPreview(..)
+            | LightingComparison(..)
+            | MouseCopies(_) => (),
             CreateNative => {
                 if s.can_create_slot() {
                     self.run(Cmd::Create, cx)
@@ -484,8 +491,13 @@ impl Studio {
         let mut title = row().gap(px(12.)).child(bold(op.title(), 18., t.text)).child(gap());
         if let Brightness(target, state) | LightingPreview(target, state) = op {
             title = title.child(self.lighting_tabs(target, state, cx));
+        } else if let LightingComparison(target, data) = op {
+            title = title.child(self.lighting_tabs(target, &brightness::State::Ready(*data), cx));
         }
         panel = panel.child(title.child(tool("x", "Fermer", t, cx, Self::close_op)));
+        if let LightingComparison(target, data) = op {
+            return frame.child(panel.w(px(716.)).child(self.lighting_comparison(target, *data, cx)));
+        }
         if let LightingPreview(target, _) = op {
             return frame.child(panel.w(px(716.)).child(self.lighting_preview(target, cx)));
         }
@@ -493,7 +505,7 @@ impl Studio {
             return frame.child(panel.w(px(680.)).child(self.mouse_panel(edit, cx)));
         }
         if let Brightness(target, state) = op {
-            return frame.child(panel.child(self.brightness_panel(target, state, cx)));
+            return frame.child(panel.w(px(530.)).child(self.brightness_panel(target, state, cx)));
         }
         if let Polling(target, hz) = op {
             return frame.child(panel.child(self.polling_panel(target, *hz, cx)));
