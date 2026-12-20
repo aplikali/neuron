@@ -128,7 +128,7 @@ impl Record {
             table.extend([0, 0]);
         }
         let dpi = Presets::parse(target.profile, &table)?;
-        Some(MouseSnapshot { timestamp, buttons, dpi })
+        Some(MouseSnapshot { connection: units::connection(&self.target.address).to_owned(), timestamp, buttons, dpi })
     }
 }
 
@@ -268,6 +268,7 @@ mod tests {
         let rows = list(&cable, &current);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
+        assert_eq!(row.connection, "1532:00aa");
         assert_eq!(row.buttons[0].normal, buttons()[0].normal);
         assert!(matches!(&row.buttons[0].hypershift, Action::Unknown { data, .. } if data.is_empty()));
         assert_eq!(row.buttons[1], buttons()[1]);

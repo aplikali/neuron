@@ -293,15 +293,24 @@ impl Studio {
         let panel = col().gap(px(8.)).child(
             row()
                 .gap(px(10.))
-                .child(if let Some(stamp) = &data.snapshot {
-                    text(format!("Profil {} · {stamp}", left.profile), 13., t.sub)
+                .child(if let Some(stamp) = data.snapshot.clone() {
+                    div()
+                        .id("copy-title")
+                        .test_support()
+                        .aria_label(stamp.clone())
+                        .min_w_0()
+                        .flex_1()
+                        .child(text(format!("Profil {} · {stamp}", left.profile), 13., t.sub).truncate())
+                        .tooltip(move |w, cx| Tooltip::new(stamp.clone()).build(w, cx))
+                        .into_any_element()
                 } else {
                     row()
                         .gap(px(10.))
                         .child(text(format!("Profil {} comparé au profil", left.profile), 13., t.sub))
                         .child(slots)
+                        .into_any_element()
                 })
-                .child(gap())
+                .when(data.snapshot.is_none(), |d| d.child(gap()))
                 .child(data.filters.differences(t, cx)),
         );
         let pair = match &data.result {

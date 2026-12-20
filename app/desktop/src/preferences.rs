@@ -33,6 +33,7 @@ pub(super) struct Preferences {
     // The demo and snapshot runner never open the user's defaults.
     defaults: Option<Retained<NSUserDefaults>>,
     demo_lighting_models: String,
+    demo_copy_tags: std::collections::BTreeMap<String, String>,
     diagrams: std::collections::BTreeMap<String, bool>,
     tkl: std::collections::BTreeMap<String, bool>,
     pub light: bool,
@@ -50,6 +51,7 @@ impl Preferences {
             layers: get(Layer),
             defaults: Some(defaults),
             demo_lighting_models: String::new(),
+            demo_copy_tags: Default::default(),
             diagrams: Default::default(),
             tkl: Default::default(),
             backup: None,
@@ -121,6 +123,38 @@ impl Preferences {
             unsafe { defaults.setObject_forKey(Some(&value), &NSString::from_str("LightingModels.v1")) };
         } else {
             self.demo_lighting_models = models;
+        }
+        true
+    }
+
+    // Copy labels belong to this Mac. Never rename or rewrite a backup file.
+    pub(super) fn copy_tag(&self, id: &str) -> Option<String> {
+        let Some(defaults) = &self.defaults else {
+            return Some(self.demo_copy_tags.get(id).cloned().unwrap_or_default());
+        };
+        let Some(value) = defaults.objectForKey(&NSString::from_str(&format!("MouseCopy.v1.{id}"))) else {
+            return Some(String::new());
+        };
+        let value = value.downcast::<NSString>().ok()?;
+        (value.len() <= 256).then(|| value.to_string())
+    }
+
+    pub(super) fn save_copy_tag(&mut self, id: &str, before: &str, tag: String) -> bool {
+        if tag.len() > 256 || self.copy_tag(id).as_deref() != Some(before) {
+            return false;
+        }
+        if let Some(defaults) = &self.defaults {
+            let key = NSString::from_str(&format!("MouseCopy.v1.{id}"));
+            if tag.is_empty() {
+                defaults.removeObjectForKey(&key);
+            } else {
+                // SAFETY: NSString is a supported property-list type.
+                unsafe { defaults.setObject_forKey(Some(&NSString::from_str(&tag)), &key) };
+            }
+        } else if tag.is_empty() {
+            self.demo_copy_tags.remove(id);
+        } else {
+            self.demo_copy_tags.insert(id.to_owned(), tag);
         }
         true
     }
@@ -367,7 +401,12 @@ mod tests {
         p.set_french_diagram("1234:abcd", true);
         assert!(!p.tkl_diagram("1234:abcd"));
         p.set_tkl_diagram("1234:abcd", true);
+        assert!(p.save_copy_tag("sample", "", "+Jeu".into()));
         let mut restored = Preferences::load(load());
+        assert_eq!(restored.copy_tag("sample").as_deref(), Some("+Jeu"));
+        assert!(!restored.save_copy_tag("sample", "", "stale".into()));
+        assert!(restored.save_copy_tag("sample", "+Jeu", String::new()));
+        assert_eq!(p.copy_tag("sample").as_deref(), Some(""));
         assert!(restored.tkl_diagram("1234:abcd"));
         assert!(!restored.tkl_diagram("1234:0001"));
         restored.set_tkl_diagram("1234:abcd", false);

@@ -797,7 +797,14 @@ establish that identity and stay separate. Use the same selection, review and
 confirmation steps as when comparing two slots. Opening a copy never switches
 profiles or writes to the mouse. Demo copies stay in memory for the session.
 
-On Unix, the panel lists the latest 32 compatible copies in UTC order.
+Use the pencil beside a manual copy to give it a name of up to 32 characters
+and choose **Épinglée** to keep it at the top. Clear the name to show only
+the original date. Enter confirms and Escape cancels. Names and pins live in
+local Mac preferences. Neither action modifies the copy or automatic backups.
+A cable and receiver copy from the same second remain distinct.
+
+On Unix, the panel lists the latest 32 compatible copies. Pins only reorder
+this window. Within each group, the latest date comes first.
 Neuron stores each copy as a separate `mouse-snapshot-*.txt` JSON file
 in the configuration directory's `backups` folder. It only opens regular
 files up to 16 KiB, skips invalid copies and refuses symbolic links.

@@ -1,5 +1,7 @@
 //! Dated copies of the saved mappings and axes, independently of any drafts.
+mod labels;
 use super::*;
+use labels::Edit;
 use neuron_io::MouseSnapshot;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -16,6 +18,7 @@ enum State {
     SavedAfterChange,
     Failed(String),
     Ready(Rc<History>),
+    Editing(Edit),
 }
 
 #[derive(PartialEq, Eq)]
@@ -76,6 +79,7 @@ impl Studio {
         let saved = save.is_some();
         let current = if let Some(slot) = save {
             let item = MouseSnapshot {
+                connection: target.address.clone(),
                 timestamp: format!("Démo · Copie {}", self.demo_copies.len() + 1),
                 buttons: slot.buttons.clone(),
                 dpi: slot.dpi.clone(),
@@ -198,7 +202,7 @@ impl Studio {
             token: data.token,
             result: Some(Ok([history.current.clone(), local])),
             filters: Filters::default(),
-            snapshot: Some(copy.timestamp.clone()),
+            snapshot: Some(self.copy_title(&data.target, copy)),
             selected: BTreeSet::new(),
         };
         self.dialog_scroll = ScrollHandle::new();
@@ -209,7 +213,9 @@ impl Studio {
         let t = self.theme;
         const SAVED: &str = "Copie enregistrée. Ferme cette fenêtre et actualise avec ⌘R.";
         if self.copies_target().as_ref() != Some(&data.target) {
-            let saved = data.state == State::SavedAfterChange || matches!(&data.state, State::Ready(h) if h.saved);
+            let saved = data.state == State::SavedAfterChange
+                || matches!(&data.state, State::Ready(h) if h.saved)
+                || matches!(&data.state, State::Editing(e) if e.history.saved);
             let message = if saved { SAVED } else { STALE };
             return text(message, 13., t.sub);
         }
@@ -220,6 +226,7 @@ impl Studio {
             State::Saving => return panel.child(text("Enregistrement sur ce Mac…", 13., t.sub)),
             State::SavedAfterChange => return text(SAVED, 13., t.sub),
             State::Failed(message) => return panel.child(text(message.clone(), 13., t.sub)),
+            State::Editing(edit) => return self.copy_editor(panel, edit, cx),
             State::Ready(h) => h,
         };
         let demo = self.live.is_none();
@@ -257,32 +264,11 @@ impl Studio {
         }
         let mut list =
             col().id("mouse-history").max_h(px(240.)).overflow_y_scroll().track_scroll(&self.dialog_scroll).gap(px(4.));
-        for (i, copy) in h.copies.iter().enumerate() {
-            let expected = h.clone();
-            let axes = copy.dpi.axes().map(presets::label).collect::<Vec<_>>().join(" · ");
-            let name = format!("Comparer avec la copie · {} · {axes} DPI", copy.timestamp);
-            list = list.child(
-                button_with_click(("compare-copy", i), name, cx, move |s, e, w, cx| {
-                    if e.click_count() == 1 {
-                        s.choose_copy(&expected, Some(i), w, cx);
-                    }
-                })
-                .h(px(54.))
-                .flex_shrink_0()
-                .px(px(10.))
-                .gap(px(8.))
-                .bg(rgb(t.raised))
-                .hover(move |d| d.bg(rgb(t.hover)))
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(bold(copy.timestamp.clone(), 13., t.text))
-                        .child(text(axes, 12., t.sub).truncate()),
-                )
-                .child(bold("Comparer", 13., t.text))
-                .child(icon("chevron-right", 14., t.dim)),
-            );
+        let mut entries: Vec<_> =
+            h.copies.iter().enumerate().map(|(i, copy)| (i, self.copy_label(&data.target, copy))).collect();
+        entries.sort_by_key(|(_, tag)| !tag.as_ref().is_some_and(|tag| tag.pinned));
+        for (i, tag) in entries {
+            list = list.child(self.copy_row(h, i, tag, cx));
         }
         panel.child(list)
     }

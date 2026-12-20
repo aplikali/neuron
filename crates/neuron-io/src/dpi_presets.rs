@@ -33,6 +33,8 @@ pub struct PresetBackup {
 /// A local profile for comparison only. Unknown actions carry no device data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MouseSnapshot {
+    /// Original VID:PID, independent of the current port and transport.
+    pub connection: String,
     pub timestamp: String,
     pub buttons: Vec<ButtonActions>,
     /// Reconstructed from the stored selector and axes. Never use as an edit baseline.
