@@ -12,6 +12,7 @@ use neuron_devices::razer::{
 use std::time::Duration;
 
 pub(crate) const STALE: &str = "Vérifie la connexion de la souris et actualise avec ⌘R.";
+const NAGA_EFFECT_FAILED: &str = "Impossible de confirmer l’effet sur ce récepteur. Aucune couleur n’est affichée.";
 const UNRECOGNIZED_EFFECT: &str = "Réponse d’éclairage non reconnue. Aucune couleur n’est affichée.";
 const FAILED: &str = "Lecture impossible. Vérifie que la souris est connectée et réveillée.";
 
@@ -133,7 +134,9 @@ impl LightingTarget {
         } else {
             "Lecture impossible. Vérifie que la souris est réveillée et à portée du récepteur."
         };
-        let mut read = |q: Query| exchange(q).ok_or(error);
+        // An unexpected selector is indistinguishable from a missing response here.
+        let mut read =
+            |q: Query| exchange(q).ok_or(if matches!(q, Query::NagaEffect(_)) { NAGA_EFFECT_FAILED } else { error });
         let verify = |r: &Reply| {
             let serial = decode::serial(r);
             let payload = r.payload().ok_or(STALE)?;
@@ -551,6 +554,19 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn naga_colors_do_not_diagnose_range_on_a_different_selector() {
+        let result = target().inspect(LightingRead::StaticColors, |q| {
+            let mut r = reply(q, 3);
+            if q == NagaEffect(Wheel) {
+                r[8] = 1;
+                r[88] = checksum(&r);
+            }
+            q.answer([r])
+        });
+        assert_eq!(result.unwrap_err(), NAGA_EFFECT_FAILED);
     }
 
     #[test]

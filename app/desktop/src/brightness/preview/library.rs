@@ -249,11 +249,8 @@ impl Studio {
                 .child(text(scope, 12., t.sub)),
         );
         let Some(models) = &panel.models else {
-            return page.child(text(
-                "Bibliothèque modifiée ou illisible. Rouvre les modèles pour réessayer.",
-                13.,
-                t.sub,
-            ));
+            let error = "Bibliothèque modifiée ou illisible. Rouvre les modèles pour réessayer.";
+            return page.child(text(error, 13., t.sub).id("light-library-error").test_support().aria_label(error));
         };
         let Some(design) = self.lighting.0.get(&key(target)) else { return page };
         let name = panel.name.read(cx).value();
@@ -425,7 +422,14 @@ mod tests {
     fn lighting_library_round_trips_only_in_the_injected_domain() {
         let suite = NSString::from_str(&format!("com.aplikali.neuron.test.models.{}", std::process::id()));
         let load = || NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&suite)).unwrap();
+        struct Cleanup<'a>(&'a NSUserDefaults, &'a NSString);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                self.0.removePersistentDomainForName(self.1);
+            }
+        }
         let defaults = load();
+        let _cleanup = Cleanup(&defaults, &suite);
         defaults.removePersistentDomainForName(&suite);
         let mut prefs = Preferences::load(load());
         let mut demo = Preferences::default();
@@ -443,7 +447,6 @@ mod tests {
         defaults.setInteger_forKey(0, &NSString::from_str("LightingModels.v1"));
         assert_eq!(fresh.lighting_models(), None);
         assert!(!fresh.save_lighting_models("", encode(&[sample()])));
-        defaults.removePersistentDomainForName(&suite);
     }
 
     #[test]

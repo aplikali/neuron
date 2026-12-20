@@ -8830,7 +8830,10 @@ fn naga_brightness_needs_no_profile_and_blocks_conflicting_operations(cx: &mut T
         });
         w.render_frame(cx);
         assert_eq!(w.find("color-logo").label(), Some("Logo · Vague"));
+        assert!(w.find("brightness-context").label().unwrap().contains("expérimentale"));
         w.click("import-colors", cx);
+        assert!(w.find("brightness-context").label().unwrap().contains("peuvent différer"));
+        assert!(w.find("confirm-import").bounds().bottom() <= w.viewport_size().height);
         w.click("confirm-import", cx);
         assert!(w.find(("light-zone", 2usize)).visible());
         let live = view.read(cx).live.as_ref().unwrap();

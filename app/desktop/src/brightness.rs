@@ -70,7 +70,18 @@ impl Studio {
 
     fn color_read_available(&self, target: &LightingTarget) -> bool {
         target.allows(LightingRead::StaticColors)
-            || (self.live.is_none() && target.address == self.session.unit().kind.id())
+            || (self.live.is_none()
+                && self
+                    .session
+                    .units
+                    .get(self.session.slot)
+                    .is_some_and(|u| u.kind.is_mouse() && target.address == u.kind.id()))
+    }
+
+    fn import_allowed(&self, target: &LightingTarget, original: &State) -> bool {
+        self.can_read_brightness(target)
+            && self.color_read_available(target)
+            && matches!(&self.modal, Some(Op::Brightness(shown, state)) if shown == target && state == original)
     }
 
     fn read_lighting(&mut self, target: &LightingTarget, kind: LightingRead, cx: &mut Context<Self>) {
@@ -156,6 +167,9 @@ impl Studio {
             (Some(n), true) => format!("Profil actif {n} · Lecture simulée"),
             (Some(n), false) => format!("Profil actif {n} · Lecture seule"),
             (None, true) => "Démo · Lecture simulée".into(),
+            (None, false) if colors => {
+                "Lecture expérimentale des effets · Les couleurs lues peuvent différer de l’éclairage actuel.".into()
+            }
             (None, false) => "Récepteur HyperSpeed · Lecture seule".into(),
         };
         let mut panel = col()
@@ -194,19 +208,24 @@ impl Studio {
                             let target = target.clone();
                             let original = state.clone();
                             button_with_click(id, label, cx, move |s, e, w, cx| {
-                                if e.click_count() != 1 || !s.can_read_brightness(&target)
-                                    || !s.color_read_available(&target)
-                                    || !matches!(&s.modal, Some(Op::Brightness(shown, state)) if shown == &target && state == &original) {
+                                if e.click_count() != 1 || !s.import_allowed(&target, &original) {
                                     return;
                                 }
                                 match original {
-                                    State::Ready(data) => s.open_op(Op::Brightness(target.clone(), State::Import(data)), w, cx),
+                                    State::Ready(data) => {
+                                        s.open_op(Op::Brightness(target.clone(), State::Import(data)), w, cx)
+                                    }
                                     State::Import(data) if apply => s.import_fixed(&target, data, fixed, w, cx),
-                                    State::Import(data) => s.open_op(Op::Brightness(target.clone(), State::Ready(data)), w, cx),
+                                    State::Import(data) => {
+                                        s.open_op(Op::Brightness(target.clone(), State::Ready(data)), w, cx)
+                                    }
                                     _ => {}
                                 }
-                            }).h(px(34.)).px(px(13.)).bg(rgb(if apply {t.text} else {t.raised}))
-                                .child(bold(label,13.,if apply {t.bg} else {t.text}))
+                            })
+                            .h(px(34.))
+                            .px(px(13.))
+                            .bg(rgb(if apply { t.text } else { t.raised }))
+                            .child(bold(label, 13., if apply { t.bg } else { t.text }))
                         };
                         if confirming {
                             let names =

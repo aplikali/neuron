@@ -352,6 +352,9 @@ fn lighting_preview_named_designs_copy_only_matching_zones_and_protect_drafts(cx
         w.click("light-library-confirm", cx);
         assert!(w.try_find(("light-library-load", 1usize)).is_none());
         w.press("escape", cx);
+        assert!(w.find("light-library").visible());
+        assert_eq!(design(&view, cx).fields.each_ref().map(|f| f.value(cx)), source);
+        w.press("escape", cx);
         w.click(("unit", 2usize), cx);
         open(w, cx);
         w.click(("light-swatch", 3usize), cx);
@@ -372,6 +375,52 @@ fn lighting_preview_named_designs_copy_only_matching_zones_and_protect_drafts(cx
         w.click(("light-motion", 0usize), cx);
         w.click("light-restore", cx);
         assert_eq!(w.find(("light-motion", 2usize)).selected(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_library_preserves_a_new_plate_and_rejects_stale_saves(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(6);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-swatch", 2usize), cx);
+        w.click("light-library", cx);
+        w.click("light-library-name", cx);
+        w.input("Deux zones", cx);
+        w.click("light-library-save", cx);
+        w.click("light-library-back", cx);
+        w.click("light-restore", cx);
+        w.press("escape", cx);
+        view.update(cx, |studio, cx| {
+            studio.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(12);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click(("light-swatch", 3usize), cx);
+        w.click("light-library", cx);
+        w.click(("light-library-load", 0usize), cx);
+        let fields = &design(&view, cx).fields;
+        assert_eq!(fields[0].value(cx).unwrap().color, SWATCHES[2]);
+        assert_eq!(fields[2].value(cx).unwrap().color, SWATCHES[3]);
+        w.click("light-library", cx);
+        view.update(cx, |studio, _| {
+            let prefs = &mut studio.preferences;
+            let stored = prefs.lighting_models().unwrap();
+            assert!(prefs.save_lighting_models(&stored, String::new()));
+        });
+        w.click(("light-library-duplicate", 0usize), cx);
+        assert!(w.find("light-library-error").visible());
+        assert_eq!(view.read(cx).preferences.lighting_models().as_deref(), Some(""));
     })
     .unwrap();
 }

@@ -657,7 +657,9 @@ The plate preview in the editor has no effect on this check.
 show a zero in the first response byte. Only the
 [wired capture](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-18-naga-v3-pro-wired/reads.txt#L55-L82)
 records the request selector of one. This selector still needs verification on
-the receiver. No profile association is assumed. The wired Naga is unsupported.
+the receiver. The dialog flags this reading as experimental, including during
+import. Reported colors may reflect stored settings and differ from the visible
+lighting. No profile association is assumed. The wired Naga is unsupported.
 
 Scans never request brightness or effects. Each query is sent once. While the
 receiver is busy or returning an earlier reply, Neuron reads up to 20 responses
