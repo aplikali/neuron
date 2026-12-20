@@ -670,6 +670,8 @@ fn lighting_presets_palette_keeps_effects_brightness_power_and_reading(cx: &mut 
         w.click("light-library", cx);
         w.click("lighting-builtins", cx);
         w.click(("light-preset", 0usize), cx);
+        assert_eq!(w.find("preset-full").selected(), Some(true));
+        w.click("preset-colors", cx);
         assert_eq!(w.find("preset-colors").selected(), Some(true));
         w.click("preset-use", cx);
         for (i, color) in [0x93f6ff, 0x548bff, 0xb9acff].into_iter().enumerate() {
@@ -707,6 +709,9 @@ fn lighting_presets_recheck_visibility_and_leave_hidden_plate_intact(cx: &mut Te
         });
         w.render_frame(cx);
         assert!(w.try_find("preset-use").is_none());
+        w.click("lighting-saved", cx);
+        assert!(w.find("light-library-name").visible());
+        w.click("lighting-builtins", cx);
         w.click(("light-preset", 2usize), cx);
         w.click("preset-full", cx);
         w.click("preset-use", cx);

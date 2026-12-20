@@ -157,7 +157,7 @@ impl Studio {
                         ("light-preset", i),
                         format!("{} · {desc}", preset.name),
                         cx,
-                        act(Action::Preset(i, Mode::Colors)),
+                        act(Action::Preset(i, Mode::Full)),
                     )
                     .flex_1()
                     .flex_col()

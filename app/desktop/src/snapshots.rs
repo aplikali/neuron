@@ -271,6 +271,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     }
                     if name == "naga-palette" {
                         w.click(("light-preset", 1usize), cx);
+                        w.click("preset-colors", cx);
                     }
                     if name == "naga-import-model" {
                         w.click("preset-cancel", cx);

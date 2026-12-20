@@ -136,6 +136,13 @@ impl Action {
     }
 }
 
+impl Panel {
+    fn can_browse(&self, visible: usize) -> bool {
+        matches!(self.transfer, Transfer::Idle | Transfer::Message(_))
+            && (self.confirm.is_none() || matches!(self.confirm, Some((Action::Preset(..), n)) if n != visible))
+    }
+}
+
 impl Library {
     pub(crate) fn cancel_edit(&mut self) -> bool {
         let Some(panel) = &mut self.panel else { return false };
@@ -240,7 +247,8 @@ impl Studio {
             return;
         }
         if let Action::Browse(builtins) = action {
-            if panel.confirm.is_none() && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_)) {
+            if panel.can_browse(visible) {
+                panel.confirm = None;
                 panel.builtins = builtins;
                 w.focus(&self.focus, cx);
             }
@@ -388,7 +396,7 @@ impl Studio {
             }
         };
         let scope = if self.live.is_none() { "Simulation · Cette session" } else { "Sur ce Mac" };
-        let browsing = panel.confirm.is_none() && matches!(panel.transfer, Transfer::Idle | Transfer::Message(_));
+        let browsing = panel.can_browse(visible);
         let mut tabs = segments(t);
         for (builtins, label, id) in
             [(false, "Mes modèles", "lighting-saved"), (true, "Prédéfinis", "lighting-builtins")]
@@ -544,7 +552,7 @@ impl Studio {
             let n = model.shared(naga, visible);
             let zones = match (n, naga) {
                 (3, true) => "Molette, logo et plaque 12",
-                (3, false) => "Molette, logo et socle",
+                (3, false) => "Molette, logo et contour du socle",
                 _ => "Molette et logo",
             };
             let mut item = row().gap(px(8.)).h(px(52.)).px(px(10.)).rounded(px(8.)).flex_shrink_0().bg(rgb(t.raised));
