@@ -679,7 +679,10 @@ On 2026-12-21, direct reports to bank zero were visually confirmed with fixed
 12-button plate. The Basilisk's three live levels were set to 84. On the Naga,
 the wheel and logo each went from 84 to 128 and back on bank zero with
 the six-button plate installed. Each readback matched and the effects and
-profile 5 were unchanged. The integrated UI was tested in simulation.
+profile 5 were unchanged. Neuron uses those same wheel and logo controls
+with other plates. Those combinations and the Naga brightness endpoints
+(0 and 255) have not been tested on hardware. Automatic dimming can change
+a live level and invalidate the review. The integrated UI was tested in simulation.
 No persistence across power cycles is assumed.
 
 In the same probes, stored effect reads still returned spectrum on Basilisk
