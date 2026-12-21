@@ -1113,6 +1113,23 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     w.click(("compare-area", 3usize), cx);
                     w.render_frame(cx);
                     w.render_to_image().unwrap().save(dir.join("naga-comparison.png")).unwrap();
+                    w.press("escape", cx);
+                    for _ in 0..2 {
+                        w.click("native-profiles", cx);
+                        w.click("mouse-copies", cx);
+                        w.click("save-copy", cx);
+                        w.press("escape", cx);
+                    }
+                    w.click("native-profiles", cx);
+                    w.click("mouse-copies", cx);
+                    w.click(("edit-copy", 1usize), cx);
+                    w.input("Avant le tournoi", cx);
+                    w.click(("copy-order", 1usize), cx);
+                    w.render_frame(cx);
+                    w.render_to_image().unwrap().save(dir.join("copy-name.png")).unwrap();
+                    w.click("copy-apply", cx);
+                    w.render_frame(cx);
+                    w.render_to_image().unwrap().save(dir.join("copy-list.png")).unwrap();
                     cx.quit();
                 })
                 .unwrap();
