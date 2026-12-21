@@ -381,6 +381,34 @@ without showing their contents. If either file has no comparable request, the to
 counts and exits with an error. Check the target and file format. Synapse may use a different
 request format. A difference cannot establish command order, device acceptance or persistence.
 
+#### Locate candidate settings without disclosing their values
+
+For an unknown command layout, use the same private change and return captures with
+`--offsets`. For example, isolate a single change of a static color in Synapse with
+brightness held constant. In another pair, keep the color constant and change only
+brightness. Keep the same backed-up spare slot throughout. Exclude macros, key assignments and
+profile changes. Even the offsets alone can reveal patterns in text.
+The same comparison can help separate analog settings from unrelated commands.
+
+```sh
+python3 -I -B tools/probes/tartarus_reports.py --offsets --bus 3 --device 9 change.pcap undo.pcap
+```
+
+This optional mode accepts all command classes in the outbound single-report format
+above and prints **no argument values**. It groups by USB interface, class/command and
+declared size (the latter two are hexadecimal). The counts are decimal. Differing offsets
+start at zero within the arguments, excluding the report header and checksum. Repeated
+identical payloads count separately. A group seen in only one capture, or with several
+distinct payloads on either side, has no offset comparison. In particular a multi-row
+lighting update may be ambiguous. No rows are paired by their order of arrival.
+
+Each file is limited to 32 MiB and 256 matching requests. A matching write with a
+malformed header, declared size above 80, bad checksum or nonzero padding suppresses
+the entire comparison. Other USB formats,
+queries, replies and interrupt traffic are outside the comparison. A changed offset
+is a lead for further testing, never a verified LED address, a unit of travel or a
+command to send. Keep both captures private.
+
 ### Compatibility
 
 Older files can contain model IDs such as `ring_click`. For each layer, starting with the current

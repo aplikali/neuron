@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tartarus_reports import compare, summarize
+from tartarus_reports import compare, compare_offsets, shapes, summarize
 
 
 def capture(*packets, link=249):
@@ -108,6 +108,65 @@ class Reports(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             compare(mixed, summarize(capture(setup()), 3, 9))
         self.assertIn("Invalid checksums skipped (change / undo): 1 / 0", output.getvalue())
+
+    def test_offsets_cli_never_prints_payloads_or_paths(self):
+        tool = Path(__file__).with_name("tartarus_reports.py")
+        command = [sys.executable, "-I", "-B", str(tool), "--offsets", "--bus", "3", "--device", "9"]
+        with tempfile.TemporaryDirectory() as folder:
+            change = Path(folder) / "private-change.pcap"
+            undo = Path(folder) / "private-undo.pcap"
+            change.write_bytes(capture(setup(b"SECRET", group=15), setup(b"SECRET", group=15, prefix=True)).getvalue())
+            undo.write_bytes(capture(setup(b"SECRXX", group=15)).getvalue())
+            run = subprocess.run(command + [str(change), str(undo)], capture_output=True, check=True)
+            self.assertEqual(run.stdout.splitlines()[1].split(), b"4 0F/70 06 2 1 4, 5".split())
+            self.assertEqual(len(run.stdout.splitlines()), 2)
+            for private in (b"private", b"SECR", b"53 45", b"83 69"):
+                self.assertNotIn(private, run.stdout + run.stderr)
+            invalid = setup(b"SECRET", group=15)
+            invalid[-2] ^= 1
+            undo.write_bytes(capture(setup(), invalid).getvalue())
+            run = subprocess.run(command + [str(change), str(undo)], capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (2, b""))
+            self.assertNotIn(b"private", run.stderr)
+
+    def test_offsets_do_not_pair_ambiguous_or_unrelated_reports(self):
+        other = setup(group=15)
+        other[32] = 3
+        left = shapes(capture(setup(), setup(b"xy"), setup(group=15), other, setup(group=15, size=80)), 3, 9)
+        right = shapes(capture(setup(), setup(group=15), setup(b"abc", group=15)), 3, 9)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            compare_offsets(left, right)
+        self.assertEqual([line.split() for line in output.getvalue().splitlines()[1:]], [
+            "3 0F/70 02 1 0 one capture only".split(),
+            "4 02/70 02 2 1 multiple payloads".split(),
+            "4 0F/70 02 1 1 unchanged".split(),
+            "4 0F/70 03 0 1 one capture only".split(),
+            "4 0F/70 50 1 0 one capture only".split(),
+        ])
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            shapes(capture(setup(command=0x94), b"private"), 3, 9)
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            shapes(capture(setup(group=15)), 3, 10)
+
+    def test_offsets_bound_inputs_and_fail_closed_on_malformed_reports(self):
+        for offset in (0, 2, 3, 4, 89):
+            bad = setup(group=15)
+            bad[36 + offset] ^= 1
+            if 2 <= offset < 88:
+                bad[-2] ^= 1
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                shapes(capture(setup(), bad), 3, 9)
+        for bad in [setup(b"private", size=2), setup(size=81)]:
+            with self.assertRaises(ValueError):
+                shapes(capture(setup(), bad), 3, 9)
+        self.assertEqual(sum(shapes(capture(*[setup()] * 256), 3, 9)[0].values()), 256)
+        with self.assertRaisesRegex(ValueError, "Too many"):
+            shapes(capture(*[setup()] * 257), 3, 9)
+        with tempfile.TemporaryFile() as stream:
+            stream.truncate(32 * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError, "32 MiB"):
+                shapes(stream, 3, 9)
 
     def test_accepts_nanosecond_timestamps(self):
         data = capture(setup()).getvalue()
