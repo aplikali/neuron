@@ -199,6 +199,16 @@ impl Studio {
         cx.notify();
     }
 
+    pub(crate) fn focused_model_name(&self, w: &Window, cx: &App) -> Option<&Entity<InputState>> {
+        let panel = self.lighting.1.panel.as_ref()?;
+        // The new model field stays visible while renaming an existing model.
+        let extra = match &panel.transfer {
+            Transfer::Review(_, field) => Some(field),
+            _ => panel.rename.as_ref(),
+        };
+        std::iter::once(&panel.name).chain(extra).find(|field| field.focus_handle(cx).is_focused(w))
+    }
+
     pub(crate) fn confirm_model_name(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(Op::LightingPreview(target, _)) = self.modal.as_ref() else { return false };
         let Some(panel) = &self.lighting.1.panel else { return false };
@@ -721,13 +731,17 @@ mod tests {
                 "light-library-name" => w.click("light-library-name", cx),
                 _ => unreachable!(),
             }
-            let panel = view.read(cx).lighting.1.panel.as_ref().unwrap();
-            let field = match &panel.transfer {
-                super::Transfer::Review(_, field) => field,
-                _ => panel.rename.as_ref().unwrap_or(&panel.name),
+            if dialog == "light-rename-field" {
+                w.click("light-library-name", cx);
+                w.press("shift-escape", cx);
+                assert!(w.find(dialog).visible());
+                w.click(dialog, cx);
             }
-            .clone();
+            let field = view.read(cx).focused_model_name(w, cx).unwrap().clone();
             field.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "é", None, w, cx));
+            assert!(field.read(cx).is_composing());
+            w.press("shift-escape", cx);
+            assert!(w.try_find(dialog).is_some());
             assert!(field.read(cx).is_composing());
             w.press(key, cx);
             assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
@@ -742,6 +756,7 @@ mod tests {
                 assert!(!field.read(cx).is_composing());
                 w.press("escape", cx);
                 assert!(w.try_find(dialog).is_none());
+                assert_eq!(w.try_find("light-library-back").is_some(), dialog != "light-library-name");
                 assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
             }
         })
@@ -761,6 +776,16 @@ mod tests {
     #[gpui_kit::test]
     fn lighting_library_composition_does_not_dismiss_the_name_field(cx: &mut TestAppContext) {
         check_composition(cx, "light-library-name", "escape");
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_cancel_a_rename(cx: &mut TestAppContext) {
+        check_composition(cx, "light-rename-field", "escape");
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_cancel_an_import(cx: &mut TestAppContext) {
+        check_composition(cx, "light-import-name", "escape");
     }
 
     pub(super) fn sample() -> Model {
