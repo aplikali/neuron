@@ -1,5 +1,7 @@
 //! Local designs only. The profile preview, device readings and hardware command
 //! queue are deliberately separate from this editor.
+mod apply;
+pub(crate) use apply::LightReview;
 mod comparison;
 mod library;
 use super::*;
@@ -10,7 +12,7 @@ use gpui_kit::component::{
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(crate) struct Designs(BTreeMap<String, Design>, library::Library);
+pub(crate) struct Designs(BTreeMap<String, Design>, library::Library, BTreeMap<String, neuron_io::LightingFrame>);
 
 impl Designs {
     pub(crate) fn escape_library(&mut self) -> bool {
@@ -600,8 +602,11 @@ impl Studio {
                     .child(bold("Copier sur toutes les zones", 13., t.text)),
             );
         let mode = if self.live.is_none() { "Simulation" } else { "Aperçu local" };
-        let detail =
-            if naga && count == 2 { "Plaque à 12 boutons non détectée" } else { "La souris reste inchangée" };
+        let detail = if naga && count == 2 {
+            "Seule la plaque 12 boutons a un éclairage"
+        } else {
+            "La souris reste inchangée"
+        };
         let note = format!("{mode} · {detail}");
         let save_design = edit(Change::Save);
         let restore_design = edit(Change::Restore);
@@ -609,11 +614,12 @@ impl Studio {
             .gap(px(8.))
             .child(
                 text(status.clone(), 12., if invalid.is_some() { t.text } else { t.sub })
+                    .min_w_0()
+                    .flex_1()
                     .id("light-status")
                     .test_support()
                     .aria_label(status),
             )
-            .child(gap())
             .child(
                 button("light-restore", restore, cx, move |s, w, cx| {
                     if dirty {
@@ -625,6 +631,7 @@ impl Studio {
                 .when(!dirty, |d| d.cursor_default().opacity(0.5))
                 .child(bold(restore, 13., t.sub)),
             )
+            .when_some(self.review_lighting_button(target, cx), |row, button| row.child(button))
             .child(
                 button("light-save", save, cx, move |s, w, cx| {
                     if can_save {

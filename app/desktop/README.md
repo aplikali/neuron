@@ -653,12 +653,57 @@ on/off settings. Other zones and saved designs stay unchanged. Recognized
 include off, breathing, spectrum, wave and reactive. **Autre effet** indicates
 an unrecognized format. Animated effects never contribute an inferred color.
 
-Before supporting writes, verify the storage bank and the effect and brightness
-readbacks for each model and connection. Reading the current Basilisk effect
-cannot establish the original contents of a numbered bank. A Naga plate change
-can also change the available zones. Any future write needs a restorable backup
-of the original settings, a fresh identity and state check, explicit confirmation
-and verification of the result. A local design cannot serve as that backup.
+### Applying live lighting on HyperSpeed receivers
+
+In **Aperçu local**, select a zone and choose **Appliquer sur la souris…**.
+This reads the current lighting and the active stored profile. Choose the
+selected zone or **Toutes les zones**. Each visible zone uses its own draft.
+For a uniform design, use **Copier sur toutes les zones** first.
+The Naga defaults to color only. Its wheel and logo also support brightness.
+Only the [12-button side plate](https://www.razer.com/gaming-mice/razer-naga-v3-pro?page=tech-specs)
+has lighting. Its brightness control is unavailable pending verification.
+
+- **Couleur et luminosité** applies both settings. **Couleur** preserves
+  the current level. Both require enabled zones in **Fixe** mode.
+- **Luminosité** preserves the current effect. Turning off a zone in the
+  draft sets its requested level to zero. Levels are mapped linearly from
+  0–100% to 0–255, rounded to the nearest byte. This describes the control
+  value, not measured light output.
+- Review the changes, then explicitly click **Appliquer sur la souris**.
+  The demo simulates changes in memory. Loading or saving a design, changing
+  the selection or comparing zones never sends a write.
+
+Only the Basilisk V3 Pro (00ab) and Naga V3 Pro (00e8) receivers are eligible.
+On 2026-12-21, direct reports to bank zero were visually confirmed with fixed
+#FF0080 on the wheel and logo of both mice, the Basilisk base and the Naga
+12-button plate. The Basilisk's three live levels were set to 84. On the Naga,
+the wheel and logo each went from 84 to 128 and back on bank zero with
+the six-button plate installed. Each readback matched and the effects and
+profile 5 were unchanged. Neuron uses those same wheel and logo controls
+with other plates. Those combinations and the Naga brightness endpoints
+(0 and 255) have not been tested on hardware. Automatic dimming can change
+a live level and invalidate the review. The integrated UI was tested in simulation.
+No persistence across power cycles is assumed.
+
+In the same probes, stored effect reads still returned spectrum on Basilisk
+profile 3 (all three levels 0) and Naga profile 5 (levels 84) while bank zero
+returned pink on the edited zones. Effect responses start with zero regardless
+of the bank requested. The leading zero is not a bank identifier.
+The review reads and verifies the two sets of responses separately.
+
+Neuron checks the port, serial, active profile, plate and raw states of all
+visible zones. It backs up both banks under `backups/razer-lighting-*.txt`
+before writing and rechecks them before and after each change. Writes only
+target bank zero. A failed check stops the operation without retrying or
+automatically replaying an effect. Some zones may already have changed.
+Wake the mouse, refresh with ⌘R and inspect the lighting before retrying.
+
+The backup records the previous values for reference. Neuron does not
+restore effects from this file. To return to an earlier fixed color, enter
+its RGB value and review the change again. There is no undo for animations.
+Changing profiles or swapping a Naga plate can reset live lighting.
+Close the dialog, refresh with ⌘R, then review the retained draft again.
+A plate swap never triggers automatic writes. Animations remain local.
 
 ### Basilisk V3 Pro brightness and effects
 
@@ -673,7 +718,7 @@ These bytes do not identify the current effect or the color of each LED.
 On the **HyperSpeed receiver only**, **Lire les effets** takes a
 separate reading of the effective lighting for those three zones. The
 [effect response](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L591-L596)
-does not echo the numbered bank, so Neuron requests only bank zero. A
+does not echo the numbered bank. **Lire les effets** requests bank zero. A
 swatch and #RRGGBB require the exact static payload. Other effects have
 no inferred color. Incomplete readings or malformed static replies discard
 the entire result. These are snapshots of the configuration at read time.
@@ -694,14 +739,13 @@ each show a raw byte in decimal and hexadecimal. Neuron checks the fitted plate
 during the read and only queries its lighting if it detects the 12-button plate.
 The plate preview in the editor has no effect on this check.
 
-**Lire les effets** is a separate, read-only snapshot for the same zones. The
-[receiver reports](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L378-L384)
-show a zero in the first response byte. Only the
-[wired capture](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-18-naga-v3-pro-wired/reads.txt#L55-L82)
-records the request selector of one. This selector still needs verification on
-the receiver. The dialog flags this reading as experimental, including during
-import. Reported colors may reflect stored settings and differ from the visible
-lighting. No profile association is assumed. The wired Naga is unsupported.
+**Lire les effets** is a separate, read-only snapshot for the same zones.
+Both Naga readings use the live selector zero. On 2026-12-21, changing
+selector one on a receiver with profile five active produced a successful
+readback on one while the visible effect kept cycling. Switching to zero
+changed the visible wheel. The dialog flags this reading as experimental
+because the visible state can reset independently of the stored profile.
+The wired Naga is unsupported.
 
 Scans never request brightness or effects. Each query is sent once. While the
 receiver is busy or returning an earlier reply, Neuron reads up to 20 responses

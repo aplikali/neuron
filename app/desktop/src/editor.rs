@@ -23,6 +23,8 @@ pub enum Op {
     Presets(Box<presets::Draft>),
     PresetsSaved(u8),
     Brightness(neuron_io::LightingTarget, brightness::State),
+    ReviewLighting(Box<brightness::LightReview>),
+    LightingApplied,
     LightingPreview(neuron_io::LightingTarget, brightness::State),
     LightingComparison(neuron_io::LightingTarget, neuron_io::MouseLighting),
     Polling(neuron_io::PollingTarget, u16),
@@ -96,6 +98,8 @@ impl Op {
             Brightness(..) | LightingPreview(..) | LightingComparison(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
+            ReviewLighting(_) => "Vérifier l’éclairage",
+            LightingApplied => "Éclairage en direct",
             PresetsSaved(_) => "Paliers DPI vérifiés",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
@@ -322,6 +326,8 @@ impl Studio {
             | CompareMouse(_)
             | Brightness(..)
             | LightingPreview(..)
+            | ReviewLighting(_)
+            | LightingApplied
             | LightingComparison(..)
             | MouseCopies(_) => (),
             CreateNative => {
@@ -496,6 +502,24 @@ impl Studio {
         panel = panel.child(title.child(tool("x", "Fermer", t, cx, Self::close_op)));
         if let LightingComparison(target, data) = op {
             return frame.child(panel.w(px(716.)).child(self.lighting_comparison(target, *data, cx)));
+        }
+        if let ReviewLighting(review) = op {
+            return frame.child(panel.w(px(664.)).child(self.light_review_panel(review, cx)));
+        }
+        if let LightingApplied = op {
+            let msg = if self.live.is_none() {
+                "Simulation terminée. Aucun appareil n’a été modifié."
+            } else {
+                "Éclairage appliqué et vérifié. Aucune écriture dans le profil enregistré."
+            };
+            return frame.child(
+                panel.child(text(msg, 13., t.sub)).child(
+                    button("close-lighting", "Fermer", cx, Self::close_op)
+                        .h(px(35.))
+                        .bg(rgb(t.text))
+                        .child(bold("Fermer", 13., t.bg)),
+                ),
+            );
         }
         if let LightingPreview(target, _) = op {
             return frame.child(panel.w(px(716.)).child(self.lighting_preview(target, cx)));

@@ -16,12 +16,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "basilisk-colors",
             "basilisk-import",
             "basilisk-preview",
+            "basilisk-review-light",
             "naga-settings",
             "naga-lighting",
             "naga-brightness",
             "naga-colors",
             "naga-effects-review",
             "naga-preview",
+            "naga-review-light",
             "naga-spectrum",
             "naga-models",
             "naga-presets",
@@ -264,7 +266,14 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.click(("light-swatch", 8usize), cx);
                         w.click(("light-motion", 1usize), cx);
                     }
+                    if matches!(name, "naga-review-light" | "basilisk-review-light") {
+                        w.click(("light-motion", 0usize), cx);
+                        w.click("light-review", cx);
+                        w.click(("light-scope", 1usize), cx);
+                    }
                     if name == "naga-spectrum" {
+                        w.click("light-back", cx);
+                        w.click(("light-motion", 1usize), cx);
                         w.click(("light-zone", 0usize), cx);
                         w.click(("light-motion", 2usize), cx);
                     }
@@ -447,7 +456,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     | "basilisk-brightness"
                     | "basilisk-colors"
                     | "basilisk-import" => {}
-                    "basilisk-preview" => {
+                    "basilisk-preview" => {}
+                    "basilisk-review-light" => {
                         studio.close_op(w, cx);
                         studio.session.native = false;
                         let s = &mut studio.session;
@@ -459,7 +469,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
                     "naga-settings" | "naga-lighting" | "naga-brightness" | "naga-colors" | "naga-preview"
-                    | "naga-spectrum" => {}
+                    | "naga-review-light" | "naga-spectrum" => {}
                     "naga-models" | "naga-presets" | "naga-palette" | "naga-import-model" | "naga-rename-model" => {}
                     "naga-update-model" => cx.quit(),
                     "mouse" => {
