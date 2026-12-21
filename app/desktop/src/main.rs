@@ -352,6 +352,12 @@ impl Studio {
             w.prevent_default();
             cx.stop_propagation();
         } else if let Some(op) = &self.modal {
+            if op.needs_name()
+                && matches!(key.key.as_str(), "escape" | "enter")
+                && (self.draft_name.read(cx).is_composing() || ev.is_held)
+            {
+                return;
+            }
             if key.key == "escape" {
                 if matches!(op, editor::Op::LightingPreview(..))
                     && let Some(field) = self.focused_model_name(w, cx)

@@ -1,7 +1,6 @@
 //! Editor dialogs for profile drafts, local preferences and explicit writes.
 use super::*;
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::input::Input;
 use neuron_runtime::{HardwareCommand as Cmd, changes::HostStatus};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -730,9 +729,11 @@ impl Studio {
             RenameDevice(id) => {
                 let saved = s.device_names.contains_key(&id.0);
                 let device = s.units.iter().find(|u| u.id == *id).map(|u| u.name.clone()).unwrap_or_default();
-                panel = panel
-                    .child(bold(device, 13., t.sub).truncate())
-                    .child(Input::new(&self.draft_name).aria_label("Nom de l’appareil"));
+                panel = panel.child(bold(device, 13., t.sub).truncate()).child(name_input(
+                    "draft-name",
+                    &self.draft_name,
+                    "Nom de l’appareil",
+                ));
                 let help = if saved {
                     "Vide le champ pour rétablir le nom du modèle."
                 } else if self.live.is_none() {
@@ -829,7 +830,7 @@ impl Studio {
                 ("Fermer", format!("{e} Clique ensuite sur « Réessayer » pour vérifier la synchronisation."))
             }
             _ => {
-                panel = panel.child(Input::new(&self.draft_name).aria_label("Nom"));
+                panel = panel.child(name_input("draft-name", &self.draft_name, "Nom"));
                 let label = match op {
                     CopyLayer | CopyProfile => "Dupliquer",
                     RenameNative | RenameLayer | RenameProfile => "Renommer",
