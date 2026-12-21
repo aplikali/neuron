@@ -7,6 +7,30 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
     let Some(dir) = std::env::var_os("NEURON_SNAPSHOTS").map(std::path::PathBuf::from) else { return };
     std::fs::create_dir_all(&dir).unwrap();
     cx.spawn_in(window, async move |view, cx| {
+        if std::env::args_os().any(|a| a == "--points-views") {
+            view.update_in(cx, |studio, w, cx| {
+                w.resize(size(px(980.), px(620.)));
+                let slot = studio.session.units.len();
+                studio.session.units.push(demo::tartarus());
+                studio.session.select_slot(slot);
+                studio.session.native = true;
+                cx.notify();
+            })
+            .unwrap();
+            cx.background_executor().timer(Duration::from_millis(360)).await;
+            cx.update(|w, cx| {
+                w.render_frame(cx);
+                w.click(("tile", 22usize), cx);
+                w.click("read-key-points", cx);
+                w.click(("razer-layer", 1usize), cx);
+                w.click("read-key-points", cx);
+                w.render_frame(cx);
+                w.render_to_image().unwrap().save(dir.join("points-comparison.png")).unwrap();
+                cx.quit();
+            })
+            .unwrap();
+            return;
+        }
         let scenes = [
             "brightness-start",
             "basilisk-settings",

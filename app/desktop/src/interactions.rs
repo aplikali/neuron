@@ -4424,10 +4424,20 @@ fn tartarus_key_points_are_explicit_and_follow_the_demo_layer(cx: &mut TestAppCo
         w.click(("razer-layer", 1usize), cx);
         assert!(w.try_find("key-points").is_none());
         w.click("read-key-points", cx);
-        assert_eq!(w.find("key-points").label(), Some("Valeurs brutes · Démo · Activation 127 · Relâchement 121"));
+        assert_eq!(
+            w.find("point-comparison").label(),
+            Some("Valeurs brutes · Démo · Activation / Relâchement · Standard 76 / 70 · Hypershift 127 / 121")
+        );
+        w.click(("razer-layer", 0usize), cx);
+        assert!(w.try_find("point-comparison").is_none());
+        assert_eq!(w.find("read-key-points").label(), Some("Lire et comparer · Profil 1 · Disposition 2 · Standard"));
+        w.click("read-key-points", cx);
+        assert!(w.find("point-comparison").label().unwrap().ends_with("Standard 76 / 70 · Hypershift 127 / 121"));
         w.press("escape", cx);
         w.click(("tile", 22usize), cx);
         assert!(w.try_find("key-points").is_none());
+        assert!(w.try_find("point-comparison").is_none());
+        assert!(w.find("read-key-points").label().unwrap().starts_with("Lire les seuils"));
         w.press("escape", cx);
         w.click(("tile", 27usize), cx);
         w.click("read-key-points", cx);
@@ -4497,6 +4507,53 @@ fn tartarus_key_points_drop_stale_replies_and_keep_drafts(cx: &mut TestAppContex
         assert_eq!(studio.session.native_number(), Some(1));
         assert_eq!(studio.session.keymaps().unwrap().active, 2);
         assert!(studio.live.as_ref().unwrap().test_command.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn tartarus_key_points_compare_only_two_explicit_reads_on_one_target(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            let mut inv = reading(&["1532:02eb"]);
+            super::snapshots::identify_pad(&mut inv.devices[0]);
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            studio.session.native = true;
+            studio.session.select(22);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        let token = |cx: &App| view.read(cx).live.as_ref().unwrap().preview_token;
+        w.click("read-key-points", cx);
+        let first = token(cx);
+        view.update(cx, |s, cx| s.finish_key_points(first, Ok(Some([0, 255])), cx));
+        w.render_frame(cx);
+        w.click(("razer-layer", 1usize), cx);
+        assert_eq!(token(cx), first);
+        assert!(w.try_find("point-comparison").is_none());
+        w.click("read-key-points", cx);
+        let second = token(cx);
+        assert_eq!(second, first + 1);
+        view.update(cx, |s, cx| s.finish_key_points(second, Ok(Some([127, 121])), cx));
+        w.render_frame(cx);
+        let comparison = w.find("point-comparison");
+        assert_eq!(
+            comparison.label(),
+            Some("Valeurs brutes · Activation / Relâchement · Standard 0 / 255 · Hypershift 127 / 121")
+        );
+        assert!(comparison.bounds().bottom() <= w.viewport_size().height);
+        w.click(("razer-layer", 0usize), cx);
+        w.click("read-key-points", cx);
+        let third = token(cx);
+        view.update(cx, |s, cx| {
+            s.session.units[0].reading.as_mut().unwrap().address.push('1');
+            s.finish_key_points(third, Ok(Some([1, 2])), cx);
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("point-comparison").is_none());
+        assert!(view.read(cx).key_points.is_none());
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
     });
 }
 

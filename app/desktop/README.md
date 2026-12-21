@@ -1032,7 +1032,12 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   **Activation** and **Relâchement** show the two raw decimal values recorded for
   that key on the displayed keymap and layer. There is no calibration for physical
   travel or evidence of Rapid Trigger in these bytes. **Relire** requests a fresh
-  reading. Changing layers or reopening the inspector clears the result.
+  reading. To compare layers, select the other layer in the same inspector and choose
+  **Lire et comparer**. Only this click reads the second pair. The table shows both
+  readings in Standard then Hypershift order, with the current layer highlighted.
+  These are successive readings. Changing layers clears the displayed values and keeps
+  only the previous successful pair for this key, profile and keymap. Closing the
+  inspector discards both.
   If the active and editing keymaps disagree, Neuron refuses the reading and
   leaves both selectors alone. Close the inspector and refresh with ⌘R after a
   change on the keypad. A key can also report no thresholds.

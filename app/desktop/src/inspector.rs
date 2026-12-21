@@ -667,7 +667,9 @@ impl Studio {
                         && s.active_layer() != layer
                     {
                         studio.session.preview_layer(layer);
+                        let reference = studio.previous_layer_points();
                         studio.focus_actions(w, cx);
+                        studio.key_points = reference;
                     }
                 })
                 .aria_selected(selected)
