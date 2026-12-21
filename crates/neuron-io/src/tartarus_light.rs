@@ -51,7 +51,8 @@ impl PadTarget {
         (serial.len() <= 22
             && units::razer_unit(serial)? == self.unit
             && units::address("1532:02eb", Some(port)) == self.address
-            && (1..=4).contains(&self.profile)
+            // Only bank one was observed staying on spectrum during a live change.
+            && self.profile == 1
             && (1..=8).contains(&self.keymap))
         .then_some(port)
     }
@@ -119,7 +120,10 @@ impl PadTarget {
 impl PadEdit {
     fn checked(&self, call: &mut Call<'_>, backup: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         let target = &self.before.target;
-        if self.before.live.effect == self.effect || target.snapshot(call)? != self.before {
+        if self.before.live.effect == self.effect {
+            return Err("Cet effet est déjà actif.".into());
+        }
+        if target.snapshot(call)? != self.before {
             return Err(CHANGED.into());
         }
         backup()?;
@@ -223,6 +227,14 @@ mod tests {
         ] {
             assert!(!other.matches(&d))
         }
+        for profile in 2..=4 {
+            let other = PadTarget { profile, ..target.clone() };
+            d.onboard.as_mut().unwrap().active = profile;
+            d.onboard.as_mut().unwrap().profiles = vec![1, profile];
+            assert!(!other.matches(&d));
+            assert!(other.snapshot(&mut |_| panic!("unexpected IO")).is_err());
+        }
+        d.onboard.as_mut().unwrap().active = 1;
         d.bluetooth = true;
         assert!(!target.matches(&d));
         d.bluetooth = false;

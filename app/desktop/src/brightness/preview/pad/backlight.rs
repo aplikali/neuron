@@ -33,12 +33,18 @@ impl Studio {
     }
 
     fn pad_current(&self, target: &PadTarget) -> bool {
-        !self.inventory_pending() && !self.is_saving() && self.pad_target().as_ref() == Some(target)
+        target.profile == 1
+            && !self.inventory_pending()
+            && !self.is_saving()
+            && self.pad_target().as_ref() == Some(target)
     }
 
     pub(super) fn pad_backlight_entry(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let Some(target) = self.pad_target() else { return div() };
+        if target.profile != 1 {
+            return text("Éclairage global disponible sur le profil 1", 13., t.sub);
+        }
         if !self.pad_current(&target) {
             return text("Ferme et actualise avec ⌘R", 13., t.sub);
         }
@@ -311,6 +317,17 @@ mod tests {
             let token = |cx: &App| view.read(cx).live.as_ref().unwrap().preview_token;
             let initial = token(cx);
             w.click("device-lighting", cx);
+            view.update(cx, |s, cx| {
+                s.session.units[0].reading.as_mut().unwrap().active = Some(2);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert!(w.try_find("pad-read-light").is_none());
+            view.update(cx, |s, cx| {
+                s.session.units[0].reading.as_mut().unwrap().active = Some(1);
+                cx.notify();
+            });
+            w.render_frame(cx);
             assert_eq!(token(cx), initial);
             w.click("pad-read-light", cx);
             let first = token(cx);

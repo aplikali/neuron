@@ -1123,7 +1123,9 @@ The first pattern is an example, independent of the current onboard profile and 
   pattern, restore or reset, then close and reopen the editor. Invalid data stays protected.
 
 **Éclairage global…** opens a separate review on an identified USB V2 Pro running firmware
-1.02. Opening this review explicitly reads the active profile and keymap, the live backlight
+1.02 with **profile 1 active**. The meaning of banks 2–4 has not been verified. Neuron
+never switches profiles to enable lighting. Keep the profile and keymap unchanged while
+applying an effect. Opening the review reads the active profile and keymap, the live backlight
 and the stored profile lighting. Choose the selected key's enabled **Fixe** color or
 **Spectre** for the entire keypad. Only **Appliquer sur tout le pavé** sends the effect.
 The preview's per-key pattern and brightness stay local. The demo simulates both operations

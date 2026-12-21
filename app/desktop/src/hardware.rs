@@ -370,7 +370,7 @@ impl Studio {
             Cmd::Dpi(_) => "Changement de palier DPI…",
             Cmd::SetStick(_) => "Sauvegarde et modification du Tartarus… Ne débranche pas le pavé.",
             Cmd::SetDpi(_) => "Réglage de la sensibilité…",
-            Cmd::PadLighting(_) => "Vérification de l’éclairage… Garde le pavé connecté.",
+            Cmd::PadLighting(_) => "Application et vérification de l’éclairage… Garde le pavé connecté.",
             Cmd::LiveLighting(_) => "Application et vérification de l’éclairage… Garde la souris connectée.",
             Cmd::MouseSetting(_) => "Réglage et vérification de la souris…",
             Cmd::Polling(..) => "Réglage et vérification de la fréquence…",
