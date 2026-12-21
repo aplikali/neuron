@@ -150,6 +150,13 @@ class Reports(unittest.TestCase):
             shapes(capture(setup(group=15)), 3, 10)
 
     def test_offsets_bound_inputs_and_fail_closed_on_malformed_reports(self):
+        for offset in (0, 2, 3, 4, 89):
+            bad = setup(group=15)
+            bad[36 + offset] ^= 1
+            if 2 <= offset < 88:
+                bad[-2] ^= 1
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                shapes(capture(setup(), bad), 3, 9)
         for bad in [setup(b"private", size=2), setup(size=81)]:
             with self.assertRaises(ValueError):
                 shapes(capture(setup(), bad), 3, 9)

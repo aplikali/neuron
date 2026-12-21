@@ -386,7 +386,8 @@ request format. A difference cannot establish command order, device acceptance o
 For an unknown command layout, use the same private change and return captures with
 `--offsets`. For example, isolate a single change of a static color in Synapse with
 brightness held constant. In another pair, keep the color constant and change only
-brightness. Never mix key assignments, profile changes or other settings in the same pair.
+brightness. Keep the same backed-up spare slot throughout. Exclude macros, key assignments and
+profile changes. Even the offsets alone can reveal patterns in text.
 The same comparison can help separate analog settings from unrelated commands.
 
 ```sh
@@ -401,8 +402,9 @@ identical payloads count separately. A group seen in only one capture, or with s
 distinct payloads on either side, has no offset comparison. In particular a multi-row
 lighting update may be ambiguous. No rows are paired by their order of arrival.
 
-Each file is limited to 32 MiB and 256 matching requests. A bad checksum or nonzero
-padding in a matching write suppresses the entire comparison. Other USB formats,
+Each file is limited to 32 MiB and 256 matching requests. A matching write with a
+malformed header, declared size above 80, bad checksum or nonzero padding suppresses
+the entire comparison. Other USB formats,
 queries, replies and interrupt traffic are outside the comparison. A changed offset
 is a lead for further testing, never a verified LED address, a unit of travel or a
 command to send. Keep both captures private.
