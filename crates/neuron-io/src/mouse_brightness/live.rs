@@ -117,8 +117,8 @@ impl LightingEdit {
         if [self.before.live.len(), self.before.stored.len(), self.changes.len()].iter().any(|&n| n != leds.len()) {
             return None;
         }
-        // Only fixed colors have been verified on the live Naga bank.
-        if self.before.target.plate.is_some() && self.changes.iter().any(|change| change.level.is_some()) {
+        // The live level round trip was verified only on the wheel and logo of the Naga.
+        if self.before.target.plate == Some(12) && self.changes[2].level.is_some() {
             return None;
         }
         let mut steps = Vec::new();

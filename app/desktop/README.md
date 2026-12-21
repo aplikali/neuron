@@ -659,8 +659,9 @@ In **Aperçu local**, select a zone and choose **Appliquer sur la souris…**.
 This reads the current lighting and the active stored profile. Choose the
 selected zone or **Toutes les zones**. Each visible zone uses its own draft.
 For a uniform design, use **Copier sur toutes les zones** first.
-The Naga supports fixed color only. The Basilisk also lets you apply
-brightness separately or together with the color.
+The Naga defaults to color only. Its wheel and logo also support brightness.
+Only the [12-button side plate](https://www.razer.com/gaming-mice/razer-naga-v3-pro?page=tech-specs)
+has lighting. Its brightness control is unavailable pending verification.
 
 - **Couleur et luminosité** applies both settings. **Couleur** preserves
   the current level. Both require enabled zones in **Fixe** mode.
@@ -676,14 +677,15 @@ Only the Basilisk V3 Pro (00ab) and Naga V3 Pro (00e8) receivers are eligible.
 On 2026-12-21, direct reports to bank zero were visually confirmed with fixed
 #FF0080 on the wheel and logo of both mice, the Basilisk base and the Naga
 12-button plate. The Basilisk's three live levels were set to 84. On the Naga,
-the earlier level test used bank one on the wheel. The Naga live brightness
-write remains disabled pending separate hardware confirmation. The integrated
-UI was tested in simulation. No persistence across power cycles is assumed.
+the wheel and logo each went from 84 to 128 and back on bank zero with
+the six-button plate installed. Each readback matched and the effects and
+profile 5 were unchanged. The integrated UI was tested in simulation.
+No persistence across power cycles is assumed.
 
 In the same probes, stored effect reads still returned spectrum on Basilisk
 profile 3 (all three levels 0) and Naga profile 5 (levels 84) while bank zero
 returned pink on the edited zones. Effect responses start with zero regardless
-of the bank requested. This is observed behavior, not a bank identifier.
+of the bank requested. The leading zero is not a bank identifier.
 The review reads and verifies the two sets of responses separately.
 
 Neuron checks the port, serial, active profile, plate and raw states of all

@@ -25,7 +25,10 @@ fn live_lighting_demo_is_local_and_supports_all_or_selected_zones(cx: &mut TestA
         w.click("light-review", cx);
         assert!(w.try_find(("light-delta", 0usize)).is_none());
         assert!(w.find(("light-delta", 2usize)).label().unwrap().contains("#FF0080"));
-        assert!(w.try_find(("light-mode", 1usize)).is_none());
+        assert_eq!(w.find(("light-mode", 1usize)).selected(), Some(true));
+        w.click(("light-mode", 2usize), cx);
+        assert!(w.try_find("apply-light").is_none());
+        w.click(("light-mode", 1usize), cx);
         w.press("enter", cx);
         assert!(view.read(cx).lighting.2.is_empty());
         w.click("apply-light", cx);
@@ -70,7 +73,11 @@ fn live_lighting_requires_fixed_color_and_rejects_stale_plate(cx: &mut TestAppCo
         open_review(w, cx);
         w.click(("light-motion", 2usize), cx);
         w.click("light-review", cx);
-        assert!(w.try_find(("light-mode", 2usize)).is_none());
+        w.click(("light-mode", 2usize), cx);
+        assert!(w.find("apply-light").visible());
+        w.click(("light-scope", 1usize), cx);
+        assert!(w.try_find("apply-light").is_none());
+        w.click(("light-mode", 1usize), cx);
         assert!(w.try_find("apply-light").is_none());
         w.click("light-back", cx);
         w.click(("light-motion", 0usize), cx);
@@ -89,13 +96,15 @@ fn live_lighting_requires_fixed_color_and_rejects_stale_plate(cx: &mut TestAppCo
         assert!(w.try_find("apply-light").is_none());
         w.press("escape", cx);
         open_review(w, cx);
+        assert!(w.find("light-context").label().unwrap().contains("Seule la plaque 12"));
         w.click("light-review", cx);
         w.click(("light-scope", 1usize), cx);
         assert!(w.try_find(("light-delta", 2usize)).is_none());
+        w.click(("light-mode", 2usize), cx);
         w.click("apply-light", cx);
         let last = view.read(cx).lighting.2.values().next().unwrap();
         assert_eq!(last.live.len(), 2);
-        assert_eq!(last.live[0].level, last.stored[0].level);
+        assert!(last.live.iter().zip(&last.stored).all(|(a, b)| a.level == 204 && a.effect == b.effect));
     })
     .unwrap();
 }

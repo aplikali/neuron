@@ -110,7 +110,7 @@ fn live_lighting_rejects_unsupported_routes_and_shapes() {
         assert!(e.steps().is_none());
     }
     let mut naga = edit(Some(12));
-    naga.changes[1].level = Some(85);
+    naga.changes[2].level = Some(85);
     assert!(naga.steps().is_none());
     let mut e = edit(Some(6));
     e.changes.push(ZoneEdit::default());
@@ -209,5 +209,25 @@ fn live_lighting_rechecks_after_backup_and_stops_on_first_mismatch() {
         );
         assert_eq!(saved.get(), matches!(failure, "disk" | "after"));
         assert!(fake.writes.is_empty());
+    }
+}
+
+#[test]
+fn live_lighting_naga_levels_round_trip_independently_on_the_receiver() {
+    // Measured on 00e8 with profile 5, one zone at a time.
+    for (plate, index, led) in [(6, 0, 1), (6, 1, 4)] {
+        let mut state = sample(Some(plate));
+        state.live[0].level = 84;
+        let mut fake = Fake { state: state.clone(), writes: vec![], fault: Fault::None, fail_at: 0 };
+        for level in [128, 84] {
+            let mut changes = vec![ZoneEdit::default(); state.live.len()];
+            changes[index].level = Some(level);
+            let e = LightingEdit { before: fake.state.clone(), changes };
+            e.checked(&mut |q| fake.call(q), || Ok(())).unwrap();
+            let mut expected = state.clone();
+            expected.live[index].level = level;
+            assert_eq!(fake.state, expected);
+        }
+        assert_eq!(fake.writes, [(4, led), (4, led)]);
     }
 }

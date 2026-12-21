@@ -214,8 +214,11 @@ impl Studio {
         {
             return Err("La souris ou la plaque a changé. Actualise avec ⌘R.");
         }
-        if target.plate.is_some() && review.mode != Mode::Color {
-            return Err("La luminosité en direct de la Naga reste à vérifier. Seule la couleur fixe est disponible.");
+        let includes_plate = target.plate == Some(12) && (review.all || review.selected == 2);
+        if includes_plate && review.mode != Mode::Color {
+            return Err(
+                "Luminosité de la plaque 12 non vérifiée. Choisis « Couleur » ou sélectionne le logo ou la molette.",
+            );
         }
         let mut changes = vec![ZoneEdit::default(); count];
         for (i, edit) in changes.iter_mut().enumerate() {
@@ -225,7 +228,7 @@ impl Studio {
             let field = &design.fields[i];
             if review.mode != Mode::Level {
                 if !field.enabled || field.motion != Motion::Fixed {
-                    return Err(if target.plate.is_some() {
+                    return Err(if includes_plate {
                         "Choisis « Fixe » et allume chaque zone à colorer dans l’aperçu de la Naga."
                     } else {
                         "Choisis « Fixe » et allume chaque zone à colorer, ou règle seulement la luminosité."
@@ -335,13 +338,7 @@ impl Studio {
         }
         panel = panel
             .child(row().child(bold("Zones", 13., t.text)).child(gap()).child(scope))
-            .child(row().child(bold("Réglage", 13., t.text)).child(gap()).map(|r| {
-                if naga {
-                    r.child(text("Couleur fixe uniquement · Luminosité inchangée", 13., t.sub))
-                } else {
-                    r.child(options)
-                }
-            }))
+            .child(row().child(bold("Réglage", 13., t.text)).child(gap()).child(options))
             .child(line(t));
         let result = self.lighting_edit(review, cx);
         let mut rows = col().gap(px(5.));

@@ -602,8 +602,11 @@ impl Studio {
                     .child(bold("Copier sur toutes les zones", 13., t.text)),
             );
         let mode = if self.live.is_none() { "Simulation" } else { "Aperçu local" };
-        let detail =
-            if naga && count == 2 { "Plaque à 12 boutons non détectée" } else { "La souris reste inchangée" };
+        let detail = if naga && count == 2 {
+            "Seule la plaque 12 boutons a un éclairage"
+        } else {
+            "La souris reste inchangée"
+        };
         let note = format!("{mode} · {detail}");
         let save_design = edit(Change::Save);
         let restore_design = edit(Change::Restore);
