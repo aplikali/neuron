@@ -1,5 +1,5 @@
-//! Compare only the last result held by this dialog. A raw brightness byte has
-//! no verified conversion to the local preview's percentage.
+//! Compare the last reading with the proposed control values. Neither a
+//! stored level nor a live setting measures the light emitted by an LED.
 use super::*;
 
 fn effect_delta(effect: Effect, desired: Light) -> &'static str {
@@ -80,9 +80,16 @@ impl Studio {
                     .gap(px(8.))
                     .px(px(10.))
                     .child(text("Zone", 12., t.sub).w(px(126.)))
-                    .child(text("Lecture", 12., t.sub).w(px(177.)))
-                    .child(text("Aperçu local", 12., t.sub).w(px(177.)))
-                    .child(text("Comparaison", 12., t.sub)),
+                    .child(
+                        text(
+                            if !naga && effects.is_none() { "Profil enregistré" } else { "Dernière lecture" },
+                            12.,
+                            t.sub,
+                        )
+                        .w(px(177.)),
+                    )
+                    .child(text("Dans l’éditeur", 12., t.sub).w(px(177.)))
+                    .child(text("Résultat", 12., t.sub)),
             );
         for (i, zone) in
             ["Molette", "Logo", if naga { "Plaque 12" } else { "Contour du socle" }].into_iter().enumerate()
@@ -114,11 +121,25 @@ impl Studio {
                 };
                 (effect_label(effect), color, local, desired, delta)
             } else {
-                let read = levels[i].map_or_else(|| "Non lue".into(), |b| format!("{b} · 0x{b:02X}"));
+                let read = levels[i].map_or_else(|| "Non lue".into(), |b| format!("{b} / 255"));
                 let local = if field.enabled { format!("{} %", field.percent(cx)) } else { "Éteint".into() };
-                (read, None, local, None, "Unités différentes")
+                if naga && i == 2 {
+                    (read, None, local, None, "Aperçu seul")
+                } else {
+                    let level = field.requested_level(cx);
+                    let delta = match levels[i] {
+                        None => "Non comparable",
+                        Some(b) if b == level => "Même niveau",
+                        Some(b) if b < level => "Plus élevé dans l’éditeur",
+                        Some(_) => "Plus faible dans l’éditeur",
+                    };
+                    (read, None, format!("{level} / 255 · {local}"), None, delta)
+                }
             };
             let label = format!("{zone} · {read} · {local} · {delta}");
+            let target = target.clone();
+            let original = self.modal.clone();
+            let editable = i < self.zone_count();
             page = page.child(
                 row()
                     .gap(px(8.))
@@ -132,18 +153,47 @@ impl Studio {
                     .child(bold(zone, 13., t.text).w(px(126.)))
                     .child(sample(read, actual, t))
                     .child(sample(local, desired, t))
-                    .child(text(delta, 12., t.sub)),
+                    .child(text(delta, 12., t.sub))
+                    .child(gap())
+                    .when(editable, |row| {
+                        row.child(
+                            button_with_click(
+                                ("edit-light-zone", i),
+                                format!("Modifier · {zone}"),
+                                cx,
+                                move |s, e, w, cx| {
+                                    if e.click_count() == 1
+                                        && s.modal == original
+                                        && s.can_read_brightness(&target)
+                                        && i < s.zone_count()
+                                    {
+                                        s.prepare_design(&target, w, cx);
+                                        if let Some(design) = s.lighting.0.get_mut(&key(&target)) {
+                                            design.selected = i;
+                                            s.open_op(Op::LightingPreview(target.clone(), State::Ready(data)), w, cx);
+                                        }
+                                    }
+                                },
+                            )
+                            .size(px(30.))
+                            .hover(move |d| d.bg(rgb(t.hover)))
+                            .tooltip(move |w, cx| Tooltip::new(format!("Modifier · {zone}")).build(w, cx))
+                            .child(icon("pen-line", 15., t.sub)),
+                        )
+                    }),
             );
         }
         let note = if effects.is_some() {
-            "La comparaison porte sur les couleurs fixes en RVB ou le type d’animation. Elle exclut la luminosité."
+            "La comparaison porte sur la couleur fixe ou le type d’effet."
+        } else if naga {
+            "Le niveau proposé est comparé au dernier niveau lu en direct. La luminosité de la plaque reste locale."
         } else {
-            "Sans conversion vérifiée des octets en pourcentage, impossible de calculer un écart de luminosité."
+            "Le niveau proposé est comparé au profil enregistré. L’éclairage en direct peut être différent."
         };
         page = page.child(line(t)).child(text(note, 13., t.sub));
         if naga && effects.is_some() {
             page = page.child(text("Les valeurs lues peuvent différer de l’éclairage actuel de la Naga.", 13., t.sub));
         }
-        page.child(text("Cette vue ne relit pas la souris et ne modifie aucun réglage.", 13., t.sub))
+        page
     }
 }

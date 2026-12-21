@@ -243,6 +243,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         w.click("mouse-lighting", cx);
                     }
                     if matches!(name, "naga-brightness" | "basilisk-brightness") {
+                        w.click("lighting-read", cx);
                         w.click("read-brightness", cx);
                     }
                     if matches!(name, "basilisk-levels-review" | "naga-effects-review") {

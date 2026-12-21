@@ -24,7 +24,7 @@ pub enum Op {
     PresetsSaved(u8),
     Brightness(neuron_io::LightingTarget, brightness::State),
     ReviewLighting(Box<brightness::LightReview>),
-    LightingApplied,
+    LightingApplied(neuron_io::LightingTarget),
     LightingPreview(neuron_io::LightingTarget, brightness::State),
     LightingComparison(neuron_io::LightingTarget, neuron_io::MouseLighting),
     Polling(neuron_io::PollingTarget, u16),
@@ -98,8 +98,8 @@ impl Op {
             Brightness(..) | LightingPreview(..) | LightingComparison(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
-            ReviewLighting(_) => "Vérifier l’éclairage",
-            LightingApplied => "Éclairage en direct",
+            ReviewLighting(_) => "Appliquer l’éclairage ?",
+            LightingApplied(_) => "Éclairage",
             PresetsSaved(_) => "Paliers DPI vérifiés",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
@@ -327,7 +327,7 @@ impl Studio {
             | Brightness(..)
             | LightingPreview(..)
             | ReviewLighting(_)
-            | LightingApplied
+            | LightingApplied(_)
             | LightingComparison(..)
             | MouseCopies(_) => (),
             CreateNative => {
@@ -501,34 +501,22 @@ impl Studio {
         }
         panel = panel.child(title.child(tool("x", "Fermer", t, cx, Self::close_op)));
         if let LightingComparison(target, data) = op {
-            return frame.child(panel.w(px(716.)).child(self.lighting_comparison(target, *data, cx)));
+            return frame.child(panel.w(px(778.)).child(self.lighting_comparison(target, *data, cx)));
         }
         if let ReviewLighting(review) = op {
-            return frame.child(panel.w(px(664.)).child(self.light_review_panel(review, cx)));
+            return frame.child(panel.w(px(716.)).child(self.light_review_panel(review, cx)));
         }
-        if let LightingApplied = op {
-            let msg = if self.live.is_none() {
-                "Simulation terminée. Aucun appareil n’a été modifié."
-            } else {
-                "Éclairage appliqué et vérifié. Aucune écriture dans le profil enregistré."
-            };
-            return frame.child(
-                panel.child(text(msg, 13., t.sub)).child(
-                    button("close-lighting", "Fermer", cx, Self::close_op)
-                        .h(px(35.))
-                        .bg(rgb(t.text))
-                        .child(bold("Fermer", 13., t.bg)),
-                ),
-            );
+        if let LightingApplied(target) = op {
+            return frame.child(panel.child(self.lighting_done(target, cx)));
         }
         if let LightingPreview(target, _) = op {
-            return frame.child(panel.w(px(716.)).child(self.lighting_preview(target, cx)));
+            return frame.child(panel.w(px(778.)).child(self.lighting_preview(target, cx)));
         }
         if let MouseSetting(edit) = op {
             return frame.child(panel.w(px(680.)).child(self.mouse_panel(edit, cx)));
         }
         if let Brightness(target, state) = op {
-            return frame.child(panel.w(px(530.)).child(self.brightness_panel(target, state, cx)));
+            return frame.child(panel.w(px(778.)).child(self.brightness_panel(target, state, cx)));
         }
         if let Polling(target, hz) = op {
             return frame.child(panel.child(self.polling_panel(target, *hz, cx)));

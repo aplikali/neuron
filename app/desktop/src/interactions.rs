@@ -8841,6 +8841,7 @@ fn basilisk_brightness_uses_the_active_slot_even_during_preview(cx: &mut TestApp
         w.click("device-settings", cx);
         assert!(w.find("rename-device").bounds().bottom() <= w.viewport_size().height - px(10.));
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert_eq!(w.find("brightness-context").label(), Some("Profil actif 1 · Lecture simulée"));
         assert!(w.try_find("brightness-wheel").is_none());
         w.click("read-brightness", cx);
@@ -8887,6 +8888,7 @@ fn brightness_controls_require_the_matching_transport_and_device(cx: &mut TestAp
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert!(w.find("read-brightness").visible());
         assert!(w.try_find("read-colors").is_none());
         w.press("escape", cx);
@@ -8924,6 +8926,7 @@ fn basilisk_brightness_discards_a_reply_after_a_profile_switch(cx: &mut TestAppC
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert_eq!(w.find("brightness-context").label(), Some("Profil actif 3 · Lecture seule"));
         let before = view.read(cx).live.as_ref().unwrap().preview_token;
         w.click("read-colors", cx);
@@ -8972,6 +8975,7 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert_eq!(w.find("read-colors").label(), Some("Simuler les effets"));
         assert_eq!(w.find("read-brightness").label(), Some("Simuler la luminosité"));
         assert!(w.try_find("brightness-wheel").is_none());
@@ -8983,6 +8987,7 @@ fn naga_brightness_demo_requires_a_click_and_labels_each_zone(cx: &mut TestAppCo
         w.press("escape", cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert!(w.try_find("brightness-logo").is_none());
     });
 }
@@ -9036,6 +9041,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         let bottom = w.find("rename-device").bounds().bottom();
         assert!(bottom <= w.viewport_size().height - px(10.), "bottom={bottom:?}");
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert_eq!(token(cx), old);
         assert_eq!(w.find("read-brightness").label(), Some("Lire la luminosité"));
         w.click("read-brightness", cx);
@@ -9050,6 +9056,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         w.press("escape", cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         w.click("read-brightness", cx);
         let second = token(cx);
         assert!(second > first && first > old);
@@ -9072,6 +9079,7 @@ fn naga_brightness_checks_the_target_and_discards_late_replies(cx: &mut TestAppC
         w.press("escape", cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         w.click("read-brightness", cx);
         let last = token(cx);
         view.update(cx, |studio, cx| {
@@ -9105,6 +9113,7 @@ fn naga_brightness_needs_no_profile_and_blocks_conflicting_operations(cx: &mut T
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert!(w.find("read-brightness").visible());
         for scanning in [true, false] {
             view.update(cx, |studio, cx| {
