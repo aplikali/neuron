@@ -370,6 +370,7 @@ impl Studio {
             Cmd::Dpi(_) => "Changement de palier DPI…",
             Cmd::SetStick(_) => "Sauvegarde et modification du Tartarus… Ne débranche pas le pavé.",
             Cmd::SetDpi(_) => "Réglage de la sensibilité…",
+            Cmd::LiveLighting(_) => "Application et vérification de l’éclairage… Garde la souris connectée.",
             Cmd::MouseSetting(_) => "Réglage et vérification de la souris…",
             Cmd::Polling(..) => "Réglage et vérification de la fréquence…",
             Cmd::SavePresets(..) => "Sauvegarde et écriture des paliers DPI… Ne débranche pas la souris.",
@@ -458,6 +459,7 @@ impl Studio {
                     self.modal = Some(Op::Error(format!("Le profil {number} a été créé. Actualise pour le relire.")));
                 }
             }
+            Ok(None) if matches!(command, Cmd::LiveLighting(_)) => self.modal = Some(Op::LightingApplied),
             Ok(None) if let Cmd::SavePresets(target, _) = command => {
                 self.modal = Some(Op::PresetsSaved(target.profile));
             }

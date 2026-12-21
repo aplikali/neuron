@@ -77,6 +77,8 @@ enum Request {
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
+    InspectLighting(crate::LiveTarget, mpsc::Sender<Result<crate::LightingFrame, String>>),
+    ApplyLighting(Box<crate::LightingEdit>, Config, mpsc::Sender<Result<(), String>>),
     MouseLighting(LightingTarget, LightingRead, mpsc::Sender<Result<MouseLighting, String>>),
     MouseEdit(crate::MouseEdit, Config, mpsc::Sender<Result<(), String>>),
     Polling {
@@ -353,6 +355,12 @@ impl DeviceService {
                             let result = ensure_api(&mut api)
                                 .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
                             let _ = reply.send(result);
+                        }
+                        Request::InspectLighting(target, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| target.read(api)));
+                        }
+                        Request::ApplyLighting(edit, config, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| edit.run(api, &config)));
                         }
                         Request::MouseLighting(target, kind, reply) => {
                             let result = ensure_api(&mut api)
@@ -868,6 +876,30 @@ impl DeviceService {
         }
         let (reply, answer) = mpsc::channel();
         self.ask(Request::MouseLighting(target, kind, reply), answer)
+    }
+
+    fn check_light_target(&self, target: &crate::LiveTarget) -> Result<(), String> {
+        let ids = self.identities();
+        if ids.present.get(&target.mouse.unit) != Some(&target.mouse.address)
+            || !ids.read.get(&target.mouse.address).is_some_and(|d| target.matches(d))
+        {
+            return Err(crate::mouse_brightness::STALE.into());
+        }
+        Ok(())
+    }
+
+    pub fn inspect_lighting(&self, target: crate::LiveTarget) -> Result<crate::LightingFrame, String> {
+        let _scan = self.scanning.try_lock().map_err(|_| "Actualisation en cours. Réessaie dans un instant.")?;
+        self.check_light_target(&target)?;
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::InspectLighting(target, reply), answer)
+    }
+
+    pub fn apply_lighting(&self, edit: Box<crate::LightingEdit>, config: Config) -> Result<(), String> {
+        let _scan = self.scanning.try_lock().map_err(|_| "Actualisation en cours. Réessaie dans un instant.")?;
+        self.check_light_target(&edit.before.target)?;
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::ApplyLighting(edit, config, reply), answer)
     }
 
     pub fn edit_mouse(&self, edit: crate::MouseEdit, config: Config) -> Result<(), String> {

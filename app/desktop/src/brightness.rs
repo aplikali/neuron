@@ -5,7 +5,7 @@ use editor::Op;
 use gpui_kit::base::TestSupportExt;
 use neuron_devices::razer::brightness::Effect;
 use neuron_io::{LightingRead, LightingTarget, MouseLighting};
-pub(super) use preview::Designs;
+pub(super) use preview::{Designs, LightReview};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum State {
@@ -49,8 +49,9 @@ impl Studio {
     pub(super) fn brightness_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let target = self.brightness_target()?;
         let t = self.theme;
+        let supported = self.color_read_available(&target);
         Some(
-            button("mouse-lighting", "Éclairage · Lecture et aperçu local", cx, move |s, w, cx| {
+            button("mouse-lighting", "Éclairage · Lecture, aperçu et réglages", cx, move |s, w, cx| {
                 if s.modal.is_none() && !s.is_saving() && s.brightness_target().as_ref() == Some(&target) {
                     s.open_op(Op::Brightness(target.clone(), State::Unread), w, cx);
                 }
@@ -63,7 +64,7 @@ impl Studio {
             .child(icon("sun", 15., t.sub))
             .child(bold("Éclairage", 13., t.text))
             .child(gap())
-            .child(text("Lecture et aperçu", 12., t.sub))
+            .child(text(if supported { "Lecture et réglages" } else { "Lecture et aperçu" }, 12., t.sub))
             .child(icon("chevron-right", 14., t.dim)),
         )
     }
@@ -96,23 +97,12 @@ impl Studio {
         }
         let Some(live) = &mut self.live else {
             let plate = self.session.unit().reading.as_ref().and_then(|r| r.naga_plate_buttons);
-            *state = State::Ready(if kind == LightingRead::StaticColors && target.active.is_none() {
-                MouseLighting::NagaColors {
-                    wheel: Effect::Spectrum,
-                    logo: Effect::Static([0x54, 0x8b, 0xff]),
-                    plate12: (plate == Some(12)).then_some(Effect::Static([0xfa, 0x68, 0xc4])),
-                }
-            } else if kind == LightingRead::StaticColors {
-                MouseLighting::BasiliskColors {
-                    wheel: Effect::Static([0x27, 0xc3, 0x98]),
-                    logo: Effect::Static([0xff, 0x86, 0x0b]),
-                    underglow: Effect::Other,
-                }
-            } else if target.active.is_some() {
-                MouseLighting::Basilisk { wheel: 102, logo: 96, underglow: 84 }
-            } else {
-                MouseLighting::Naga { wheel: 85, logo: 64, plate12: (plate == Some(12)).then_some(128) }
-            });
+            *state = State::Ready(self.lighting.demo_reading(
+                target,
+                plate,
+                kind,
+                self.session.unit().reading.as_ref().and_then(|r| r.active).unwrap_or(1),
+            ));
             return;
         };
         live.preview_token += 1;
@@ -168,7 +158,7 @@ impl Studio {
             (Some(n), false) => format!("Profil actif {n} · Lecture seule"),
             (None, true) => "Démo · Lecture simulée".into(),
             (None, false) if colors => {
-                "Lecture expérimentale des effets · Les couleurs lues peuvent différer de l’éclairage actuel.".into()
+                "Lecture expérimentale en direct · Les couleurs peuvent différer après un changement de plaque.".into()
             }
             (None, false) => "Récepteur HyperSpeed · Lecture seule".into(),
         };
@@ -363,7 +353,7 @@ fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
     let title = if matches!(data, MouseLighting::Basilisk { .. }) {
         "Luminosité enregistrée · Octets bruts"
     } else {
-        "Luminosité · Octets bruts"
+        "Luminosité en direct · Octets bruts"
     };
     panel = panel.child(section(title, t));
     for (id, label, byte) in

@@ -1,9 +1,11 @@
-//! For Naga V3 Pro receiver (1532:00e8) brightness, the first argument is an observed
-//! constant. The returned byte has no assumed scale or profile association.
+//! Receiver measurements on 2026-12-21 (00ab, 00e8). Selector zero addresses
+//! the current lighting. Selector one on the Naga changed a separate bank
+//! while profile five was active. Effect replies always start with zero.
+//! The live zone IDs below were confirmed visually with static FF0080.
 //! [OpenSnek observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-17-naga-v3-pro/README.md#lighting)
 //! and [probe log](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L361-L384).
 //!
-//! Basilisk V3 Pro 00aa/00ab uses the numbered bank and a different third LED.
+//! Stored Basilisk V3 Pro 00aa/00ab brightness uses the numbered bank.
 //! Brightness on 00ab differed between banks 1 and 3. Do not hardcode VARSTORE.
 //! [Bank observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L535-L563)
 //! and [zone format](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROFILE_CRUD_SPEC.md#L340-L357).
@@ -44,9 +46,6 @@ impl BasiliskZone {
 }
 
 impl Zone {
-    /// [Receiver replies](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-17-naga-v3-pro/probe-log.txt#L378-L384)
-    /// start with zero. Only the [cabled capture](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/captures/usb/2026-10-18-naga-v3-pro-wired/reads.txt#L55-L82)
-    /// also records the request selector (one). It remains unverified on the receiver.
     pub fn effect(self, reply: &Reply) -> Option<Effect> {
         effect(Query::NagaEffect(self), reply)
     }
@@ -65,12 +64,16 @@ fn effect(query: Query, reply: &Reply) -> Option<Effect> {
     {
         return None;
     }
-    match reply.payload()?[2..] {
+    decode_effect(reply.payload()?[2..].try_into().ok()?)
+}
+
+pub fn decode_effect(params: [u8; 10]) -> Option<Effect> {
+    match params {
         [1, 0, 0, 1, r, g, b, 0, 0, 0] => Some(Effect::Static([r, g, b])),
         [1, ..] => None,
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] => Some(Effect::Off),
         [2, 0, 0, 0, 0, 0, 0, 0, 0, 0] | [2, 1, 0, 1, _, _, _, 0, 0, 0] | [2, 2, 0, 2, ..] => Some(Effect::Breathing),
-        [3, 0, 0, 0, 0, 0, 0, 0, 0, 0] => Some(Effect::Spectrum),
+        [3, 0, 0, 0, 0, 0, 0, 0, 0, 0] | [3, 1, 40, 1, 0, 255, 0, 0, 255, 0] => Some(Effect::Spectrum),
         [4, 1 | 2, 0x28, 0, 0, 0, 0, 0, 0, 0] => Some(Effect::Wave),
         [5, 0, 1..=4, 1, _, _, _, 0, 0, 0] => Some(Effect::Reactive),
         _ => Some(Effect::Other),
@@ -95,10 +98,10 @@ impl Query {
             Self::Serial => commands::serial(),
             Self::Plate => commands::naga_plate(),
             Self::ActiveProfile => commands::active_profile(),
-            Self::NagaEffect(zone) => Command::new(0x0f, 0x82, 12, &[1, zone as u8]),
+            Self::NagaEffect(zone) => Command::new(0x0f, 0x82, 12, &[0, zone as u8]),
             Self::ActiveEffect(zone) => Command::new(0x0f, 0x82, 12, &[0, zone as u8]),
             Self::Basilisk { profile, zone } => Command::new(0x0f, 0x84, 3, &[profile, zone as u8, 0]),
-            Self::Brightness(zone) => Command::new(0x0f, 0x84, 3, &[1, zone as u8, 0]),
+            Self::Brightness(zone) => Command::new(0x0f, 0x84, 3, &[0, zone as u8, 0]),
         }
     }
 
@@ -109,13 +112,58 @@ impl Query {
     /// One request can produce several intermediate or stale feature reports.
     /// Bound reads as in RazerControl::call, without ever resending the request.
     pub fn answer(self, reports: impl IntoIterator<Item = [u8; REPORT_LEN]>) -> Option<Reply> {
-        let cmd = self.command();
+        Transfer::from(self).answer(reports)
+    }
+}
+
+/// A lighting transfer can only write the effective bank, never a numbered profile.
+pub struct Transfer(Command);
+
+impl From<Query> for Transfer {
+    fn from(query: Query) -> Self {
+        Self(query.command())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Led {
+    Wheel = 1,
+    Logo = 4,
+    Plate = 5,
+    Base = 10,
+}
+
+pub fn fixed([r, g, b]: [u8; 3]) -> [u8; 10] {
+    [1, 0, 0, 1, r, g, b, 0, 0, 0]
+}
+
+impl Led {
+    pub fn level(self, bank: u8) -> Transfer {
+        Transfer(Command::new(15, 0x84, 3, &[bank, self as u8, 0]))
+    }
+    pub fn effect(self, bank: u8) -> Transfer {
+        Transfer(Command::new(15, 0x82, 12, &[bank, self as u8]))
+    }
+    pub fn set_level(self, value: u8) -> Transfer {
+        Transfer(Command::new(15, 4, 3, &[0, self as u8, value]))
+    }
+    pub fn set_color(self, [r, g, b]: [u8; 3]) -> Transfer {
+        Transfer(Command::new(15, 2, 9, &[0, self as u8, 1, 0, 0, 1, r, g, b]))
+    }
+}
+
+impl Transfer {
+    pub fn report(&self) -> [u8; REPORT_LEN] {
+        self.0.to_report(TRANSACTION_ID)
+    }
+    pub fn answer(&self, reports: impl IntoIterator<Item = [u8; REPORT_LEN]>) -> Option<Reply> {
+        let cmd = &self.0;
         for report in reports.into_iter().take(20) {
             let reply = Reply::parse(&report)?;
             if report[2..5] != [0; 3] || report[89] != 0 {
                 return None;
             }
-            if reply.transaction_id != TRANSACTION_ID || !reply.answers(&cmd) {
+            if reply.transaction_id != TRANSACTION_ID || !reply.answers(cmd) {
                 continue;
             }
             match reply.status {
@@ -124,10 +172,11 @@ impl Query {
                 _ => return None,
             }
             // Replies for different zones of the same kind share a command ID.
-            if matches!(self, Self::Brightness(_) | Self::Basilisk { .. } | Self::ActiveEffect(_) | Self::NagaEffect(_))
-            {
-                // Both mice return zero for the effect selector, including on the Naga request with one.
-                let echo = if matches!(self, Self::NagaEffect(_)) { 0 } else { cmd.args[0] };
+            if !cmd.is_read() {
+                return (reply.payload()? == cmd.args).then_some(reply);
+            }
+            if cmd.class == 15 {
+                let echo = if cmd.id == 0x82 { 0 } else { cmd.args[0] };
                 if reply.args[0] != echo {
                     return None;
                 }
@@ -145,6 +194,28 @@ impl Query {
 mod tests {
     use super::super::report::checksum;
     use super::*;
+
+    #[test]
+    fn measured_live_writes_require_exact_echoes_and_never_target_a_slot() {
+        for (led, id) in [(Led::Wheel, 1), (Led::Logo, 4), (Led::Plate, 5), (Led::Base, 10)] {
+            for (op, bytes) in [
+                (led.set_color([255, 0, 128]), vec![9, 15, 2, 0, id, 1, 0, 0, 1, 255, 0, 128]),
+                (led.set_level(84), vec![3, 15, 4, 0, id, 84]),
+            ] {
+                let mut packet = op.report();
+                assert_eq!(&packet[5..5 + bytes.len()], bytes);
+                packet[0] = 2;
+                assert!(op.answer([packet]).is_some());
+                for i in 0..5 + bytes.len() {
+                    let mut bad = packet;
+                    bad[i] ^= 1;
+                    bad[88] = checksum(&bad);
+                    assert!(op.answer([bad]).is_none());
+                }
+            }
+        }
+        assert_eq!(decode_effect([3, 1, 40, 1, 0, 255, 0, 0, 255, 0]), Some(Effect::Spectrum));
+    }
 
     #[test]
     fn basilisk_colors_read_only_the_effective_bank_and_exact_static_shape() {
@@ -183,7 +254,7 @@ mod tests {
         for (zone, id) in [(Zone::Wheel, 1), (Zone::Logo, 4), (Zone::Plate12, 5)] {
             let query = Query::NagaEffect(zone);
             let request = query.report();
-            assert_eq!(request[..10], [0, 0x1f, 0, 0, 0, 12, 0x0f, 0x82, 1, id]);
+            assert_eq!(request[..10], [0, 0x1f, 0, 0, 0, 12, 0x0f, 0x82, 0, id]);
             assert_eq!(request[10..88], [0; 78]);
             let mut good = [0; REPORT_LEN];
             good[..20].copy_from_slice(&[2, 0x1f, 0, 0, 0, 12, 0x0f, 0x82, 0, id, 1, 0, 0, 1, 0x20, 0, 255, 0, 0, 0]);
@@ -262,14 +333,14 @@ mod tests {
         for (zone, led) in [(Zone::Wheel, 1), (Zone::Logo, 4), (Zone::Plate12, 5)] {
             let query = Query::Brightness(zone);
             let mut packet = [0; REPORT_LEN];
-            packet[..11].copy_from_slice(&[0, 0x1f, 0, 0, 0, 3, 0x0f, 0x84, 1, led, 0]);
+            packet[..11].copy_from_slice(&[0, 0x1f, 0, 0, 0, 3, 0x0f, 0x84, 0, led, 0]);
             packet[88] = checksum(&packet);
             assert_eq!(query.report(), packet);
             for byte in [0x55, 0, 0xff] {
                 packet[0] = 2;
                 packet[10] = byte;
                 packet[88] = checksum(&packet);
-                assert_eq!(query.answer([packet]).unwrap().payload(), Some([1, led, byte].as_slice()));
+                assert_eq!(query.answer([packet]).unwrap().payload(), Some([0, led, byte].as_slice()));
             }
         }
     }
@@ -328,7 +399,7 @@ mod tests {
             (5, 81),
             (6, 0),
             (7, 4),
-            (8, 0),
+            (8, 1),
             (9, 5),
             (89, 1),
         ] {
