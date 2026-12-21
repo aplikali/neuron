@@ -49,10 +49,12 @@ pub(super) fn rainbow() -> Div {
 }
 
 impl Studio {
-    pub(super) fn light_picker(&self, target: &LightingTarget, design: &Design, cx: &Context<Self>) -> Div {
-        let count = self.zone_count();
-        let index = design.selected.min(count - 1);
-        let field = &design.fields[index];
+    pub(super) fn light_picker(
+        &self,
+        field: &Field,
+        cx: &Context<Self>,
+        apply: impl Fn(&mut Studio, Change, &mut Window, &mut Context<Studio>) + Clone + 'static,
+    ) -> Div {
         let color = field.value(cx).map_or(field.picker, |c| Color::from_rgb(c.color, field.picker));
         let control = |hue: bool| {
             let (id, name, height, x, y) = if hue {
@@ -79,7 +81,7 @@ impl Studio {
             };
             let origin = Rc::new(Cell::new(Bounds::<Pixels>::default()));
             let bounds = origin.clone();
-            let target = target.clone();
+            let apply = apply.clone();
             let select = move |s: &mut Studio, pos: Point<Pixels>, w: &mut Window, cx: &mut Context<Studio>| {
                 let b = bounds.get();
                 if b.size.width <= px(0.) || b.size.height <= px(0.) {
@@ -87,7 +89,7 @@ impl Studio {
                 }
                 let p = pos - b.origin;
                 let next = color.pick(hue, p.x / b.size.width, p.y / b.size.height);
-                s.edit_lighting(&target, count, index, Change::Pick(next), w, cx);
+                apply(s, Change::Pick(next), w, cx);
             };
             let drag = field.drag.clone();
             let start = drag.clone();

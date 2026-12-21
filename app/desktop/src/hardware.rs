@@ -485,7 +485,7 @@ impl Studio {
         let Some(r) = &unit.reading else { return block.child(title) };
         if self.page == Page::Configure
             && s.device_ready()
-            && (r.active_name().is_some() || r.adjustable_dpi().is_some() || self.brightness_target().is_some())
+            && (r.active_name().is_some() || r.adjustable_dpi().is_some() || self.lighting_entry().is_some())
         {
             title = title.child(
                 button("device-settings", "Réglages de l’appareil", cx, |studio, w, cx| {
@@ -505,11 +505,11 @@ impl Studio {
                     .child(icon("pen-line", 15., t.sub)),
             );
         }
-        if let Some(target) = self.brightness_target() {
+        if let Some(target) = self.lighting_entry() {
             title = title.child(
                 button_with_click("device-lighting", "Éclairage", cx, move |studio, event, w, cx| {
                     if event.click_count() == 1 {
-                        studio.open_lighting(&target, w, cx);
+                        studio.open_light_entry(&target, w, cx);
                     }
                 })
                 .size(px(28.))

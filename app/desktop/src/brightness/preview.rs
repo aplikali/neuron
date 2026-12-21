@@ -1,6 +1,7 @@
 //! Local designs only. The profile preview, device readings and hardware command
 //! queue are deliberately separate from this editor.
 mod apply;
+mod pad;
 mod picker;
 pub(crate) use apply::LightReview;
 mod comparison;
@@ -13,7 +14,12 @@ use gpui_kit::component::{
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(crate) struct Designs(BTreeMap<String, Design>, library::Library, BTreeMap<String, neuron_io::LightingFrame>);
+pub(crate) struct Designs(
+    BTreeMap<String, Design>,
+    library::Library,
+    BTreeMap<String, neuron_io::LightingFrame>,
+    BTreeMap<String, pad::Pad>,
+);
 
 impl Designs {
     pub(crate) fn escape_library(&mut self) -> bool {
@@ -407,6 +413,122 @@ impl Studio {
 }
 
 impl Studio {
+    fn light_controls(
+        &self,
+        field: &Field,
+        heading: Div,
+        caption: &'static str,
+        cx: &Context<Self>,
+        apply: impl Fn(&mut Studio, Change, &mut Window, &mut Context<Studio>) + Clone + 'static,
+    ) -> Div {
+        let t = self.theme;
+        let value = field.value(cx);
+        let edit = |change| {
+            let apply = apply.clone();
+            move |s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>| apply(s, change, w, cx)
+        };
+        let mut motions = segments(t);
+        for (i, (label, motion)) in
+            [("Fixe", Motion::Fixed), ("Respiration", Motion::Breathing), ("Spectre", Motion::Spectrum)]
+                .into_iter()
+                .enumerate()
+        {
+            let selected = field.motion == motion;
+            motions = motions.child(
+                segment_with_enabled(
+                    t,
+                    selected,
+                    value.is_some() || motion != Motion::Spectrum,
+                    ("light-motion", i),
+                    label,
+                    cx,
+                    edit(Change::Animate(motion)),
+                )
+                .flex_1()
+                .child(bold(label, 13., t.segment_ink(selected))),
+            );
+        }
+        let mut palette = row().justify_between();
+        for (j, color) in SWATCHES.into_iter().enumerate() {
+            let selected = value.is_some_and(|v| v.color == color);
+            palette = palette.child(
+                button(("light-swatch", j), format!("#{color:06X}"), cx, edit(Change::Paint(color)))
+                    .aria_selected(selected)
+                    .size(px(22.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(if selected { t.text } else { t.panel }))
+                    .hover(move |d| d.border_color(rgb(t.sub)))
+                    .child(div().size(px(16.)).rounded_full().bg(rgb(color))),
+            );
+        }
+        let toggle = if field.enabled { "Éteindre" } else { "Allumer" };
+        let colors = if field.motion == Motion::Spectrum {
+            col()
+                .h(px(208.))
+                .justify_center()
+                .gap(px(12.))
+                .child(div().h(px(48.)).child(picker::rainbow()))
+                .child(text("Le spectre fait défiler toutes les couleurs dans l’aperçu.", 13., t.sub))
+        } else {
+            col()
+                .gap(px(10.))
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .size(px(22.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(t.stroke))
+                                .bg(rgb(value.map_or(t.bg, |v| v.color))),
+                        )
+                        .child(bold("Couleur", 14., t.text))
+                        .child(gap())
+                        .child(
+                            div()
+                                .w(px(114.))
+                                .id("light-hex")
+                                .test_support()
+                                .child(Input::new(&field.hex).aria_label("Couleur hexadécimale")),
+                        ),
+                )
+                .child(self.light_picker(field, cx, apply.clone()))
+                .child(palette)
+        };
+        col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(10.))
+            .child(heading)
+            .child(motions)
+            .child(colors)
+            .child(
+                row()
+                    .gap(px(10.))
+                    .child(icon("sun", 16., t.sub))
+                    .child(bold(caption, 13., t.text))
+                    .child(text(format!("{} %", field.percent(cx)), 13., t.sub))
+                    .child(gap())
+                    .child(
+                        button("light-toggle", toggle, cx, edit(Change::Toggle))
+                            .h(px(26.))
+                            .px(px(10.))
+                            .bg(rgb(t.raised))
+                            .hover(move |d| d.bg(rgb(t.hover)))
+                            .child(bold(toggle, 12., t.text)),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(22.))
+                    .id("light-slider")
+                    .test_support()
+                    .child(Slider::new(&field.level).accessibility_label("Luminosité en pourcentage")),
+            )
+    }
+
     pub(crate) fn lighting_preview(&self, target: &LightingTarget, cx: &Context<Self>) -> Div {
         let t = self.theme;
         if self.brightness_target().as_ref() != Some(target) {
@@ -527,41 +649,6 @@ impl Studio {
                     .child(bold(name, 13., t.segment_ink(i == index))),
             );
         }
-        let mut motions = segments(t);
-        for (i, (label, motion)) in
-            [("Fixe", Motion::Fixed), ("Respiration", Motion::Breathing), ("Spectre", Motion::Spectrum)]
-                .into_iter()
-                .enumerate()
-        {
-            let selected = field.motion == motion;
-            motions = motions.child(
-                segment_with_enabled(
-                    t,
-                    selected,
-                    value.is_some() || motion != Motion::Spectrum,
-                    ("light-motion", i),
-                    label,
-                    cx,
-                    edit(Change::Animate(motion)),
-                )
-                .flex_1()
-                .child(bold(label, 13., t.segment_ink(selected))),
-            );
-        }
-        let mut palette = row().justify_between();
-        for (j, color) in SWATCHES.into_iter().enumerate() {
-            let selected = value.is_some_and(|v| v.color == color);
-            palette = palette.child(
-                button(("light-swatch", j), format!("#{color:06X}"), cx, edit(Change::Paint(color)))
-                    .aria_selected(selected)
-                    .size(px(22.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(if selected { t.text } else { t.panel }))
-                    .hover(move |d| d.border_color(rgb(t.sub)))
-                    .child(div().size(px(16.)).rounded_full().bg(rgb(color))),
-            );
-        }
         let invalid = fields.iter().position(|f| f.value(cx).is_none());
         let dirty = fields.iter().any(|f| f.value(cx) != Some(f.saved.unwrap_or(Field::sample())));
         let saved = fields.iter().any(|f| f.saved.is_some());
@@ -574,86 +661,25 @@ impl Studio {
             None if saved => "Brouillon local".into(),
             _ => "Exemple à personnaliser".into(),
         };
-        let toggle = if field.enabled { "Éteindre" } else { "Allumer" };
         let restore = if saved { "Restaurer" } else { "Réinitialiser" };
         let save = if self.live.is_none() { "Garder en démo" } else { "Enregistrer sur ce Mac" };
-        let colors = if field.motion == Motion::Spectrum {
-            col()
-                .h(px(208.))
-                .justify_center()
-                .gap(px(12.))
-                .child(div().h(px(48.)).child(picker::rainbow()))
-                .child(text("Le spectre fait défiler toutes les couleurs dans l’aperçu.", 13., t.sub))
-        } else {
-            col()
-                .gap(px(10.))
-                .child(
-                    row()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .size(px(22.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(rgb(t.stroke))
-                                .bg(rgb(value.map_or(t.bg, |v| v.color))),
-                        )
-                        .child(bold("Couleur", 14., t.text))
-                        .child(gap())
-                        .child(
-                            div()
-                                .w(px(114.))
-                                .id("light-hex")
-                                .test_support()
-                                .child(Input::new(&field.hex).aria_label("Couleur hexadécimale")),
-                        ),
-                )
-                .child(self.light_picker(target, design, cx))
-                .child(palette)
-        };
         let local = field.motion != Motion::Fixed;
         let copy =
             if design.copied_to_all(count, cx) { "Copié sur toutes les zones" } else { "Copier sur toutes les zones" };
-        let controls = col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(10.))
-            .child(
-                row().child(bold(names[index], 16., t.text)).child(gap()).child(
-                    button("light-copy", copy, cx, edit(Change::Copy))
-                        .h(px(28.))
-                        .px(px(8.))
-                        .when(value.is_none(), |d| d.opacity(0.45).cursor_default())
-                        .hover(move |d| d.bg(rgb(t.hover)))
-                        .child(icon("copy", 14., t.sub))
-                        .child(bold(copy, 12., t.sub)),
-                ),
-            )
-            .child(motions)
-            .child(colors)
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(icon("sun", 16., t.sub))
-                    .child(bold(if naga && index == 2 { "Luminosité de l’aperçu" } else { "Luminosité" }, 13., t.text))
-                    .child(text(format!("{} %", field.percent(cx)), 13., t.sub))
-                    .child(gap())
-                    .child(
-                        button("light-toggle", toggle, cx, edit(Change::Toggle))
-                            .h(px(26.))
-                            .px(px(10.))
-                            .bg(rgb(t.raised))
-                            .hover(move |d| d.bg(rgb(t.hover)))
-                            .child(bold(toggle, 12., t.text)),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(22.))
-                    .id("light-slider")
-                    .test_support()
-                    .child(Slider::new(&field.level).accessibility_label("Luminosité en pourcentage")),
-            );
+        let heading = row().child(bold(names[index], 16., t.text)).child(gap()).child(
+            button("light-copy", copy, cx, edit(Change::Copy))
+                .h(px(28.))
+                .px(px(8.))
+                .when(value.is_none(), |d| d.opacity(0.45).cursor_default())
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(icon("copy", 14., t.sub))
+                .child(bold(copy, 12., t.sub)),
+        );
+        let caption = if naga && index == 2 { "Luminosité de l’aperçu" } else { "Luminosité" };
+        let mouse = target.clone();
+        let controls = self.light_controls(field, heading, caption, cx, move |s, change, w, cx| {
+            s.edit_lighting(&mouse, count, index, change, w, cx)
+        });
         let mode = if self.live.is_none() { "Simulation" } else { "Aperçu local" };
         let detail = if target.active.is_some() && !self.color_read_available(target) {
             "Récepteur requis pour appliquer"
