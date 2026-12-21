@@ -117,6 +117,22 @@ impl Studio {
             .3
             .entry(id.to_owned())
             .or_insert_with(|| Pad::new(self.preferences.lighting_value(&key(id)), w, cx));
+        // A stale saved value can be reloaded after the user restores the
+        // original pattern. Reopening must never replace unsaved work.
+        if pad.conflict && pad.pattern(cx) == Ok(pad.saved.unwrap_or_else(|| std::array::from_fn(example))) {
+            let raw = self.preferences.lighting_value(&key(id));
+            if let Some(latest) = raw.as_deref().and_then(decode) {
+                pad.saved = Some(latest);
+                pad.replace(latest, w, cx);
+                pad.conflict = false;
+                pad.copy = None;
+            } else if raw.as_deref() == Some("") {
+                pad.saved = None;
+                pad.replace(std::array::from_fn(example), w, cx);
+                pad.conflict = false;
+                pad.copy = None;
+            }
+        }
         pad.fields[pad.selected].drag.set(None);
         self.open_op(Op::PadLighting(id.to_owned()), w, cx);
     }
@@ -213,8 +229,8 @@ impl Studio {
             let (body, caps) = art.tartarus_v2.lighting_layout();
             let scale = 332. / 530.;
             scene = scene.child(img(body).absolute().top(px(-24.)).w(px(332.)).h(px(746. * scale)));
-            for (i, (x, y, width)) in caps.enumerate() {
-                let light = pad.fields[i].value(cx);
+            for (i, ((x, y, width), field)) in caps.zip(&pad.fields).enumerate() {
+                let light = field.value(cx);
                 let label = (i + 1).to_string();
                 let tile =
                     button(("pad-key", i), format!("Touche {label}"), cx, edit(Edit::Control(Change::Select(i))))
@@ -376,6 +392,10 @@ mod tests {
                 w.click(("pad-key", i), cx);
                 assert_eq!(design(&view, cx).selected, i);
             }
+            let initial = design(&view, cx).fields[26].value(cx);
+            w.click("light-hue", cx);
+            w.click("light-shade", cx);
+            assert_ne!(design(&view, cx).fields[26].value(cx), initial);
             w.click(("light-swatch", 0usize), cx);
             w.click(("light-motion", 1usize), cx);
             let before = design(&view, cx).pattern(cx).unwrap();
@@ -441,6 +461,15 @@ mod tests {
             });
             w.click("pad-save", cx);
             assert!(design(&view, cx).conflict);
+            w.press("escape", cx);
+            w.click("device-lighting", cx);
+            assert!(design(&view, cx).conflict);
+            assert_eq!(design(&view, cx).fields[8].value(cx).unwrap().color, SWATCHES[5]);
+            w.click("pad-restore", cx);
+            w.press("escape", cx);
+            w.click("device-lighting", cx);
+            assert!(!design(&view, cx).conflict);
+            assert_eq!(design(&view, cx).saved, Some(std::array::from_fn(example)));
             view.update(cx, |s, cx| {
                 assert_eq!(s.preferences.lighting_value(&key(id)), Some(raw));
                 s.session.units[0].reading.as_mut().unwrap().serial_confirmed = false;

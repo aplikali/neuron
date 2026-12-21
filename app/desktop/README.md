@@ -1113,6 +1113,8 @@ The first pattern is an example, independent of the current onboard profile and 
 - Closing the window keeps the draft for the session. **Enregistrer sur ce Mac** saves one
   pattern per serial-confirmed keypad. **Restaurer** returns to that pattern. Before the
   first save, **Réinitialiser** returns to the example. In `--demo`, saves stay in memory.
+  A concurrent change blocks saving. To discard your draft and reload a newer saved
+  pattern, restore or reset, then close and reopen the editor. Invalid data stays protected.
 
 | Area | Available in Neuron | Limits |
 | --- | --- | --- |
