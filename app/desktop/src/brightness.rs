@@ -311,6 +311,19 @@ fn zone_effects(data: MouseLighting) -> Option<[Option<Effect>; 3]> {
     }
 }
 
+fn effect_label(effect: Option<Effect>) -> String {
+    match effect {
+        Some(Effect::Static([r, g, b])) => format!("#{r:02X}{g:02X}{b:02X}"),
+        Some(Effect::Off) => "Éteint".into(),
+        Some(Effect::Breathing) => "Respiration".into(),
+        Some(Effect::Spectrum) => "Spectre".into(),
+        Some(Effect::Wave) => "Vague".into(),
+        Some(Effect::Reactive) => "Réactif".into(),
+        Some(Effect::Other) => "Autre effet".into(),
+        None => "Non lue".into(),
+    }
+}
+
 fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
     let (wheel, logo, extra) = match data {
         MouseLighting::Naga { wheel, logo, plate12 } => {
@@ -329,22 +342,17 @@ fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
             let labels = [("color-wheel", "Molette"), ("color-logo", "Logo"), last];
             for ((id, label), effect) in labels.into_iter().zip(zone_effects(data).unwrap()) {
                 let mut entry = row().gap(px(8.)).child(text(label, 13., t.text)).child(gap());
-                let value = match effect {
-                    Some(Effect::Static([r, g, b])) => {
-                        let color = u32::from_be_bytes([0, r, g, b]);
-                        entry = entry.child(
-                            div().size(px(16.)).rounded(px(4.)).border_1().border_color(rgb(t.dim)).bg(rgb(color)),
-                        );
-                        format!("#{color:06X}")
-                    }
-                    Some(Effect::Off) => "Éteint".into(),
-                    Some(Effect::Breathing) => "Respiration".into(),
-                    Some(Effect::Spectrum) => "Spectre".into(),
-                    Some(Effect::Wave) => "Vague".into(),
-                    Some(Effect::Reactive) => "Réactif".into(),
-                    Some(Effect::Other) => "Autre effet".into(),
-                    None => "Non lue".into(),
-                };
+                let value = effect_label(effect);
+                if let Some(Effect::Static([r, g, b])) = effect {
+                    entry = entry.child(
+                        div()
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(t.dim))
+                            .bg(rgb(u32::from_be_bytes([0, r, g, b]))),
+                    );
+                }
                 panel = panel.child(
                     entry.id(id).test_support().aria_label(format!("{label} · {value}")).child(bold(value, 13., t.sub)),
                 );

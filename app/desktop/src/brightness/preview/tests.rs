@@ -264,6 +264,138 @@ fn lighting_preview_animation_preserves_fixed_designs_and_scales_brightness() {
 }
 
 #[gpui_kit::test]
+fn lighting_comparison_distinguishes_rgb_effect_type_and_unknown_values(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        w.click("device-settings", cx);
+        w.click("mouse-lighting", cx);
+        assert!(w.try_find("lighting-compare").is_none());
+        w.click("read-colors", cx);
+        let prior = view.read(cx).modal.clone();
+        w.click("lighting-compare", cx);
+        assert_eq!(w.find(("comparison-light", 0usize)).label(), Some("Molette · #27C398 · #28D891 · RVB différent"));
+        assert!(w.find(("comparison-light", 2usize)).label().unwrap().ends_with("Non comparable"));
+        assert!(w.try_find("read-colors").is_none());
+        w.click("lighting-read", cx);
+        assert!(view.read(cx).modal == prior);
+        w.click("import-colors", cx);
+        assert!(w.try_find("lighting-compare").is_none());
+        w.click("confirm-import", cx);
+        w.click(("light-zone", 1usize), cx);
+        w.click("light-hex", cx);
+        w.press("cmd-a", cx);
+        w.input("#AB", cx);
+        w.click("lighting-compare", cx);
+        assert!(w.find(("comparison-light", 0usize)).label().unwrap().ends_with("Même RVB"));
+        assert!(w.find(("comparison-light", 1usize)).label().unwrap().ends_with("À corriger · Non comparable"));
+        w.click("lighting-preview", cx);
+        let d = design(&view, cx);
+        assert_eq!(d.selected, 1);
+        assert_eq!(d.fields[1].hex.read(cx).value().as_ref(), "#AB");
+        assert!(d.fields.iter().all(|f| f.saved.is_none()));
+        w.click("lighting-read", cx);
+        w.click("read-brightness", cx);
+        w.click("lighting-compare", cx);
+        assert_eq!(w.find(("comparison-light", 1usize)).label(), Some("Logo · 96 · 0x60 · 80 % · Unités différentes"));
+        assert!(w.find("comparison-light-context").label().unwrap().contains("Profil 1"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_comparison_uses_the_explicit_plate_and_does_not_infer_rgb(cx: &mut TestAppContext) {
+    use neuron_devices::razer::brightness::Effect;
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open(w, cx);
+        w.click(("light-motion", 1usize), cx);
+        w.click(("light-zone", 1usize), cx);
+        w.click("light-hex", cx);
+        w.press("cmd-a", cx);
+        w.input("#AB", cx);
+        w.click("light-toggle", cx);
+        assert!(design(&view, cx).fields[1].value(cx).is_none());
+        w.click("lighting-read", cx);
+        view.update(cx, |studio, cx| {
+            let Some(Op::Brightness(_, state)) = &mut studio.modal else { panic!() };
+            *state =
+                State::Ready(MouseLighting::NagaColors { wheel: Effect::Breathing, logo: Effect::Off, plate12: None });
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("lighting-compare", cx);
+        assert!(w.find("comparison-light-context").label().unwrap().contains("expérimentale"));
+        assert_eq!(
+            w.find(("comparison-light", 0usize)).label(),
+            Some("Molette · Respiration · Respiration · #28D891 · Même type d’effet")
+        );
+        assert!(w.find(("comparison-light", 1usize)).label().unwrap().ends_with("Éteint des deux côtés"));
+        assert_eq!(
+            w.find(("comparison-light", 2usize)).label(),
+            Some("Plaque 12 · Non lue · Masquée · Non comparable")
+        );
+        w.click("lighting-read", cx);
+        w.click("read-colors", cx);
+        w.click("lighting-compare", cx);
+        assert!(w.find(("comparison-light", 2usize)).label().unwrap().contains("#FA68C4"));
+        assert!(w.find(("comparison-light", 2usize)).bounds().bottom() <= w.viewport_size().height);
+        w.click("lighting-read", cx);
+        w.click("read-brightness", cx);
+        w.click("lighting-compare", cx);
+        assert!(w.find("comparison-light-context").label().unwrap().contains("Récepteur HyperSpeed"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_comparison_never_starts_an_io_request_or_reuses_a_stale_profile(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            let mut inv = snapshots::reading(&["razer:B2222"]);
+            let d = &mut inv.devices[0];
+            d.location = Some(42);
+            d.vendor_id = 0x1532;
+            d.product_id = 0x00ab;
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, inv);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-settings", cx);
+        w.click("mouse-lighting", cx);
+        w.click("read-brightness", cx);
+        assert!(w.try_find("lighting-compare").is_none());
+        let token = view.read(cx).live.as_ref().unwrap().preview_token;
+        view.update(cx, |s, cx| {
+            s.finish_brightness(token, Ok(MouseLighting::Basilisk { wheel: 0, logo: 128, underglow: 255 }), cx);
+        });
+        w.render_frame(cx);
+        w.click("lighting-compare", cx);
+        assert!(w.find(("comparison-light", 0usize)).label().unwrap().contains("0x00"));
+        w.click("lighting-preview", cx);
+        w.click("lighting-compare", cx);
+        view.update(cx, |s, cx| {
+            let live = s.live.as_ref().unwrap();
+            assert_eq!(live.preview_token, token);
+            assert_eq!(live.test_scans, 0);
+            assert!(live.test_command.is_none());
+            s.session.units[0].reading.as_mut().unwrap().active = Some(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find(("comparison-light", 0usize)).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn lighting_preview_import_confirms_only_fixed_zones_and_preserves_a_hidden_plate(cx: &mut TestAppContext) {
     let (window, view) = interactions::mount(cx, 980., 620.);
     cx.update_window(window, |_, w, cx| {

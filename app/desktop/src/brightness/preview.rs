@@ -1,5 +1,6 @@
 //! Local designs only. The profile preview, device readings and hardware command
 //! queue are deliberately separate from this editor.
+mod comparison;
 mod library;
 use super::*;
 use gpui_kit::component::{
@@ -183,7 +184,8 @@ impl Studio {
         let plate = match &self.modal {
             Some(
                 Op::Brightness(_, State::Ready(data) | State::Import(data))
-                | Op::LightingPreview(_, State::Ready(data)),
+                | Op::LightingPreview(_, State::Ready(data))
+                | Op::LightingComparison(_, data),
             ) => match data {
                 MouseLighting::Naga { plate12, .. } => plate12.is_some(),
                 MouseLighting::NagaColors { plate12, .. } => plate12.is_some(),
@@ -195,32 +197,65 @@ impl Studio {
     }
 
     pub(crate) fn lighting_tabs(&self, target: &LightingTarget, state: &State, cx: &Context<Self>) -> Div {
-        let preview = matches!(self.modal, Some(Op::LightingPreview(..)));
+        #[derive(Clone, Copy, PartialEq)]
+        enum Tab {
+            Read,
+            Preview,
+            Compare,
+        }
+        let current = match self.modal {
+            Some(Op::LightingPreview(..)) => Tab::Preview,
+            Some(Op::LightingComparison(..)) => Tab::Compare,
+            _ => Tab::Read,
+        };
         let t = self.theme;
         let mut tabs = segments(t);
-        for (id, label, local) in [("lighting-read", "Lecture", false), ("lighting-preview", "Aperçu local", true)] {
-            let selected = preview == local;
+        for (id, label, tab) in [
+            ("lighting-read", "Lecture", Tab::Read),
+            ("lighting-preview", "Aperçu local", Tab::Preview),
+            ("lighting-compare", "Comparer", Tab::Compare),
+        ] {
+            if tab == Tab::Compare && (!matches!(state, State::Ready(_)) || self.lighting.1.is_open()) {
+                continue;
+            }
+            let selected = current == tab;
             let target = target.clone();
+            let original = self.modal.clone();
+            let state = state.clone();
             let enabled = !matches!(state, State::Loading(_) | State::Import(_))
-                && self.brightness_target().as_ref() == Some(&target);
+                && self.brightness_target().as_ref() == Some(&target)
+                && (tab != Tab::Compare || self.can_read_brightness(&target));
             tabs = tabs.child(
-                segment_with_enabled(t, selected, enabled, id, label, cx, move |s, w, cx| {
-                    if selected || s.brightness_target().as_ref() != Some(&target) {
+                segment_with_click(t, selected, enabled, id, label, cx, move |s, event, w, cx| {
+                    if selected
+                        || !enabled
+                        || event.click_count() != 1
+                        || s.modal != original
+                        || s.brightness_target().as_ref() != Some(&target)
+                    {
                         return;
                     }
-                    match s.modal.clone() {
-                        Some(Op::Brightness(shown, state))
-                            if local && shown == target && !matches!(state, State::Loading(_) | State::Import(_)) =>
-                        {
-                            s.prepare_design(&shown, w, cx);
-                            s.open_op(Op::LightingPreview(target.clone(), state), w, cx);
-                        }
-                        Some(Op::LightingPreview(shown, state)) if !local && shown == target => {
+                    let op = match tab {
+                        Tab::Read => {
                             s.lighting.close_library();
-                            s.open_op(Op::Brightness(target.clone(), state), w, cx);
+                            Op::Brightness(target.clone(), state.clone())
                         }
-                        _ => {}
-                    }
+                        Tab::Preview => {
+                            s.prepare_design(&target, w, cx);
+                            Op::LightingPreview(target.clone(), state.clone())
+                        }
+                        Tab::Compare => {
+                            let State::Ready(data) = state else { return };
+                            if s.lighting.1.is_open() || !s.can_read_brightness(&target) {
+                                return;
+                            }
+                            if current == Tab::Read {
+                                s.prepare_design(&target, w, cx);
+                            }
+                            Op::LightingComparison(target.clone(), data)
+                        }
+                    };
+                    s.open_op(op, w, cx);
                 })
                 .px(px(11.))
                 .child(bold(label, 13., t.segment_ink(selected))),
