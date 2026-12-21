@@ -196,6 +196,10 @@ fn live_lighting_slider_alone_preserves_the_existing_effect(cx: &mut TestAppCont
     cx.update_window(window, |_, w, cx| {
         w.render_frame(cx);
         w.click("device-lighting", cx);
+        w.click("lighting-read", cx);
+        w.click("read-colors", cx);
+        w.click("import-colors", cx);
+        w.click("confirm-import", cx);
         w.click("light-slider", cx);
         w.click("light-save", cx);
         w.click("light-review", cx);
@@ -261,6 +265,39 @@ fn live_lighting_copy_includes_color_changes_to_other_zones(cx: &mut TestAppCont
         let Some(Op::ReviewLighting(review)) = &s.modal else { panic!() };
         let edit = s.lighting_edit(review, cx).unwrap();
         assert!(edit.changes.iter().all(|v| v.color == Some([255, 134, 59]) && v.level.is_some()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn live_lighting_import_then_plate_copy_reviews_only_the_copied_colors(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.session.expand_demo();
+            studio.session.select_slot(2);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("device-lighting", cx);
+        w.click("lighting-read", cx);
+        w.click("read-colors", cx);
+        w.click("import-colors", cx);
+        w.click("confirm-import", cx);
+        w.click(("light-zone", 2usize), cx);
+        w.click("light-slider", cx);
+        assert!(w.try_find("light-review").is_none());
+        assert!(w.find("light-context").label().unwrap().contains("aperçu seul"));
+        w.click("light-copy", cx);
+        assert!(!w.find("light-context").label().unwrap().contains("aperçu seul"));
+        w.click("light-review", cx);
+        assert_eq!(w.find(("light-scope", 1usize)).selected(), Some(true));
+        let s = view.read(cx);
+        let Some(Op::ReviewLighting(review)) = &s.modal else { panic!() };
+        let edit = s.lighting_edit(review, cx).unwrap();
+        assert_eq!(edit.changes.len(), 3);
+        assert!(edit.changes.iter().all(|v| v.color == Some([0xfa, 0x68, 0xc4]) && v.level.is_none()));
+        assert!(s.lighting.2.is_empty());
     })
     .unwrap();
 }

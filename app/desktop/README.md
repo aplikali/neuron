@@ -653,7 +653,8 @@ To start from a receiver reading, choose **Sur la souris → Lire les effets**.
 **Copier les couleurs dans l’éditeur…** appears only for confirmed static colors.
 Review the affected zones and select **Copier dans l’éditeur** to set those
 zones to **Fixe** with the reported colors. The draft keeps its brightness and
-on/off settings. Other zones and saved designs stay unchanged. Recognized
+on/off settings. Imported colors become the reference for detecting subsequent
+brightness-only edits. Other zones and saved designs stay unchanged. Recognized
 [effect formats](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L572-L596)
 include off, breathing, spectrum, wave and reactive. **Autre effet** indicates
 an unrecognized format. Animated effects never contribute an inferred color.

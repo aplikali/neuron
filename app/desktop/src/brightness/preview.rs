@@ -308,6 +308,9 @@ impl Studio {
             copied: None,
         });
         design.copied = None;
+        for field in &design.fields {
+            field.drag.set(None);
+        }
         if design.selected >= n {
             design.selected = 0;
         }
@@ -330,6 +333,9 @@ impl Studio {
             if let Some(color) = color {
                 f.motion = Motion::Fixed;
                 f.paint(color, w, cx);
+                // The imported color is already on this zone of the mouse.
+                f.initial.color = color;
+                f.initial.motion = Motion::Fixed;
             }
         }
         self.open_op(Op::LightingPreview(target.clone(), State::Ready(data)), w, cx);
@@ -652,10 +658,10 @@ impl Studio {
         let detail = if target.active.is_some() && !self.color_read_available(target) {
             "Récepteur requis pour appliquer"
         } else if naga && index == 2 && !field.enabled {
-            "Allume la plaque et choisis Fixe"
+            "Allume la plaque pour lui appliquer une couleur"
         } else if naga && index == 2 && local {
             "Choisis Fixe pour appliquer à la plaque"
-        } else if naga && index == 2 && field.level_only(cx) {
+        } else if naga && index == 2 && design.level_only(count, cx) {
             "Luminosité de la plaque en aperçu seul"
         } else if local {
             "Animation visible uniquement ici"

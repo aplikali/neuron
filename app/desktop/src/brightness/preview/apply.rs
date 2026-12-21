@@ -34,17 +34,6 @@ impl Field {
     pub(super) fn requested_level(&self, cx: &App) -> u8 {
         if self.enabled { ((u16::from(self.percent(cx)) * 255 + 50) / 100) as u8 } else { 0 }
     }
-
-    // Local saves and cancelled reviews do not reset pending brightness edits.
-    pub(super) fn level_only(&self, cx: &App) -> bool {
-        !self.enabled
-            || self.motion != Motion::Fixed
-            || self.value(cx).is_some_and(|v| {
-                (v.level != self.initial.level || v.enabled != self.initial.enabled)
-                    && v.color == self.initial.color
-                    && v.motion == self.initial.motion
-            })
-    }
 }
 
 fn adjusted(mut value: ZoneLight, edit: ZoneEdit) -> ZoneLight {
@@ -81,18 +70,28 @@ impl LightReview {
 }
 
 impl Design {
-    // The button and the review must agree. Copying one zone can change the
-    // other zones' colors even when the source only changed brightness.
+    // A copy can change the other zones' colors even when the source
+    // only changed brightness. Include unchanged recipients in neither delta.
+    pub(super) fn level_only(&self, count: usize, cx: &App) -> bool {
+        let source = &self.fields[self.selected.min(count - 1)];
+        if !source.enabled || source.motion != Motion::Fixed {
+            return true;
+        }
+        let Some(value) = source.value(cx) else { return false };
+        let fields = if self.copied_to_all(count, cx) { &self.fields[..count] } else { std::slice::from_ref(source) };
+        let color_changed = fields.iter().any(|f| f.initial.color != value.color || f.initial.motion != value.motion);
+        let level_changed = fields.iter().any(|f| f.initial.level != value.level || f.initial.enabled != value.enabled);
+        level_changed && !color_changed
+    }
+
     fn proposal(&self, target: &LiveTarget, count: usize, cx: &App) -> Option<(usize, bool, Mode)> {
         let index = self.selected.min(count - 1);
-        let source = &self.fields[index];
         let plate = target.plate == Some(12);
-        if plate && index == 2 && source.level_only(cx) {
+        let copied = self.copied_to_all(count, cx);
+        let level_only = self.level_only(count, cx);
+        if plate && index == 2 && level_only {
             return None;
         }
-        let copied = self.copied_to_all(count, cx);
-        let level_only =
-            if copied { self.fields[..count].iter().all(|f| f.level_only(cx)) } else { source.level_only(cx) };
         let all = copied && !(plate && level_only);
         let mode = if level_only {
             Mode::Level
@@ -108,7 +107,7 @@ impl Design {
 impl Designs {
     // Reopening, cancelling or inspecting the draft must preserve slider-only
     // intent. Advance the baseline only for settings successfully applied.
-    pub(crate) fn applied(&mut self, edit: &LightingEdit, cx: &App) -> Op {
+    pub(crate) fn applied(&mut self, edit: &LightingEdit) -> Op {
         let target = &edit.before.target.mouse;
         if let Some(design) = self.0.get_mut(&key(target)) {
             for (field, patch) in design.fields.iter_mut().zip(&edit.changes) {
@@ -116,9 +115,13 @@ impl Designs {
                     field.initial.color = u32::from_be_bytes([0, r, g, b]);
                     field.initial.motion = Motion::Fixed;
                 }
-                if patch.level.is_some() {
-                    field.initial.level = field.percent(cx);
-                    field.initial.enabled = field.enabled;
+                if let Some(level) = patch.level {
+                    // Turning a zone off preserves the draft slider. Zero is
+                    // also a valid value for an enabled slider.
+                    field.initial.enabled = level != 0 || field.enabled;
+                    if field.initial.enabled {
+                        field.initial.level = percent(level);
+                    }
                 }
             }
         }
@@ -354,7 +357,7 @@ impl Studio {
                 *value = adjusted(*value, *patch);
             }
             self.lighting.2.insert(key(&frame.target.mouse), frame);
-            let done = self.lighting.applied(edit, cx);
+            let done = self.lighting.applied(edit);
             self.open_op(done, w, cx);
         } else {
             self.run(neuron_runtime::HardwareCommand::LiveLighting(Box::new(edit.clone())), cx);
@@ -422,7 +425,7 @@ impl Studio {
             .child(row().child(bold("Zones", 13., t.text)).child(gap()).child(scope))
             .child(if plate && review.mode == Mode::Color {
                 row().child(bold("Couleur fixe uniquement", 13., t.text)).child(gap()).child(text(
-                    "La luminosité de la plaque 12 reste inchangée.",
+                    "La luminosité de chaque zone reste inchangée.",
                     13.,
                     t.sub,
                 ))
