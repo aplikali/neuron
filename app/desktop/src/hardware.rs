@@ -459,7 +459,9 @@ impl Studio {
                     self.modal = Some(Op::Error(format!("Le profil {number} a été créé. Actualise pour le relire.")));
                 }
             }
-            Ok(None) if matches!(command, Cmd::LiveLighting(_)) => self.modal = Some(Op::LightingApplied),
+            Ok(None) if let Cmd::LiveLighting(edit) = command => {
+                self.modal = Some(Op::LightingApplied(edit.before.target.mouse))
+            }
             Ok(None) if let Cmd::SavePresets(target, _) = command => {
                 self.modal = Some(Op::PresetsSaved(target.profile));
             }
@@ -503,6 +505,19 @@ impl Studio {
                     .hover(move |d| d.bg(rgb(t.hover)))
                     .tooltip(|w, cx| Tooltip::new("Renommer l’appareil").build(w, cx))
                     .child(icon("pen-line", 15., t.sub)),
+            );
+        }
+        if let Some(target) = self.brightness_target() {
+            title = title.child(
+                button_with_click("device-lighting", "Éclairage", cx, move |studio, event, w, cx| {
+                    if event.click_count() == 1 {
+                        studio.open_lighting(&target, w, cx);
+                    }
+                })
+                .size(px(28.))
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .tooltip(|w, cx| Tooltip::new("Éclairage").build(w, cx))
+                .child(icon("sun", 16., t.sub)),
             );
         }
         if self.page == Page::Configure && !r.urls.is_empty() {

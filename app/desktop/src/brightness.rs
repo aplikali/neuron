@@ -46,26 +46,67 @@ impl Studio {
                 .is_some_and(|p| p.slots.iter().any(|slot| matches!(slot.state, razer::Load::Pending(_))))
     }
 
+    pub(super) fn open_lighting(&mut self, target: &LightingTarget, w: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.is_none() && !self.is_saving() && self.brightness_target().as_ref() == Some(target) {
+            self.prepare_design(target, w, cx);
+            self.open_op(Op::LightingPreview(target.clone(), State::Unread), w, cx);
+        }
+    }
+
+    pub(super) fn lighting_done(&self, target: &LightingTarget, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let msg = if self.live.is_none() {
+            "Simulation terminée. Aucun appareil n’a été modifié."
+        } else {
+            "Éclairage appliqué et vérifié. Le profil enregistré reste intact."
+        };
+        let mut actions = row().gap(px(8.)).justify_end();
+        if self.brightness_target().as_ref() == Some(target) {
+            let target = target.clone();
+            actions = actions.child(
+                button_with_click("adjust-lighting", "Continuer à modifier", cx, move |s, e, w, cx| {
+                    if e.click_count() == 1
+                        && matches!(&s.modal, Some(Op::LightingApplied(t)) if t == &target)
+                        && s.brightness_target().as_ref() == Some(&target)
+                        && !s.is_saving()
+                    {
+                        s.close_op(w, cx);
+                        s.open_lighting(&target, w, cx);
+                    }
+                })
+                .h(px(35.))
+                .px(px(12.))
+                .bg(rgb(t.raised))
+                .child(bold("Continuer à modifier", 13., t.text)),
+            );
+        }
+        col().gap(px(18.)).child(text(msg, 13., t.sub)).child(
+            actions.child(
+                button("close-lighting", "Terminer", cx, Self::close_op)
+                    .h(px(35.))
+                    .px(px(14.))
+                    .bg(rgb(t.text))
+                    .child(bold("Terminer", 13., t.bg)),
+            ),
+        )
+    }
+
     pub(super) fn brightness_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let target = self.brightness_target()?;
         let t = self.theme;
         let supported = self.color_read_available(&target);
         Some(
-            button("mouse-lighting", "Éclairage · Lecture, aperçu et réglages", cx, move |s, w, cx| {
-                if s.modal.is_none() && !s.is_saving() && s.brightness_target().as_ref() == Some(&target) {
-                    s.open_op(Op::Brightness(target.clone(), State::Unread), w, cx);
-                }
-            })
-            .w_full()
-            .h(px(34.))
-            .px(px(8.))
-            .gap(px(8.))
-            .hover(move |d| d.bg(rgb(t.raised)))
-            .child(icon("sun", 15., t.sub))
-            .child(bold("Éclairage", 13., t.text))
-            .child(gap())
-            .child(text(if supported { "Lecture et réglages" } else { "Lecture et aperçu" }, 12., t.sub))
-            .child(icon("chevron-right", 14., t.dim)),
+            button("mouse-lighting", "Éclairage", cx, move |s, w, cx| s.open_lighting(&target, w, cx))
+                .w_full()
+                .h(px(34.))
+                .px(px(8.))
+                .gap(px(8.))
+                .hover(move |d| d.bg(rgb(t.raised)))
+                .child(icon("sun", 15., t.sub))
+                .child(bold("Éclairage", 13., t.text))
+                .child(gap())
+                .child(text(if supported { "Couleur et luminosité" } else { "Aperçu et lecture" }, 12., t.sub))
+                .child(icon("chevron-right", 14., t.dim)),
         )
     }
 
@@ -169,14 +210,12 @@ impl Studio {
         match state {
             State::Unread => {
                 panel = panel.child(text(
-                    if colors && target.active.is_none() {
-                        "Lis la luminosité ou les effets de la molette et du logo. La lecture inclut la plaque à 12 boutons si elle est détectée."
+                    if target.active.is_none() {
+                        "Consulte la molette, le logo et la plaque 12 si elle est en place. Tu pourras reprendre les couleurs fixes dans l’éditeur."
                     } else if colors {
-                        "Lis la luminosité enregistrée ou les effets de la molette, du logo et du contour du socle. Le profil en aperçu ne change pas la lecture."
-                    } else if target.active.is_some() {
-                        "Lis la luminosité enregistrée pour la molette, le logo et le contour du socle. Le profil en aperçu ne change pas cette lecture."
+                        "Les effets sont lus en direct. La luminosité vient du profil actif enregistré sur la souris."
                     } else {
-                        "Lis la luminosité de la molette et du logo. La lecture inclut aussi la plaque latérale à 12 boutons si elle est détectée."
+                        "Par câble, seule la luminosité du profil actif est disponible. Utilise le récepteur HyperSpeed pour appliquer un éclairage."
                     },
                     13., t.text,
                 ));
@@ -231,9 +270,13 @@ impl Studio {
                                 .child(text("Remplacer la couleur et l’effet de ces zones dans le brouillon ? La luminosité et l’état allumé ou éteint seront conservés.", 13., t.sub))
                                 .child(row().justify_end().gap(px(8.))
                                     .child(action("cancel-import", "Annuler", false))
-                                    .child(action("confirm-import", "Importer dans l’aperçu", true)));
+                                    .child(action("confirm-import", "Copier dans l’éditeur", true)));
                         }
-                        panel = panel.child(action("import-colors", "Reprendre les couleurs fixes…", false).w_full());
+                        panel = panel.child(row().justify_end().child(action(
+                            "import-colors",
+                            "Copier les couleurs dans l’éditeur…",
+                            false,
+                        )));
                     }
                 }
             }
@@ -331,7 +374,14 @@ fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
             panel = panel.child(section("Effets et couleurs fixes", t));
             let labels = [("color-wheel", "Molette"), ("color-logo", "Logo"), last];
             for ((id, label), effect) in labels.into_iter().zip(zone_effects(data).unwrap()) {
-                let mut entry = row().gap(px(8.)).child(text(label, 13., t.text)).child(gap());
+                let mut entry = row()
+                    .gap(px(8.))
+                    .h(px(38.))
+                    .px(px(12.))
+                    .rounded(px(8.))
+                    .bg(rgb(t.raised))
+                    .child(bold(label, 13., t.text))
+                    .child(gap());
                 let value = effect_label(effect);
                 if let Some(Effect::Static([r, g, b])) = effect {
                     entry = entry.child(
@@ -351,9 +401,9 @@ fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
         }
     };
     let title = if matches!(data, MouseLighting::Basilisk { .. }) {
-        "Luminosité enregistrée · Octets bruts"
+        "Luminosité du profil actif · Sur 255"
     } else {
-        "Luminosité en direct · Octets bruts"
+        "Luminosité en direct · Sur 255"
     };
     panel = panel.child(section(title, t));
     for (id, label, byte) in
@@ -365,9 +415,27 @@ fn lighting_result(mut panel: Div, data: MouseLighting, t: Palette) -> Div {
                 .id(id)
                 .test_support()
                 .aria_label(format!("{label} · {value}"))
-                .child(text(label, 13., t.text))
-                .child(gap())
-                .child(bold(value, 13., t.sub)),
+                .h(px(38.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .bg(rgb(t.raised))
+                .child(bold(label, 13., t.text).w(px(205.)))
+                .when_some(byte, |row, b| {
+                    row.child(
+                        div()
+                            .h(px(6.))
+                            .flex_1()
+                            .rounded_full()
+                            .bg(rgb(t.stroke))
+                            .child(div().h_full().w(relative(f32::from(b) / 255.)).rounded_full().bg(rgb(t.text))),
+                    )
+                })
+                .child(gap().max_w(px(20.)))
+                .child(
+                    bold(byte.map_or_else(|| "Non lue".into(), |b| format!("{b} / 255")), 13., t.text)
+                        .w(px(78.))
+                        .text_right(),
+                ),
         );
     }
     panel

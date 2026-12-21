@@ -571,10 +571,12 @@ of USB traffic. No profile switch or DPI write is involved.
 
 ### Local lighting previews
 
-Open **Réglages → Éclairage → Aperçu local** on either supported mouse below.
+Click the sun by the mouse name or use **Réglages → Éclairage**. The
+**Personnaliser** editor opens directly without reading or writing lighting.
 Click a zone on the illustration or use the zone selector. **Fixe** shows a
-steady color and **Respiration** fades that color in and out. Choose a swatch
-or type six hexadecimal digits with an optional leading `#`. **Spectre** cycles
+steady color and **Respiration** fades that color in and out. Drag the hue strip, then use the color
+field to adjust saturation and value. You can also pick a swatch or type
+six hexadecimal digits with an optional leading `#`. **Spectre** cycles
 through hues while retaining the previous color for the other modes. The
 animation uses a shared clock, respects reduced motion and stops when the
 preview closes. Adjust brightness from 0 to 100%. **Éteindre** preserves the
@@ -582,7 +584,7 @@ settings for **Allumer**. **Copier sur toutes les zones** copies the selected
 zone's color, animation, brightness and on/off state to the visible zones.
 
 The illustration starts from an example or the last design saved on this Mac.
-The colors and percentages are schematic. The **Lecture** tab keeps its own
+The colors and percentages are schematic. The **Sur la souris** tab keeps its own
 last result while the dialog is open. Opening, editing, saving or restoring
 a preview never queries the mouse or changes its lighting.
 
@@ -600,10 +602,13 @@ a preview never queries the mouse or changes its lighting.
 After a successful reading, **Comparer** shows the last result alongside the
 local draft for each zone. Reading effects compares fixed RGB values or
 animation types. It cannot verify animation colors, timing or brightness.
-A brightness reading shows raw device bytes next to schematic percentages,
-without assuming a conversion. Naga effect readings remain experimental. A plate
+Brightness compares the last raw level with the value Neuron would request
+on the same 0–255 scale. This compares control levels, not perceived intensity.
+The Basilisk reading is from the active stored profile. The Naga reading is
+live, and plate brightness remains preview-only. Naga effect readings remain experimental. A plate
 missing from the reading never exposes a hidden draft. Switch back to
-**Aperçu local** to edit or **Lecture** to request a new reading.
+**Personnaliser** or click a zone's pencil to edit that zone. Use
+**Sur la souris** to request another reading.
 Comparing never makes another request or applies the design.
 
 **Modèles** opens a shared library of up to 32 named designs on this Mac.
@@ -623,7 +628,7 @@ A two-zone design stays a two-zone design even when a 12-button plate is present
 Press Enter to confirm a rename or Escape to cancel the current edit.
 Neither action changes the draft or the saved per-mouse defaults.
 
-In **Modèles → Prédéfinis**, choose a design and review its visible zones.
+In **Ambiances** (also available from **Modèles → Prédéfinis**), choose a design and review its visible zones.
 **Palette** only replaces the colors. A spectrum effect keeps cycling and
 uses the new color when switched back to fixed or breathing mode.
 **Modèle complet** also turns the zones on and sets their effect and brightness.
@@ -644,9 +649,9 @@ Import does not load the design or replace existing work. Only regular JSON
 files up to 8 KiB are accepted. The offline demo simulates both operations
 in memory.
 
-To start from a receiver reading, choose **Lecture → Lire les effets**.
-**Reprendre les couleurs fixes…** appears only for confirmed static colors.
-Review the affected zones and select **Importer dans l’aperçu** to set those
+To start from a receiver reading, choose **Sur la souris → Lire les effets**.
+**Copier les couleurs dans l’éditeur…** appears only for confirmed static colors.
+Review the affected zones and select **Copier dans l’éditeur** to set those
 zones to **Fixe** with the reported colors. The draft keeps its brightness and
 on/off settings. Other zones and saved designs stay unchanged. Recognized
 [effect formats](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L572-L596)
@@ -655,11 +660,17 @@ an unrecognized format. Animated effects never contribute an inferred color.
 
 ### Applying live lighting on HyperSpeed receivers
 
-In **Aperçu local**, select a zone and choose **Appliquer sur la souris…**.
+In **Personnaliser**, select a zone and choose **Appliquer sur la souris…**.
 This reads the current lighting and the active stored profile. Choose the
 selected zone or **Toutes les zones**. Each visible zone uses its own draft.
 For a uniform design, use **Copier sur toutes les zones** first.
-The Naga defaults to color only. Its wheel and logo also support brightness.
+This preselects all zones in the review while the copied values still match
+and the operation is supported on all of them.
+Selecting another zone or reopening the editor resets the scope.
+Changing only the brightness or power of a supported zone since opening the
+editor proposes **Luminosité**, preserving its current effect. Animations
+are preview-only. For a fixed color the Naga otherwise defaults to color only.
+Its wheel and logo also support brightness.
 Only the [12-button side plate](https://www.razer.com/gaming-mice/razer-naga-v3-pro?page=tech-specs)
 has lighting. Its brightness control is unavailable pending verification.
 
@@ -672,6 +683,8 @@ has lighting. Its brightness control is unavailable pending verification.
 - Review the changes, then explicitly click **Appliquer sur la souris**.
   The demo simulates changes in memory. Loading or saving a design, changing
   the selection or comparing zones never sends a write.
+- **Continuer à modifier** reopens the same mouse's draft after success
+  without reusing the previous reading. **Terminer** closes the dialog.
 
 Only the Basilisk V3 Pro (00ab) and Naga V3 Pro (00e8) receivers are eligible.
 On 2026-12-21, direct reports to bank zero were visually confirmed with fixed
@@ -708,11 +721,11 @@ A plate swap never triggers automatic writes. Animations remain local.
 ### Basilisk V3 Pro brightness and effects
 
 On an identified Basilisk V3 Pro over cable (`1532:00aa`) or HyperSpeed
-(`1532:00ab`), open **Réglages → Éclairage → Lecture → Lire la luminosité**.
+(`1532:00ab`), open **Réglages → Éclairage → Sur la souris → Lire la luminosité**.
 **Profil actif** identifies the numbered onboard slot being read, even
 when the editor previews a different slot. Neuron checks the serial number
 and active slot before and after the three reads. A change discards the result.
-The wheel, logo and base strip show raw stored brightness in decimal and hex.
+The wheel, logo and base strip show stored brightness on a 0–255 scale.
 These bytes do not identify the current effect or the color of each LED.
 
 On the **HyperSpeed receiver only**, **Lire les effets** takes a
@@ -734,8 +747,8 @@ Neuron has only been tested in simulation. Use `--demo` and **Réglages → Écl
 ### Naga V3 Pro brightness and effects
 
 On an identified Naga V3 Pro HyperSpeed receiver (`1532:00e8`), open
-**Réglages → Éclairage** and click **Lire la luminosité**. The wheel and logo
-each show a raw byte in decimal and hexadecimal. Neuron checks the fitted plate
+**Réglages → Éclairage → Sur la souris** and click **Lire la luminosité**. The wheel and logo
+each show the raw level on a 0–255 scale. Neuron checks the fitted plate
 during the read and only queries its lighting if it detects the 12-button plate.
 The plate preview in the editor has no effect on this check.
 
@@ -753,7 +766,7 @@ at 12 ms intervals. A timeout ends the inspection. If the mouse is asleep, wake
 it and refresh with ⌘R. Both readings have only been tested in simulation in Neuron.
 
 To try the simulation, run with `--collection`, press **⌘D**, search for **Naga**,
-then choose **Réglages → Éclairage → Lecture → Simuler les effets**.
+then choose **Réglages → Éclairage → Sur la souris → Simuler les effets**.
 
 ### Mouse wheel and power
 

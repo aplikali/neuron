@@ -41,7 +41,7 @@ fn lighting_preview_values_are_strict_and_round_trip() {
 fn open(w: &mut Window, cx: &mut App) {
     w.click("device-settings", cx);
     w.click("mouse-lighting", cx);
-    w.click("lighting-preview", cx);
+    assert!(w.find("light-save").visible());
 }
 
 fn design<'a>(view: &'a Entity<Studio>, cx: &'a App) -> &'a Design {
@@ -56,6 +56,7 @@ fn lighting_preview_validates_saves_and_restores_without_changing_the_reading(cx
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         w.click("read-colors", cx);
         w.click("lighting-preview", cx);
         assert_eq!(w.find("light-context").label(), Some("Simulation · La souris reste inchangée"));
@@ -269,6 +270,7 @@ fn lighting_comparison_distinguishes_rgb_effect_type_and_unknown_values(cx: &mut
     cx.update_window(window, |_, w, cx| {
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         assert!(w.try_find("lighting-compare").is_none());
         w.click("read-colors", cx);
         let prior = view.read(cx).modal.clone();
@@ -296,8 +298,18 @@ fn lighting_comparison_distinguishes_rgb_effect_type_and_unknown_values(cx: &mut
         w.click("lighting-read", cx);
         w.click("read-brightness", cx);
         w.click("lighting-compare", cx);
-        assert_eq!(w.find(("comparison-light", 1usize)).label(), Some("Logo · 96 · 0x60 · 80 % · Unités différentes"));
+        assert_eq!(
+            w.find(("comparison-light", 1usize)).label(),
+            Some("Logo · 96 / 255 · 204 / 255 · 80 % · Plus élevé")
+        );
         assert!(w.find("comparison-light-context").label().unwrap().contains("Profil 1"));
+        w.click(("edit-light-zone", 2usize), cx);
+        assert_eq!(design(&view, cx).selected, 2);
+        assert_eq!(design(&view, cx).fields[1].hex.read(cx).value().as_ref(), "#AB");
+        w.click("light-presets", cx);
+        assert_eq!(w.find("lighting-builtins").selected(), Some(true));
+        w.click("light-library-back", cx);
+        assert_eq!(design(&view, cx).selected, 2);
     })
     .unwrap();
 }
@@ -336,6 +348,7 @@ fn lighting_comparison_uses_the_explicit_plate_and_does_not_infer_rgb(cx: &mut T
             Some("Molette · Respiration · Respiration · #28D891 · Même type d’effet")
         );
         assert!(w.find(("comparison-light", 1usize)).label().unwrap().ends_with("Éteint des deux côtés"));
+        assert!(w.try_find(("edit-light-zone", 2usize)).is_none());
         assert_eq!(
             w.find(("comparison-light", 2usize)).label(),
             Some("Plaque 12 · Non lue · Masquée · Non comparable")
@@ -349,6 +362,8 @@ fn lighting_comparison_uses_the_explicit_plate_and_does_not_infer_rgb(cx: &mut T
         w.click("read-brightness", cx);
         w.click("lighting-compare", cx);
         assert!(w.find("comparison-light-context").label().unwrap().contains("Récepteur HyperSpeed"));
+        assert!(w.find(("comparison-light", 1usize)).label().unwrap().ends_with("0 / 255 · Éteint · Plus faible"));
+        assert!(w.find(("comparison-light", 2usize)).label().unwrap().ends_with("Aperçu seul"));
     })
     .unwrap();
 }
@@ -370,6 +385,7 @@ fn lighting_comparison_never_starts_an_io_request_or_reuses_a_stale_profile(cx: 
         w.render_frame(cx);
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         w.click("read-brightness", cx);
         assert!(w.try_find("lighting-compare").is_none());
         let token = view.read(cx).live.as_ref().unwrap().preview_token;
@@ -378,7 +394,7 @@ fn lighting_comparison_never_starts_an_io_request_or_reuses_a_stale_profile(cx: 
         });
         w.render_frame(cx);
         w.click("lighting-compare", cx);
-        assert!(w.find(("comparison-light", 0usize)).label().unwrap().contains("0x00"));
+        assert!(w.find(("comparison-light", 0usize)).label().unwrap().contains("0 / 255 · 204 / 255"));
         w.click("lighting-preview", cx);
         w.click("lighting-compare", cx);
         view.update(cx, |s, cx| {
@@ -463,7 +479,7 @@ fn lighting_preview_named_designs_copy_only_matching_zones_and_protect_drafts(cx
         w.render_frame(cx);
         open(w, cx);
         w.click(("light-motion", 2usize), cx);
-        assert!(w.find("light-copy").bounds().right() <= w.find("light-save").bounds().right() + gpui_kit::px(1.));
+        assert!(w.find("light-copy").bounds().right() <= w.find("light-review").bounds().right());
         w.click(("light-zone", 1usize), cx);
         w.click(("light-motion", 1usize), cx);
         w.click(("light-swatch", 0usize), cx);
@@ -790,6 +806,7 @@ fn lighting_presets_palette_keeps_effects_brightness_power_and_reading(cx: &mut 
     cx.update_window(window, |_, w, cx| {
         w.click("device-settings", cx);
         w.click("mouse-lighting", cx);
+        w.click("lighting-read", cx);
         w.click("read-colors", cx);
         let original = view.read(cx).modal.clone();
         w.click("lighting-preview", cx);
@@ -849,6 +866,34 @@ fn lighting_presets_recheck_visibility_and_leave_hidden_plate_intact(cx: &mut Te
         w.click("preset-use", cx);
         assert_eq!(design(&view, cx).fields[2].value(cx), side);
         assert_eq!(design(&view, cx).fields[1].value(cx).unwrap().color, 0x1ad9bf);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn lighting_picker_edits_only_the_active_draft_and_rechecks_copy_scope(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        open(w, cx);
+        assert!(w.find("light-review").bounds().bottom() <= w.viewport_size().height);
+        assert!(w.find("light-review").bounds().left() >= w.find("light-save").bounds().right());
+        let before = design(&view, cx).fields[1].value(cx);
+        w.click("light-shade", cx);
+        w.click("light-hue", cx);
+        let picked = design(&view, cx).fields[0].value(cx).unwrap();
+        let [_, r, g, b] = picked.color.to_be_bytes();
+        assert!(r.abs_diff(64) <= 2 && g.abs_diff(128) <= 2 && b.abs_diff(128) <= 2);
+        assert_eq!(picked.level, 80);
+        assert_eq!(design(&view, cx).fields[1].value(cx), before);
+        w.click("light-copy", cx);
+        assert_eq!(design(&view, cx).fields[1].value(cx), Some(picked));
+        w.click(("light-swatch", 1usize), cx);
+        w.click("light-review", cx);
+        assert_eq!(w.find(("light-scope", 0usize)).selected(), Some(true));
+        assert!(w.try_find(("light-delta", 1usize)).is_none());
+        assert!(design(&view, cx).fields.iter().all(|f| f.saved.is_none()));
+        assert!(view.read(cx).lighting.2.is_empty());
     })
     .unwrap();
 }

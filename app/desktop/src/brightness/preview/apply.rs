@@ -29,8 +29,21 @@ fn zone_name(naga: bool, index: usize) -> &'static str {
 fn percent(raw: u8) -> u8 {
     ((u16::from(raw) * 100 + 127) / 255) as u8
 }
-fn raw(level: u8) -> u8 {
-    ((u16::from(level) * 255 + 50) / 100) as u8
+impl Field {
+    pub(super) fn requested_level(&self, cx: &App) -> u8 {
+        if self.enabled { ((u16::from(self.percent(cx)) * 255 + 50) / 100) as u8 } else { 0 }
+    }
+
+    // Local saves do not change what the user adjusted since opening the editor.
+    fn level_only(&self, cx: &App) -> bool {
+        !self.enabled
+            || self.motion != Motion::Fixed
+            || self.value(cx).is_some_and(|v| {
+                (v.level != self.initial.level || v.enabled != self.initial.enabled)
+                    && v.color == self.initial.color
+                    && v.motion == self.initial.motion
+            })
+    }
 }
 
 fn adjusted(mut value: ZoneLight, edit: ZoneEdit) -> ZoneLight {
@@ -43,8 +56,27 @@ fn adjusted(mut value: ZoneLight, edit: ZoneEdit) -> ZoneLight {
     value
 }
 
-fn label(value: ZoneLight) -> String {
-    format!("{} · {} % ({})", effect_label(decode_effect(value.effect)), percent(value.level), value.level)
+fn label(value: ZoneLight, exact: bool) -> String {
+    let effect = effect_label(decode_effect(value.effect));
+    if exact { format!("{effect} · {}/255", value.level) } else { format!("{effect} · {} %", percent(value.level)) }
+}
+
+fn sample(value: ZoneLight, label: String, t: Palette) -> Div {
+    let dot = div().size(px(16.)).rounded_full().border_1().border_color(rgb(t.stroke));
+    let dot = match decode_effect(value.effect) {
+        Some(Effect::Static([r, g, b])) => dot.bg(rgb(u32::from_be_bytes([0, r, g, b]))),
+        Some(Effect::Spectrum) => {
+            dot.bg(linear_gradient(120., linear_color_stop(rgb(0xfa68c4), 0.), linear_color_stop(rgb(0x32d4f4), 1.)))
+        }
+        _ => dot.bg(rgb(t.panel)),
+    };
+    row().gap(px(8.)).child(dot).child(text(label, 13., t.text))
+}
+
+impl LightReview {
+    fn includes_plate(&self) -> bool {
+        self.target.plate == Some(12) && (self.all || self.selected == 2)
+    }
 }
 
 impl Designs {
@@ -114,7 +146,19 @@ impl Studio {
     ) -> Option<impl IntoElement + use<>> {
         let target = self.live_light_target(mouse)?;
         let t = self.theme;
-        let title = if self.live.is_none() { "Simuler…" } else { "Appliquer sur la souris…" };
+        let design = self.lighting.0.get(&key(mouse))?;
+        let index = design.selected.min(self.zone_count() - 1);
+        let field = &design.fields[index];
+        let only_level = !field.enabled || field.motion != Motion::Fixed;
+        if only_level && target.plate == Some(12) && index == 2 {
+            return None;
+        }
+        let title = match (self.live.is_none(), only_level) {
+            (true, true) => "Simuler la luminosité…",
+            (true, false) => "Simuler…",
+            (false, true) => "Appliquer la luminosité…",
+            (false, false) => "Appliquer sur la souris…",
+        };
         let original = self.modal.clone();
         Some(
             button_with_click("light-review", title, cx, move |s, event, w, cx| {
@@ -127,9 +171,10 @@ impl Studio {
             })
             .h(px(34.))
             .px(px(12.))
-            .bg(rgb(t.raised))
-            .hover(move |d| d.bg(rgb(t.hover)))
-            .child(bold(title, 13., t.text)),
+            .bg(rgb(t.text))
+            .hover(|d| d.opacity(0.9))
+            .child(bold(title, 13., t.bg))
+            .child(icon("arrow-right", 14., t.bg)),
         )
     }
 
@@ -143,19 +188,24 @@ impl Studio {
         let Some(design) = self.lighting.0.get(&key(&target.mouse)) else { return };
         let selected = design.selected.min(count - 1);
         let field = &design.fields[selected];
-        let mode = if target.plate.is_some() {
+        let level_only = field.level_only(cx);
+        let all = design.copied_to_all(count, cx) && (target.plate != Some(12) || !level_only);
+        let plate = target.plate == Some(12) && (all || selected == 2);
+        let mode = if plate {
             Mode::Color
-        } else if field.enabled && field.motion == Motion::Fixed {
-            Mode::Both
-        } else {
+        } else if level_only {
             Mode::Level
+        } else if target.plate.is_some() {
+            Mode::Color
+        } else {
+            Mode::Both
         };
         let mut review = LightReview {
             token: 0,
             target: target.clone(),
             previous: previous.clone(),
             selected,
-            all: false,
+            all,
             mode,
             frame: None,
         };
@@ -214,7 +264,7 @@ impl Studio {
         {
             return Err("La souris ou la plaque a changé. Actualise avec ⌘R.");
         }
-        let includes_plate = target.plate == Some(12) && (review.all || review.selected == 2);
+        let includes_plate = review.includes_plate();
         if includes_plate && review.mode != Mode::Color {
             return Err(
                 "Luminosité de la plaque 12 non vérifiée. Choisis « Couleur » ou sélectionne le logo ou la molette.",
@@ -229,7 +279,7 @@ impl Studio {
             if review.mode != Mode::Level {
                 if !field.enabled || field.motion != Motion::Fixed {
                     return Err(if includes_plate {
-                        "Choisis « Fixe » et allume chaque zone à colorer dans l’aperçu de la Naga."
+                        "Pour inclure la plaque, choisis « Fixe » et allume les zones à colorer dans l’éditeur."
                     } else {
                         "Choisis « Fixe » et allume chaque zone à colorer, ou règle seulement la luminosité."
                     });
@@ -239,7 +289,7 @@ impl Studio {
                 edit.color = Some([r, g, b]);
             }
             if review.mode != Mode::Color {
-                edit.level = Some(if field.enabled { raw(field.percent(cx)) } else { 0 });
+                edit.level = Some(field.requested_level(cx));
             }
         }
         Ok(LightingEdit { before: frame.clone(), changes })
@@ -277,7 +327,7 @@ impl Studio {
                 *value = adjusted(*value, *patch);
             }
             self.lighting.2.insert(key(&frame.target.mouse), frame);
-            self.open_op(Op::LightingApplied, w, cx);
+            self.open_op(Op::LightingApplied(expected.target.mouse.clone()), w, cx);
         } else {
             self.run(neuron_runtime::HardwareCommand::LiveLighting(Box::new(edit.clone())), cx);
         }
@@ -318,12 +368,16 @@ impl Studio {
                 .child(bold(name, 13., t.segment_ink(selected))),
             );
         }
+        let plate = review.includes_plate();
         let mut options = segments(t);
         for (i, (name, mode)) in
             [("Couleur et luminosité", Mode::Both), ("Couleur", Mode::Color), ("Luminosité", Mode::Level)]
                 .into_iter()
                 .enumerate()
         {
+            if plate && mode != Mode::Color {
+                continue;
+            }
             let original = review.clone();
             let selected = review.mode == mode;
             options = options.child(
@@ -338,7 +392,15 @@ impl Studio {
         }
         panel = panel
             .child(row().child(bold("Zones", 13., t.text)).child(gap()).child(scope))
-            .child(row().child(bold("Réglage", 13., t.text)).child(gap()).child(options))
+            .child(if plate && review.mode == Mode::Color {
+                row().child(bold("Couleur fixe uniquement", 13., t.text)).child(gap()).child(text(
+                    "La luminosité de la plaque 12 reste inchangée.",
+                    13.,
+                    t.sub,
+                ))
+            } else {
+                row().child(bold("Réglage", 13., t.text)).child(gap()).child(options)
+            })
             .child(line(t));
         let result = self.lighting_edit(review, cx);
         let mut rows = col().gap(px(5.));
@@ -347,7 +409,7 @@ impl Studio {
                 row()
                     .px(px(8.))
                     .child(text("Zone", 12., t.sub).w(px(150.)))
-                    .child(text("Actuel · % (0–255)", 12., t.sub).w(px(222.)))
+                    .child(text("Avant", 12., t.sub).w(px(248.)))
                     .child(text("Après application", 12., t.sub)),
             );
             for (i, (&value, &change)) in frame.live.iter().zip(&edit.changes).enumerate() {
@@ -356,8 +418,9 @@ impl Studio {
                 }
                 let name = zone_name(naga, i);
                 let next = adjusted(value, change);
-                let old = label(value);
-                let new = if value == next { "Inchangée".into() } else { label(next) };
+                let exact = value.level != next.level && percent(value.level) == percent(next.level);
+                let old = label(value, exact);
+                let new = if value == next { "Inchangée".into() } else { label(next, exact) };
                 rows = rows.child(
                     row()
                         .id(("light-delta", i))
@@ -368,8 +431,9 @@ impl Studio {
                         .px(px(8.))
                         .bg(rgb(t.raised))
                         .child(bold(name, 13., t.text).w(px(150.)))
-                        .child(text(old, 13., t.sub).w(px(222.)))
-                        .child(bold(new, 13., t.text)),
+                        .child(sample(value, old, t).w(px(214.)))
+                        .child(div().w(px(34.)).when(value != next, |d| d.child(icon("arrow-right", 14., t.sub))))
+                        .child(if value == next { text(new, 13., t.sub) } else { sample(next, new, t) }),
                 );
             }
         }
@@ -380,27 +444,27 @@ impl Studio {
             _ => "Neuron sauvegarde l’état initial sans restauration automatique. Chaque changement est vérifié.",
         };
         let warning = if naga {
-            "Un changement de plaque ou de profil peut réinitialiser l’éclairage. Actualise avec ⌘R avant de le réappliquer."
+            "Le profil reste intact. Changer de plaque ou de profil peut réinitialiser l’éclairage."
         } else {
-            "Le profil enregistré reste intact. L’éclairage peut changer à la reconnexion ou au changement de profil."
+            "Le profil reste intact. L’éclairage peut changer à la reconnexion ou au changement de profil."
         };
         panel = panel
             .child(rows)
             .child(text(note, 13., t.text).id("light-review-note").test_support().aria_label(note))
-            .child(text(warning, 13., t.sub))
+            .when(!demo, |p| p.child(text(warning, 13., t.sub)))
             .child(line(t));
         let original = review.clone();
         let mut footer = row()
             .gap(px(10.))
             .child(
-                button("light-back", "Retour à l’aperçu", cx, move |s, w, cx| {
+                button("light-back", "Modifier", cx, move |s, w, cx| {
                     if matches!(&s.modal, Some(Op::ReviewLighting(r)) if **r == original) {
                         s.open_op(Op::LightingPreview(original.target.mouse.clone(), original.previous.clone()), w, cx);
                     }
                 })
                 .h(px(35.))
                 .px(px(10.))
-                .child(bold("Retour à l’aperçu", 13., t.sub)),
+                .child(bold("Modifier", 13., t.sub)),
             )
             .child(gap());
         if let Ok(edit) = result

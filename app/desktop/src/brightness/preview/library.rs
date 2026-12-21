@@ -166,7 +166,7 @@ impl Library {
 }
 
 impl Studio {
-    pub(crate) fn open_lighting_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_lighting_library(&mut self, builtins: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(Op::LightingPreview(target, _)) = &self.modal else { return };
         if self.brightness_target().as_ref() != Some(target) || self.lighting.1.is_open() {
             return;
@@ -186,7 +186,7 @@ impl Studio {
         .detach();
         let models = self.preferences.lighting_models().as_deref().and_then(decode);
         self.lighting.1.panel = Some(Panel {
-            builtins: false,
+            builtins,
             name,
             models,
             confirm: None,
@@ -422,7 +422,7 @@ impl Studio {
             row()
                 .gap(px(12.))
                 .child(
-                    button_with_click("light-library-back", "Retour à l’aperçu", cx, act(Action::Back))
+                    button_with_click("light-library-back", "Retour à l’éditeur", cx, act(Action::Back))
                         .px(px(10.))
                         .h(px(32.))
                         .bg(rgb(t.raised))
@@ -719,7 +719,7 @@ mod tests {
         cx.update_window(window, |_, w, cx| {
             w.click("device-settings", cx);
             w.click("mouse-lighting", cx);
-            w.click("lighting-preview", cx);
+            assert!(w.find("light-save").visible());
             w.click("light-library", cx);
             w.click("light-library-name", cx);
             w.input("Aube", cx);

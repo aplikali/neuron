@@ -4,7 +4,7 @@ use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
 fn open_review(w: &mut Window, cx: &mut App) {
     w.click("device-settings", cx);
     w.click("mouse-lighting", cx);
-    w.click("lighting-preview", cx);
+    assert!(w.find("light-save").visible());
 }
 
 #[gpui_kit::test]
@@ -19,16 +19,20 @@ fn live_lighting_demo_is_local_and_supports_all_or_selected_zones(cx: &mut TestA
         w.render_frame(cx);
         open_review(w, cx);
         w.click(("light-zone", 2usize), cx);
+        w.click(("light-motion", 1usize), cx);
+        assert!(w.try_find("light-review").is_none());
+        w.click(("light-motion", 0usize), cx);
         w.click("light-hex", cx);
         w.press("cmd-a", cx);
         w.input("#FF0080", cx);
         w.click("light-review", cx);
         assert!(w.try_find(("light-delta", 0usize)).is_none());
         assert!(w.find(("light-delta", 2usize)).label().unwrap().contains("#FF0080"));
-        assert_eq!(w.find(("light-mode", 1usize)).selected(), Some(true));
-        w.click(("light-mode", 2usize), cx);
-        assert!(w.try_find("apply-light").is_none());
-        w.click(("light-mode", 1usize), cx);
+        assert!(w.try_find(("light-mode", 2usize)).is_none());
+        // The guard must also reject a stale level intent even with no control.
+        let Some(Op::ReviewLighting(mut blocked)) = view.read(cx).modal.clone() else { panic!() };
+        blocked.mode = super::Mode::Level;
+        assert!(view.read(cx).lighting_edit(&blocked, cx).is_err());
         w.press("enter", cx);
         assert!(view.read(cx).lighting.2.is_empty());
         w.click("apply-light", cx);
@@ -36,11 +40,12 @@ fn live_lighting_demo_is_local_and_supports_all_or_selected_zones(cx: &mut TestA
         assert_eq!(last.live[..2], last.stored[..2]);
         assert_eq!(last.live[2].level, 128);
         assert_eq!(last.live[2].effect, fixed([255, 0, 128]));
-        w.click("close-lighting", cx);
-        open_review(w, cx);
+        w.click("adjust-lighting", cx);
+        assert!(w.find(("light-zone", 2usize)).selected().unwrap());
+        assert!(w.try_find("lighting-compare").is_none());
         w.click("light-copy", cx);
         w.click("light-review", cx);
-        w.click(("light-scope", 1usize), cx);
+        assert_eq!(w.find(("light-scope", 1usize)).selected(), Some(true));
         assert!(w.find("apply-light").bounds().bottom() <= w.viewport_size().height);
         assert!(w.find(("light-delta", 0usize)).visible());
         w.click("apply-light", cx);
@@ -168,6 +173,25 @@ fn live_lighting_basilisk_can_change_levels_without_replacing_effects(cx: &mut T
         let last = view.read(cx).lighting.2.values().next().unwrap();
         assert_eq!(last.live.len(), 3);
         assert!(last.live.iter().zip(&last.stored).all(|(a, b)| a.effect == b.effect && a.level == 204));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn live_lighting_slider_alone_preserves_the_existing_effect(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("device-lighting", cx);
+        w.click("light-slider", cx);
+        w.click("light-save", cx);
+        w.click("light-review", cx);
+        assert_eq!(w.find(("light-mode", 2usize)).selected(), Some(true));
+        w.click("apply-light", cx);
+        let frame = view.read(cx).lighting.2.values().next().unwrap();
+        assert_ne!(frame.live[0].level, frame.stored[0].level);
+        assert_eq!(frame.live[0].effect, frame.stored[0].effect);
+        assert_eq!(frame.live[1..], frame.stored[1..]);
     })
     .unwrap();
 }
