@@ -69,7 +69,7 @@ Windows support, sharing the same configuration, is planned.
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Razer Naga V3 Pro           | Onboard profiles, mapping editor and 2, 6 or 12-button side plates                                                               |
 | Razer Basilisk V3 Pro       | Status, onboard profiles and buttons, model and drawing (receiver or cable); status, profiles and buttons over Bluetooth |
-| Razer Tartarus V2 Pro       | Onboard profiles, keyboard diagram, stick directions and XInput click                                                              |
+| Razer Tartarus V2 Pro       | Onboard profiles, key layout, stick directions, XInput click and [global lighting](app/desktop#tartarus-v2-pro-lighting-and-controls)                                                              |
 | Razer Tartarus Pro          | Model and drawing (keeps no key settings of its own)                                                                     |
 | Dygma Defy (wired/wireless) | Firmware, battery of each half, active layer, drawn from keymap                                                          |
 | Built-in Mac keyboard       | [Search and map keys in Neuron profiles](app/desktop#built-in-mac-keyboard) on supported internal transports              |

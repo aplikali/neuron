@@ -5,7 +5,7 @@ use editor::Op;
 use gpui_kit::base::TestSupportExt;
 use neuron_devices::razer::brightness::Effect;
 use neuron_io::{LightingRead, LightingTarget, MouseLighting};
-pub(super) use preview::{Designs, LightReview};
+pub(super) use preview::{Designs, LightReview, PadReview};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum State {
@@ -113,7 +113,7 @@ impl Studio {
         let target = self.lighting_entry()?;
         let t = self.theme;
         let (id, detail) = match &target {
-            LightingEntry::Pad(_) => ("pad-lighting", "Aperçu local"),
+            LightingEntry::Pad(_) => ("pad-lighting", "Touches et pavé"),
             LightingEntry::Mouse(mouse) => (
                 "mouse-lighting",
                 if self.color_read_available(mouse) { "Couleur et luminosité" } else { "Aperçu et lecture" },

@@ -4,6 +4,7 @@ use super::report::{Command, commands};
 use neuron_core::Key;
 
 mod edit;
+pub mod lighting;
 pub use edit::{AnalogPreview, StickAction, StickChange};
 
 /// Observed in Synapse and on firmware 1.02. This does not describe the center button.

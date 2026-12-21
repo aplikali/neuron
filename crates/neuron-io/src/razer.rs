@@ -8,6 +8,46 @@ use std::time::Duration;
 use hidapi::{HidApi, HidDevice};
 use neuron_devices::razer::report::{Command, REPORT_LEN, Reply, Status, TRANSACTION_ID, commands};
 
+/// Lighting only uses the known USB control interface. Never probe another path.
+pub(crate) fn lighting_interface(api: &HidApi, pid: u16, port: u32) -> Option<HidDevice> {
+    use hidapi::BusType;
+    use neuron_devices::razer::{VENDOR_ID, control_interface};
+    let mut paths = api
+        .device_list()
+        .filter(|d| {
+            (d.vendor_id(), d.product_id()) == (VENDOR_ID, pid)
+                && matches!(d.bus_type(), BusType::Usb)
+                && Some(d.interface_number()) == control_interface(pid)
+                && location(d.path()) == Some(port)
+        })
+        .map(|d| d.path());
+    let path = paths.next()?;
+    // hidapi may list several collections for the same interface.
+    if paths.any(|other| other != path) {
+        return None;
+    }
+    api.open_path(path).ok()
+}
+
+pub(crate) fn lighting_replies(
+    device: &HidDevice,
+    report: [u8; REPORT_LEN],
+) -> Option<impl Iterator<Item = [u8; REPORT_LEN]> + '_> {
+    // Send once. Pending or delayed responses only trigger another GET.
+    let mut out = [0; REPORT_LEN + 1];
+    out[1..].copy_from_slice(&report);
+    device.send_feature_report(&out).ok()?;
+    Some(std::iter::from_fn(move || {
+        std::thread::sleep(Duration::from_millis(12));
+        let mut buf = [0; REPORT_LEN + 1];
+        let n = device.get_feature_report(&mut buf).ok()?;
+        if n != buf.len() || buf[0] != 0 {
+            return None;
+        }
+        buf[1..].try_into().ok()
+    }))
+}
+
 #[derive(Debug)]
 pub enum Error {
     Hid(hidapi::HidError),
