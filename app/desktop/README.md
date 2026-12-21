@@ -666,9 +666,11 @@ selected zone or **Toutes les zones**. Each visible zone uses its own draft.
 For a uniform design, use **Copier sur toutes les zones** first.
 This preselects all zones in the review while the copied values still match
 and the operation is supported on all of them.
-Selecting another zone or reopening the editor resets the scope.
-Changing only the brightness or power of a supported zone since opening the
-editor proposes **Luminosité**, preserving its current effect. Animations
+Selecting another zone, changing tabs or reopening the editor resets the scope.
+Changing only brightness or power proposes **Luminosité**, preserving the
+effect. Cancelling and reopening keeps this intent. A copy takes changes to
+the other zones into account. A brightness-only edit on the Naga plate
+stays local and cannot start a review. Animations
 are preview-only. For a fixed color the Naga otherwise defaults to color only.
 Its wheel and logo also support brightness.
 Only the [12-button side plate](https://www.razer.com/gaming-mice/razer-naga-v3-pro?page=tech-specs)

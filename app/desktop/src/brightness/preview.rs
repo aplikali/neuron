@@ -155,7 +155,8 @@ impl Field {
         Some(Light { motion: self.motion, color, level: self.percent(cx), enabled: self.enabled })
     }
 
-    fn paint(&self, color: u32, w: &mut Window, cx: &mut Context<Studio>) {
+    fn paint(&mut self, color: u32, w: &mut Window, cx: &mut Context<Studio>) {
+        self.picker = picker::Color::from_rgb(color, self.picker);
         self.hex.update(cx, |f, cx| f.set_value(format!("#{color:06X}"), w, cx));
     }
 
@@ -307,13 +308,6 @@ impl Studio {
             copied: None,
         });
         design.copied = None;
-        if !matches!(self.modal, Some(Op::Brightness(..) | Op::LightingComparison(..))) {
-            for field in &mut design.fields {
-                if let Some(light) = field.value(cx) {
-                    field.initial = light;
-                }
-            }
-        }
         if design.selected >= n {
             design.selected = 0;
         }
@@ -386,7 +380,8 @@ impl Studio {
             Change::Restore => {
                 design.copied = None;
                 for f in fields {
-                    f.set(f.saved.unwrap_or(Field::sample()), w, cx);
+                    f.initial = f.saved.unwrap_or(Field::sample());
+                    f.set(f.initial, w, cx);
                 }
             }
             Change::Save => {
@@ -656,8 +651,12 @@ impl Studio {
         let mode = if self.live.is_none() { "Simulation" } else { "Aperçu local" };
         let detail = if target.active.is_some() && !self.color_read_available(target) {
             "Récepteur requis pour appliquer"
-        } else if naga && index == 2 && (local || !field.enabled) {
-            "Plaque 12 · Active le mode Fixe pour appliquer"
+        } else if naga && index == 2 && !field.enabled {
+            "Allume la plaque et choisis Fixe"
+        } else if naga && index == 2 && local {
+            "Choisis Fixe pour appliquer à la plaque"
+        } else if naga && index == 2 && field.level_only(cx) {
+            "Luminosité de la plaque en aperçu seul"
         } else if local {
             "Animation visible uniquement ici"
         } else if naga && count == 2 {

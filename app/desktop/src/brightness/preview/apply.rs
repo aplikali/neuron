@@ -29,13 +29,14 @@ fn zone_name(naga: bool, index: usize) -> &'static str {
 fn percent(raw: u8) -> u8 {
     ((u16::from(raw) * 100 + 127) / 255) as u8
 }
+
 impl Field {
     pub(super) fn requested_level(&self, cx: &App) -> u8 {
         if self.enabled { ((u16::from(self.percent(cx)) * 255 + 50) / 100) as u8 } else { 0 }
     }
 
-    // Local saves do not change what the user adjusted since opening the editor.
-    fn level_only(&self, cx: &App) -> bool {
+    // Local saves and cancelled reviews do not reset pending brightness edits.
+    pub(super) fn level_only(&self, cx: &App) -> bool {
         !self.enabled
             || self.motion != Motion::Fixed
             || self.value(cx).is_some_and(|v| {
@@ -79,7 +80,51 @@ impl LightReview {
     }
 }
 
+impl Design {
+    // The button and the review must agree. Copying one zone can change the
+    // other zones' colors even when the source only changed brightness.
+    fn proposal(&self, target: &LiveTarget, count: usize, cx: &App) -> Option<(usize, bool, Mode)> {
+        let index = self.selected.min(count - 1);
+        let source = &self.fields[index];
+        let plate = target.plate == Some(12);
+        if plate && index == 2 && source.level_only(cx) {
+            return None;
+        }
+        let copied = self.copied_to_all(count, cx);
+        let level_only =
+            if copied { self.fields[..count].iter().all(|f| f.level_only(cx)) } else { source.level_only(cx) };
+        let all = copied && !(plate && level_only);
+        let mode = if level_only {
+            Mode::Level
+        } else if target.plate.is_some() {
+            Mode::Color
+        } else {
+            Mode::Both
+        };
+        Some((index, all, mode))
+    }
+}
+
 impl Designs {
+    // Reopening, cancelling or inspecting the draft must preserve slider-only
+    // intent. Advance the baseline only for settings successfully applied.
+    pub(crate) fn applied(&mut self, edit: &LightingEdit, cx: &App) -> Op {
+        let target = &edit.before.target.mouse;
+        if let Some(design) = self.0.get_mut(&key(target)) {
+            for (field, patch) in design.fields.iter_mut().zip(&edit.changes) {
+                if let Some([r, g, b]) = patch.color {
+                    field.initial.color = u32::from_be_bytes([0, r, g, b]);
+                    field.initial.motion = Motion::Fixed;
+                }
+                if patch.level.is_some() {
+                    field.initial.level = field.percent(cx);
+                    field.initial.enabled = field.enabled;
+                }
+            }
+        }
+        Op::LightingApplied(target.clone())
+    }
+
     fn demo_frame(&self, target: &LiveTarget) -> LightingFrame {
         if let Some(last) = self.2.get(&key(&target.mouse))
             && &last.target == target
@@ -147,13 +192,8 @@ impl Studio {
         let target = self.live_light_target(mouse)?;
         let t = self.theme;
         let design = self.lighting.0.get(&key(mouse))?;
-        let index = design.selected.min(self.zone_count() - 1);
-        let field = &design.fields[index];
-        let only_level = !field.enabled || field.motion != Motion::Fixed;
-        if only_level && target.plate == Some(12) && index == 2 {
-            return None;
-        }
-        let title = match (self.live.is_none(), only_level) {
+        let (_, _, mode) = design.proposal(&target, self.zone_count(), cx)?;
+        let title = match (self.live.is_none(), mode == Mode::Level) {
             (true, true) => "Simuler la luminosité…",
             (true, false) => "Simuler…",
             (false, true) => "Appliquer la luminosité…",
@@ -186,20 +226,7 @@ impl Studio {
             return;
         }
         let Some(design) = self.lighting.0.get(&key(&target.mouse)) else { return };
-        let selected = design.selected.min(count - 1);
-        let field = &design.fields[selected];
-        let level_only = field.level_only(cx);
-        let all = design.copied_to_all(count, cx) && (target.plate != Some(12) || !level_only);
-        let plate = target.plate == Some(12) && (all || selected == 2);
-        let mode = if plate {
-            Mode::Color
-        } else if level_only {
-            Mode::Level
-        } else if target.plate.is_some() {
-            Mode::Color
-        } else {
-            Mode::Both
-        };
+        let Some((selected, all, mode)) = design.proposal(&target, count, cx) else { return };
         let mut review = LightReview {
             token: 0,
             target: target.clone(),
@@ -327,7 +354,8 @@ impl Studio {
                 *value = adjusted(*value, *patch);
             }
             self.lighting.2.insert(key(&frame.target.mouse), frame);
-            self.open_op(Op::LightingApplied(expected.target.mouse.clone()), w, cx);
+            let done = self.lighting.applied(edit, cx);
+            self.open_op(done, w, cx);
         } else {
             self.run(neuron_runtime::HardwareCommand::LiveLighting(Box::new(edit.clone())), cx);
         }

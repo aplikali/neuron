@@ -300,7 +300,7 @@ fn lighting_comparison_distinguishes_rgb_effect_type_and_unknown_values(cx: &mut
         w.click("lighting-compare", cx);
         assert_eq!(
             w.find(("comparison-light", 1usize)).label(),
-            Some("Logo · 96 / 255 · 204 / 255 · 80 % · Plus élevé")
+            Some("Logo · 96 / 255 · 204 / 255 · 80 % · Plus élevé dans l’éditeur")
         );
         assert!(w.find("comparison-light-context").label().unwrap().contains("Profil 1"));
         w.click(("edit-light-zone", 2usize), cx);
@@ -362,7 +362,12 @@ fn lighting_comparison_uses_the_explicit_plate_and_does_not_infer_rgb(cx: &mut T
         w.click("read-brightness", cx);
         w.click("lighting-compare", cx);
         assert!(w.find("comparison-light-context").label().unwrap().contains("Récepteur HyperSpeed"));
-        assert!(w.find(("comparison-light", 1usize)).label().unwrap().ends_with("0 / 255 · Éteint · Plus faible"));
+        assert!(
+            w.find(("comparison-light", 1usize))
+                .label()
+                .unwrap()
+                .ends_with("0 / 255 · Éteint · Plus faible dans l’éditeur")
+        );
         assert!(w.find(("comparison-light", 2usize)).label().unwrap().ends_with("Aperçu seul"));
     })
     .unwrap();
@@ -879,6 +884,8 @@ fn lighting_picker_edits_only_the_active_draft_and_rechecks_copy_scope(cx: &mut 
         assert!(w.find("light-review").bounds().bottom() <= w.viewport_size().height);
         assert!(w.find("light-review").bounds().left() >= w.find("light-save").bounds().right());
         let before = design(&view, cx).fields[1].value(cx);
+        w.drag_to("light-shade", "light-slider", cx);
+        assert_eq!(design(&view, cx).fields[0].value(cx).unwrap().color, 0);
         w.click("light-shade", cx);
         w.click("light-hue", cx);
         let picked = design(&view, cx).fields[0].value(cx).unwrap();

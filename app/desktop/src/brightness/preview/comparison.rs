@@ -80,7 +80,14 @@ impl Studio {
                     .gap(px(8.))
                     .px(px(10.))
                     .child(text("Zone", 12., t.sub).w(px(126.)))
-                    .child(text("Dernière lecture", 12., t.sub).w(px(177.)))
+                    .child(
+                        text(
+                            if !naga && effects.is_none() { "Profil enregistré" } else { "Dernière lecture" },
+                            12.,
+                            t.sub,
+                        )
+                        .w(px(177.)),
+                    )
                     .child(text("Dans l’éditeur", 12., t.sub).w(px(177.)))
                     .child(text("Résultat", 12., t.sub)),
             );
@@ -123,8 +130,8 @@ impl Studio {
                     let delta = match levels[i] {
                         None => "Non comparable",
                         Some(b) if b == level => "Même niveau",
-                        Some(b) if b < level => "Plus élevé",
-                        Some(_) => "Plus faible",
+                        Some(b) if b < level => "Plus élevé dans l’éditeur",
+                        Some(_) => "Plus faible dans l’éditeur",
                     };
                     (read, None, format!("{level} / 255 · {local}"), None, delta)
                 }

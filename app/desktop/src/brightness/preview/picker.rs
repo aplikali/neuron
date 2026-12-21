@@ -94,6 +94,24 @@ impl Studio {
             let stop = drag.clone();
             let outside = drag.clone();
             let down = select.clone();
+            let view = cx.weak_entity();
+            // The pointer can overshoot the edges while dragging to black,
+            // white or full saturation. Only follow a drag begun on this pad.
+            let track = canvas(
+                move |b, _, _| origin.set(b),
+                move |_, _, w, _| {
+                    w.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
+                        if !phase.capture() || drag.get() != Some(hue) {
+                            return;
+                        }
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            let _ = view.update(cx, |s, cx| select(s, e.position, w, cx));
+                        } else {
+                            drag.set(None);
+                        }
+                    });
+                },
+            );
             div()
                 .relative()
                 .w_full()
@@ -104,7 +122,7 @@ impl Studio {
                 .aria_label(name)
                 .cursor_pointer()
                 .child(surface)
-                .child(canvas(move |b, _, _| origin.set(b), |_, _, _, _| {}).absolute().inset_0())
+                .child(track.absolute().inset_0())
                 .child(
                     div()
                         .absolute()
@@ -126,11 +144,6 @@ impl Studio {
                         down(s, e.position, w, cx);
                     }),
                 )
-                .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
-                    if e.pressed_button == Some(MouseButton::Left) && drag.get() == Some(hue) {
-                        select(s, e.position, w, cx);
-                    }
-                }))
                 .on_mouse_up(MouseButton::Left, move |_, _, _| stop.set(None))
                 .on_mouse_up_out(MouseButton::Left, move |_, _, _| outside.set(None))
         };

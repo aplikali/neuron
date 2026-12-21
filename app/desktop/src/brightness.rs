@@ -211,7 +211,7 @@ impl Studio {
             State::Unread => {
                 panel = panel.child(text(
                     if target.active.is_none() {
-                        "Consulte la molette, le logo et la plaque 12 si elle est en place. Tu pourras reprendre les couleurs fixes dans l’éditeur."
+                        "Consulte la molette, le logo et la plaque 12 si elle est en place. Tu pourras copier les couleurs fixes dans l’éditeur."
                     } else if colors {
                         "Les effets sont lus en direct. La luminosité vient du profil actif enregistré sur la souris."
                     } else {

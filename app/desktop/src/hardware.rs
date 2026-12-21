@@ -459,9 +459,7 @@ impl Studio {
                     self.modal = Some(Op::Error(format!("Le profil {number} a été créé. Actualise pour le relire.")));
                 }
             }
-            Ok(None) if let Cmd::LiveLighting(edit) = command => {
-                self.modal = Some(Op::LightingApplied(edit.before.target.mouse))
-            }
+            Ok(None) if let Cmd::LiveLighting(edit) = command => self.modal = Some(self.lighting.applied(&edit, cx)),
             Ok(None) if let Cmd::SavePresets(target, _) = command => {
                 self.modal = Some(Op::PresetsSaved(target.profile));
             }
