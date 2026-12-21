@@ -199,6 +199,16 @@ impl Studio {
         cx.notify();
     }
 
+    pub(crate) fn focused_model_name(&self, w: &Window, cx: &App) -> Option<&Entity<InputState>> {
+        let panel = self.lighting.1.panel.as_ref()?;
+        // The new model field stays visible while renaming an existing model.
+        let extra = match &panel.transfer {
+            Transfer::Review(_, field) => Some(field),
+            _ => panel.rename.as_ref(),
+        };
+        std::iter::once(&panel.name).chain(extra).find(|field| field.focus_handle(cx).is_focused(w))
+    }
+
     pub(crate) fn confirm_model_name(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(Op::LightingPreview(target, _)) = self.modal.as_ref() else { return false };
         let Some(panel) = &self.lighting.1.panel else { return false };
@@ -207,7 +217,7 @@ impl Studio {
             (_, Some((action @ Action::Rename(_), visible)), Some(field)) => (action, visible, field),
             _ => return false,
         };
-        if !field.focus_handle(cx).is_focused(w) {
+        if !field.focus_handle(cx).is_focused(w) || field.read(cx).is_composing() {
             return false;
         }
         self.library_action(&target.clone(), visible, self.lighting.1.revision, action, w, cx);
@@ -450,13 +460,10 @@ impl Studio {
                 let name = field.read(cx).value();
                 let error = check_name(models, name.trim()).err();
                 let family = if model.naga { "Naga" } else { "Basilisk" };
-                let preview =
-                    col().gap(px(10.)).child(bold(format!("Importer un modèle · {family}"), 15., t.text)).child(
-                        div()
-                            .id("light-import-name")
-                            .test_support()
-                            .child(Input::new(field).aria_label("Nom du modèle importé")),
-                    );
+                let preview = col()
+                    .gap(px(10.))
+                    .child(bold(format!("Importer un modèle · {family}"), 15., t.text))
+                    .child(name_input("light-import-name", field, "Nom du modèle importé"));
                 let preview = presets::details(preview, &model.zones, model.naga, t);
                 return page
                     .child(preview)
@@ -507,14 +514,7 @@ impl Studio {
         let enabled = problem.is_none() && !name.trim().is_empty();
         let form = row()
             .gap(px(10.))
-            .child(
-                div()
-                    .id("light-library-name")
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&panel.name).aria_label("Nom du nouveau modèle")),
-            )
+            .child(name_input("light-library-name", &panel.name, "Nom du nouveau modèle").flex_1().min_w_0())
             .child(
                 button_with_click("light-library-save", "Enregistrer l’aperçu sous ce nom", cx, act(Action::Save))
                     .px(px(12.))
@@ -570,12 +570,7 @@ impl Studio {
                             .flex_1()
                             .min_w_0()
                             .gap(px(4.))
-                            .child(
-                                div()
-                                    .id("light-rename-field")
-                                    .test_support()
-                                    .child(Input::new(field).aria_label("Nouveau nom du modèle")),
-                            )
+                            .child(name_input("light-rename-field", field, "Nouveau nom du modèle"))
                             .child(text(error.unwrap_or("Le contenu du modèle reste inchangé."), 12., t.sub)),
                     );
                     label = "Renommer";
@@ -715,8 +710,83 @@ impl Studio {
 mod tests {
     use super::{Field, LIMIT, Light, MAX_NAME, Model, Motion, check_name, decode, encode};
     use crate::preferences::Preferences;
+    use gpui_kit::{AppContext, EntityInputHandler, TestAppContext, test::TestWindowExt};
     use objc2::AnyThread;
     use objc2_foundation::{NSString, NSUserDefaults};
+
+    fn check_composition(cx: &mut TestAppContext, dialog: &'static str, key: &str) {
+        let (window, view) = crate::interactions::mount(cx, 980., 620.);
+        cx.update_window(window, |_, w, cx| {
+            w.click("device-settings", cx);
+            w.click("mouse-lighting", cx);
+            w.click("lighting-preview", cx);
+            w.click("light-library", cx);
+            w.click("light-library-name", cx);
+            w.input("Aube", cx);
+            w.click("light-library-save", cx);
+            let before = view.read(cx).preferences.lighting_models().unwrap();
+            match dialog {
+                "light-rename-field" => w.click(("light-library-rename", 0usize), cx),
+                "light-import-name" => w.click("light-library-import", cx),
+                "light-library-name" => w.click("light-library-name", cx),
+                _ => unreachable!(),
+            }
+            if dialog == "light-rename-field" {
+                w.click("light-library-name", cx);
+                w.press("shift-escape", cx);
+                assert!(w.find(dialog).visible());
+                w.click(dialog, cx);
+            }
+            let field = view.read(cx).focused_model_name(w, cx).unwrap().clone();
+            field.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "é", None, w, cx));
+            assert!(field.read(cx).is_composing());
+            w.press("shift-escape", cx);
+            assert!(w.try_find(dialog).is_some());
+            assert!(field.read(cx).is_composing());
+            w.press(key, cx);
+            assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
+            assert!(w.try_find(dialog).is_some());
+            if key == "enter" {
+                field.update(cx, |f, cx| f.unmark_text(w, cx));
+                w.press("cmd-a", cx);
+                w.input("Été", cx);
+                w.press("enter", cx);
+                assert_eq!(w.find(("light-library-load", 0usize)).label(), Some("Charger · Été"));
+            } else {
+                assert!(!field.read(cx).is_composing());
+                w.press("escape", cx);
+                assert!(w.try_find(dialog).is_none());
+                assert_eq!(w.try_find("light-library-back").is_some(), dialog != "light-library-name");
+                assert_eq!(view.read(cx).preferences.lighting_models().unwrap(), before);
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_confirm_a_rename(cx: &mut TestAppContext) {
+        check_composition(cx, "light-rename-field", "enter");
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_import_a_model(cx: &mut TestAppContext) {
+        check_composition(cx, "light-import-name", "enter");
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_dismiss_the_name_field(cx: &mut TestAppContext) {
+        check_composition(cx, "light-library-name", "escape");
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_cancel_a_rename(cx: &mut TestAppContext) {
+        check_composition(cx, "light-rename-field", "escape");
+    }
+
+    #[gpui_kit::test]
+    fn lighting_library_composition_does_not_cancel_an_import(cx: &mut TestAppContext) {
+        check_composition(cx, "light-import-name", "escape");
+    }
 
     pub(super) fn sample() -> Model {
         Model {

@@ -1,6 +1,5 @@
 //! Mac-local annotations for manual copies. Never used to identify a write target.
 use super::*;
-use gpui_kit::component::input::Input;
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(super) struct Tag {
@@ -177,7 +176,7 @@ impl Studio {
             .child(text(stamp(&edit.history.copies[edit.index]), 13., t.sub))
             .child(line(t))
             .child(bold("Nom de la copie", 14., t.text))
-            .child(div().id("copy-name").test_support().child(Input::new(&edit.name).aria_label("Nom de la copie")))
+            .child(name_input("copy-name", &edit.name, "Nom de la copie"))
             .child(text(info, 13., t.sub).id("copy-note").test_support().aria_label(info))
             .child(row().child(bold("Classement", 14., t.text)).child(gap()).child(order))
             .child(text("Les copies épinglées passent en tête parmi les 32 dernières copies.", 13., t.sub))
@@ -365,7 +364,10 @@ mod tests {
             assert!(name.read(cx).is_composing());
             w.press("enter", cx);
             assert!(w.find("copy-name").visible());
-            name.update(cx, |f, cx| f.unmark_text(w, cx));
+            name.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "é", None, w, cx));
+            w.press("escape", cx);
+            assert!(w.find("copy-name").visible());
+            assert!(!name.read(cx).is_composing());
             w.input("Test", cx);
             view.update(cx, |s, _| {
                 let (t, copy) = &s.demo_copies[0];
