@@ -21,7 +21,7 @@ impl Draft {
                 f.x.read(cx).value().as_str() == x.to_string()
                     && match &f.y {
                         Some(field) => x != y && field.read(cx).value().as_str() == y.to_string(),
-                        None => x == y,
+                        None => x == y && f.restorable_y(cx).is_none(),
                     }
             })
     }
@@ -105,6 +105,8 @@ impl Studio {
         let enabled = self.can_load(d, cx);
         let hint = if self.inventory_pending() {
             "Actualisation en attente. Rouvre les paliers après l’actualisation pour consulter les sauvegardes."
+        } else if d.fields.iter().take(d.count).any(|field| field.restorable_y(cx).is_some()) {
+            "Une saisie Y est conservée. Sépare les axes pour la retrouver ou rouvre les paliers pour l’abandonner."
         } else {
             "Les sauvegardes sont accessibles avant toute modification des paliers."
         };
@@ -219,6 +221,29 @@ mod tests {
             assert_eq!(stored.axes().collect::<Vec<_>>(), [(600, 600), (1200, 1350)]);
             let r = session.unit().reading.as_ref().unwrap();
             assert_eq!((r.active, r.dpi, r.stage), (Some(1), Some(1600), Some(3)));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn saved_dpi_history_preserves_a_recoverable_y_draft(cx: &mut TestAppContext) {
+        let (window, view) = interactions::mount(cx, 980., 620.);
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("device-settings", cx);
+            w.click("dpi-presets", cx);
+            w.click(("preset-axes", 0usize), cx);
+            w.click(("preset-axes", 0usize), cx);
+            w.click("dpi-history", cx);
+            w.click("back-presets", cx);
+            w.click(("preset-axes", 0usize), cx);
+            w.input("0450", cx);
+            w.click(("preset-axes", 0usize), cx);
+            w.click("dpi-history", cx);
+            assert!(w.try_find("back-presets").is_none());
+            w.click(("preset-axes", 0usize), cx);
+            let Some(Op::Presets(d)) = &view.read(cx).modal else { panic!() };
+            assert_eq!(d.fields[0].y.as_ref().unwrap().read(cx).value().as_str(), "0450");
         })
         .unwrap();
     }

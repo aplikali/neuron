@@ -542,8 +542,11 @@ reported stages, even when a temporary value in the input fields differs from th
 It stays hidden for incomplete readings and fallback data from a stored profile.
 
 Choose **Séparer X et Y** to start both axes at the value you typed, then edit Y.
-Different values open in separate fields. **Lier à X** replaces Y with X in the form.
-Only **Appliquer** sends the change.
+Different values open in separate fields. **Lier Y à X** uses X for both axes.
+In the live, saved stage and DPI clutch editors, separating again restores your
+previous Y text while the linked field still contains the original X text.
+If the linked value differs, both axes start from that value. Closing the form
+discards the previous text. Only **Appliquer** sends a live change.
 Neuron checks the active profile, stage and sensitivity before applying and reads both axes
 back afterwards. Direct entry needs a readable live stage table and active profile.
 
@@ -864,7 +867,8 @@ the mouse untouched. The current profile keeps its stage numbering, opaque
 data for retained stages and saved selection, subject to the count rule above.
 Review the changes and confirm as for a manual edit.
 
-Backups are unavailable while you have edits. Neuron skips unreadable,
+Backups are unavailable while you have edits. This includes a separate Y
+value kept for **Séparer X et Y**. Neuron skips unreadable,
 inconsistent or unchanged copies and changes outside the editor limits
 (100–30,000 DPI in steps of 50 per changed axis). It reads regular files
 up to 4 KiB in `backups/` and stops if the directory exceeds 4,096 entries.
@@ -974,7 +978,7 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   change on the keypad. A key can also report no thresholds.
 - On a mouse, choose **Fonction de l’appareil** and **Maintenir les DPI** to set the sensitivity
   while the button is down (100 to 30,000 DPI). A new assignment starts at 400.
-  **Séparer X et Y** and **Lier à X** work as in **Sensibilité**. Existing assignments
+  **Séparer X et Y** and **Lier Y à X** work as in **Sensibilité**. Existing assignments
   with different horizontal and vertical values open with both fields visible.
   **Défilement continu à gauche** and **Défilement continu à droite** repeat while held.
   For a single horizontal wheel event, use **Souris** instead. Applying these choices only

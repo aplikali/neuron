@@ -14,11 +14,17 @@ use neuron_runtime::{HardwareCommand as Cmd, Inventory};
 pub(super) struct DpiAxes {
     pub x: Entity<InputState>,
     pub(super) y: Option<Entity<InputState>>,
+    // Keep the text, including incomplete edits, only for reversing a link in this form.
+    before_link: Option<(SharedString, SharedString)>,
 }
 
 impl DpiAxes {
     pub fn new((x, y): (u16, u16), w: &mut Window, cx: &mut Context<Studio>) -> Self {
-        Self { x: Studio::editor_field(x, w, cx), y: (x != y).then(|| Studio::editor_field(y, w, cx)) }
+        Self {
+            x: Studio::editor_field(x, w, cx),
+            y: (x != y).then(|| Studio::editor_field(y, w, cx)),
+            before_link: None,
+        }
     }
 
     fn parsed(&self, cx: &App) -> (Option<u16>, Option<u16>) {
@@ -48,11 +54,20 @@ impl DpiAxes {
         }
     }
 
+    pub(super) fn restorable_y(&self, cx: &App) -> Option<SharedString> {
+        let (x, y) = self.before_link.as_ref()?;
+        (*x == self.x.read(cx).value()).then(|| y.clone())
+    }
+
     pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
-        let field = if self.y.take().is_some() {
+        let field = if let Some(y) = self.y.take() {
+            let x = self.x.read(cx).value();
+            let y = y.read(cx).value();
+            self.before_link = (x != y).then_some((x, y));
             &self.x
         } else {
-            let draft = self.x.read(cx).value();
+            let draft = self.restorable_y(cx).unwrap_or_else(|| self.x.read(cx).value());
+            self.before_link = None;
             self.y.insert(Studio::editor_field(draft, w, cx))
         };
         field.update(cx, |f, cx| {

@@ -3881,6 +3881,34 @@ fn direct_dpi_rejects_a_stale_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn direct_dpi_can_undo_a_link_until_the_shared_value_changes(cx: &mut TestAppContext) {
+    with_studio(cx, 980., 620., |view, w, cx| {
+        let y_text = |cx: &App| {
+            let Some(super::editor::Op::Sensitivity(draft)) = &view.read(cx).modal else { panic!() };
+            draft.axes.y.as_ref().unwrap().read(cx).value()
+        };
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        w.click("dpi-axes", cx);
+        w.input("1 25x", cx);
+        w.click("dpi-axes", cx);
+        assert!(w.try_find("dpi-error").is_none());
+        w.click("dpi-axes", cx);
+        assert_eq!(y_text(cx).as_str(), "1 25x");
+        assert_eq!(w.find("dpi-error").label(), Some("À corriger · Y"));
+        w.click("dpi-axes", cx);
+        w.input("2400", cx);
+        w.click("dpi-axes", cx);
+        assert_eq!(y_text(cx).as_str(), "2400");
+        w.press("escape", cx);
+        w.click("device-settings", cx);
+        w.click("dpi-edit", cx);
+        w.click("dpi-axes", cx);
+        assert_eq!(y_text(cx).as_str(), "1600");
+    });
+}
+
+#[gpui_kit::test]
 fn direct_dpi_splits_the_draft_and_links_to_x_only_on_confirmation(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         let open = |w: &mut Window, cx: &mut App| {
@@ -5386,11 +5414,21 @@ fn native_mouse_clutch_splits_and_links_axes_in_the_draft(cx: &mut TestAppContex
         assert!(!view.read(cx).session.native_dirty());
         w.press("cmd-a", cx);
         w.input("925", cx);
+        w.click("dpi-axes", cx);
+        w.click("dpi-axes", cx);
         w.click("apply", cx);
         assert_eq!(label(cx), "1250 × 925 DPI");
         open(w, cx);
         w.click("dpi-axes", cx);
         w.press("escape", cx);
+        assert_eq!(label(cx), "1250 × 925 DPI");
+        open(w, cx);
+        w.click("dpi-axes", cx);
+        w.input("1300", cx);
+        w.click("dpi-axes", cx);
+        w.click("apply", cx);
+        assert_eq!(label(cx), "1300 DPI");
+        w.press("cmd-z", cx);
         assert_eq!(label(cx), "1250 × 925 DPI");
         open(w, cx);
         w.click("dpi-axes", cx);
@@ -8496,6 +8534,9 @@ fn saved_dpi_allows_an_atypical_value_only_on_its_original_axis(cx: &mut TestApp
         w.click("confirm-op", cx);
         assert!(w.try_find("write-presets").is_none());
         w.click(("preset-axes", 0usize), cx);
+        assert!(w.try_find("dpi-error").is_none());
+        w.click("confirm-op", cx);
+        assert!(w.try_find("write-presets").is_none());
         w.input("450", cx);
         assert!(w.try_find("dpi-error").is_none());
         w.click(("dpi-count", 5usize), cx);
