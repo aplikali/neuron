@@ -105,6 +105,8 @@ impl Studio {
         let enabled = self.can_load(d, cx);
         let hint = if self.inventory_pending() {
             "Actualisation en attente. Rouvre les paliers après l’actualisation pour consulter les sauvegardes."
+        } else if d.fields.iter().take(d.count).any(|field| field.restorable_y(cx).is_some()) {
+            "Une saisie Y est conservée. Sépare les axes pour la retrouver ou rouvre les paliers pour l’abandonner."
         } else {
             "Les sauvegardes sont accessibles avant toute modification des paliers."
         };

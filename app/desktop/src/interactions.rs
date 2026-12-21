@@ -5424,6 +5424,14 @@ fn native_mouse_clutch_splits_and_links_axes_in_the_draft(cx: &mut TestAppContex
         assert_eq!(label(cx), "1250 × 925 DPI");
         open(w, cx);
         w.click("dpi-axes", cx);
+        w.input("1300", cx);
+        w.click("dpi-axes", cx);
+        w.click("apply", cx);
+        assert_eq!(label(cx), "1300 DPI");
+        w.press("cmd-z", cx);
+        assert_eq!(label(cx), "1250 × 925 DPI");
+        open(w, cx);
+        w.click("dpi-axes", cx);
         w.press("enter", cx);
         assert_eq!(label(cx), "1250 DPI");
         w.press("cmd-z", cx);
