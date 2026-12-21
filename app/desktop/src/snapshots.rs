@@ -57,6 +57,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "naga-update-model",
             "pad-light-settings",
             "pad-lighting",
+            "pad-backlight",
             "mouse",
             "mouse-comparison",
             "mouse-copy",
@@ -255,6 +256,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "pad-backlight" {
+                        w.click("pad-read-light", cx);
+                    }
                     if name == "pad-lighting" {
                         w.click("pad-lighting", cx);
                     }
@@ -509,7 +513,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                         studio.open_library(Library::DeviceSettings, w, cx);
                     }
                     "pad-light-settings" => {}
-                    "pad-lighting" => cx.quit(),
+                    "pad-lighting" => {}
+                    "pad-backlight" => cx.quit(),
                     "mouse" => {
                         if comparison {
                             w.resize(size(px(980.), px(620.)));
@@ -1159,7 +1164,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.notify();
             })
             .unwrap();
-            if name == "pad-lighting" {
+            if name == "pad-backlight" {
                 break;
             }
             if comparison && name == "mouse-copy" {

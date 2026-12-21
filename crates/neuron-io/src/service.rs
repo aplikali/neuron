@@ -77,6 +77,8 @@ enum Request {
         config: Config,
         reply: mpsc::Sender<Result<(), String>>,
     },
+    InspectPadLight(crate::PadTarget, mpsc::Sender<Result<crate::PadFrame, String>>),
+    ApplyPadLight(Box<crate::PadEdit>, Config, mpsc::Sender<Result<(), String>>),
     InspectLighting(crate::LiveTarget, mpsc::Sender<Result<crate::LightingFrame, String>>),
     ApplyLighting(Box<crate::LightingEdit>, Config, mpsc::Sender<Result<(), String>>),
     MouseLighting(LightingTarget, LightingRead, mpsc::Sender<Result<MouseLighting, String>>),
@@ -355,6 +357,12 @@ impl DeviceService {
                             let result = ensure_api(&mut api)
                                 .and_then(|api| crate::tartarus_stick::save(api, &device, &unit, change, &config));
                             let _ = reply.send(result);
+                        }
+                        Request::InspectPadLight(target, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| target.read(api)));
+                        }
+                        Request::ApplyPadLight(edit, config, reply) => {
+                            let _ = reply.send(ensure_api(&mut api).and_then(|api| edit.run(api, &config)));
                         }
                         Request::InspectLighting(target, reply) => {
                             let _ = reply.send(ensure_api(&mut api).and_then(|api| target.read(api)));
@@ -876,6 +884,30 @@ impl DeviceService {
         }
         let (reply, answer) = mpsc::channel();
         self.ask(Request::MouseLighting(target, kind, reply), answer)
+    }
+
+    fn check_pad_target(&self, target: &crate::PadTarget) -> Result<(), String> {
+        let ids = self.identities();
+        if ids.present.get(&target.unit) != Some(&target.address)
+            || !ids.read.get(&target.address).is_some_and(|d| target.matches(d))
+        {
+            return Err("Actualise la connexion du Tartarus.".into());
+        }
+        Ok(())
+    }
+
+    pub fn inspect_pad_light(&self, target: crate::PadTarget) -> Result<crate::PadFrame, String> {
+        let _scan = self.scanning.try_lock().map_err(|_| "Actualisation en cours. Réessaie dans un instant.")?;
+        self.check_pad_target(&target)?;
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::InspectPadLight(target, reply), answer)
+    }
+
+    pub fn apply_pad_light(&self, edit: Box<crate::PadEdit>, config: Config) -> Result<(), String> {
+        let _scan = self.scanning.try_lock().map_err(|_| "Actualisation en cours. Réessaie dans un instant.")?;
+        self.check_pad_target(&edit.before.target)?;
+        let (reply, answer) = mpsc::channel();
+        self.ask(Request::ApplyPadLight(edit, config, reply), answer)
     }
 
     fn check_light_target(&self, target: &crate::LiveTarget) -> Result<(), String> {

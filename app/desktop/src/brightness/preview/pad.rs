@@ -1,6 +1,8 @@
 //! The numbered keys are a drawing surface, not a map of hardware LED addresses.
 //! Keep this local even when a live keypad is selected.
 use super::*;
+mod backlight;
+pub(crate) use backlight::PadReview;
 
 const KEYS: usize = 27;
 type Pattern = [Light; KEYS];
@@ -58,6 +60,7 @@ fn example(i: usize) -> Light {
 
 pub(super) struct Pad {
     fields: [Field; KEYS],
+    simulated: Option<neuron_io::PadLight>,
     selected: usize,
     saved: Option<Pattern>,
     conflict: bool,
@@ -70,7 +73,7 @@ impl Pad {
         let conflict = saved.is_none() && raw.as_deref() != Some("");
         let fields =
             std::array::from_fn(|i| Field::new(Some(saved.as_ref().map_or_else(|| example(i), |p| p[i])), w, cx));
-        Self { fields, selected: 8, saved, conflict, copy: None }
+        Self { fields, simulated: None, selected: 8, saved, conflict, copy: None }
     }
 
     fn pattern(&self, cx: &App) -> Result<Pattern, usize> {
@@ -301,9 +304,10 @@ impl Studio {
             t.text,
         ));
         let target = id.clone();
-        let controls = self.light_controls(field, heading, "Luminosité", cx, move |s, change, w, cx| {
-            s.edit_pad(&target, index, Edit::Control(change), w, cx)
-        });
+        let controls =
+            self.light_controls(field, heading, "Luminosité de l’aperçu", cx, move |s, change, w, cx| {
+                s.edit_pad(&target, index, Edit::Control(change), w, cx)
+            });
         let save = if self.live.is_none() { "Garder en démo" } else { "Enregistrer sur ce Mac" };
         let restore = if pad.saved.is_some() { "Restaurer" } else { "Réinitialiser" };
         let footer = row()
@@ -331,7 +335,8 @@ impl Studio {
                     .gap(px(12.))
                     .child(bold(self.session.unit().name.clone(), 14., t.text).min_w_0().truncate())
                     .child(gap())
-                    .child(text("Aperçu local · Le pavé reste inchangé", 13., t.sub).flex_shrink_0()),
+                    .child(text("Aperçu local par touche", 13., t.sub).flex_shrink_0())
+                    .child(self.pad_backlight_entry(cx)),
             )
             .child(row().gap(px(24.)).child(diagram).child(controls))
             .child(line(t))

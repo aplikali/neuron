@@ -26,6 +26,8 @@ pub enum Op {
     ReviewLighting(Box<brightness::LightReview>),
     LightingApplied(neuron_io::LightingTarget),
     PadLighting(String),
+    PadBacklight(Box<brightness::PadReview>),
+    PadApplied(neuron_io::PadEdit),
     LightingPreview(neuron_io::LightingTarget, brightness::State),
     LightingComparison(neuron_io::LightingTarget, neuron_io::MouseLighting),
     Polling(neuron_io::PollingTarget, u16),
@@ -96,6 +98,7 @@ impl Op {
             CompareMouse(data) => data.title(),
             MouseCopies(_) => "Copies locales du profil",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
+            PadBacklight(_) | PadApplied(_) => "Éclairage global",
             PadLighting(_) | Brightness(..) | LightingPreview(..) | LightingComparison(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
@@ -255,7 +258,7 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
-        if matches!(op, PadLighting(_)) {
+        if matches!(op, PadLighting(_) | PadBacklight(_) | PadApplied(_)) {
             return;
         }
         if let SaveNative(review) = &op {
@@ -330,6 +333,8 @@ impl Studio {
             | CompareMouse(_)
             | Brightness(..)
             | PadLighting(_)
+            | PadBacklight(_)
+            | PadApplied(_)
             | LightingPreview(..)
             | ReviewLighting(_)
             | LightingApplied(_)
@@ -513,6 +518,12 @@ impl Studio {
         }
         if let LightingApplied(target) = op {
             return frame.child(panel.child(self.lighting_done(target, cx)));
+        }
+        if let PadBacklight(review) = op {
+            return frame.child(panel.w(px(570.)).child(self.pad_review_panel(review, cx)));
+        }
+        if let PadApplied(edit) = op {
+            return frame.child(panel.child(self.pad_applied_panel(edit, cx)));
         }
         if let PadLighting(id) = op {
             return frame.child(panel.w(px(832.)).child(self.pad_lighting(id, cx)));

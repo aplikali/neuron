@@ -2,6 +2,7 @@
 //! queue are deliberately separate from this editor.
 mod apply;
 mod pad;
+pub(crate) use pad::PadReview;
 mod picker;
 pub(crate) use apply::LightReview;
 mod comparison;

@@ -11,6 +11,7 @@ pub enum HardwareCommand {
     SetDpi(DpiChange),
     Polling(neuron_io::PollingTarget, u16),
     MouseSetting(neuron_io::MouseEdit),
+    PadLighting(Box<neuron_io::PadEdit>),
     LiveLighting(Box<neuron_io::LightingEdit>),
     SavePresets(PresetTarget, PresetEdit),
     SetStick(neuron_devices::razer::tartarus::StickChange),
@@ -57,6 +58,7 @@ impl HardwareCommand {
             Self::SetStick(change) => {
                 Self::supports_stick_edit(d) && d.keymaps.as_ref().is_some_and(|maps| change.matches(o.active, maps))
             }
+            Self::PadLighting(edit) => edit.before.target.matches(d),
             Self::LiveLighting(edit) => edit.before.target.matches(d),
             Self::MouseSetting(edit) => {
                 mouse
@@ -143,6 +145,10 @@ pub struct StoredActions {
 }
 
 impl Reader {
+    pub fn inspect_pad_light(&self, target: neuron_io::PadTarget) -> Result<neuron_io::PadFrame, String> {
+        self.devices.inspect_pad_light(target)
+    }
+
     pub fn inspect_lighting(&self, target: neuron_io::LiveTarget) -> Result<neuron_io::LightingFrame, String> {
         self.devices.inspect_lighting(target)
     }
@@ -252,6 +258,7 @@ impl Reader {
                 self.devices.set_tartarus_stick(id, address, change, self.config.clone())?;
             }
             HardwareCommand::SetDpi(change) => self.devices.set_current_dpi(id, address, change)?,
+            HardwareCommand::PadLighting(edit) => self.devices.apply_pad_light(edit, self.config.clone())?,
             HardwareCommand::LiveLighting(edit) => self.devices.apply_lighting(edit, self.config.clone())?,
             HardwareCommand::MouseSetting(edit) => self.devices.edit_mouse(edit, self.config.clone())?,
             HardwareCommand::Polling(target, hz) => self.devices.set_polling_rate(target, hz, self.config.clone())?,

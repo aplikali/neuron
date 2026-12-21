@@ -39,6 +39,8 @@ mod razer_buttons;
 mod registry;
 pub mod scan;
 pub mod service;
+mod tartarus_light;
+pub use tartarus_light::{PadEdit, PadFrame, PadLight, PadTarget};
 mod tartarus_key;
 pub use tartarus_key::TartarusKey;
 mod tartarus_stick;

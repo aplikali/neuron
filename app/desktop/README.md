@@ -1122,6 +1122,26 @@ The first pattern is an example, independent of the current onboard profile and 
   A concurrent change blocks saving. To discard your draft and reload a newer saved
   pattern, restore or reset, then close and reopen the editor. Invalid data stays protected.
 
+**Éclairage global…** opens a separate review on an identified USB V2 Pro running firmware
+1.02. Opening this review explicitly reads the active profile and keymap, the live backlight
+and the stored profile lighting. Choose the selected key's enabled **Fixe** color or
+**Spectre** for the entire keypad. Only **Appliquer sur tout le pavé** sends the effect.
+The preview's per-key pattern and brightness stay local. The demo simulates both operations
+in memory.
+
+Neuron checks the serial, USB port, firmware, profile and keymap selectors, compares both
+lighting banks with the review, saves the initial readings in `backups/tartarus-lighting-*.txt`
+and checks again. It sends one live effect, then rereads both banks even if the acknowledgement
+was lost. An unconfirmed write can still have changed the effect. Read again before retrying.
+Unknown effects or inconsistent selectors block the change. To return to spectrum, select
+**Spectre** in the review and confirm. There is no automatic restore or persistence guarantee.
+
+On 2026-12-21, a USB probe on firmware 1.02, profile 1 and keymap 1 confirmed spectrum →
+fixed `#FF0080` → spectrum by acknowledgement and readback. The numbered profile stayed on
+spectrum and both brightness readings stayed at 255. This was a protocol check, without
+visual confirmation. See [OpenRazer's V2 Pro work](https://github.com/openrazer/openrazer/pull/2980)
+for the initial global effect and brightness LED identifiers.
+
 | Area | Available in Neuron | Limits |
 | --- | --- | --- |
 | Profiles and keymaps | Four observed slots including hybrid storage, eight keymaps per slot, active selection and keymap indicator colors | The three status lights identify a keymap independently of key backlighting. |
@@ -1129,7 +1149,7 @@ The first pattern is an example, independent of the current onboard profile and 
 | Analog switches | **Lire les seuils** on an individual key, with the selected layer | Raw values only. Travel calibration, Rapid Trigger, Snap Tap and Snap Flex controls need separate evidence. |
 | Thumbstick | [Local directions, monitoring, tuning and qualified onboard edits](#tartarus-v2-pro-stick) | Supported edits depend on the slot, keymap and mode. |
 | Automation | [Device commands and local API](#tartarus-v2-pro-commands) | Device and selection checks still apply. |
-| Lighting | Per-key local designs | Device effects, brightness, per-key addressing and idle behavior are unverified on this USB product. |
+| Lighting | Local per-key designs, global live fixed color and spectrum, brightness readings | No brightness writes, per-key device effects or idle control. |
 | Polling | No keypad rate selector | The mouse polling control does not target this keypad. |
 
 The [Razer guide](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTARUSV2PRO-00000747-en.pdf#page=7)

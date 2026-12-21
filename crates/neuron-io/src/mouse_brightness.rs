@@ -1,16 +1,14 @@
 //! Explicit lighting operations on one USB interface. Never use interface discovery
 //! here: other interfaces can echo commands or return a late reply.
 pub mod live;
-use crate::{DeviceKind, DeviceStatus, razer::location, units};
-use hidapi::{BusType, HidApi};
+use crate::{DeviceKind, DeviceStatus, razer, units};
+use hidapi::HidApi;
 use neuron_devices::razer::{
     VENDOR_ID,
     brightness::{BasiliskZone, Effect, Query, Transfer, Zone},
-    control_interface,
     pid::{BASILISK_V3_PRO_WIRED, BASILISK_V3_PRO_WIRELESS, NAGA_V3_PRO},
-    report::{REPORT_LEN, Reply, commands, decode},
+    report::{Reply, commands, decode},
 };
-use std::time::Duration;
 
 pub(crate) const STALE: &str = "Vérifie la connexion de la souris et actualise avec ⌘R.";
 const NAGA_EFFECT_FAILED: &str = "Impossible de confirmer l’effet sur ce récepteur. Aucune couleur n’est affichée.";
@@ -94,21 +92,7 @@ impl LightingTarget {
 
     fn open(&self, api: &HidApi) -> Result<hidapi::HidDevice, String> {
         let (pid, port) = self.route().ok_or(STALE)?;
-        let mut paths = api
-            .device_list()
-            .filter(|d| {
-                (d.vendor_id(), d.product_id()) == (VENDOR_ID, pid)
-                    && matches!(d.bus_type(), BusType::Usb)
-                    && Some(d.interface_number()) == control_interface(pid)
-                    && location(d.path()) == Some(port)
-            })
-            .map(|d| d.path());
-        let path = paths.next().ok_or(STALE)?;
-        // hidapi may list several collections for the same interface.
-        if paths.any(|other| other != path) {
-            return Err(STALE.into());
-        }
-        api.open_path(path).map_err(|_| STALE.into())
+        razer::lighting_interface(api, pid, port).ok_or_else(|| STALE.into())
     }
 
     fn verify_serial(&self, r: &Reply) -> Result<(), &'static str> {
@@ -186,19 +170,7 @@ impl LightingTarget {
 }
 
 fn exchange(device: &hidapi::HidDevice, request: Transfer) -> Option<Reply> {
-    // Send once. Pending or delayed responses only trigger another GET.
-    let mut out = [0; REPORT_LEN + 1];
-    out[1..].copy_from_slice(&request.report());
-    device.send_feature_report(&out).ok()?;
-    request.answer(std::iter::from_fn(|| {
-        std::thread::sleep(Duration::from_millis(12));
-        let mut buf = [0; REPORT_LEN + 1];
-        let n = device.get_feature_report(&mut buf).ok()?;
-        if n != buf.len() || buf[0] != 0 {
-            return None;
-        }
-        buf[1..].try_into().ok()
-    }))
+    request.answer(razer::lighting_replies(device, request.report())?)
 }
 
 // The plate can change without reconnecting the receiver. Both kinds of
@@ -227,7 +199,7 @@ mod tests {
     use super::*;
     use Query::{ActiveProfile, Basilisk, Brightness, NagaEffect, Plate, Serial};
     use Zone::{Logo, Plate12, Wheel};
-    use neuron_devices::razer::report::checksum;
+    use neuron_devices::razer::report::{REPORT_LEN, checksum};
 
     fn target() -> LightingTarget {
         LightingTarget { unit: "razer:NAGA123".into(), address: "1532:00e8@0000002a".into(), active: None }
