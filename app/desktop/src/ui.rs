@@ -79,6 +79,28 @@ pub fn dot(color: u32) -> Div {
 pub fn section(title: &str, t: Palette) -> Div {
     bold(title.to_uppercase(), 11., t.dim)
 }
+
+pub fn name_input(
+    id: &'static str,
+    field: &Entity<super::InputState>,
+    label: &'static str,
+) -> ObservedElement<Stateful<Div>> {
+    use gpui_kit::component::input::{Escape, Input};
+    let name = field.clone();
+    div()
+        // The default input action unmarks text and then propagates Escape to
+        // the dialog. Check the current composition before that action runs.
+        .capture_action(move |_: &Escape, w, cx| {
+            if name.read(cx).is_composing() {
+                name.update(cx, |f, cx| f.unmark_text(w, cx));
+                cx.stop_propagation();
+            }
+        })
+        .id(id)
+        .test_support()
+        .child(Input::new(field).aria_label(label))
+}
+
 pub fn button(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
