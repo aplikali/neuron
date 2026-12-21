@@ -3593,6 +3593,65 @@ fn keypad_slots_follow_the_active_profile_until_selected_and_survive_sleep(cx: &
 }
 
 #[gpui_kit::test]
+fn native_profile_name_composition_waits_for_a_separate_confirmation(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    use neuron_runtime::HardwareCommand as Cmd;
+    with_studio(cx, 980., 620., |view, w, cx| {
+        view.update(cx, |studio, cx| {
+            studio.prepare_live();
+            studio.live.as_mut().unwrap().update(&mut studio.session, reading(&["razer:B2222"]));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("native", cx);
+        w.click("manage-native", cx);
+        w.click("op-pen-line", cx);
+        w.press("cmd-a", cx);
+        let field = view.read(cx).draft_name.clone();
+        field.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "é", None, w, cx));
+        assert!(field.read(cx).is_composing());
+        w.press("enter", cx);
+        assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
+        assert!(w.find("confirm-op").visible());
+        assert!(field.read(cx).is_composing());
+        assert_eq!(field.read(cx).value().as_str(), "é");
+        field.update(cx, |f, cx| f.unmark_text(w, cx));
+        w.press("cmd-a", cx);
+        w.input("Été", cx);
+        w.press("enter", cx);
+        assert!(matches!(&view.read(cx).live.as_ref().unwrap().test_command,
+            Some(Cmd::Rename { slot: 1, name }) if name == "Été"));
+    });
+}
+
+#[gpui_kit::test]
+fn device_name_composition_keeps_the_dialog_and_preview_on_escape(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    with_studio(cx, 980., 620., |view, w, cx| {
+        w.click("native-profiles", cx);
+        w.click(("option", 1usize), cx);
+        w.click("device-settings", cx);
+        w.click("rename-device", cx);
+        let field = view.read(cx).draft_name.clone();
+        field.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "é", None, w, cx));
+        assert!(field.read(cx).is_composing());
+        w.press("shift-escape", cx);
+        assert!(w.find("draft-name").visible());
+        assert!(field.read(cx).is_composing());
+        hold_key("escape", w, cx);
+        assert!(w.try_find("confirm-op").is_some());
+        assert!(!field.read(cx).is_composing());
+        assert_eq!(field.read(cx).value().as_str(), "é");
+        w.press("escape", cx);
+        assert!(view.read(cx).modal.is_none());
+        let s = &view.read(cx).session;
+        assert!(s.device_names.is_empty());
+        assert_eq!(s.native_number(), Some(2));
+        assert_eq!(s.native_profiles().unwrap().active, 1);
+    });
+}
+
+#[gpui_kit::test]
 fn device_name_in_demo_keeps_the_preview_and_can_be_reset(cx: &mut TestAppContext) {
     with_studio(cx, 1060., 680., |view, w, cx| {
         w.click("native-profiles", cx);
