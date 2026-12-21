@@ -32,7 +32,7 @@ impl Setting {
 pub(super) struct Preferences {
     // The demo and snapshot runner never open the user's defaults.
     defaults: Option<Retained<NSUserDefaults>>,
-    demo_lighting_models: String,
+    demo_lighting: std::collections::BTreeMap<String, String>,
     demo_copy_tags: std::collections::BTreeMap<String, String>,
     diagrams: std::collections::BTreeMap<String, bool>,
     tkl: std::collections::BTreeMap<String, bool>,
@@ -50,7 +50,7 @@ impl Preferences {
             profiles: get(Profile),
             layers: get(Layer),
             defaults: Some(defaults),
-            demo_lighting_models: String::new(),
+            demo_lighting: Default::default(),
             demo_copy_tags: Default::default(),
             diagrams: Default::default(),
             tkl: Default::default(),
@@ -105,8 +105,14 @@ impl Preferences {
     // A single, versioned value keeps model names and their zones together.
     // Unknown or oversized values must never be treated as an empty collection.
     pub(super) fn lighting_models(&self) -> Option<String> {
-        let Some(defaults) = &self.defaults else { return Some(self.demo_lighting_models.clone()) };
-        let Some(value) = defaults.objectForKey(&NSString::from_str("LightingModels.v1")) else {
+        self.lighting_value("LightingModels.v1")
+    }
+
+    pub(super) fn lighting_value(&self, key: &str) -> Option<String> {
+        let Some(defaults) = &self.defaults else {
+            return Some(self.demo_lighting.get(key).cloned().unwrap_or_default());
+        };
+        let Some(value) = defaults.objectForKey(&NSString::from_str(key)) else {
             return Some(String::new());
         };
         let value = value.downcast::<NSString>().ok()?;
@@ -114,15 +120,19 @@ impl Preferences {
     }
 
     pub(super) fn save_lighting_models(&mut self, before: &str, models: String) -> bool {
-        if models.len() > 8192 || self.lighting_models().as_deref() != Some(before) {
+        self.save_lighting_value("LightingModels.v1", before, models)
+    }
+
+    pub(super) fn save_lighting_value(&mut self, key: &str, before: &str, models: String) -> bool {
+        if models.len() > 8192 || self.lighting_value(key).as_deref() != Some(before) {
             return false;
         }
         if let Some(defaults) = &self.defaults {
             let value = NSString::from_str(&models);
             // SAFETY: NSString is a supported property-list type for NSUserDefaults.
-            unsafe { defaults.setObject_forKey(Some(&value), &NSString::from_str("LightingModels.v1")) };
+            unsafe { defaults.setObject_forKey(Some(&value), &NSString::from_str(key)) };
         } else {
-            self.demo_lighting_models = models;
+            self.demo_lighting.insert(key.to_owned(), models);
         }
         true
     }
@@ -402,7 +412,12 @@ mod tests {
         assert!(!p.tkl_diagram("1234:abcd"));
         p.set_tkl_diagram("1234:abcd", true);
         assert!(p.save_copy_tag("sample", "", "+Jeu".into()));
+        let key = "TartarusLighting.v1.razer:DEMO";
+        assert!(p.save_lighting_value(key, "", "test".into()));
         let mut restored = Preferences::load(load());
+        assert_eq!(restored.lighting_value(key).as_deref(), Some("test"));
+        assert!(!restored.save_lighting_value(key, "", "stale".into()));
+        assert_eq!(restored.lighting_models().as_deref(), Some(""));
         assert_eq!(restored.copy_tag("sample").as_deref(), Some("+Jeu"));
         assert!(!restored.save_copy_tag("sample", "", "stale".into()));
         assert!(restored.save_copy_tag("sample", "+Jeu", String::new()));

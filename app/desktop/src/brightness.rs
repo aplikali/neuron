@@ -16,7 +16,25 @@ pub enum State {
     Failed(String),
 }
 
+pub(super) enum LightingEntry {
+    Mouse(LightingTarget),
+    Pad(String),
+}
+
 impl Studio {
+    pub(super) fn lighting_entry(&self) -> Option<LightingEntry> {
+        self.pad_light_id()
+            .map(|id| LightingEntry::Pad(id.to_owned()))
+            .or_else(|| self.brightness_target().map(LightingEntry::Mouse))
+    }
+
+    pub(super) fn open_light_entry(&mut self, entry: &LightingEntry, w: &mut Window, cx: &mut Context<Self>) {
+        match entry {
+            LightingEntry::Mouse(target) => self.open_lighting(target, w, cx),
+            LightingEntry::Pad(id) => self.open_pad_lighting(id, w, cx),
+        }
+    }
+
     pub(super) fn brightness_target(&self) -> Option<LightingTarget> {
         let s = &self.session;
         let unit = s.units.get(s.slot)?;
@@ -92,11 +110,17 @@ impl Studio {
     }
 
     pub(super) fn brightness_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let target = self.brightness_target()?;
+        let target = self.lighting_entry()?;
         let t = self.theme;
-        let supported = self.color_read_available(&target);
+        let (id, detail) = match &target {
+            LightingEntry::Pad(_) => ("pad-lighting", "Aperçu local"),
+            LightingEntry::Mouse(mouse) => (
+                "mouse-lighting",
+                if self.color_read_available(mouse) { "Couleur et luminosité" } else { "Aperçu et lecture" },
+            ),
+        };
         Some(
-            button("mouse-lighting", "Éclairage", cx, move |s, w, cx| s.open_lighting(&target, w, cx))
+            button(id, "Éclairage", cx, move |s, w, cx| s.open_light_entry(&target, w, cx))
                 .w_full()
                 .h(px(34.))
                 .px(px(8.))
@@ -105,7 +129,7 @@ impl Studio {
                 .child(icon("sun", 15., t.sub))
                 .child(bold("Éclairage", 13., t.text))
                 .child(gap())
-                .child(text(if supported { "Couleur et luminosité" } else { "Aperçu et lecture" }, 12., t.sub))
+                .child(text(detail, 12., t.sub))
                 .child(icon("chevron-right", 14., t.dim)),
         )
     }

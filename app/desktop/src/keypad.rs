@@ -23,6 +23,16 @@ pub(super) struct Keypad {
 }
 
 impl Keypad {
+    pub(super) fn lighting_layout(&self) -> (Arc<RenderImage>, impl Iterator<Item = (f32, f32, f32)> + '_) {
+        (
+            self.body.clone(),
+            self.caps.iter().map(|cap| {
+                let (x, y) = cap.face.center;
+                (x + cap.offset, y, cap.width)
+            }),
+        )
+    }
+
     pub fn new(v2: bool, renderer: &SvgRenderer) -> Self {
         let (body, size) = if v2 {
             (include_str!("../assets/tartarus-v2.svg"), (530., 746.))

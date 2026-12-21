@@ -1098,6 +1098,40 @@ has not identified itself may be shown by USB port until a fresh scan reads its 
 For diagnostics, launch the bundle executable from a terminal with `--diagnostics` to print
 scan times, connection types, errors and counts. No diagnostics are printed by default.
 
+### Tartarus V2 Pro lighting and controls
+
+Select the **Tartarus V2 Pro** (USB `1532:02eb`) and click the sun or **Réglages → Éclairage**.
+The editor uses the numbered keys on the keypad drawing. The colors are a **local preview**.
+Opening, editing, saving and restoring this design never read or write lighting on the keypad.
+The first pattern is an example, independent of the current onboard profile and keymap.
+
+- Click a key. Choose **Fixe**, **Respiration** or **Spectre**, adjust brightness or turn the
+  key off. For a single color, use the picker, a swatch or a six-digit RGB hex value.
+- Copy all settings of that key to the same row, keys 9, 14, 15 and 16, or all 27 keys.
+  **Annuler la copie** undoes the last copy while its result is intact, before saving.
+  An invalid color blocks copying and saving. The status identifies the key to correct.
+- Closing the window keeps the draft for the session. **Enregistrer sur ce Mac** saves one
+  pattern per serial-confirmed keypad. **Restaurer** returns to that pattern. Before the
+  first save, **Réinitialiser** returns to the example. In `--demo`, saves stay in memory.
+  A concurrent change blocks saving. To discard your draft and reload a newer saved
+  pattern, restore or reset, then close and reopen the editor. Invalid data stays protected.
+
+| Area | Available in Neuron | Limits |
+| --- | --- | --- |
+| Profiles and keymaps | Four observed slots including hybrid storage, eight keymaps per slot, active selection and keymap indicator colors | The three status lights identify a keymap independently of key backlighting. |
+| Keys | Standard and Hypershift assignments, drafts, review, backups and readback | Native edits require the active profile and matching keymap selectors. |
+| Analog switches | **Lire les seuils** on an individual key, with the selected layer | Raw values only. Travel calibration, Rapid Trigger, Snap Tap and Snap Flex controls need separate evidence. |
+| Thumbstick | [Local directions, monitoring, tuning and qualified onboard edits](#tartarus-v2-pro-stick) | Supported edits depend on the slot, keymap and mode. |
+| Automation | [Device commands and local API](#tartarus-v2-pro-commands) | Device and selection checks still apply. |
+| Lighting | Per-key local designs | Device effects, brightness, per-key addressing and idle behavior are unverified on this USB product. |
+| Polling | No keypad rate selector | The mouse polling control does not target this keypad. |
+
+The [Razer guide](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTARUSV2PRO-00000747-en.pdf#page=7)
+describes the factory keymaps and [Synapse lighting options](https://dl.razerzone.com/master-guides/RazerSynapse4/TARTARUSV2PRO-00000747-en.pdf#page=21).
+The movement group follows the four keys highlighted in the factory FPS preset, regardless
+of custom bindings. The drawing does not establish LED addresses. Reports for the earlier
+Tartarus V2, Tartarus Pro or Razer mice cannot establish those addresses on this model.
+
 ### Tartarus V2 Pro stick
 
 The keypad has four onboard profiles. Each has up to eight keymaps (**Dispositions**).

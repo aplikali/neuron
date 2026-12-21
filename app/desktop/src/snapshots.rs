@@ -31,6 +31,8 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
             "naga-import-model",
             "naga-rename-model",
             "naga-update-model",
+            "pad-light-settings",
+            "pad-lighting",
             "mouse",
             "mouse-comparison",
             "mouse-copy",
@@ -229,6 +231,9 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.background_executor().timer(Duration::from_millis(360)).await;
                 // The window may be occluded, in which case macOS can suppress frame callbacks.
                 cx.update(|w, cx| {
+                    if name == "pad-lighting" {
+                        w.click("pad-lighting", cx);
+                    }
                     if name == "mouse-copy" {
                         w.click(("comparison-row", 8usize), cx);
                         w.click(("comparison-row", 20usize), cx);
@@ -472,7 +477,15 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                     "naga-settings" | "naga-lighting" | "naga-brightness" | "naga-colors" | "naga-preview"
                     | "naga-review-light" | "naga-spectrum" => {}
                     "naga-models" | "naga-presets" | "naga-palette" | "naga-import-model" | "naga-rename-model" => {}
-                    "naga-update-model" => cx.quit(),
+                    "naga-update-model" => {
+                        studio.close_op(w, cx);
+                        let slot = studio.session.units.len();
+                        studio.session.units.push(demo::tartarus());
+                        studio.session.select_slot(slot);
+                        studio.open_library(Library::DeviceSettings, w, cx);
+                    }
+                    "pad-light-settings" => {}
+                    "pad-lighting" => cx.quit(),
                     "mouse" => {
                         if comparison {
                             w.resize(size(px(980.), px(620.)));
@@ -1122,7 +1135,7 @@ pub fn capture(window: &mut Window, cx: &Context<Studio>) {
                 cx.notify();
             })
             .unwrap();
-            if name == "naga-update-model" {
+            if name == "pad-lighting" {
                 break;
             }
             if comparison && name == "mouse-copy" {

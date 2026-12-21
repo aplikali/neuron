@@ -25,6 +25,7 @@ pub enum Op {
     Brightness(neuron_io::LightingTarget, brightness::State),
     ReviewLighting(Box<brightness::LightReview>),
     LightingApplied(neuron_io::LightingTarget),
+    PadLighting(String),
     LightingPreview(neuron_io::LightingTarget, brightness::State),
     LightingComparison(neuron_io::LightingTarget, neuron_io::MouseLighting),
     Polling(neuron_io::PollingTarget, u16),
@@ -95,7 +96,7 @@ impl Op {
             CompareMouse(data) => data.title(),
             MouseCopies(_) => "Copies locales du profil",
             ReadingPresets(_) | Presets(_) => "Paliers DPI enregistrés",
-            Brightness(..) | LightingPreview(..) | LightingComparison(..) => "Éclairage",
+            PadLighting(_) | Brightness(..) | LightingPreview(..) | LightingComparison(..) => "Éclairage",
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
             ReviewLighting(_) => "Appliquer l’éclairage ?",
@@ -254,6 +255,9 @@ impl Studio {
     }
     pub fn confirm_op(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(op) = self.modal.clone() else { return };
+        if matches!(op, PadLighting(_)) {
+            return;
+        }
         if let SaveNative(review) = &op {
             if !self.is_saving()
                 && self.live.is_some()
@@ -325,6 +329,7 @@ impl Studio {
             | NativeDrafts
             | CompareMouse(_)
             | Brightness(..)
+            | PadLighting(_)
             | LightingPreview(..)
             | ReviewLighting(_)
             | LightingApplied(_)
@@ -508,6 +513,9 @@ impl Studio {
         }
         if let LightingApplied(target) = op {
             return frame.child(panel.child(self.lighting_done(target, cx)));
+        }
+        if let PadLighting(id) = op {
+            return frame.child(panel.w(px(832.)).child(self.pad_lighting(id, cx)));
         }
         if let LightingPreview(target, _) = op {
             return frame.child(panel.w(px(778.)).child(self.lighting_preview(target, cx)));
