@@ -3613,6 +3613,8 @@ fn native_profile_name_composition_waits_for_a_separate_confirmation(cx: &mut Te
         w.press("enter", cx);
         assert!(view.read(cx).live.as_ref().unwrap().test_command.is_none());
         assert!(w.find("confirm-op").visible());
+        assert!(field.read(cx).is_composing());
+        assert_eq!(field.read(cx).value().as_str(), "é");
         field.update(cx, |f, cx| f.unmark_text(w, cx));
         w.press("cmd-a", cx);
         w.input("Été", cx);
