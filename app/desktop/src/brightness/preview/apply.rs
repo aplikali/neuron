@@ -143,7 +143,7 @@ impl Studio {
         let Some(design) = self.lighting.0.get(&key(&target.mouse)) else { return };
         let selected = design.selected.min(count - 1);
         let field = &design.fields[selected];
-        let mode = if target.plate.is_some() && self.live.is_some() {
+        let mode = if target.plate.is_some() {
             Mode::Color
         } else if field.enabled && field.motion == Motion::Fixed {
             Mode::Both
@@ -214,7 +214,7 @@ impl Studio {
         {
             return Err("La souris ou la plaque a changé. Actualise avec ⌘R.");
         }
-        if target.plate.is_some() && self.live.is_some() && review.mode != Mode::Color {
+        if target.plate.is_some() && review.mode != Mode::Color {
             return Err("La luminosité en direct de la Naga reste à vérifier. Seule la couleur fixe est disponible.");
         }
         let mut changes = vec![ZoneEdit::default(); count];
@@ -225,7 +225,11 @@ impl Studio {
             let field = &design.fields[i];
             if review.mode != Mode::Level {
                 if !field.enabled || field.motion != Motion::Fixed {
-                    return Err("Choisis « Fixe » et allume chaque zone à colorer, ou règle seulement la luminosité.");
+                    return Err(if target.plate.is_some() {
+                        "Choisis « Fixe » et allume chaque zone à colorer dans l’aperçu de la Naga."
+                    } else {
+                        "Choisis « Fixe » et allume chaque zone à colorer, ou règle seulement la luminosité."
+                    });
                 }
                 let light = field.value(cx).ok_or("Corrige la couleur dans l’aperçu local.")?;
                 let [_, r, g, b] = light.color.to_be_bytes();
@@ -332,7 +336,7 @@ impl Studio {
         panel = panel
             .child(row().child(bold("Zones", 13., t.text)).child(gap()).child(scope))
             .child(row().child(bold("Réglage", 13., t.text)).child(gap()).map(|r| {
-                if naga && !demo {
+                if naga {
                     r.child(text("Couleur fixe uniquement · Luminosité inchangée", 13., t.sub))
                 } else {
                     r.child(options)
@@ -346,7 +350,7 @@ impl Studio {
                 row()
                     .px(px(8.))
                     .child(text("Zone", 12., t.sub).w(px(150.)))
-                    .child(text("En cours", 12., t.sub).w(px(222.)))
+                    .child(text("Actuel · % (0–255)", 12., t.sub).w(px(222.)))
                     .child(text("Après application", 12., t.sub)),
             );
             for (i, (&value, &change)) in frame.live.iter().zip(&edit.changes).enumerate() {

@@ -25,7 +25,7 @@ fn live_lighting_demo_is_local_and_supports_all_or_selected_zones(cx: &mut TestA
         w.click("light-review", cx);
         assert!(w.try_find(("light-delta", 0usize)).is_none());
         assert!(w.find(("light-delta", 2usize)).label().unwrap().contains("#FF0080"));
-        w.click(("light-mode", 1usize), cx);
+        assert!(w.try_find(("light-mode", 1usize)).is_none());
         w.press("enter", cx);
         assert!(view.read(cx).lighting.2.is_empty());
         w.click("apply-light", cx);
@@ -42,7 +42,8 @@ fn live_lighting_demo_is_local_and_supports_all_or_selected_zones(cx: &mut TestA
         assert!(w.find(("light-delta", 0usize)).visible());
         w.click("apply-light", cx);
         let last = view.read(cx).lighting.2.values().next().unwrap();
-        assert!(last.live.iter().all(|v| v.effect == fixed([255, 0, 128]) && v.level == 204));
+        assert!(last.live.iter().all(|v| v.effect == fixed([255, 0, 128])));
+        assert!(last.live.iter().zip(&last.stored).all(|(a, b)| a.level == b.level));
         assert!(view.read(cx).lighting.0.values().next().unwrap().fields.iter().all(|f| f.saved.is_none()));
         w.click("close-lighting", cx);
         open_review(w, cx);
@@ -69,15 +70,16 @@ fn live_lighting_requires_fixed_color_and_rejects_stale_plate(cx: &mut TestAppCo
         open_review(w, cx);
         w.click(("light-motion", 2usize), cx);
         w.click("light-review", cx);
-        assert_eq!(w.find(("light-mode", 2usize)).selected(), Some(true));
-        w.click(("light-mode", 0usize), cx);
+        assert!(w.try_find(("light-mode", 2usize)).is_none());
         assert!(w.try_find("apply-light").is_none());
-        w.click(("light-mode", 2usize), cx);
+        w.click("light-back", cx);
+        w.click(("light-motion", 0usize), cx);
+        w.click("light-review", cx);
         w.click(("light-scope", 1usize), cx);
         view.update(cx, |s, cx| {
             let Some(Op::ReviewLighting(review)) = s.modal.clone() else { panic!() };
             let edit = s.lighting_edit(&review, cx).unwrap();
-            assert!(edit.changes.iter().all(|v| v.color.is_none() && v.level == Some(204)));
+            assert!(edit.changes.iter().all(|v| v.color.is_some() && v.level.is_none()));
             s.session.units[2].reading.as_mut().unwrap().naga_plate_buttons = Some(6);
             s.confirm_lighting(&review, &edit, w, cx);
             assert!(s.lighting.2.is_empty());
@@ -93,7 +95,7 @@ fn live_lighting_requires_fixed_color_and_rejects_stale_plate(cx: &mut TestAppCo
         w.click("apply-light", cx);
         let last = view.read(cx).lighting.2.values().next().unwrap();
         assert_eq!(last.live.len(), 2);
-        assert_eq!(last.live[0].effect, last.stored[0].effect);
+        assert_eq!(last.live[0].level, last.stored[0].level);
     })
     .unwrap();
 }
@@ -137,6 +139,26 @@ fn live_lighting_only_queues_the_reviewed_edit_with_current_identity(cx: &mut Te
         assert_eq!(edit.before.target.mouse.unit, "razer:B2222");
         assert_eq!(edit.changes.len(), 3);
         assert!(edit.changes.iter().all(|v| v.color == Some([0x28, 0xd8, 0x91]) && v.level == Some(204)));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn live_lighting_basilisk_can_change_levels_without_replacing_effects(cx: &mut TestAppContext) {
+    let (window, view) = interactions::mount(cx, 980., 620.);
+    cx.update_window(window, |_, w, cx| {
+        open_review(w, cx);
+        w.click(("light-motion", 2usize), cx);
+        w.click("light-review", cx);
+        assert_eq!(w.find(("light-mode", 2usize)).selected(), Some(true));
+        w.click(("light-mode", 0usize), cx);
+        assert!(w.try_find("apply-light").is_none());
+        w.click(("light-mode", 2usize), cx);
+        w.click(("light-scope", 1usize), cx);
+        w.click("apply-light", cx);
+        let last = view.read(cx).lighting.2.values().next().unwrap();
+        assert_eq!(last.live.len(), 3);
+        assert!(last.live.iter().zip(&last.stored).all(|(a, b)| a.effect == b.effect && a.level == 204));
     })
     .unwrap();
 }

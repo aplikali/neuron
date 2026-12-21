@@ -659,6 +659,8 @@ In **Aperçu local**, select a zone and choose **Appliquer sur la souris…**.
 This reads the current lighting and the active stored profile. Choose the
 selected zone or **Toutes les zones**. Each visible zone uses its own draft.
 For a uniform design, use **Copier sur toutes les zones** first.
+The Naga supports fixed color only. The Basilisk also lets you apply
+brightness separately or together with the color.
 
 - **Couleur et luminosité** applies both settings. **Couleur** preserves
   the current level. Both require enabled zones in **Fixe** mode.
@@ -675,8 +677,8 @@ On 2026-12-21, direct reports to bank zero were visually confirmed with fixed
 #FF0080 on the wheel and logo of both mice, the Basilisk base and the Naga
 12-button plate. The Basilisk's three live levels were set to 84. On the Naga,
 the earlier level test used bank one on the wheel. The Naga live brightness
-write remains disabled pending separate hardware confirmation. The integrated UI was
-tested in simulation. No persistence across power cycles is assumed.
+write remains disabled pending separate hardware confirmation. The integrated
+UI was tested in simulation. No persistence across power cycles is assumed.
 
 Neuron checks the port, serial, active profile, plate and raw states of all
 visible zones. It backs up both banks under `backups/razer-lighting-*.txt`
@@ -702,7 +704,7 @@ These bytes do not identify the current effect or the color of each LED.
 On the **HyperSpeed receiver only**, **Lire les effets** takes a
 separate reading of the effective lighting for those three zones. The
 [effect response](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L591-L596)
-does not echo the numbered bank, so Neuron requests only bank zero. A
+does not echo the numbered bank. **Lire les effets** requests bank zero. A
 swatch and #RRGGBB require the exact static payload. Other effects have
 no inferred color. Incomplete readings or malformed static replies discard
 the entire result. These are snapshots of the configuration at read time.

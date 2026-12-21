@@ -158,16 +158,27 @@ fn live_lighting_touches_only_visible_changed_zones_and_only_after_backup() {
 }
 #[test]
 fn live_lighting_rechecks_after_backup_and_stops_on_first_mismatch() {
-    let e = edit(Some(12));
-    for fault in
-        [Fault::NoAck, Fault::NoChange, Fault::OtherZone, Fault::Stored, Fault::Profile, Fault::Plate, Fault::Identity]
-    {
-        for fail_at in 1..=3 {
-            let mut fake = Fake { state: e.before.clone(), writes: vec![], fault, fail_at };
-            assert!(e.checked(&mut |q| fake.call(q), || Ok(())).is_err());
-            assert_eq!(fake.writes.len(), fail_at);
+    for e in [edit(Some(12)), edit(None)] {
+        for fault in [
+            Fault::NoAck,
+            Fault::NoChange,
+            Fault::OtherZone,
+            Fault::Stored,
+            Fault::Profile,
+            Fault::Plate,
+            Fault::Identity,
+        ] {
+            if fault == Fault::Plate && e.before.target.plate.is_none() {
+                continue;
+            }
+            for fail_at in 1..=e.steps().unwrap().len() {
+                let mut fake = Fake { state: e.before.clone(), writes: vec![], fault, fail_at };
+                assert!(e.checked(&mut |q| fake.call(q), || Ok(())).is_err());
+                assert_eq!(fake.writes.len(), fail_at);
+            }
         }
     }
+    let e = edit(Some(12));
     for failure in ["disk", "before", "after", "plate", "profile", "serial"] {
         let mut fake = Fake {
             state: e.before.clone(),
