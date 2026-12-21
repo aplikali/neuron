@@ -653,7 +653,7 @@ on/off settings. Other zones and saved designs stay unchanged. Recognized
 include off, breathing, spectrum, wave and reactive. **Autre effet** indicates
 an unrecognized format. Animated effects never contribute an inferred color.
 
-### Temporary lighting on HyperSpeed receivers
+### Applying live lighting on HyperSpeed receivers
 
 In **Aperçu local**, select a zone and choose **Appliquer sur la souris…**.
 This reads the current lighting and the active stored profile. Choose the
@@ -680,6 +680,12 @@ the earlier level test used bank one on the wheel. The Naga live brightness
 write remains disabled pending separate hardware confirmation. The integrated
 UI was tested in simulation. No persistence across power cycles is assumed.
 
+In the same probes, stored effect reads still returned spectrum on Basilisk
+profile 3 (all three levels 0) and Naga profile 5 (levels 84) while bank zero
+returned pink on the edited zones. Effect responses start with zero regardless
+of the bank requested. This is observed behavior, not a bank identifier.
+The review reads and verifies the two sets of responses separately.
+
 Neuron checks the port, serial, active profile, plate and raw states of all
 visible zones. It backs up both banks under `backups/razer-lighting-*.txt`
 before writing and rechecks them before and after each change. Writes only
@@ -687,7 +693,10 @@ target bank zero. A failed check stops the operation without retrying or
 automatically replaying an effect. Some zones may already have changed.
 Wake the mouse, refresh with ⌘R and inspect the lighting before retrying.
 
-Changing profiles or swapping a Naga plate can reset temporary lighting.
+The backup records the previous values for reference. Neuron does not
+restore effects from this file. To return to an earlier fixed color, enter
+its RGB value and review the change again. There is no undo for animations.
+Changing profiles or swapping a Naga plate can reset live lighting.
 Close the dialog, refresh with ⌘R, then review the retained draft again.
 A plate swap never triggers automatic writes. Animations remain local.
 

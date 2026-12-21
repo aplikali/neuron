@@ -39,7 +39,8 @@ pub enum Effect {
 
 impl BasiliskZone {
     /// [Receiver observations](https://github.com/gh123man/OpenSnek/blob/9fc182bc7f5953020f9377523cdb5b2385e5149e/docs/protocol/USB_PROTOCOL.md#L591-L596).
-    /// The zero in byte 0 is not a stored bank echo. Only query the effective bank.
+    /// This helper displays the effective bank. The response has no bank echo.
+    /// The separate review reads both banks and checks the full frame again.
     pub fn effect(self, reply: &Reply) -> Option<Effect> {
         effect(Query::ActiveEffect(self), reply)
     }
@@ -141,6 +142,8 @@ impl Led {
     pub fn level(self, bank: u8) -> Transfer {
         Transfer(Command::new(15, 0x84, 3, &[bank, self as u8, 0]))
     }
+    // 00ab profile 3 and 00e8 profile 5 still returned spectrum after the
+    // same zones read back pink on bank 0. Both responses start with zero.
     pub fn effect(self, bank: u8) -> Transfer {
         Transfer(Command::new(15, 0x82, 12, &[bank, self as u8]))
     }
@@ -194,6 +197,40 @@ impl Transfer {
 mod tests {
     use super::super::report::checksum;
     use super::*;
+
+    #[test]
+    fn receiver_effects_differ_by_requested_bank_despite_identical_zero_prefixes() {
+        // Dec 21 receiver probes, after the visually confirmed live edits.
+        for (led, slot, saved, live) in [
+            (Led::Wheel, 3, 0, 84),
+            (Led::Logo, 3, 0, 84),
+            (Led::Base, 3, 0, 84),
+            (Led::Wheel, 5, 84, 84),
+            (Led::Logo, 5, 84, 84),
+            (Led::Plate, 5, 84, 21),
+        ] {
+            let id = led as u8;
+            for (bank, level, payload, expected) in [
+                (slot, saved, [0, id, 3, 1, 40, 1, 0, 255, 0, 0, 255, 0], Effect::Spectrum),
+                (0, live, [0, id, 1, 0, 0, 1, 255, 0, 128, 0, 0, 0], Effect::Static([255, 0, 128])),
+            ] {
+                let op = led.effect(bank);
+                assert_eq!(&op.report()[5..10], &[12, 15, 0x82, bank, id]);
+                let mut reply = [0; REPORT_LEN];
+                reply[..8].copy_from_slice(&[2, 31, 0, 0, 0, 12, 15, 0x82]);
+                reply[8..20].copy_from_slice(&payload);
+                reply[88] = checksum(&reply);
+                let read = op.answer([reply]).unwrap();
+                assert_eq!(decode_effect(read.args[2..12].try_into().unwrap()), Some(expected));
+                let op = led.level(bank);
+                let mut reply = op.report();
+                reply[0] = 2;
+                reply[8..11].copy_from_slice(&[bank, id, level]);
+                reply[88] = checksum(&reply);
+                assert_eq!(op.answer([reply]).unwrap().args[2], level);
+            }
+        }
+    }
 
     #[test]
     fn measured_live_writes_require_exact_echoes_and_never_target_a_slot() {

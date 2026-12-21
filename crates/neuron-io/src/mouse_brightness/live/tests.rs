@@ -44,7 +44,7 @@ impl Fake {
             (5, 0x84) => r[8] = if fault == Fault::Profile { 2 } else { s.target.profile },
             (0, 0xb9) => {
                 r[8] = if fault == Fault::Plate {
-                    4
+                    if s.target.plate == Some(6) { 3 } else { 4 }
                 } else {
                     match s.target.plate.unwrap() {
                         12 => 3,
@@ -158,7 +158,7 @@ fn live_lighting_touches_only_visible_changed_zones_and_only_after_backup() {
 }
 #[test]
 fn live_lighting_rechecks_after_backup_and_stops_on_first_mismatch() {
-    for e in [edit(Some(12)), edit(None)] {
+    for e in [edit(Some(12)), edit(Some(6)), edit(Some(2)), edit(Some(0)), edit(None)] {
         for fault in [
             Fault::NoAck,
             Fault::NoChange,

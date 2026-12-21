@@ -380,12 +380,12 @@ impl Studio {
             Err(msg) => *msg,
             Ok(edit) if !has_changes(edit) => "Ces réglages sont déjà appliqués.",
             Ok(_) if demo => "Simulation dans Neuron. Aucun appareil ne sera modifié.",
-            _ => "Neuron sauvegarde puis vérifie chaque changement. Le profil enregistré reste intact.",
+            _ => "Neuron sauvegarde l’état initial sans restauration automatique. Chaque changement est vérifié.",
         };
         let warning = if naga {
             "Un changement de plaque ou de profil peut réinitialiser l’éclairage. Actualise avec ⌘R avant de le réappliquer."
         } else {
-            "L’éclairage est temporaire. Il peut changer à la reconnexion ou au changement de profil."
+            "Le profil enregistré reste intact. L’éclairage peut changer à la reconnexion ou au changement de profil."
         };
         panel = panel
             .child(rows)

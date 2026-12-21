@@ -99,7 +99,7 @@ impl Op {
             Polling(..) => "Fréquence d’interrogation",
             MouseSetting(edit) => mouse_settings::Group::of(edit.setting).title(),
             ReviewLighting(_) => "Vérifier l’éclairage",
-            LightingApplied => "Éclairage temporaire",
+            LightingApplied => "Éclairage en direct",
             PresetsSaved(_) => "Paliers DPI vérifiés",
             Sensitivity(_) => "Sensibilité de la souris",
             RenameDevice(_) => "Renommer l’appareil",
@@ -510,7 +510,7 @@ impl Studio {
             let msg = if self.live.is_none() {
                 "Simulation terminée. Aucun appareil n’a été modifié."
             } else {
-                "Éclairage appliqué et vérifié. Le profil enregistré reste inchangé."
+                "Éclairage appliqué et vérifié. Aucune écriture dans le profil enregistré."
             };
             return frame.child(
                 panel.child(text(msg, 13., t.sub)).child(
