@@ -128,12 +128,14 @@ impl Studio {
                 if let Some(previous) = other {
                     let current = [*press, *release];
                     let [normal, shifted] = if hypershift { [previous, current] } else { [current, previous] };
+                    let standard = self.session.layer_name(0).to_owned();
+                    let hypershift_name = self.session.layer_name(1).to_owned();
                     let description = format!(
-                        "{title} · Activation / Relâchement · Standard {} / {} · Hypershift {} / {}",
+                        "{title} · Activation / Relâchement · {standard} {} / {} · {hypershift_name} {} / {}",
                         normal[0], normal[1], shifted[0], shifted[1]
                     );
                     let pair = |name, values: [u8; 2], active| {
-                        let ink = if active { t.accent } else { t.text };
+                        let ink = if active { t.text } else { t.sub };
                         row()
                             .h(px(19.))
                             .child(text(name, 12., ink).flex_1())
@@ -152,8 +154,8 @@ impl Studio {
                                             .map(|label| text(label, 12., t.sub).w(px(83.)).text_center()),
                                     ),
                                 )
-                                .child(pair("Standard", normal, !hypershift))
-                                .child(pair("Hypershift", shifted, hypershift)),
+                                .child(pair(standard, normal, !hypershift))
+                                .child(pair(hypershift_name, shifted, hypershift)),
                         ),
                     );
                 }

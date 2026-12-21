@@ -621,11 +621,11 @@ impl Studio {
         self.popup = Some(w.mouse_position());
         self.key_focus = key.map_or(ControlFocus::None, ControlFocus::Offboard);
         self.hovered = None;
+        self.key_points = None;
         self.focus_actions(w, cx);
     }
 
     fn focus_actions(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.key_points = None;
         self.action_cursor = None;
         if self.can_inspect() {
             self.action_search.update(cx, |field, cx| {
@@ -667,9 +667,8 @@ impl Studio {
                         && s.active_layer() != layer
                     {
                         studio.session.preview_layer(layer);
-                        let reference = studio.previous_layer_points();
+                        studio.key_points = studio.previous_layer_points();
                         studio.focus_actions(w, cx);
-                        studio.key_points = reference;
                     }
                 })
                 .aria_selected(selected)

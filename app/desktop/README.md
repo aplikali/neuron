@@ -1037,7 +1037,8 @@ keymaps. Reviewing and discarding drafts never switches profiles or writes to a 
   readings in Standard then Hypershift order, with the current layer highlighted.
   These are successive readings. Changing layers clears the displayed values and keeps
   only the previous successful pair for this key, profile and keymap. Closing the
-  inspector discards both.
+  inspector discards both. If the second reading fails, **Relire** retries that layer
+  against the same reference while the inspector stays on that layer.
   If the active and editing keymaps disagree, Neuron refuses the reading and
   leaves both selectors alone. Close the inspector and refresh with ⌘R after a
   change on the keypad. A key can also report no thresholds.

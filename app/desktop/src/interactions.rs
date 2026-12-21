@@ -4433,6 +4433,9 @@ fn tartarus_key_points_are_explicit_and_follow_the_demo_layer(cx: &mut TestAppCo
         assert_eq!(w.find("read-key-points").label(), Some("Lire et comparer · Profil 1 · Disposition 2 · Standard"));
         w.click("read-key-points", cx);
         assert!(w.find("point-comparison").label().unwrap().ends_with("Standard 76 / 70 · Hypershift 127 / 121"));
+        w.click(("razer-layer", 1usize), cx);
+        w.click(("razer-layer", 0usize), cx);
+        assert!(w.find("read-key-points").label().unwrap().starts_with("Lire les seuils"));
         w.press("escape", cx);
         w.click(("tile", 22usize), cx);
         assert!(w.try_find("key-points").is_none());
@@ -4544,6 +4547,12 @@ fn tartarus_key_points_compare_only_two_explicit_reads_on_one_target(cx: &mut Te
         );
         assert!(comparison.bounds().bottom() <= w.viewport_size().height);
         w.click(("razer-layer", 0usize), cx);
+        w.click("read-key-points", cx);
+        let failed = token(cx);
+        view.update(cx, |s, cx| s.finish_key_points(failed, Err("timeout".into()), cx));
+        w.render_frame(cx);
+        assert!(w.try_find("point-comparison").is_none());
+        assert!(w.find("key-points").label().unwrap().starts_with("Lecture impossible"));
         w.click("read-key-points", cx);
         let third = token(cx);
         view.update(cx, |s, cx| {
