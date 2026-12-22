@@ -21,8 +21,11 @@ serde_json = "1"
 [profile.dev]
 debug = "line-tables-only"
 
+# Optimize dependencies only: the interface tests render every device drawing, which takes minutes with an
+# unoptimized rasterizer. The workspace crates keep fast, unoptimized builds.
 [profile.dev.package."*"]
 debug = 0
+opt-level = 3
 
 [profile.release]
 panic = "abort"
