@@ -2,7 +2,7 @@
 use super::*;
 use neuron_io::{
     DeviceService,
-    config::{Config, Settings, Switching},
+    config::{Config, Settings, Switching, UnreadableSettings},
     units,
 };
 use std::sync::Arc;
@@ -64,6 +64,9 @@ impl Reader {
         let mut settings = self.config.load_settings();
         settings.units = self.devices.units();
         let mut errors = Vec::new();
+        if let Some(UnreadableSettings { kept, message }) = self.engine.routing.unreadable_settings() {
+            errors.push(format!("Réglages illisibles, remis par défaut.\nFichier gardé : {kept}\n{message}"));
+        }
         let profiles = self.config.load_profiles().unwrap_or_else(|e| {
             errors.push(e.to_string());
             Profiles::default()

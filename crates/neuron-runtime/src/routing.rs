@@ -10,7 +10,9 @@ use neuron_core::{
     Action, DeviceId, DeviceModel, InputId, Layer, LayerId, LayerMode, Output, Profile, ScriptRunner, Sends, Shortcuts,
     Signal,
 };
-use neuron_io::config::{AppProfile, Config, ProfileId, Profiles, Settings, StickTuning, Switching};
+use neuron_io::config::{
+    AppProfile, Config, ProfileId, Profiles, Settings, StickTuning, Switching, UnreadableSettings,
+};
 use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted};
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
@@ -40,6 +42,8 @@ pub struct Snapshot {
     pub broken: Vec<ProfileId>,
     /// `shortcuts.json` could not be read, so no shortcut applies.
     pub shortcuts_broken: bool,
+    /// `settings.json` could not be read at launch, so Neuron started paused, without the settings.
+    pub settings_broken: bool,
     /// The layers of the active profile, from bottom to top.
     pub layers: Vec<LayerInfo>,
     /// The layer in effect, while routing runs.
@@ -167,6 +171,8 @@ struct State {
     profiles: Profiles,
     shortcuts: Result<Shortcuts, String>,
     settings: Settings,
+    /// Why Neuron did not launch with the user's settings, until it quits.
+    unreadable_settings: Option<UnreadableSettings>,
     frontmost: Option<String>,
     manual_override: bool,
     service: Option<InputService>,
@@ -355,13 +361,17 @@ impl Routing {
         if let Err(e) = config.adopt_neuron_profiles() {
             eprintln!("[config] Neuron's old profiles on the mice: {e}");
         }
-        let settings = config.load_settings();
+        let (settings, unreadable_settings) = config.open_settings();
+        if let Some(UnreadableSettings { kept, message }) = &unreadable_settings {
+            eprintln!("[config] settings: {message}, kept as {kept}");
+        }
         devices.set_units(settings.units.clone());
         let shortcuts = config.load_shortcuts();
         let mut state = State {
             profiles,
             shortcuts,
             settings,
+            unreadable_settings,
             frontmost: None,
             manual_override: false,
             service: None,
@@ -377,7 +387,8 @@ impl Routing {
             shortcuts_suspended: false,
         };
         state.apply_units();
-        if state.fix_active() {
+        // Without a file, the next launch would not be paused.
+        if state.fix_active() || state.unreadable_settings.is_some() {
             let _ = config.save_settings(&state.settings);
         }
         if state.settings.paused {
@@ -1211,6 +1222,10 @@ impl Routing {
         self.state().service = None;
     }
 
+    pub(crate) fn unreadable_settings(&self) -> Option<UnreadableSettings> {
+        self.state().unreadable_settings.clone()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let state = self.state();
         let profiles = &state.profiles;
@@ -1226,6 +1241,7 @@ impl Routing {
                 .collect(),
             broken: profiles.errors.iter().map(|e| e.id.clone()).collect(),
             shortcuts_broken: state.shortcuts.is_err(),
+            settings_broken: state.unreadable_settings.is_some(),
             layers: (state.active_profile())
                 .map(|(_, profile)| layers_of(&profile, &state.unit_models()))
                 .unwrap_or_default(),

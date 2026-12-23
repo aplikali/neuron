@@ -63,18 +63,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn isolated_engine() -> (std::path::PathBuf, Arc<crate::Engine>) {
-        use neuron_core::Output;
-        use neuron_script::{Host, Scripts};
-        // A temporary config, no HID scan, no OS input service and no real event posting.
-        struct Silent;
-        impl Host for Silent {
-            fn post(&self, _: Vec<Output>) {}
-            fn hud_list(&self, _: Vec<String>, _: usize) {}
-            fn hud_text(&self, _: String) {}
-            fn hud_hide(&self) {}
-            fn log(&self, _: String) {}
-            fn error(&self, _: String) {}
-        }
+        let dir = isolated_dir();
+        let app = engine_in(&dir);
+        (dir, app)
+    }
+
+    fn isolated_dir() -> std::path::PathBuf {
         // Parallel tests can start on the same clock tick. Claim each directory exclusively.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = loop {
@@ -87,9 +81,59 @@ mod tests {
             }
         };
         std::fs::create_dir(dir.join("scripts")).unwrap();
+        dir
+    }
+
+    fn engine_in(dir: &std::path::Path) -> Arc<crate::Engine> {
+        use neuron_core::Output;
+        use neuron_script::{Host, Scripts};
+        // A temporary config, no HID scan, no OS input service and no real event posting.
+        struct Silent;
+        impl Host for Silent {
+            fn post(&self, _: Vec<Output>) {}
+            fn hud_list(&self, _: Vec<String>, _: usize) {}
+            fn hud_text(&self, _: String) {}
+            fn hud_hide(&self) {}
+            fn log(&self, _: String) {}
+            fn error(&self, _: String) {}
+        }
         let scripts = Arc::new(Scripts::start(dir.join("scripts"), Arc::new(Silent)));
-        let app = crate::Engine::new(dir.clone(), scripts, |_| {});
-        (dir, app)
+        crate::Engine::new(dir.to_path_buf(), scripts, |_| {})
+    }
+
+    #[test]
+    fn unreadable_settings_survive_the_launch_and_keep_routing_paused() {
+        let dir = isolated_dir();
+        // A trailing comma, as after an edit by hand.
+        let broken = r#"{ "paused": true, "device_names": { "razer:TEST": "Office" }, }"#;
+        std::fs::write(dir.join("settings.json"), broken).unwrap();
+        let kept = || -> Vec<String> {
+            (std::fs::read_dir(&dir).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_file())
+                .map(|path| std::fs::read_to_string(path).unwrap())
+                .filter(|text| text == broken)
+                .collect()
+        };
+
+        let app = engine_in(&dir);
+        app.routing.start(false);
+        assert_eq!(app.routing.snapshot().status, crate::routing::Status::Paused);
+        assert!(app.routing.snapshot().settings_broken);
+        let errors = app.reader().cached().errors;
+        assert!(matches!(&errors[..], [error] if error.contains("settings-unreadable-")), "{errors:?}");
+        assert_eq!(kept(), [broken]);
+        drop(app);
+
+        // The file is readable again: Neuron stays paused until the user resumes.
+        let app = engine_in(&dir);
+        assert!(app.routing.paused() && !app.routing.snapshot().settings_broken);
+        assert!(app.reader().cached().errors.is_empty());
+        app.routing.toggle_pause();
+        assert_eq!(kept(), [broken]);
+        drop(app);
+        assert!(!engine_in(&dir).routing.paused());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

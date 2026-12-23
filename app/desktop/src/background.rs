@@ -130,7 +130,7 @@ fn menu(
     if let Some(message) = error {
         note(&format!("Script · {}", message.chars().take(80).collect::<String>()))?;
     }
-    if !state.broken.is_empty() || state.shortcuts_broken {
+    if !state.broken.is_empty() || state.shortcuts_broken || state.settings_broken {
         note("Configuration partiellement illisible")?;
     }
     let profiles = Submenu::new(format!("Profil · {}", state.active_name().unwrap_or("Aucun")), true);

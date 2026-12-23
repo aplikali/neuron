@@ -138,10 +138,10 @@ impl StickTuning {
 impl Settings {
     // Keep an invalid local override from discarding unrelated settings. The
     // recovery screen still uses strict deserialization of the original file.
-    fn load(text: &str) -> Option<Self> {
-        let mut data: Value = serde_json::from_str(text).ok()?;
-        let tuning = data.as_object_mut()?.remove("stick_tuning");
-        let mut settings: Self = serde_json::from_value(data).ok()?;
+    fn load(text: &str) -> Result<Self, String> {
+        let mut data: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let tuning = data.as_object_mut().ok_or("expected a JSON object")?.remove("stick_tuning");
+        let mut settings: Self = serde_json::from_value(data).map_err(|e| e.to_string())?;
         if let Some(Value::Object(devices)) = tuning {
             for (device, slots) in devices {
                 let Value::Object(slots) = slots else { continue };
@@ -155,7 +155,7 @@ impl Settings {
                 }
             }
         }
-        Some(settings)
+        Ok(settings)
     }
 
     /// Gives what the settings say of the device `from` to `to`, another name of the same device,
@@ -235,6 +235,14 @@ pub enum OnStop {
     Profile(u8),
     /// Nothing changes.
     Keep,
+}
+
+/// A `settings.json` Neuron could not read at launch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableSettings {
+    /// The name the file has now, in the configuration folder.
+    pub kept: String,
+    pub message: String,
 }
 
 /// A profile file that could not be read, so it is left out.
@@ -444,8 +452,39 @@ impl Config {
     pub fn load_settings(&self) -> Settings {
         fs::read_to_string(self.dir.join("settings.json"))
             .ok()
-            .and_then(|text| Settings::load(&text))
+            .and_then(|text| Settings::load(&text).ok())
             .unwrap_or_default()
+    }
+
+    /// The settings to launch with; defaults when the file is missing. A file Neuron cannot read is
+    /// renamed first, as the next save would replace it, and Neuron starts paused: the file may have
+    /// said so.
+    pub fn open_settings(&self) -> (Settings, Option<UnreadableSettings>) {
+        const FILE: &str = "settings.json";
+        let path = self.dir.join(FILE);
+        let message = match fs::read_to_string(&path) {
+            Ok(text) => match Settings::load(&text) {
+                Ok(settings) => return (settings, None),
+                Err(message) => message,
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return (Settings::default(), None),
+            Err(e) => e.to_string(),
+        };
+        // A rename in the same folder keeps the file whatever is wrong with it. Where it fails, saving,
+        // which also ends with one, fails too.
+        let renamed = backup_stem("settings-unreadable").and_then(|stem| {
+            let kept = free_path(&self.dir, &stem, "json");
+            fs::rename(&path, &kept)?;
+            Ok(kept)
+        });
+        let kept = match renamed {
+            Ok(kept) => kept.file_name().expect("a file name").to_string_lossy().into_owned(),
+            Err(e) => {
+                eprintln!("[config] {FILE} cannot be renamed: {e}");
+                FILE.into()
+            }
+        };
+        (Settings { paused: true, ..Settings::default() }, Some(UnreadableSettings { kept, message }))
     }
 
     pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
@@ -578,17 +617,21 @@ impl Config {
     /// configuration folder, as `<name>-<UTC date and time>.txt`, never over an earlier backup
     /// (`-2`, `-3`… within the same second). Returns the file.
     pub fn save_backup(&self, name: &str, text: &str) -> io::Result<PathBuf> {
-        let stem = backup_stem(name)?;
-        let path = (1..)
-            .map(|n| match n {
-                1 => self.dir.join("backups").join(format!("{stem}.txt")),
-                n => self.dir.join("backups").join(format!("{stem}-{n}.txt")),
-            })
-            .find(|path| !path.exists())
-            .expect("a free name");
+        let path = free_path(&self.dir.join("backups"), &backup_stem(name)?, "txt");
         write_atomically(&path, text)?;
         Ok(path)
     }
+}
+
+/// `<stem>.<extension>` in `folder`, or `<stem>-2.<extension>`, `-3`… where that is taken.
+fn free_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
+    (1..)
+        .map(|n| match n {
+            1 => folder.join(format!("{stem}.{extension}")),
+            n => folder.join(format!("{stem}-{n}.{extension}")),
+        })
+        .find(|path| !path.exists())
+        .expect("a free name")
 }
 
 pub(crate) fn backup_stem(name: &str) -> io::Result<String> {
@@ -975,5 +1018,32 @@ mod tests {
         assert!(config.load_settings().stick_tuning.is_empty());
         fs::write(dir.0.join("settings.json"), "nope").unwrap();
         assert_eq!(config.load_settings(), Settings::default());
+    }
+
+    #[test]
+    fn unreadable_settings_are_kept_and_neuron_starts_paused() {
+        let dir = TempDir::new("unreadable-settings");
+        let config = Config::new(&dir.0);
+        let path = dir.0.join("settings.json");
+        assert_eq!(config.open_settings(), (Settings::default(), None));
+        let saved = Settings { active_profile: Some("desk".into()), ..Default::default() };
+        config.save_settings(&saved).unwrap();
+        assert_eq!(config.open_settings(), (saved, None));
+
+        let paused = Settings { paused: true, ..Default::default() };
+        let mut names = std::collections::BTreeSet::new();
+        for broken in [&b"{ \"paused\": false, }"[..], b"{ \"paused\": \"no\" }", b"[]", b"", b"\xff\xfe"] {
+            fs::write(&path, broken).unwrap();
+            let (settings, unreadable) = config.open_settings();
+            let unreadable = unreadable.unwrap();
+            assert_eq!(settings, paused);
+            assert!(!unreadable.message.is_empty());
+            assert!(!path.exists());
+            // The bytes stay as they were, and saving leaves them alone.
+            config.save_settings(&settings).unwrap();
+            assert_eq!(fs::read(dir.0.join(&unreadable.kept)).unwrap(), broken);
+            assert_eq!(config.open_settings(), (paused.clone(), None));
+            assert!(names.insert(unreadable.kept), "a file set aside earlier was replaced");
+        }
     }
 }
