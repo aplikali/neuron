@@ -441,6 +441,7 @@ mod tests {
             profiles: vec![(profile.into(), "Jeux".into())],
             broken: vec![],
             shortcuts_broken: false,
+            settings_broken: false,
             layers: vec![LayerInfo { id: layer.into(), name: "Navigation".into(), engaged_by: vec![] }],
             current_layer: Some(layer.into()),
             manual_layer: false,

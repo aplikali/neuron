@@ -79,6 +79,17 @@ previous backups stay separate. The offline demo cannot make a configuration bac
 If Neuron stops unexpectedly during a copy, ignore any hidden `.neuron-*.tmp` folders.
 They may be incomplete.
 
+### Unreadable settings
+
+If `settings.json` cannot be read at launch, Neuron renames it to
+`settings-unreadable-YYYY-MM-DD-HHMMSS.json` (UTC) in the configuration folder and starts paused
+with the default settings. The menu says **Configuration partiellement illisible**. In the editor, hover over
+**Erreur de lecture** to see the name of the file and what is wrong with it.
+
+To get your settings back, choose **Quitter Neuron**, fix the renamed file, name it `settings.json` again in
+place of the new one and reopen Neuron. To keep the default settings, resume routing. The renamed file stays until
+you delete it.
+
 ### Recover a trusted copy on this Mac
 
 Quit Neuron from the menu bar and hold **⌥ Option** while opening the app. You can also

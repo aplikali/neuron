@@ -585,8 +585,10 @@ Neuron keeps one file per profile in the `profiles` folder of its configuration 
 shortcuts and scripts refer to profiles by id, while the app shows their `name`, so renaming a profile keeps its id
 and copying a file makes a new profile. A file that cannot be read is reported and left out. `settings.json`, in the
 configuration folder, holds the active profile, whether Neuron is paused, the profile each device goes to when
-Neuron starts and stops, and the names given to a keyboard's own layers ([Device models](#device-models)). On first launch the folder gets one
-empty profile, so every device keeps working as usual.
+Neuron starts and stops, and the names given to a keyboard's own layers ([Device models](#device-models)). When it
+cannot be read at launch, Neuron renames it to `settings-unreadable-<UTC date and time>.json`, says so, and starts
+paused with the default settings. On first launch the folder gets one empty profile, so every device keeps working
+as usual.
 
 Profiles are stored as JSON:
 
