@@ -1,6 +1,6 @@
 //! Neuron's configuration folder: one JSON file per profile in `profiles/`, `shortcuts.json`,
 //! `settings.json`, the script modules in `scripts/`, and in `backups/` what a device's memory held
-//! before Neuron wrote to it.
+//! before Neuron wrote to it. While routing remaps Caps Lock, `caps-lock.json` holds what to put back.
 //!
 //! A profile's id is its file name without `.json`: `profiles/desk.json` is the profile `desk`.
 //! The app shows the profile's `name`, so renaming a profile keeps its id, and copying a file is
@@ -323,6 +323,12 @@ impl Config {
         self.dir.join("profiles")
     }
 
+    /// The keyboard mappings routing has to put back (`input::restore_caps_lock`), there only while
+    /// it changes some.
+    pub fn caps_lock_file(&self) -> PathBuf {
+        self.dir.join("caps-lock.json")
+    }
+
     /// Reads every `*.json` file of the profiles folder. A file that cannot be read or parsed is
     /// reported and left out; the others still load.
     pub fn load_profiles(&self) -> io::Result<Profiles> {
@@ -607,7 +613,7 @@ fn upgrade(profile: &mut Value) -> bool {
     changed
 }
 
-fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     write_atomically(path, &format!("{text}\n"))
 }

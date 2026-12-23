@@ -18,7 +18,9 @@ mod macos;
 pub use router::Trace;
 
 #[cfg(target_os = "macos")]
+pub use caps_lock::restore_caps_lock;
+#[cfg(target_os = "macos")]
 pub use macos::{
-    DpadDirections, InputError, InputService, Observer, Requests, StickActivity, accessibility_granted,
+    DpadDirections, Hooks, InputError, InputService, Observer, Requests, StickActivity, accessibility_granted,
     input_monitoring_granted, secure_input_enabled,
 };

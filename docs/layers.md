@@ -569,8 +569,13 @@ Picking the base layer goes back to it.
     keyboard produced the expected replacement code and no F20 on a FIFO MacBook and a USB Air75 V2.
   - A worker serializes changes. When the binding is no longer needed, routing pauses or Neuron quits,
     it restores the prior mapping while preserving later edits. After reconnecting, the first event
-    prompts a check of the new service's mapping. Unplugging an external keyboard clears the temporary
-    mapping after a crash.
+    prompts a check of the new service's mapping.
+  - The temporary mapping outlives a crash or a forced quit. Neuron writes the prior mapping to
+    `caps-lock.json` in its configuration folder before each change, and deletes the file once every
+    mapping is restored. The next launch restores what the file lists once the startup checks pass, even
+    when Neuron starts paused.
+    Until then, Caps Lock sends the replacement key. Restarting the Mac or unplugging an external
+    keyboard also clears the temporary mapping.
 - macOS keeps the modifier state from the hardware even when Neuron drops a modifier press. While Neuron keeps
   a modifier from the system or holds one itself, it rewrites the modifier flags of every event it lets through
   or posts, from the modifiers that really reached the system.

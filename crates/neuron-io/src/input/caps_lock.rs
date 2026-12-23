@@ -4,16 +4,22 @@
 //! that device's services, until it is unplugged), and the router reads it back as Caps Lock. Where
 //! Caps Lock keeps its own role, Neuron locks capitals itself (`IOHIDSetModifierLockState`).
 //! Checked on macOS 27 with the Tartarus Pro, with no administrator rights (2026-12-10).
+//!
+//! The remapping outlives Neuron: what each device held before is also in a file, from which the
+//! next launch puts it back when Neuron could not, after a crash or a forced quit.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
+use std::{fs, io};
 
 use neuron_core::{DeviceId, Key};
 
 use super::router::KEYPAD_COMMA;
+use crate::config::write_json;
 use crate::units;
 
 /// The HID usage of Caps Lock, page 7 (keyboard) in the high bits, as `UserKeyMapping` names keys.
@@ -65,11 +71,12 @@ impl Remapping {
 }
 
 impl Remapper {
-    pub(crate) fn start() -> Remapper {
+    /// `file` holds the mappings to put back (`Applied`).
+    pub(crate) fn start(file: PathBuf) -> Remapper {
         let (messages, inbox) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("neuron-caps-lock".into())
-            .spawn(move || run(inbox))
+            .spawn(move || run(inbox, Applied::open(file, Hidutil)))
             .expect("spawn the Caps Lock thread");
         Remapper { messages, thread: Some(thread) }
     }
@@ -88,57 +95,119 @@ impl Drop for Remapper {
     }
 }
 
-fn run(inbox: mpsc::Receiver<Message>) {
+/// Gives the devices listed in `file` their Caps Lock back, when Neuron stopped without doing it.
+/// Routing must not be running.
+pub fn restore_caps_lock(file: PathBuf) {
+    Applied::open(file, Hidutil).reconcile(&BTreeSet::new());
+}
+
+fn run(inbox: mpsc::Receiver<Message>, mut applied: Applied<impl Mappings>) {
     let mut wanted = BTreeSet::new();
-    // The devices remapped, with the mapping each held before, to put back.
-    let mut applied: BTreeMap<DeviceId, Vec<Pair>> = BTreeMap::new();
+    // Before any new remapping: what an earlier run left is not a device's own mapping.
+    applied.reconcile(&wanted);
     for message in inbox {
         match message {
             Message::Want(devices) => wanted = devices,
-            Message::Plugged(device) => {
-                // Reconnecting may bring a different mapping for the same model.
-                // Reconcile from its current mapping only if it lost our entry.
-                if applied.contains_key(&device) && read(&device).is_ok_and(|now| !now.contains(&stand_in(&device))) {
-                    applied.remove(&device);
-                }
-            }
+            Message::Plugged(device) => applied.forget_if_lost(&device),
             Message::Stop => break,
         }
-        reconcile(&wanted, &mut applied);
+        applied.reconcile(&wanted);
     }
-    reconcile(&BTreeSet::new(), &mut applied);
+    applied.reconcile(&BTreeSet::new());
 }
 
-/// Remaps the devices `wanted` that are not yet, and puts back the others. A device that could not
-/// be put back stays in `applied`, to try again.
-fn reconcile(wanted: &BTreeSet<DeviceId>, applied: &mut BTreeMap<DeviceId, Vec<Pair>>) {
-    let gone: Vec<DeviceId> = applied.keys().filter(|device| !wanted.contains(*device)).cloned().collect();
-    for device in gone {
-        let result = read(&device).and_then(|now| {
-            if let Some(restored) = restore(&device, &applied[&device], &now) {
-                write(&device, &restored)?;
-            }
-            Ok(())
-        });
-        if result.is_ok() {
-            applied.remove(&device);
-        }
-        report(&device, result);
-    }
-    let new: Vec<&DeviceId> = wanted.iter().filter(|device| !applied.contains_key(*device)).collect();
-    for device in new {
-        let before = match read(device) {
-            Ok(before) => before,
-            Err(e) => {
-                report(device, Err(e));
-                continue;
-            }
+/// Where the mappings of the devices are read and written: the system's, except in tests.
+trait Mappings {
+    /// The mapping `device` holds now, or `None` when it is not connected.
+    fn read(&self, device: &DeviceId) -> Result<Option<Vec<Pair>>, String>;
+    fn write(&self, device: &DeviceId, mapping: &[Pair]) -> Result<(), String>;
+}
+
+/// The devices remapped, with the mapping each held before, to put back. `file` holds the same as
+/// long as there are any.
+struct Applied<M> {
+    before: BTreeMap<DeviceId, Vec<Pair>>,
+    file: PathBuf,
+    mappings: M,
+}
+
+impl<M: Mappings> Applied<M> {
+    fn open(file: PathBuf, mappings: M) -> Self {
+        let before = match fs::read_to_string(&file) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(e.to_string()),
         };
-        let result = write(device, &with_stand_in(device, &before));
-        if result.is_ok() {
-            applied.insert(device.clone(), before);
+        let before = before.unwrap_or_else(|e| {
+            eprintln!("[input] {}: {e}", file.display());
+            BTreeMap::new()
+        });
+        Applied { before, file, mappings }
+    }
+
+    /// A file that cannot be written leaves Caps Lock working, but not put back after a crash.
+    fn save(&self) {
+        let saved = if self.before.is_empty() {
+            fs::remove_file(&self.file).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        } else {
+            write_json(&self.file, &self.before)
+        };
+        if let Err(e) = saved {
+            eprintln!("[input] {}: {e}", self.file.display());
         }
-        report(device, result);
+    }
+
+    /// Reconnecting may bring a different mapping for the same model. Reconcile from its current
+    /// mapping only if it lost our entry.
+    fn forget_if_lost(&mut self, device: &DeviceId) {
+        if self.before.contains_key(device)
+            && matches!(self.mappings.read(device), Ok(Some(now)) if !now.contains(&stand_in(device)))
+        {
+            self.before.remove(device);
+            self.save();
+        }
+    }
+
+    /// Remaps the devices `wanted` that are not yet, and puts back the others. A device that could
+    /// not be put back stays, to try again.
+    fn reconcile(&mut self, wanted: &BTreeSet<DeviceId>) {
+        let gone: Vec<DeviceId> = self.before.keys().filter(|device| !wanted.contains(*device)).cloned().collect();
+        for device in gone {
+            let result = self.put_back(&device);
+            if result.is_ok() {
+                self.before.remove(&device);
+                self.save();
+            }
+            report(&device, result);
+        }
+        let new: Vec<&DeviceId> = wanted.iter().filter(|device| !self.before.contains_key(*device)).collect();
+        for device in new {
+            let result = self.remap(device);
+            report(device, result);
+        }
+    }
+
+    fn put_back(&self, device: &DeviceId) -> Result<(), String> {
+        // An unplugged device lost its remapping with its services.
+        let Some(now) = self.mappings.read(device)? else { return Ok(()) };
+        match restore(device, &self.before[device], &now) {
+            Some(restored) => self.mappings.write(device, &restored),
+            None => Ok(()),
+        }
+    }
+
+    fn remap(&mut self, device: &DeviceId) -> Result<(), String> {
+        let before = self.mappings.read(device)?.ok_or("no matching HID service")?;
+        let remapped = with_stand_in(device, &before);
+        // The file first: a crash in between leaves nothing to put back, which `restore` sees.
+        self.before.insert(device.clone(), before);
+        self.save();
+        let result = self.mappings.write(device, &remapped);
+        if result.is_err() {
+            self.before.remove(device);
+            self.save();
+        }
+        result
     }
 }
 
@@ -230,15 +299,28 @@ fn hidutil(device: &DeviceId, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn read(device: &DeviceId) -> Result<Vec<Pair>, String> {
-    let text = hidutil(device, &["--get", "UserKeyMapping"])?;
-    if !text.contains("UserKeyMapping") {
-        return Err("no matching HID service".into());
+struct Hidutil;
+
+impl Mappings for Hidutil {
+    fn read(&self, device: &DeviceId) -> Result<Option<Vec<Pair>>, String> {
+        let text = hidutil(device, &["--get", "UserKeyMapping"])?;
+        if !text.contains("UserKeyMapping") {
+            return Ok(None);
+        }
+        if replacement(device) == KEYPAD_COMMA {
+            return keyboard_mapping(&text).map(Some).ok_or("unreadable or conflicting keyboard mappings".into());
+        }
+        Ok(Some(parse(&text)))
     }
-    if replacement(device) == KEYPAD_COMMA {
-        return keyboard_mapping(&text).ok_or("unreadable or conflicting keyboard mappings".into());
+
+    fn write(&self, device: &DeviceId, mapping: &[Pair]) -> Result<(), String> {
+        let pairs: Vec<String> = (mapping.iter())
+            .map(|(from, to)| {
+                format!(r#"{{"HIDKeyboardModifierMappingSrc":{from},"HIDKeyboardModifierMappingDst":{to}}}"#)
+            })
+            .collect();
+        hidutil(device, &["--set", &format!(r#"{{"UserKeyMapping":[{}]}}"#, pairs.join(","))]).map(drop)
     }
-    Ok(parse(&text))
 }
 
 /// A shared keyboard ID can cover multiple services. Only apply a common
@@ -267,13 +349,6 @@ fn keyboard_mapping(text: &str) -> Option<Vec<Pair>> {
         common = Some(pairs);
     }
     common
-}
-
-fn write(device: &DeviceId, mapping: &[Pair]) -> Result<(), String> {
-    let pairs: Vec<String> = (mapping.iter())
-        .map(|(from, to)| format!(r#"{{"HIDKeyboardModifierMappingSrc":{from},"HIDKeyboardModifierMappingDst":{to}}}"#))
-        .collect();
-    hidutil(device, &["--set", &format!(r#"{{"UserKeyMapping":[{}]}}"#, pairs.join(","))]).map(drop)
 }
 
 /// The mapping of the first service with one in `hidutil property --get UserKeyMapping`'s output:
@@ -351,6 +426,9 @@ pub(crate) fn toggle() {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::path::Path;
+
     use super::*;
 
     /// `hidutil`'s output for the Tartarus Pro's three services (2026-12-10), with and without a
@@ -402,6 +480,94 @@ mod tests {
         let other = [(CAPS_LOCK_USAGE, 6), (7, 8)];
         assert_eq!(restore(&device, &before, &other), None);
         assert_eq!(restore(&device, &other, &with_stand_in(&device, &other)), Some(other.to_vec()));
+    }
+
+    /// The mappings of devices that are not there, and whether writing them fails.
+    #[derive(Default)]
+    struct Fake {
+        held: RefCell<BTreeMap<DeviceId, Vec<Pair>>>,
+        stuck: Cell<bool>,
+    }
+
+    impl Mappings for &Fake {
+        fn read(&self, device: &DeviceId) -> Result<Option<Vec<Pair>>, String> {
+            Ok(self.held.borrow().get(device).cloned())
+        }
+
+        fn write(&self, device: &DeviceId, mapping: &[Pair]) -> Result<(), String> {
+            if self.stuck.get() {
+                return Err("stuck".into());
+            }
+            self.held.borrow_mut().insert(device.clone(), mapping.to_vec());
+            Ok(())
+        }
+    }
+
+    /// A keyboard with a mapping of the user's own, which Neuron remapped before it crashed.
+    fn crashed(fake: &Fake, file: &Path) -> (DeviceId, Vec<Pair>) {
+        let (device, own) = (DeviceId::from("19f5:3246"), vec![(CAPS_LOCK_USAGE, 1), (2, 3)]);
+        fake.held.borrow_mut().insert(device.clone(), own.clone());
+        Applied::open(file.into(), fake).reconcile(&BTreeSet::from([device.clone()]));
+        assert_eq!(fake.held.borrow()[&device], with_stand_in(&device, &own));
+        assert!(file.exists());
+        (device, own)
+    }
+
+    #[test]
+    fn a_launch_puts_back_what_a_crash_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, fake) = (dir.path().join("caps-lock.json"), Fake::default());
+        let (device, own) = crashed(&fake, &file);
+        // Not even a failed attempt loses the user's mapping.
+        fake.stuck.set(true);
+        Applied::open(file.clone(), &fake).reconcile(&BTreeSet::new());
+        assert!(file.exists());
+        fake.stuck.set(false);
+        Applied::open(file.clone(), &fake).reconcile(&BTreeSet::new());
+        assert_eq!(fake.held.borrow()[&device], own);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn routing_again_after_a_crash_still_ends_with_the_mapping_of_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, fake) = (dir.path().join("caps-lock.json"), Fake::default());
+        let (device, own) = crashed(&fake, &file);
+        let (messages, inbox) = mpsc::channel();
+        messages.send(Message::Want(BTreeSet::from([device.clone()]))).unwrap();
+        messages.send(Message::Stop).unwrap();
+        run(inbox, Applied::open(file.clone(), &fake));
+        assert_eq!(fake.held.borrow()[&device], own);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_mapping_lost_or_changed_since_a_crash_stays_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, fake) = (dir.path().join("caps-lock.json"), Fake::default());
+        // A restart, an edit by the user, and an unplugged keyboard.
+        for now in [Some(vec![]), Some(vec![(CAPS_LOCK_USAGE, 6)]), None] {
+            let (device, _) = crashed(&fake, &file);
+            match &now {
+                Some(now) => fake.held.borrow_mut().insert(device.clone(), now.clone()),
+                None => fake.held.borrow_mut().remove(&device),
+            };
+            Applied::open(file.clone(), &fake).reconcile(&BTreeSet::new());
+            assert_eq!(fake.held.borrow().get(&device), now.as_ref());
+            assert!(!file.exists());
+        }
+    }
+
+    #[test]
+    fn a_device_that_could_not_be_remapped_leaves_nothing_to_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, fake) = (dir.path().join("caps-lock.json"), Fake::default());
+        let (device, absent) = (DeviceId::from("19f5:3246"), DeviceId::from("1532:0244"));
+        fake.held.borrow_mut().insert(device.clone(), vec![]);
+        fake.stuck.set(true);
+        Applied::open(file.clone(), &fake).reconcile(&BTreeSet::from([device.clone(), absent]));
+        assert_eq!(fake.held.borrow()[&device], []);
+        assert!(!file.exists());
     }
 
     #[test]

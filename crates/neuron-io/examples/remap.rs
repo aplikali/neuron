@@ -14,7 +14,7 @@ fn main() {
 
     use neuron_core::{DeviceId, Output, Shortcuts};
     use neuron_io::config::parse_profile;
-    use neuron_io::input::{InputService, Observer, secure_input_enabled};
+    use neuron_io::input::{Hooks, InputService, Observer, secure_input_enabled};
 
     fn read<T: serde::de::DeserializeOwned>(path: &str) -> T {
         let parsed = std::fs::read_to_string(path)
@@ -105,14 +105,16 @@ fn main() {
         println!("{device} {input}{arrow} → {outputs}{layer}");
     });
 
-    let service =
-        match InputService::start((id, profile), Default::default(), shortcuts, models, None, Some(observer), None) {
-            Ok(service) => service,
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        };
+    // Interrupted, the example puts Caps Lock back the next time it runs.
+    let caps_lock = std::env::temp_dir().join("neuron-remap-caps-lock.json");
+    let hooks = Hooks { observer: Some(observer), ..Hooks::default() };
+    let service = match InputService::start((id, profile), Default::default(), shortcuts, models, caps_lock, hooks) {
+        Ok(service) => service,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
     println!("Routing input through \"{name}\". Press Enter to stop.");
     if secure_input_enabled() {
         println!(

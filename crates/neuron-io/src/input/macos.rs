@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
@@ -45,6 +46,15 @@ pub type Observer = Box<dyn Fn(&Trace) + Send + Sync>;
 /// the device commands), whatever produced it: an event, or the releases of a profile switch or of
 /// routing stopping. From the thread that posts it, the tap's among others: keep it quick.
 pub type Requests = Box<dyn Fn(&Output) + Send + Sync>;
+
+/// What routing calls while it runs.
+#[derive(Default)]
+pub struct Hooks {
+    /// Runs the script actions.
+    pub scripts: Option<Arc<dyn ScriptRunner>>,
+    pub observer: Option<Observer>,
+    pub requests: Option<Requests>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputError {
@@ -153,17 +163,16 @@ fn for_app(output: &Output) -> bool {
 }
 
 impl InputService {
-    /// Starts routing input through the profile `profile_id` and the shortcuts, running script
-    /// actions with `scripts`. Asks for the Accessibility permission when the process does not
-    /// have it yet.
+    /// Starts routing input through the profile `profile_id` and the shortcuts. `caps_lock` is the
+    /// file for `restore_caps_lock`. Asks for the Accessibility permission when the process does
+    /// not have it yet.
     pub fn start(
         (profile_id, profile): (ProfileId, Profile),
         inputs: StickInputs,
         shortcuts: Shortcuts,
         models: impl IntoIterator<Item = (DeviceId, DeviceModel)>,
-        scripts: Option<Arc<dyn ScriptRunner>>,
-        observer: Option<Observer>,
-        requests: Option<Requests>,
+        caps_lock: PathBuf,
+        Hooks { scripts, observer, requests }: Hooks,
     ) -> Result<InputService, InputError> {
         if !accessibility_granted(true) {
             return Err(InputError::AccessibilityDenied);
@@ -173,7 +182,7 @@ impl InputService {
         router.set_profile_id(Some(profile_id));
         router.set_shortcuts(shortcuts);
         // Dropped on an error below, it gives the devices their Caps Lock back.
-        let remapper = Remapper::start();
+        let remapper = Remapper::start(caps_lock);
         let caps_lock = remapper.remapping();
         let mut state = State {
             router,
