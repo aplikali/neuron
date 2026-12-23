@@ -22,6 +22,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # rust-cache 2.9.3 leaves the root manifest of a virtual workspace out of its key. After a change
+          # to the build profiles, every run would restore the old build and compile the dependencies again.
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Test offline USB report comparison
         run: python3 -B -I -m unittest discover -s tools/probes -p test_tartarus_reports.py
       - run: cargo fmt --all --check
