@@ -197,6 +197,8 @@ to bind the signal the keyboard sends. **VIA** edits a physical position in keyb
 
 While routing a profile with a Caps Lock assignment on any layer, Neuron temporarily
 remaps Caps Lock in macOS for that keyboard. Pausing or quitting restores its mapping.
+After a crash or a forced quit, Caps Lock stays remapped until Neuron opens again and
+passes its startup checks.
 F20 and the ordinary comma remain separate. A dedicated keypad comma on the same
 keyboard will also trigger Caps Lock while the remap is active.
 

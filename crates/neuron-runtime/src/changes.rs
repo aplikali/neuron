@@ -137,6 +137,19 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_launch_puts_caps_lock_back_after_a_crash() {
+        let dir = isolated_dir();
+        std::fs::write(dir.join("settings.json"), r#"{ "paused": true }"#).unwrap();
+        // No device has these ids: the system is asked for its mapping, and nothing is written.
+        let file = dir.join("caps-lock.json");
+        std::fs::write(&file, r#"{ "fffe:fffe": [] }"#).unwrap();
+        let app = engine_in(&dir);
+        assert!(app.routing.paused() && !file.exists());
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn application_profiles_follow_focus_without_replacing_the_manual_profile() {
         use neuron_io::config::{AppProfile, Config};
         let (dir, app) = isolated_engine();

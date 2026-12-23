@@ -13,7 +13,10 @@ use neuron_core::{
 use neuron_io::config::{
     AppProfile, Config, ProfileId, Profiles, Settings, StickTuning, Switching, UnreadableSettings,
 };
-use neuron_io::input::{InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted};
+use neuron_io::input::{
+    Hooks, InputError, InputService, Observer, Requests, accessibility_granted, input_monitoring_granted,
+    restore_caps_lock,
+};
 use neuron_io::{DeviceService, DeviceStatus, OnboardStatus};
 use neuron_script::Scripts;
 use serde::Serialize;
@@ -176,6 +179,8 @@ struct State {
     frontmost: Option<String>,
     manual_override: bool,
     service: Option<InputService>,
+    /// `Config::caps_lock_file`.
+    caps_lock_file: PathBuf,
     scripts: Arc<Scripts>,
     status: Status,
     require_monitoring: bool,
@@ -365,6 +370,8 @@ impl Routing {
         if let Some(UnreadableSettings { kept, message }) = &unreadable_settings {
             eprintln!("[config] settings: {message}, kept as {kept}");
         }
+        // Here rather than when routing starts: Neuron may launch paused.
+        restore_caps_lock(config.caps_lock_file());
         devices.set_units(settings.units.clone());
         let shortcuts = config.load_shortcuts();
         let mut state = State {
@@ -375,6 +382,7 @@ impl Routing {
             frontmost: None,
             manual_override: false,
             service: None,
+            caps_lock_file: config.caps_lock_file(),
             scripts,
             status: Status::Paused,
             require_monitoring: false,
@@ -516,9 +524,8 @@ impl Routing {
             state.devices.stick_inputs(&state.settings),
             state.shortcuts(),
             models,
-            Some(scripts),
-            Some(observer),
-            Some(requests),
+            state.caps_lock_file.clone(),
+            Hooks { scripts: Some(scripts), observer: Some(observer), requests: Some(requests) },
         );
         match service {
             Ok(service) => {

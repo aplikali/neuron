@@ -72,7 +72,8 @@ settings after each check. Leave the primary click untouched.
   30 seconds. A confirmed missing slot should stop retries for that transition.
 - Switch between linked and unlinked apps. Check the manual profile returns, try a Stream Deck
   command and check notices in full screen. Verify login launch if enabled. Check that quitting
-  releases held inputs and restores Caps Lock when remapped.
+  releases held inputs and restores Caps Lock when remapped. Force quit Neuron with Caps Lock
+  remapped, open it again, then quit: Caps Lock should work as usual.
 - With the window hidden, record idle CPU and memory and try normal typing and pointing.
   Measure the time from a key press to a visible response with routing active and paused.
   Keep these results separate from [offline measurements](../README.md#offline-routing-latency).
